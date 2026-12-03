@@ -10,7 +10,7 @@ QCoDex 是面向 Windows x64 的游戏资源浏览、预览与导出工作台，
 
 - 需要 Windows 11 x64，以及支持 Vulkan 1.3 和所需设备功能的显卡与驱动。
 - 将 ZIP 完整解压到可写目录。运行 `QCoDex.exe` 打开桌面程序，或运行 `QCoDex-Cmd.exe --help` 查看命令行用法。
-- 选择自己的游戏安装。读取需要 Oodle 的来源时，将合法取得的 Oodle 8 x64 `oo2core_8_win64.dll` 放在两个 EXE 所在目录。
+- 选择自己的游戏安装。Windows 便携 ZIP 已包含部分资产来源所需的 Oodle 8 x64 运行库。
 - 升级前备份 `config/`、`data/` 和用户工程。涉及特定版本的升级步骤见该版本发布页。
 
 支持图像、模型、材质、动画和地图预览，以及受支持的模型、图像与音频导出。实际能力取决于来源格式和所需数据。Frostbite / BF6 预览的已接入范围与支持缺口见预览文档。[预览范围](docs/preview-documents.md) · [桌面操作](docs/ui-operations.md) · [导出命令](docs/export-cli.md)
@@ -27,6 +27,8 @@ pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
 ```
 
 如使用独立安装的 Linguist，传入 `-LinguistRoot <工具目录>`。Release 构建在 `out/build/windows-release/bin/` 生成两个 EXE。Debug 构建使用 `-Configuration Debug`。
+
+自行构建后若需读取 Oodle 压缩资源，将合法取得的 Oodle 8 x64 `oo2core_8_win64.dll` 放在两个 EXE 所在目录。
 
 ## 代码目录
 

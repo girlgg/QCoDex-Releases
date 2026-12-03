@@ -8,7 +8,7 @@
 | Opus / FLAC / minimp3 | 固定源码，仅构建产品使用的编解码库；minimp3 单头文件校验 SHA-256 后离线编译 |
 | Vulkan-Headers、DXC、SPIRV-Tools / Headers | 固定归档；Qt 与原生渲染共用 Vulkan 头，部署 dxcompiler.dll；ShaderCompiler 的工具链身份由这些固定归档及 Reflect 来源清单在 CMake 配置时生成 |
 | LZ4 1.10.0 | `libraries/compression/thirdparty/lz4/` 固定官方源码与 BSD-2-Clause 许可；离线核验 SHA-256，使用 `LZ4_decompress_safe` 解 raw block |
-| Oodle 8 x64 | 读取使用 Oodle 压缩的来源时，用户将合法取得的 `oo2core_8_win64.dll` 放在 EXE 同目录。两个 EXE 使用同一位置，缺失时相关操作会报告错误 |
+| Oodle 8 x64 | Windows 便携包将 `oo2core_8_win64.dll` 放在两个 EXE 所在目录。自行构建时，读取 Oodle 压缩的来源需要在同一位置提供合法取得的运行库 |
 | Glaze 9.1.0 | 固定官方源码归档、MIT；`libraries/serialization/` 提供 `QCoDex::Glaze` 与小型 `QCoDex::Serialization` 辅助，结构映射归实际读写模块，要求 C++23 与 MSVC `/Zc:preprocessor` |
 | OpenCV 4.13.0 | 固定官方源码归档、Apache-2.0；仅静态 core / imgproc / imgcodecs，使用归档内 libpng 1.6.53 / zlib 1.3.1，不启用测试、示例、GUI、视频、DNN、CUDA、OpenCL、IPP 或内部线程 |
 | OIDN 2.5.1 / OptiX 9.1.0 / CUDA headers 13.0.96 | OIDN 使用随源码提供的官方 Windows GPU 归档。OptiX / CUDA 由构建者准备固定归档，编译时使用 API 头，运行时加载系统 NVIDIA 驱动。许可、通告和来源清单部署到 `licenses/denoise/` |

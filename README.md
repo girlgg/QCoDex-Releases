@@ -10,7 +10,7 @@ Download the Windows x64 portable ZIP from [Releases](https://github.com/girlgg/
 
 - Use Windows 11 x64 and a GPU and driver that support Vulkan 1.3 and the required device features.
 - Extract the entire ZIP to a writable folder. Open `QCoDex.exe` for the desktop app or run `QCoDex-Cmd.exe --help` for CLI commands.
-- Select your own game installation. For sources that require Oodle, place a lawfully obtained Oodle 8 x64 `oo2core_8_win64.dll` next to the executables.
+- Select your own game installation. The Windows portable ZIP includes the Oodle 8 x64 runtime required by some asset sources.
 - Back up your existing `config/`, `data/` and projects before upgrading. The release page lists any version-specific upgrade steps.
 
 QCoDex supports image, model, material, animation and map previews, plus exports for supported models, images and audio. Features depend on the source format and the available assets. Some Frostbite / BF6 previews are partial. See [preview support](docs/preview-documents.md), [desktop controls](docs/ui-operations.md) and [CLI exports](docs/export-cli.md).
@@ -27,6 +27,8 @@ pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
 ```
 
 If Linguist is installed separately, pass `-LinguistRoot <tools-prefix>`. The Release build writes both executables to `out/build/windows-release/bin/`. Use `-Configuration Debug` for a Debug build.
+
+For a local source build to read Oodle-compressed assets, place a lawfully obtained Oodle 8 x64 `oo2core_8_win64.dll` next to the executables.
 
 ## Project layout
 

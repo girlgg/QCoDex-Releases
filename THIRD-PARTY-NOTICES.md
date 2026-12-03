@@ -8,7 +8,7 @@ QCoDex uses third-party software and an embedded environment image. Original not
 | Microsoft Visual C++ runtime | x64 MSVC v145 redistributable DLLs | Microsoft terms; `licenses/msvc/` |
 | DirectXShaderCompiler | v1.9.2609 | Microsoft, MIT and LLVM notices; `licenses/dxc/` |
 | Autodesk FBX SDK | 2020.3.7, with SDK-supplied static dependencies | Original SDK agreement and Autodesk statement; `licenses/fbxsdk/` |
-| Oodle runtime | Oodle 8 Windows x64, provided by the user when needed | RAD Game Tools / Epic Games Tools terms apply to the user's copy |
+| Oodle runtime | Oodle 8 Windows x64, included in the Windows portable package | Proprietary component subject to the applicable RAD Game Tools / Epic Games Tools terms |
 | Opus / libFLAC / minimp3 | 1.5.2 / 1.5.0 / pinned header | Opus and minimp3: `licenses/audio/`; FLAC: `licenses/export/` |
 | SPIRV-Tools / SPIRV-Headers / SPIRV-Reflect | Fixed versions used by this release | Apache-2.0 / MIT / Apache-2.0; `licenses/shader-compiler/` |
 | Vulkan-Headers | 1.4.341 | Apache-2.0 OR MIT; `licenses/vulkan/` |
