@@ -1,0 +1,170 @@
+{
+  "program": "world_631c_reference",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "World631C RGB source-local reference",
+    "description": "Own631C full source/geometry/actual-pixel RGB dual-source loss domain, no native frame defaults",
+    "source": "world_631c_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary"
+    ],
+    "shading_model": "packed_native_transparent",
+    "blend": "opaque",
+    "ray_surface": true,
+    "param": [
+      {
+        "name": "surface0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_absorption_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_colour_preload",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_alternate_preload",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "native_colour_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "absorption",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      }
+    ],
+    "ray_transmission": true
+  }
+}

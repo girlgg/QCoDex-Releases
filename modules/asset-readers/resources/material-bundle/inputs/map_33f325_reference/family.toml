@@ -1,0 +1,20 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+version = 1
+format = "ff25.material-inputs"
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "packed_primary"
+colors = "argb"
+source_coordinates = true
+depth_prepared = true
+uv_transform = "animated"
+auxiliary_composition = false
+
+[data.register_banks]
+constant_registers = [8, 36, 65, 66, 67, 68, 69, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 117]

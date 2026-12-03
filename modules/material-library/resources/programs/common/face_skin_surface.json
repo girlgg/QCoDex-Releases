@@ -1,0 +1,25 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.face_skin_surface",
+    "version": 1,
+    "name": "Face skin reference surface",
+    "description": "Evaluate the original reference color, tangent normals, gloss, and texture occlusion",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "face_skin_surface.hlsl",
+    "vertex_entry": "face_skin_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "surface_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "color_gloss", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "normal"}
+    ]
+  }
+}

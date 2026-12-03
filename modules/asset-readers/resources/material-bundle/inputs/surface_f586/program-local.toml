@@ -1,0 +1,152 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_transform = "translate"
+uv_source = "primary"
+diffusion_input = "linear_rgb"
+albedo_diffusion = false
+backface_tangent_flip = true
+layer_capacity = 1
+uv_scope = "base"
+uv_samples = ["color", "normal", "side"]
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.r85]
+
+resource = 85
+
+[data.words.r86]
+
+resource = 86
+
+[data.words.r87]
+
+resource = 87
+
+[data.words.r88]
+
+resource = 88
+
+[data.words.r89]
+
+resource = 89
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = true
+
+[[data.globals]]
+
+slot = "sss_noise"
+resource = 35
+view = "linear"
+required = true
+
+[data.globals.owner]
+
+program = "547b938866eb8ae3e7c220cd7b5c4873b76c9f86771dcca52d0bfce0de3b11e4"
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.uv_fields]
+
+layer_uv = 0
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "dda5893b8bff6615af969b6dd2ad5deab2e42d6392e963f7cf46ae2db829be0b"
+
+[data.state]
+
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[data.layer_outputs]
+
+require = ["active", "color_sample", "normal_sample", "sampled_thickness", "rgb_diffusion"]
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+ready_response = false
+weights = "none"
+emission = false
+weight_mask = false
+height = "none"
+mean_free_path = true
+side_response = false
+execution_presence = true
+side_mix = false
+side_extra = false
+side_film = false
+instance_overrides = false
+scope = "base"
+base_required = true
+
+[[data.floats]]
+
+resource = 85
+encoding = "packed3"
+lanes = [6, 7]
+domain = "positive"
+
+[[data.floats]]
+
+resource = 87
+encoding = "packed3"
+lanes = [6]
+domain = "nonnegative"
+
+[data.weight_consumers]
+
+base = "unconsumed"
+later = "unconsumed"

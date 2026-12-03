@@ -1,0 +1,72 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "packed_card"
+depth_prepared = true
+reflection_input = "external"
+source_coordinates = false
+image_sources = [49]
+
+[data.packed_card]
+primary_frame = true
+nonzero_scale = false
+
+[[data.data_tables]]
+slot = "card_t49"
+format = "rgba8_unorm"
+minimum_width = 16
+
+[[data.data_tables.row_factors]]
+parameter = "c61"
+lane = 3
+representation = "float_bits"
+
+[[data.data_tables.row_factors]]
+parameter = "c61"
+lane = 3
+representation = "float_bits"
+
+[data.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = false
+
+[[data.floats]]
+resource = 61
+lanes = [0, 1, 2]
+domain = "positive"
+
+[[data.floats]]
+resource = 61
+lanes = [3]
+domain = "grid_dimension"
+
+[[data.floats]]
+resource = 62
+lanes = [0, 1, 2]
+
+[[data.passes]]
+technique = 0
+
+[data.passes.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = true
+
+[[data.passes.alternatives]]
+ps = "e69f8ca21051ce585b00cf6b00382ed2420a36fe3ce74e75b0ca972f1b5bdcba"
+vs = "aed0b05c21b79e59fb5dcb4721f3bf240b9f98eb4b4a73650c7a257a06150829"
+
+[[data.passes.alternatives]]
+ps = "73c13d1f1c1229c75ec0e25cd637faeca42f300b2618cec039b20f5e4904f671"
+vs = "18cd104f09e53027a2d72f522d3c66fa7e4a517388c39d2e5e527bcda3a411e1"

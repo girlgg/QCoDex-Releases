@@ -1,0 +1,1992 @@
+{
+  "inputs": [
+    {
+      "algorithm": "material.character_optical_chromatic_front_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/character-optical-chromatic-front-reference/family.toml"
+    },
+    {
+      "algorithm": "material.character_optical_front_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/character-optical-front-reference/family.toml"
+    },
+    {
+      "algorithm": "material.character_optical_back_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/character-optical-back-reference/family.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_976c_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_976c_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_optical_emission_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_optical_emission_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_premultiplied_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_premultiplied_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_transmission_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_transmission_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_f65c_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_f65c_native.toml"
+    },
+    {
+      "algorithm": "material.surface_scope_optical",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_scope_optical/family.toml"
+    },
+    {
+      "algorithm": "material.surface_f586",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f586/program-local.toml"
+    },
+    {
+      "algorithm": "material.surface_f586",
+      "program": "continuation",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f586/program-continuation.toml"
+    },
+    {
+      "algorithm": "material.surface_f586",
+      "program": "multilayer",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f586/program-multilayer.toml"
+    },
+    {
+      "algorithm": "material.surface_f586",
+      "program": "multilayer",
+      "variant": "own_strict_loop",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f586/program-multilayer-variant-own_strict_loop.toml"
+    },
+    {
+      "algorithm": "material.surface_f586",
+      "program": "single_strict",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f586/program-single_strict.toml"
+    },
+    {
+      "algorithm": "material.surface_ps582",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_ps582/program-local.toml"
+    },
+    {
+      "algorithm": "material.surface_ps582",
+      "program": "wet",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_ps582/program-wet.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "native_scatter",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/eye/family.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "dual_uv",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/dual_uv.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "dual_uv_compact_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/dual_uv_compact_native.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/eye/program-local.toml"
+    },
+    {
+      "algorithm": "material.layer_tint",
+      "program": "layer_colour",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/layer_tint/program-layer_colour.toml"
+    },
+    {
+      "algorithm": "material.layer_tint",
+      "program": "primary_colour",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/layer_tint/program-primary_colour.toml"
+    },
+    {
+      "algorithm": "material.layer_tint",
+      "program": "auxiliary_colour",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/layer_tint/program-auxiliary_colour.toml"
+    },
+    {
+      "algorithm": "material.local513",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/local513/family.toml"
+    },
+    {
+      "algorithm": "material.map_1a0_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_1a0_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_298b",
+      "program": "layered",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_298b/program-layered.toml"
+    },
+    {
+      "algorithm": "material.map_298b",
+      "program": "single",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_298b/program-single.toml"
+    },
+    {
+      "algorithm": "material.map_298b",
+      "program": "prevariants",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_298b/program-prevariants.toml"
+    },
+    {
+      "algorithm": "material.map_2f610_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_2f610_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_33f325_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_33f325_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_360a_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_360a_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_4730_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_4730_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_4d09_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_4d09_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_5054_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_5054_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_5c275_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_5c275_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_5f32",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_5f32/program-local.toml"
+    },
+    {
+      "algorithm": "material.map_5f32",
+      "program": "pre7755",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_5f32/program-pre7755.toml"
+    },
+    {
+      "algorithm": "material.map_67ef05da_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_67ef05da_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_69ec_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_69ec_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_7305_layered_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_7305_layered_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_87fe",
+      "program": "layered",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_87fe/program-layered.toml"
+    },
+    {
+      "algorithm": "material.map_87fe",
+      "program": "pre_b001",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_87fe/program-pre_b001.toml"
+    },
+    {
+      "algorithm": "material.map_87fe",
+      "program": "covered",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_87fe/program-covered.toml"
+    },
+    {
+      "algorithm": "material.map_8f07_7755_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_8f07_7755_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_940147_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_940147_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_986b_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_986b_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_ab2f_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_ab2f_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_card13620_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card13620_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_card735e_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card735e_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_card7627",
+      "program": "table_primary",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card7627/program-table_primary.toml"
+    },
+    {
+      "algorithm": "material.map_card7627",
+      "program": "table",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card7627/program-table.toml"
+    },
+    {
+      "algorithm": "material.map_card7627",
+      "program": "fixed_axis",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card7627/program-fixed_axis.toml"
+    },
+    {
+      "algorithm": "material.map_card77e7_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card77e7_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_card_three_ray",
+      "program": "table",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card_three_ray/program-table.toml"
+    },
+    {
+      "algorithm": "material.map_card_three_ray",
+      "program": "table_primary",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_card_three_ray/program-table_primary.toml"
+    },
+    {
+      "algorithm": "material.map_carddec411_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_carddec411_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_curve_surface",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_curve_surface/family.toml"
+    },
+    {
+      "algorithm": "material.map_de1d_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_de1d_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "primary_local_channels",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-primary_local_channels.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "primary_coverage",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-primary_coverage.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "no_screen_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-no_screen_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "opaque_surface_preview",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-opaque_surface_preview.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "direct_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-direct_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "layered_side_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-layered_side_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "multiple_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-multiple_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "layered_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-layered_reference.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "primary_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-primary_reference.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "base_ready_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-base_ready_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "direct_diffuse_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-direct_diffuse_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_reference_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_reference_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_reference_ready_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_reference_ready_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_reference_auxiliary_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_reference_auxiliary_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_ready_back_2",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_ready_back_2.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_ready_back_2",
+      "variant": "continuous_world",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_ready_back_2_continuous.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_ready_back_3",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_ready_back_3.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_ready_back_3",
+      "variant": "continuous_world",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_ready_back_3_continuous.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "weighted_transmission",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-weighted_transmission.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_fold_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_fold_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_fold_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_fold_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_transport_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_transport_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_auxiliary_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_auxiliary_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_primary_ready_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_ready_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_2plain",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2plain.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_2plain_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2plain_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_3plain",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_3plain.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_3plain_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_3plain_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_4plain",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_4plain.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_4plain_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_4plain_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_2rg",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2rg.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_2rg",
+      "variant": "opaque_side",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2rg_side.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_2rg_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2rg_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_3rgb",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_3rgb.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_3rgb",
+      "variant": "opaque_side",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_side_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_3rgb_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_3rgb_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_4rgba",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_4rgba.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_local_4rgba_aux",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_4rgba_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_side_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_side_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_coverage_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_coverage_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_layered_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2rg.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "world_layered_auxiliary_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_local_2rg_aux.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "banked_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-banked_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "base_transport_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-base_transport_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "base_ready_response_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-base_ready_response_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "covered_transport_scalar",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-covered_transport_scalar.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "source_covered_response",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-source_covered_response.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "strict_covered_response",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-strict_covered_response.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "ordinal_local_surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-ordinal_local_surface.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
+      "program": "base_colour",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-base_colour.toml"
+    },
+    {
+      "algorithm": "material.map_mfp_reference_projection",
+      "program": "layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_mfp_reference_projection/family.toml"
+    },
+    {
+      "algorithm": "material.map_mfp_reference_projection",
+      "program": "direct_transmission",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_mfp_reference_projection/program-direct_transmission.toml"
+    },
+    {
+      "algorithm": "material.map_ps3766_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_ps3766_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_ps51_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_ps51_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_world8b49_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_world8b49_reference/family.toml"
+    },
+    {
+      "algorithm": "material.map_world_dual_lobe",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_world_dual_lobe/family.toml"
+    },
+    {
+      "algorithm": "material.map_world_interior",
+      "program": "array",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_world_interior/program-array.toml"
+    },
+    {
+      "algorithm": "material.map_world_interior",
+      "program": "cube",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_world_interior/program-cube.toml"
+    },
+    {
+      "algorithm": "material.map_world_interior",
+      "program": "array_primary",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_world_interior/program-array_primary.toml"
+    },
+    {
+      "algorithm": "material.surface_0439",
+      "program": "rgb",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_0439/program-rgb.toml"
+    },
+    {
+      "algorithm": "material.surface_0439",
+      "program": "r84",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_0439/program-r84.toml"
+    },
+    {
+      "algorithm": "material.surface_9ef_side",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_9ef_side/family.toml"
+    },
+    {
+      "algorithm": "material.surface_af43_instance_surface",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_af43_instance_surface/family.toml"
+    },
+    {
+      "algorithm": "material.surface_character_2e05_external",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_character_2e05_external/family.toml"
+    },
+    {
+      "algorithm": "material.surface_character_e0_local",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_character_e0_local/family.toml"
+    },
+    {
+      "algorithm": "material.surface_character_e662_reference",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_character_e662_reference/family.toml"
+    },
+    {
+      "algorithm": "material.surface_ef517",
+      "program": "layered",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_ef517/program-layered.toml"
+    },
+    {
+      "algorithm": "material.surface_eyelash_c1",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_eyelash_c1/family.toml"
+    },
+    {
+      "algorithm": "material.surface_f323",
+      "program": "layered",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f323/program-layered.toml"
+    },
+    {
+      "algorithm": "material.surface_f323",
+      "program": "surface",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f323/program-surface.toml"
+    },
+    {
+      "algorithm": "material.surface_f323",
+      "program": "diffuse",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_f323/program-diffuse.toml"
+    },
+    {
+      "algorithm": "material.surface_fc_optical",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_fc_optical/family.toml"
+    },
+    {
+      "algorithm": "material.surface_hair_2e3c",
+      "program": "diffuse",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_hair_2e3c/program-diffuse.toml"
+    },
+    {
+      "algorithm": "material.surface_hair_2e3c",
+      "program": "secondary",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_hair_2e3c/program-secondary.toml"
+    },
+    {
+      "algorithm": "material.surface_hair_96c5_diffuse",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_hair_96c5_diffuse/family.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "local_surface_argb_later_layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-local_surface_argb_later_layers.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "base_ready_surface_argb_later_layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-base_ready_surface_argb_later_layers.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "local_surface_opaque_rgb_later_layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-local_surface_opaque_rgb_later_layers.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "base_ready_surface_argb_layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-base_ready_surface_argb_layers.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "base_ready_surface_opaque_rgb_layers",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-base_ready_surface_opaque_rgb_layers.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "local_surface_argb_unverified",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_layered/program-local_surface_argb_unverified.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_sh_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_sh_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_sh_pan_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_sh_pan_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend37_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend37_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend3678_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend3678_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_multichannel_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_multichannel_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_d307_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_d307_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_blend_d886_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_blend_d886_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_distorted",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_distorted.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_transmission",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_transmission.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "mfp_screen_unscoped",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-mfp_screen_unscoped.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "retro_unscoped",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-retro_unscoped.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "side",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-side.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/family.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "local",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/family.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "mfp_screen_four_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-mfp_screen_four_current.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "mfp_screen",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-mfp_screen.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "side",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-side.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "sampled_side",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-sampled_side.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "sampled_side_one_mfp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-sampled_side_one_mfp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "sampled_side_two_mfp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-sampled_side_two_mfp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "sampled_side_two_sp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-sampled_side_two_sp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "local_side",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-local_side.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "opaque_local_visibility_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-opaque_local_visibility_current.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "transmission",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-transmission.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "covered_transmission_film",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-covered_transmission_film.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "covered_transmission",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-covered_transmission.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "masked_mfp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-masked_mfp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "emission_mfp_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-emission_mfp_current.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "masked_mfp_constant_red",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-masked_mfp_constant_red.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "masked_local_visibility",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-masked_local_visibility.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "local_directional",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-local_directional.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "watch_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-watch_current.toml"
+    },
+    {
+      "algorithm": "material.surface_r84_directional",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_r84_directional/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare0065_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare0065_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare192_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare192_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare1a_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare1a_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare4d76_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare4d76_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare625_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare625_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare653_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare653_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare7bfe_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare7bfe_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare917_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare917_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rare9c_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rare9c_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rarea8ad_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rarea8ad_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rarea916_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rarea916_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_rared1c5_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_rared1c5_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.surface_raredfdb_rgb_response",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_raredfdb_rgb_response/family.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_basic",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_basic.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_sh_transparent",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_sh_transparent.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_scatter",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_scatter.toml"
+    },
+    {
+      "algorithm": "material.surface_thin_transmission",
+      "program": "",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_thin_transmission/family.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "local_directional_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-local_directional_current.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "current_direct",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/eye/program-current_direct.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "masked_local_emission_sp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-masked_local_emission_sp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "masked_local_two_sp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-masked_local_two_sp.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "visibility_mfp_two_sp",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-visibility_mfp_two_sp.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_view_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_view_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_extended_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_extended_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_distorted_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_distorted_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_distorted_variants_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_distorted_variants_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_rgb_transparent",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_rgb_transparent.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_emission",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_emission.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_emission_masked",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_emission_masked.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_native_alpha_transparent",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_native_alpha_transparent.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_variants_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_variants_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_thinfilm_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_thinfilm_native.toml"
+    },
+    {
+      "algorithm": "material.surface_da2f",
+      "program": "mayhem_transport",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_da2f/program-mayhem_transport.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_scatter_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_scatter_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_height_absorption_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_height_absorption_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_plain_beer_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_plain_beer_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_scatter_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_scatter_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_emission_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_emission_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_anisotropic_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_anisotropic_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_lens_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_lens_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_lens_front_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_lens_front_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_rgb_transparent_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_rgb_transparent_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_alpha_transparent_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_alpha_transparent_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_alpha_front_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_alpha_front_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_full_loss_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_full_loss_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_absorption_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_absorption_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_ga_variants_anisotropic_absorption_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_ga_variants_anisotropic_absorption_native.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "weapon_native_direct",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-weapon_native_direct.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "weapon_camo_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-weapon_camo_reference.toml"
+    },
+    {
+      "algorithm": "material.surface_local_channels",
+      "program": "weapon_camo_reference_emission",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_channels/program-weapon_camo_reference_emission.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_weapon_height_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_height_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_height_optical_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_height_optical_native.toml"
+    },
+    {
+      "algorithm": "material.layered",
+      "program": "packed_weapon_two_surface_lens_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_two_surface_lens_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_pair_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_pair_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_pair_anisotropic_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_pair_anisotropic_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_scope_colour_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_scope_colour_native.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "packed_weapon_scope_anisotropic_native",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/packed_weapon_scope_anisotropic_native.toml"
+    },
+    {
+      "algorithm": "material.map0b65_local",
+      "program": "map0b65_static",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map0b65/program-static.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "mapf835_spline_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-mapf835_spline_reference.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "mapf835_static",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-mapf835_static.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "map6e91_unit_pre_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-map6e91_unit_pre_reference.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "map6e91_secondary_reference",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-map6e91_secondary_reference.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "map6e91_screen_diffusion",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-map6e91_screen_diffusion.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "map6e91_static",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-map6e91_static.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_2b24_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_2b24_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_432d_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_432d_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world8fc_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world8fc_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_7df5_layered_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_7df5_layered_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_7df5_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_7df5_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_d5bfc4_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_d5bfc4_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_fe11_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_fe11_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_b167_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_b167_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_e7f5_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_e7f5_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_8c3a_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_8c3a_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_f0df_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_f0df_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_f4a8_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_f4a8_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_4fc1_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_4fc1_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_fa19_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_fa19_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_6bd6_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_6bd6_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_cf85_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_cf85_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_803a_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_803a_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_583b_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_583b_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_e137_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_e137_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_631c_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_631c_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_6e49_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_6e49_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_3511_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_3511_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_7f9d_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_7f9d_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_d0c9_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_d0c9_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world3fd_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world3fd_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_a02f_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_a02f_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_81445_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_81445_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_b350_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_b350_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world3fd_intrinsic_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world3fd_intrinsic_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world3fd_layered_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world3fd_layered_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_d2d_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_d2d_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world95e_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world95e_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world95e_intrinsic_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world95e_intrinsic_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world95e_layered_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world95e_layered_reference.toml"
+    },
+    {
+      "algorithm": "material.standard",
+      "program": "world_d2d_masked_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_d2d_masked_reference.toml"
+    },
+    {
+      "algorithm": "material.eye",
+      "program": "world_d591_reference",
+      "variant": "",
+      "schema": "ff24.material-fields",
+      "source": "inputs/packed/world_d591_reference.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "directional_mfp_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-directional_mfp_current.toml"
+    },
+    {
+      "algorithm": "material.surface_local_layers",
+      "program": "directional_one_mfp_current",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_local_layers/program-directional_one_mfp_current.toml"
+    },
+    {
+      "algorithm": "material.surface_pair",
+      "program": "grouped_basic",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_pair/program-grouped_basic.toml"
+    },
+    {
+      "algorithm": "material.surface_pair",
+      "program": "grouped_directional",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/surface_pair/program-grouped_directional.toml"
+    }
+  ]
+}

@@ -1,0 +1,140 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+layer_capacity = 3
+colors = "argb"
+
+[data.words]
+
+
+[data.words.fc_r36]
+
+resource = 36
+
+[data.words.fc_r90]
+
+resource = 90
+layer = 0
+
+[data.words.fc_r91]
+
+resource = 91
+layer = 0
+
+[data.words.fc_r92]
+
+resource = 92
+layer = 0
+
+[data.words.fc_r93]
+
+resource = 93
+layer = 0
+
+[data.words.c8]
+
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[[data.globals]]
+
+slot = "fc_brdf_energy"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "fc_thin_film"
+resource = 32
+view = "native"
+
+[[data.local_images]]
+
+slot = "fc_gate"
+resource = 81
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "fc_prefix"
+resource = 5
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "fc_side"
+resource = 78
+view = "native"
+dimension = "d2"
+
+[data.local_images.when]
+
+resource = 85
+word = 0
+bits_set = 0
+bits_any = 507904
+
+[[data.local_images]]
+
+slot = "fc_tx"
+resource = 77
+view = "native"
+dimension = "d2"
+
+[data.local_images.when]
+
+resource = 85
+word = 0
+bits_set = 8192
+
+[data.uv_fields]
+
+l0_uv = 0
+
+[data.weight_consumers]
+
+base = "always"
+later = "unconsumed"

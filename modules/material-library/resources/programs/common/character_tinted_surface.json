@@ -1,0 +1,29 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_tinted_surface",
+    "version": 1,
+    "name": "Character tinted surface",
+    "description": "Evaluate authored tint and the original color, gloss, tangent normal and occlusion maps",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "character_tinted_surface.hlsl",
+    "vertex_entry": "character_tinted_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "tint", "type": "vec3f", "required": true, "default": [1, 1, 1]},
+      {"name": "tint_release", "type": "f32", "required": true, "default": 0},
+      {"name": "uniform_mask", "type": "u32", "required": true, "default": 0},
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "normal_ao", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler_share_with": "color"},
+      {"name": "tint_mask", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler_share_with": "color"}
+    ]
+  }
+}

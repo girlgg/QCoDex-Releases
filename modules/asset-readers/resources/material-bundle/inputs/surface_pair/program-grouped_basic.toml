@@ -1,0 +1,213 @@
+# Own two independent native groups; one active layer per group.
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "primary"
+colors = "argb"
+layer_capacity = 2
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+[data.weight_consumers]
+base = "always"
+later = "local_surface"
+instance_scale_scope = "layers"
+operation = "multiply"
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = false
+weights = "all"
+emission = false
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = false
+side_film = false
+side_extra = false
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = true
+weight_input = "authored"
+thresholded_weight_mask = true
+height_multiply = false
+[data.words.prefix]
+resource = 8
+lanes = 4
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "ready_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l0_transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+[data.words.l1_words]
+resource = 96
+layer = 1
+lanes = 4
+[data.words.l1_r86]
+resource = 97
+layer = 1
+lanes = 4
+[data.words.l1_r87]
+resource = 98
+layer = 1
+lanes = 4
+[data.words.l1_r88]
+resource = 99
+layer = 1
+lanes = 4
+[data.words.l1_r89]
+resource = 100
+layer = 1
+lanes = 4
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "ready_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l1_transmission"
+resource = 93
+layer = 1
+role = "ready"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+[[data.local_operands]]
+operand = "surface"
+scope = "layers"
+[[data.local_operands]]
+operand = "transmission_log"
+scope = "layers"
+[[data.local_operands]]
+operand = "sampled_thickness"
+scope = "layers"
+[data.transport]
+ready_scope = "layers"
+thickness = "always_sampled"
+mfp = "unconsumed"
+back = "ready"
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["1b42464690a19950aaa059df3513321bd7db801c9e217413fdc5117284205c21"]
+view = "linear"
+required = true

@@ -1,0 +1,31 @@
+# Local research and operational files must never be published.
+/research/
+/.local/
+
+# Generated output and runtime data.
+/out/
+/build/
+/data/
+/CMakeUserPresets.json
+/CMakeFiles/
+/CMakeCache.txt
+/compile_commands.json
+*.user
+*.pdb
+*.ilk
+
+# Editor and operating-system state.
+/.vs/
+/.idea/
+/.vscode/
+__pycache__/
+Thumbs.db
+.DS_Store
+
+# Local credentials and environment overrides.
+.env
+.env.*
+!.env.example
+
+# Frozen preview documents contain local source/game data.
+*.qcpv

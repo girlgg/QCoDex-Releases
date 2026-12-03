@@ -1,0 +1,101 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "packed_primary"
+colors = "white"
+depth_prepared = true
+uv_transform = "reference"
+uv_clamp = true
+uv_source = "primary"
+diffusion_input = "linear_rgb"
+auxiliary_composition = false
+
+[data.layer_outputs]
+base_required = true
+emission = false
+weight_mask = true
+height = "none"
+mean_free_path = true
+side_response = false
+execution_presence = false
+ready_response = false
+
+[data.uv_fields]
+l0_uv = 0
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[[data.floats]]
+resource = 87
+encoding = "packed3"
+lanes = [6]
+
+[data.floats.when]
+resource = 85
+word = 0
+bits_set = 16384
+
+[[data.floats]]
+resource = 93
+encoding = "packed3"
+lanes = [3, 4, 5]
+
+[data.floats.when]
+resource = 85
+word = 0
+bits_any = 475136
+bits_set = 0
+
+[[data.floats]]
+resource = 88
+encoding = "half"
+lanes = [4, 5, 6]
+
+[data.floats.when]
+resource = 85
+word = 0
+bits_set = 536871040
+
+[[data.floats]]
+resource = 89
+encoding = "half"
+lanes = [0, 1, 2]
+
+[data.floats.when]
+resource = 85
+word = 0
+bits_set = 1073742080
+
+[data.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "f84fb631834c060451c9a8b8a565f25993341664da8c8fa54561a0c0734f56df"
+vs = "cf20fff3a88663dd89b839b9ad0d182e4e0cdbebbf08d17669608b0baf6eab86"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = true
+
+[data.register_banks]
+constant_registers = [8, 85, 86, 87, 88, 89, 93]

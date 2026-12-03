@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.eye_meniscus_reflection",
+    "version": 1,
+    "name": "Eye meniscus reflection",
+    "description": "Evaluate authored wetness and reflection inputs under preview lighting",
+    "shading_model": "unlit",
+    "blend": "additive",
+    "source": "eye_meniscus_reflection.hlsl",
+    "vertex_entry": "eye_meniscus_vertex",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "smoothness", "type": "f32", "default": 0},
+      {"name": "strength", "type": "f32", "default": 0},
+      {"name": "reflectance", "type": "f32", "default": 0}
+    ],
+    "texture": [
+      {"name": "wetness", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

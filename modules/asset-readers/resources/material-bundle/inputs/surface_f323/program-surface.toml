@@ -1,0 +1,219 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+uv_transform = "translate"
+coverage_param = "coverage_kind"
+uv_source = "primary"
+uv_scale_domain = "positive"
+
+[[data.local_images]]
+
+slot = "prepass_mask"
+resource = 74
+view = "native"
+dimension = "d2"
+array_layers = 1
+srgb = false
+coverage_only = true
+
+[data.words]
+
+
+[data.words.l0_words]
+
+resource = 85
+
+[data.words.l0_r86]
+
+resource = 86
+
+[data.words.l0_r87]
+
+resource = 87
+
+[data.words.l0_r88]
+
+resource = 88
+
+[data.words.l0_r89]
+
+resource = 89
+
+[data.words.source_l0_r90]
+
+resource = 90
+lanes = 4
+
+[data.words.source_l0_r91]
+
+resource = 91
+lanes = 1
+
+[data.words.source_l0_r93]
+
+resource = 93
+lanes = 4
+
+[data.words.source_l0_r95]
+
+resource = 95
+lanes = 1
+
+[data.words.l1_words]
+
+resource = 96
+
+[data.words.l1_r86]
+
+resource = 97
+
+[data.words.l1_r87]
+
+resource = 98
+
+[data.words.l1_r88]
+
+resource = 99
+
+[data.words.l1_r89]
+
+resource = 100
+
+[data.words.source_l1_r90]
+
+resource = 101
+lanes = 4
+
+[data.words.source_l1_r91]
+
+resource = 102
+lanes = 1
+
+[data.words.source_l1_r93]
+
+resource = 104
+lanes = 4
+
+[data.words.source_l1_r95]
+
+resource = 106
+lanes = 1
+
+[data.words.l2_words]
+
+resource = 107
+
+[data.words.l2_r86]
+
+resource = 108
+
+[data.words.l2_r87]
+
+resource = 109
+
+[data.words.l2_r88]
+
+resource = 110
+
+[data.words.l2_r89]
+
+resource = 111
+
+[data.words.source_l2_r90]
+
+resource = 112
+lanes = 4
+
+[data.words.source_l2_r91]
+
+resource = 113
+lanes = 1
+
+[data.words.source_l2_r93]
+
+resource = 115
+lanes = 4
+
+[data.words.source_l2_r95]
+
+resource = 117
+lanes = 1
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.post_raw36]
+
+resource = 36
+
+[data.words.post_raw77]
+
+resource = 77
+
+[data.uv_fields]
+
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2
+
+[[data.globals]]
+
+slot = "f323_optical_energy"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "f323_medium_noise"
+resource = 35
+view = "native"
+
+[data.globals.owner]
+
+program = "922fc9d1a1cde06a99650285bfe2b1ae211968900be7dabd5251aff241bbfa89"
+
+[[data.globals]]
+
+slot = "prepass_noise"
+resource = 35
+owner = "depth"
+coverage_only = true
+view = "native"
+
+[[data.coverage]]
+
+shader = "ace2a9a0e3b2f0347e6bf32ad3e4386a0c7b4e1950b771e66ef77dd0aa1bbe30"
+vertex = "eeeeaf9cba3a114c9356c71cb986193821ed154c22dde7108112968921ea7704"
+kind = 1
+
+[[data.coverage]]
+
+shader = "d15e07de2ad2d2f639e012c7d939ac08387050a60eccf70c1f41964eb072ce54"
+vertex = "eeeeaf9cba3a114c9356c71cb986193821ed154c22dde7108112968921ea7704"
+kind = 2
+
+[data.layer_outputs]
+
+weights = "layers"
+weight_mask = true
+height = "none"
+emission = true
+later_emission = []
+ready_response = "unconsumed"
+mean_free_path = true
+side_response = true
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+scene_uv = false

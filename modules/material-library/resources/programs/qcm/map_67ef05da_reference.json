@@ -1,0 +1,167 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_67ef05da_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.bounded_reference_preview_of_thin_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_67ef05da_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_67ef05da_reference"
+    ],
+    "vertex_entry": "map_67ef05da_vertex",
+    "fragment_entry": "map_67ef05da_fragment",
+    "wire_fragment_entry": "map_67ef05da_wire",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "reference_time",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_visibility",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_material_frame",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_light",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_environment",
+        "type": "vec4f",
+        "default": [
+          0.25,
+          0.25,
+          0.25,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_backlight",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_pre_frame",
+        "type": "vec4f",
+        "default": [
+          0.25,
+          1.0,
+          1e-06,
+          0.501960813999176
+        ]
+      },
+      {
+        "name": "reference_modes",
+        "type": "vec4u",
+        "default": [
+          43040,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "texture": [
+      {
+        "name": "base_gate",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "color",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "base_color": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "pre_mask",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "scatter",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ]
+  }
+}

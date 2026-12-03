@@ -1,0 +1,198 @@
+{
+  "program": "world_d2d_masked_reference",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "World D2D file Source31 masked reference",
+    "description": "Own fixed-threshold masked D2D with original file row/packed-position consumption and ordered f32 reference geometry",
+    "source": "world_d2d_masked_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary",
+      "iw24_smodel_source_geometry"
+    ],
+    "shading_model": "packed_native077",
+    "blend": "masked",
+    "ray_surface": true,
+    "param": [
+      {
+        "name": "surface0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_intrinsic_emission_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_colour_preload",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_alternate_preload",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "native_colour_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "native_intrinsic_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "opacity",
+        "view": "native",
+        "required": true,
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_noise_preload",
+        "view": "native",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "ray_source": "world_d2d_masked_reference_ray.hlsl",
+    "vertex_entry": "d2d_source_vertex",
+    "mesh_source_buffer": true,
+    "prepared_positions": true,
+    "deforms_vertices": false,
+    "alpha_cutoff": 0.5
+  }
+}

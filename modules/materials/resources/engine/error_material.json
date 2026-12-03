@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "engine.error",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.error_material"
+    },
+    "description": {
+      "text_id": "material.text.magentablack_world_space_checkerboard_for_unmatched_or_invalid_materials",
+      "args": [
+        "/"
+      ]
+    },
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "error_material.hlsl",
+    "ray_surface": true,
+    "ray_camera_only": true
+  }
+}

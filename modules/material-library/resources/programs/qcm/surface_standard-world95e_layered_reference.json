@@ -1,0 +1,453 @@
+{
+  "program": "world95e_layered_reference",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "World95e static layered reference",
+    "description": "Own static basic folds with independently requested source-absent-colour reference channels",
+    "source": "world95e_layered_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary",
+      "qcm_layer_weight"
+    ],
+    "shading_model": "packed_native077",
+    "blend": "opaque",
+    "ray_surface": true,
+    "param": [
+      {
+        "name": "surface0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_layer_count",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_world_controls",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface1_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface1_coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface1_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface1_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface2_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface2_coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface2_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface2_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_colour_preload",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface1_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface1_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "surface1_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface2_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface2_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": false
+      },
+      {
+        "name": "surface2_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface3_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface3_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": false
+      },
+      {
+        "name": "surface3_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "native_alternate_preload",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "native_colour_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface1_weight_curve",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "surface1_weight_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "surface2_weight_curve",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "surface2_weight_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      }
+    ]
+  }
+}

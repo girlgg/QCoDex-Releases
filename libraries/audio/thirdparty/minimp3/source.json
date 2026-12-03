@@ -1,0 +1,8 @@
+{
+  "name": "minimp3",
+  "revision": "afb604c06bc8beb145fecd42c0ceb5bda8795144",
+  "source": "https://github.com/lieff/minimp3/tree/afb604c06bc8beb145fecd42c0ceb5bda8795144",
+  "license": "CC0-1.0",
+  "header_sha256": "5fb296a790734772b65a5514438cc06d14f24e539c13475ff2a7f737681c82c0",
+  "license_sha256": "6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01"
+}

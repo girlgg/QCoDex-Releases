@@ -1,0 +1,106 @@
+# Two independently qualified actual character callers. No generic layer
+# role is used to reinterpret the head's own transmission-enable bit13 as bit10.
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "decoded_primary"
+colors = "native_alpha"
+color_scope = "replicated_coverage_scalar"
+main_technique = 18
+layer_capacity = 1
+uv_source = "primary"
+scene_depth_response = false
+bindless_texture_mix = false
+[data.state]
+blend = "additive"
+two_sided = false
+depth_test = true
+depth_write = false
+shared_blend = true
+[[data.globals]]
+slot = "brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177"]
+view = "linear"
+required = true
+
+[[data.globals]]
+slot = "thin_film"
+resource = 36
+source_profile = "code_images_36"
+shader_sha256 = ["22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177"]
+view = "native"
+required = true
+when = { resource = 85, word = 0, bits_set = 32768 }
+
+[[data.passes]]
+technique = 19
+[data.passes.shaders]
+ps = "9aac2676a8cd50f4160b3bb7646a9362688a1ed67e7e2990948b3f80fbb385cd"
+vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+
+[data.words.c8]
+resource = 8
+
+[data.words.r85]
+resource = 85
+
+[data.words.r86]
+resource = 86
+
+[data.words.r87]
+resource = 87
+
+[data.words.r88]
+resource = 88
+
+[data.words.r89]
+resource = 89
+
+[data.words.r93]
+resource = 93
+
+
+[[data.local_images]]
+slot = "color"
+resource = 71
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "normal"
+resource = 72
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "weight_mask"
+resource = 74
+view = "native"
+required = true
+when = { resource = 85, word = 0, bits_any = 5120 }
+
+[[data.local_images]]
+slot = "transmission"
+resource = 77
+view = "native"
+required = true
+when = { resource = 85, word = 0, bits_set = 8192 }
+
+[[data.local_images]]
+slot = "side"
+resource = 78
+view = "native"
+required = true
+when = { resource = 85, word = 0, bits_set = 16384 }
+
+[[data.local_images]]
+slot = "gate"
+resource = 81
+view = "native"
+required = true

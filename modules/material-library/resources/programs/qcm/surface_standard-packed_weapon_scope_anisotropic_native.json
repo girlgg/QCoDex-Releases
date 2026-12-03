@@ -1,0 +1,283 @@
+{
+  "program": "packed_weapon_scope_anisotropic_native",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "原生武器瞄镜各向异性",
+    "description": "Own PS538/VS92e local dual-DV ordinary-Fresnel/BA-energy response and native view-loss. Required cb255.y, photometric/native vertex/sensor/scene inputs are not supplied by reference requests; no executable instance is published.",
+    "shading_model": "packed_native_scope_anisotropic",
+    "blend": "scene_composite",
+    "source": "packed_weapon_scope_anisotropic_native.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_ga_optical_inputs",
+      "iw24_anisotropic_absorption",
+      "iw24_scope_primary"
+    ],
+    "sample_frequency": "sample",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {
+        "name": "surface0_words",
+        "label": {
+          "text_id": "material.text.native_base_uv_record"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          1967040,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_angular_words",
+        "label": "Native angular-response coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_ga_optical_words",
+        "label": "Original own C8 optical words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "label": "Original base tint words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_base_uv_control",
+        "label": "Original authored base UV words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_optical_controls",
+        "label": "原始 resource36 光学控制字",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "face_oriented_normal",
+        "label": {
+          "text_id": "material.text.native_sh_front_back_normal"
+        },
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "preview_material_time_seconds",
+        "label": "工作台材质时间（秒）",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "required": true
+      },
+      {
+        "name": "surface_emission_exposure",
+        "label": {
+          "text_id": "material.text.workbench_emission_exposure_input"
+        },
+        "type": "f32",
+        "default": 1,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "native_anisotropy_words",
+        "label": "Own original native_anisotropy_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_anisotropy_colour_words",
+        "label": "Own original native_anisotropy_colour_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_frame_weight",
+        "label": "Required observed native_scope_frame_weight",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_photometric_gain",
+        "label": "Required observed native_scope_photometric_gain",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.color_and_a_reflectance"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "opacity",
+        "label": {
+          "text_id": "material.text.r_alpha_clipping"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "label": "Local angular-response mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "label": "FF24 codeImages[33] BRDF energy LUT",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "absorption",
+        "label": {
+          "text_id": "material.text.rgb_transmission_absorption"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.text.base_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "native_anisotropy_map",
+        "label": "Own R52 original direction input",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ]
+  }
+}

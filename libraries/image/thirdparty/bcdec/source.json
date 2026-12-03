@@ -1,0 +1,17 @@
+{
+  "name": "bcdec",
+  "commit": "80859ed3b7afb1c527a2a99d70c61457bea72d0c",
+  "upstream": "https://github.com/iOrange/bcdec/tree/80859ed3b7afb1c527a2a99d70c61457bea72d0c",
+  "license": "MIT (selected from upstream MIT OR Unlicense)",
+  "files": {
+    "bcdec.h": {
+      "url": "https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h",
+      "sha256": "134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189"
+    },
+    "LICENSE": {
+      "url": "https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/LICENSE",
+      "sha256": "2414c782587f6e96661cb0d19d752432ddecfcc1a221b4cb12bc2253a54dc5ac"
+    }
+  },
+  "mode": "Unmodified upstream header with BCDEC_BC4BC5_PRECISE; shared Qt-free image decoder. Original bcdec_rs-0.2.0 is a direct Rust port of this library."
+}

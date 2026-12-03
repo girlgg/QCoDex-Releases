@@ -1,0 +1,12 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.black_opaque_surface",
+    "version": 1,
+    "name": "Black opaque surface",
+    "description": "Black diffuse surface with middle smoothness and the geometric normal",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "black_opaque_surface.hlsl"
+  }
+}

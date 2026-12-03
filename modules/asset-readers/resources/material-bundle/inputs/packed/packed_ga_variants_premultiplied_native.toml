@@ -1,0 +1,8 @@
+format = "ff24.material-inputs"
+version = 1
+[identity]
+family = "ff24.material-fields"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+projection = "packed_ga_variants_premultiplied_native"

@@ -1,0 +1,1879 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.surface_eyelash_c1",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.eyelash_continuous_coverage_explicit_preview_inputs",
+      "args": [
+        "c1"
+      ]
+    },
+    "description": {
+      "text_id": "material.text.type_material_kernel_independent_and_two_file_parameters_read_automatically_inputs_unconfigured",
+      "args": [
+        "c1",
+        "prep",
+        "MRT",
+        "scene/instance",
+        "ready0"
+      ]
+    },
+    "shading_model": "surface_eyelash_c1",
+    "blend": "accumulation",
+    "two_sided": true,
+    "sample_frequency": "sample",
+    "texture_availability": true,
+    "source": "surface_eyelash_c1.hlsl",
+    "libs": [
+      "qcm_layer_color",
+      "qcm_eyelash_surface",
+      "qcm_eyelash_lighting",
+      "qcm_eyelash_cached_numeric",
+      "qcm_eyelash_alpha",
+      "qcm_eyelash_frame",
+      "qcm_vbt",
+      "qcm_oit"
+    ],
+    "accumulation": {
+      "group": "ff25.c1.preview.isolated.scalar64",
+      "targets": [
+        "rg11b10_ufloat",
+        "rg11b10_ufloat",
+        "rg11b10_ufloat"
+      ],
+      "fragment_entry": "fs_accumulation",
+      "resolve_source": "surface_eyelash_c1_resolve.hlsl",
+      "resolve_vertex_entry": "vs_resolve",
+      "resolve_fragment_entry": "fs_resolve",
+      "resolve_params": [
+        "isolated_zero_h_ready",
+        "chroma_enabled",
+        "normalize_chroma",
+        "vbt_configuration_ready",
+        "vbt_flags"
+      ],
+      "preparation": {
+        "grid_scale": [
+          1,
+          1
+        ],
+        "params": [
+          "vbt_configuration_ready",
+          "overdraw_counter_disabled_ready",
+          "vbt_flags",
+          "log_depth_abc",
+          "depth_units_scale"
+        ],
+        "resources": [
+          {
+            "id": "packed_bins",
+            "shape": {
+              "kind": "buffer",
+              "bytes_per_grid_pixel": 64
+            }
+          },
+          {
+            "id": "overflow_cutoff",
+            "shape": {
+              "kind": "buffer",
+              "bytes_per_grid_pixel": 4
+            }
+          },
+          {
+            "id": "integral",
+            "shape": {
+              "kind": "texture3d",
+              "format": "rgba8_unorm",
+              "depth": 64
+            }
+          },
+          {
+            "id": "cutoff_depth",
+            "shape": {
+              "kind": "texture2d",
+              "format": "rgba8_unorm"
+            }
+          },
+          {
+            "id": "volume_sampler",
+            "shape": {
+              "kind": "sampler",
+              "address_u": "clamp",
+              "address_v": "clamp",
+              "address_w": "clamp",
+              "min_filter": "linear",
+              "mag_filter": "linear",
+              "mip_filter": "nearest"
+            }
+          }
+        ],
+        "accumulation_bindings": [
+          {
+            "binding": 4,
+            "resource": "integral",
+            "access": "sampled_texture3d"
+          },
+          {
+            "binding": 5,
+            "resource": "cutoff_depth",
+            "access": "sampled_texture2d"
+          },
+          {
+            "binding": 6,
+            "resource": "volume_sampler",
+            "access": "sampler"
+          }
+        ],
+        "geometry": {
+          "fragment_entry": "fs_preparation",
+          "depth": "opaque_read_only",
+          "sample_frequency": "pixel",
+          "raster_extent": "viewport",
+          "bindings": [
+            {
+              "binding": 2,
+              "resource": "packed_bins",
+              "access": "read_write_storage_buffer"
+            },
+            {
+              "binding": 3,
+              "resource": "overflow_cutoff",
+              "access": "read_write_storage_buffer"
+            }
+          ]
+        },
+        "clear": {
+          "source": "surface_eyelash_c1_clear.hlsl",
+          "entry": "cs_clear",
+          "workgroup_size": [
+            8,
+            8,
+            1
+          ],
+          "bindings": [
+            {
+              "binding": 2,
+              "resource": "packed_bins",
+              "access": "read_write_storage_buffer"
+            },
+            {
+              "binding": 3,
+              "resource": "overflow_cutoff",
+              "access": "read_write_storage_buffer"
+            }
+          ]
+        },
+        "prefix": {
+          "source": "surface_eyelash_c1_prefix.hlsl",
+          "entry": "cs_prefix",
+          "workgroup_size": [
+            8,
+            8,
+            1
+          ],
+          "bindings": [
+            {
+              "binding": 2,
+              "resource": "packed_bins",
+              "access": "read_only_storage_buffer"
+            },
+            {
+              "binding": 3,
+              "resource": "overflow_cutoff",
+              "access": "read_only_storage_buffer"
+            },
+            {
+              "binding": 4,
+              "resource": "integral",
+              "access": "write_storage_texture"
+            },
+            {
+              "binding": 5,
+              "resource": "cutoff_depth",
+              "access": "write_storage_texture"
+            }
+          ]
+        }
+      }
+    },
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "C71 RGB sRGB / alpha S"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "base_color": true,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "N72 R/GA/B linear"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "coverage",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "74 BC4 linear R"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "side",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "78 unchanged alpha"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "gate",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "81 native sRGB-decoded R / primaryUV"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "prefix_scalar",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "prefix5@112 native sRGB R / primaryUV"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "brdf_energy",
+        "label": {
+          "text_id": "material.text.own_original_energy_lut",
+          "args": [
+            "c1",
+            "t31"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "thin_film",
+        "label": {
+          "text_id": "material.text.own_original_film_lut_file",
+          "args": [
+            "c1",
+            "t32",
+            "film0"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ],
+    "param": [
+      {
+        "name": "prefix77_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prefix77_word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "c8",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "c8"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "prefix36_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prefix36_word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r85",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r85"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r86",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r86"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r87",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r87"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r88",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r88"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r89",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r89"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r90",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r90"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r91",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r91"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r92",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r92"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "r93",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "r93"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "authored_scene_attenuation",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "authored_scene_attenuation"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "authored_scene_inscatter_per_alpha",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "authored_scene_inscatter_per_alpha"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "authored_scene_operator_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "authored_scene_operator_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cached_c1_numeric_profile_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "cached_c1_numeric_profile_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb196_xyz",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb196_xyz"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "cb23",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb23"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "cb24",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb24"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "cb25",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb25"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "cb2_9_z",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb2_9_z"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb30_w",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb30_w"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb30_x",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb30_x"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb7",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb7"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "cb724_w",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb724_w"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb724_x",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb724_x"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "cb8",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "cb8"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "chroma_enabled",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "chroma_enabled"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "depth_units_scale",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "depth_units_scale"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_abs_width_p9674",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_abs_width_p9674"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_enabled",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_enabled"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_p9672",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_p9672"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_radiance",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_radiance"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "directional_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "directional_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_shadow_p11911",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_shadow_p11911"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_smoothness_p9680",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_smoothness_p9680"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_threshold_p9673",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_threshold_p9673"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "directional_vector_p9653",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_vector_p9653"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "directional_visibility",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "directional_visibility"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "excluded_overlays_qualification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "excluded_overlays_qualification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "excluded_post_light_ray_qualification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "excluded_post_light_ray_qualification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "frame_coefficients_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "frame_coefficients_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "frame_power_inputs_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "frame_power_inputs_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "highlight_p99",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "highlight_p99"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "indirect_inputs_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "indirect_inputs_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_lighting_records_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "instance_lighting_records_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_radiance_scale_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "instance_radiance_scale_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_record_p9306",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_record_p9306"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_record_p9308",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_record_p9308"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_record_p9310",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_record_p9310"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "instance_record_p9313",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_record_p9313"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "instance_record_p9318",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_record_p9318"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "instance_scale_p14865",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "instance_scale_p14865"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "irradz_p262",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "irradz_p262"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "isolated_zero_h_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "isolated_zero_h_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "light_selection_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "light_selection_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_enabled",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_enabled"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_light_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "local_light_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_p12658",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_p12658"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_p12668",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_p12668"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_p12676",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_p12676"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "local_p12680",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_p12680"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "local_p12682",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_p12682"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "local_radiance",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_radiance"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "local_visibility",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "local_visibility"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "log_depth_abc",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "log_depth_abc"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "main_additive_inputs_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_additive_inputs_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_additive_selector_words_p190_p201",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_additive_selector_words_p190_p201"
+          ]
+        },
+        "type": "vec2u",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "main_cb24_x_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_cb24_x_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_classification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_classification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_classification_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_classification_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_color_flags_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_color_flags_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_geometry_view_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_geometry_view_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_initial_classification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_initial_classification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_initial_classification_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_initial_classification_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_instance_color_opacity_words",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_instance_color_opacity_words"
+          ]
+        },
+        "type": "vec2u",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "main_instance_extra_words_p220_p221",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_instance_extra_words_p220_p221"
+          ]
+        },
+        "type": "vec2u",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "main_instance_flags_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_instance_flags_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_instance_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_instance_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_media_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_media_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_prefix_instance_pair",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_prefix_instance_pair"
+          ]
+        },
+        "type": "vec2f",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "main_prefix_instance_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "main_prefix_instance_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "main_raw_media_p16762",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "main_raw_media_p16762"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "native_p6412",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "native_p6412"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "no_instance_uv_override_qualification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "no_instance_uv_override_qualification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "normalize_chroma",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "normalize_chroma"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "overdraw_counter_disabled_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "overdraw_counter_disabled_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_classification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "prep_classification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_classification_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prep_classification_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_geometry_view_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "prep_geometry_view_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_instance_flags_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prep_instance_flags_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_instance_opacity_word",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prep_instance_opacity_word"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_instance_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "prep_instance_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_media_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "prep_media_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_prefix_instance_pair",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prep_prefix_instance_pair"
+          ]
+        },
+        "type": "vec2f",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "prep_prefix_instance_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "prep_prefix_instance_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "prep_raw_media_p5462",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "prep_raw_media_p5462"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "reflected_radiance_p9302",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "reflected_radiance_p9302"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reflected_radiance_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "reflected_radiance_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "sampler_policy_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "sampler_policy_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "scene_time",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "scene_time"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "selfvis_direction_p280",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "selfvis_direction_p280"
+          ]
+        },
+        "type": "vec3f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "selfvis_p95",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "selfvis_p95"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "vbt_configuration_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "vbt_configuration_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "vbt_flags",
+        "label": {
+          "text_id": "material.text.declared_scalar_preview_flags_and_water_excluded",
+          "args": [
+            "vbt_flags",
+            "bits2/4/chroma"
+          ]
+        },
+        "type": "u32",
+        "editable": true,
+        "default": 0
+      },
+      {
+        "name": "volume_p9324",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "volume_p9324"
+          ]
+        },
+        "type": "vec4f",
+        "editable": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "volume_p9329",
+        "label": {
+          "text_id": "material.text.original_field_or_declared_preview_input",
+          "args": [
+            "volume_p9329"
+          ]
+        },
+        "type": "vec2u",
+        "editable": true,
+        "default": [
+          0,
+          0
+        ]
+      },
+      {
+        "name": "water_disabled_qualification_ready",
+        "label": {
+          "text_id": "material.text.unresolved_provenance_required",
+          "args": [
+            "water_disabled_qualification_ready",
+            "default0"
+          ]
+        },
+        "type": "f32",
+        "editable": true,
+        "default": 0
+      }
+    ]
+  }
+}

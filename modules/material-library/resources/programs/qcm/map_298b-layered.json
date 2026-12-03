@@ -1,0 +1,323 @@
+{
+  "program": "layered",
+  "manifest": {
+    "description": {
+      "text_id": "material.text.layered_scene_material_reference_preview"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_298b_reference.hlsl",
+    "libs": [
+      "qcm_298b_reference"
+    ],
+    "param": [
+      {
+        "name": "source_mode",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "face_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "weight_uses_vertex_color",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "coverage_kind",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "thin_back_enabled",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "mfp_back_lobe_enabled",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_decal_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_weather_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_frame_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "layer_count",
+        "type": "f32",
+        "default": 2.0
+      },
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_mask",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_tint",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_side",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_gate",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_color",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_mask",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_tint",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_side",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_color",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_mask",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_tint",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_side",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_gate",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_color",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_normal",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_mask",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_tint",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_side",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_gate",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ],
+    "id": "material.map_298b",
+    "version": 2,
+    "name": {
+      "text_id": "material.text.map_master_material",
+      "args": [
+        "298B"
+      ]
+    }
+  }
+}

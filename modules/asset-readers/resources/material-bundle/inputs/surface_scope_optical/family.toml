@@ -1,0 +1,30 @@
+# Provider-owned PS902b file inputs. Frame and pass linkage are separate.
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+main_technique = 18
+geometry = "packed_scope_optical"
+colors = "white"
+source_frame = true
+source_coordinates = true
+uv_source = "primary"
+
+[[data.local_images]]
+slot = "primary"
+resource = 42
+view = "native"
+dimension = "d2"
+required = true
+
+[[data.local_images]]
+slot = "relief"
+resource = 43
+view = "native"
+dimension = "d2"
+required = true

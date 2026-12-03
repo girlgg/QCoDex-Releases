@@ -1,0 +1,1106 @@
+#include <qcodex/measurement/scope.hpp>
+#include <qcodex/localization/message.hpp>
+// Native image bytes from frozen native/images.rs; preview resizing is separate.
+#include "images.hpp"
+#include <qcodex/image/pixels.hpp>
+#include <qcodex/crypto/sha256.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
+#include <algorithm>
+#include <bit>
+#include <format>
+#include <set>
+
+namespace qcodex::asset_readers::ff25::native {
+    namespace {
+        using namespace fastfile;
+        diagnostics::Failure invalid(localization::Text message) {
+            return {"invalid_image", std::move(message)};
+        }
+        diagnostics::Failure unsupported(localization::Text message) {
+            return {"unsupported_image_format", std::move(message)};
+        }
+        bool add(std::size_t a, std::size_t b, std::size_t &operation_output, diagnostics::Failure &operation_failure) {
+            if (b > SIZE_MAX - a) {
+                operation_failure = invalid(qcodex::localization::message("message.images.image_range_overflow"));
+                return false;
+            }
+            operation_output = a + b;
+            return true;
+        }
+        bool multiply(
+            std::size_t a, std::size_t b, std::size_t &operation_output, diagnostics::Failure &operation_failure) {
+            if (a && b > SIZE_MAX / a) {
+                operation_failure = invalid(qcodex::localization::message("message.pixels.image_extent_overflow"));
+                return false;
+            }
+            operation_output = a * b;
+            return true;
+        }
+        bool aligned(std::size_t n,
+            std::size_t alignment,
+            std::size_t &operation_output,
+            diagnostics::Failure &operation_failure) {
+            std::size_t read_1;
+            if (!add(n, alignment - 1, read_1, operation_failure)) {
+                return false;
+            }
+            operation_output = read_1 / alignment * alignment;
+            return true;
+        }
+        std::uint32_t small(ByteSpan b, std::size_t at) {
+            return static_cast<std::uint32_t>(b[at]) | (static_cast<std::uint32_t>(b[at + 1]) << 8);
+        }
+        std::uint32_t dimension(std::uint32_t n, std::uint32_t mip) {
+            return (std::max)(1u, n >> mip);
+        }
+        constexpr std::uint32_t dxgi[] = {0,
+            61,
+            65,
+            61,
+            49,
+            49,
+            28,
+            29,
+            87,
+            91,
+            63,
+            51,
+            56,
+            35,
+            11,
+            58,
+            37,
+            13,
+            54,
+            34,
+            10,
+            41,
+            16,
+            2,
+            55,
+            40,
+            20,
+            62,
+            57,
+            42,
+            36,
+            17,
+            12,
+            3,
+            25,
+            85,
+            115,
+            24,
+            0,
+            67,
+            26,
+            71,
+            72,
+            74,
+            75,
+            77,
+            78,
+            80,
+            83,
+            84,
+            95,
+            96,
+            98,
+            99,
+            31,
+            66};
+        bool row_layout(std::uint32_t width,
+            std::uint32_t height,
+            std::uint32_t format,
+            std::pair<std::size_t, std::size_t> &output,
+            diagnostics::Failure &failure) {
+            image::SurfaceLayout layout;
+            if (!image::surface_layout(width, height, format, layout, failure)) {
+                return false;
+            }
+            output = {layout.row_bytes, layout.rows};
+            return true;
+        }
+        bool extent(std::uint32_t width,
+            std::uint32_t height,
+            std::uint32_t format,
+            std::size_t &output,
+            diagnostics::Failure &failure) {
+            return image::encoded_size(width, height, format, output, failure);
+        }
+        struct StreamMip {
+            std::uint64_t key;
+            std::uint32_t width, height, mips, added;
+            std::size_t size;
+        };
+        enum class StreamPacking {
+            dimensions15,
+            dimensions14_minus_one
+        };
+        bool layout(ByteSpan bytes,
+            std::vector<StreamMip> &operation_output,
+            diagnostics::Failure &operation_failure,
+            StreamPacking packing = StreamPacking::dimensions15,
+            bool independent_mip_counts = false) {
+            if (bytes.size() % 24) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.image_stream_descriptors_are_truncated"));
+                return false;
+            }
+            std::size_t size = 0;
+            std::uint32_t mips = 0;
+            std::vector<StreamMip> rows;
+            const bool compact = packing == StreamPacking::dimensions14_minus_one;
+            for (std::size_t at = 0; at < bytes.size(); at += 24) {
+                std::uint64_t packed;
+                if (!u64(bytes, at + 16, packed, operation_failure)) {
+                    return false;
+                }
+                const auto next_size = static_cast<std::size_t>((packed >> (compact ? 26 : 28)) & 0x1ffffffc);
+                const auto mip_word = static_cast<std::uint32_t>((packed >> (compact ? 55 : 57)) & 15);
+                const auto next_mips = independent_mip_counts ? mips + mip_word : mip_word;
+                const auto w = static_cast<std::uint32_t>(packed & (compact ? 0x3fff : 0x7fff)) + (compact ? 1u : 0u);
+                const auto h =
+                    static_cast<std::uint32_t>((packed >> (compact ? 14 : 15)) & (compact ? 0x3fff : 0x7fff)) +
+                    (compact ? 1u : 0u);
+                if (!w || !h || next_size <= size || next_mips <= mips) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.image_stream_ranges_are_invalid"));
+                    return false;
+                }
+                std::uint64_t read_1;
+                if (!u64(bytes, at, read_1, operation_failure)) {
+                    return false;
+                }
+                rows.push_back({read_1, w, h, next_mips, next_mips - mips, next_size - size});
+                size = next_size;
+                mips = next_mips;
+            }
+            operation_output = std::move(rows);
+            return true;
+        }
+        bool describe(
+            const ImageInput &input, asset::ImageData &operation_output, diagnostics::Failure &operation_failure) {
+            const auto &h = input.header;
+            if (h.size() != 64) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.image_header_length_differs"));
+                return false;
+            }
+            asset::ImageData out;
+            out.internal_format = h[42];
+            out.dxgi_format = image_dxgi_format(h[42]);
+            if (!out.dxgi_format) {
+                operation_failure = unsupported(qcodex::localization::message(
+                    "message.images.internal_image_format_has_no_established_dxgi_mapping"));
+                return false;
+            }
+            std::uint64_t read_1;
+            if (!u64(h, 0, read_1, operation_failure)) {
+                return false;
+            }
+            out.logical_key = std::format("{:016x}", read_1);
+            out.width = small(h, 32);
+            out.height = small(h, 34);
+            out.depth = small(h, 36);
+            out.array_layers = small(h, 38);
+            out.mip_count = h[44];
+            std::uint32_t read_2;
+            if (!u32(h, 20, read_2, operation_failure)) {
+                return false;
+            }
+            switch (read_2 & 0x3800) {
+            case 0x1000: {
+                out.dimension = asset::ImageDimension::d3;
+                break;
+            }
+            case 0x1800: {
+                out.dimension = asset::ImageDimension::cube;
+                out.array_layers = 6;
+                break;
+            }
+            case 0x2000: {
+                out.dimension = asset::ImageDimension::d2_array;
+                break;
+            }
+            default: {
+                break;
+            }
+            }
+
+            const auto f = out.dxgi_format;
+            out.srgb = f == 29 || f == 91 || f == 72 || f == 75 || f == 78 || f == 99;
+            operation_output = std::move(out);
+            return true;
+        }
+        bool unpack(ByteSpan bytes,
+            const StreamMip &row,
+            std::uint32_t first,
+            std::uint32_t format,
+            bool cube,
+            std::vector<asset::ImageMip> &operation_output,
+            diagnostics::Failure &operation_failure,
+            std::stop_token cancel) {
+            if (cube && (format != 95 || bytes.size() != row.size)) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.cube_native_stream_size_or_format_differs"));
+                return false;
+            }
+            std::size_t offset = 0;
+            std::vector<asset::ImageMip> mips;
+            for (std::uint32_t local = 0; local < row.added; ++local) {
+                if ((cancel).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                const auto w = dimension(row.width, local);
+                const auto h = dimension(row.height, local);
+                asset::ImageMip mip{first + local, w, h, 1, cube ? 6u : 1u, {}};
+                std::pair<std::size_t, std::size_t> read_1;
+                if (!row_layout(w, h, format, read_1, operation_failure)) {
+                    return false;
+                }
+                const auto [row_bytes, rows] = std::move(read_1);
+                std::size_t pitch = row_bytes;
+                if (!cube) {
+                    std::size_t aligned_pitch;
+                    if (!aligned(row_bytes, 256, aligned_pitch, operation_failure)) {
+                        return false;
+                    }
+                    pitch = aligned_pitch;
+                }
+                std::size_t read_2;
+                if (!multiply(pitch, rows, read_2, operation_failure)) {
+                    return false;
+                }
+                std::size_t size;
+                if (!multiply(read_2, cube ? 6 : 1, size, operation_failure)) {
+                    return false;
+                }
+                std::size_t end;
+                if (!add(offset, size, end, operation_failure)) {
+                    return false;
+                }
+                if (end > bytes.size()) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.image_mip_stream_is_truncated"));
+                    return false;
+                }
+                std::size_t read_3;
+                if (!multiply(row_bytes, rows, read_3, operation_failure)) {
+                    return false;
+                }
+                std::size_t read_4;
+                if (!multiply(read_3, cube ? 6 : 1, read_4, operation_failure)) {
+                    return false;
+                }
+                mip.bytes.reserve(read_4);
+                if (cube) {
+                    mip.bytes.assign(bytes.begin() + offset, bytes.begin() + end);
+                } else {
+                    for (std::size_t y = 0; y < rows; ++y) {
+                        if ((cancel).stop_requested()) {
+                            operation_failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+
+                        const auto at = offset + y * pitch;
+                        mip.bytes.insert(mip.bytes.end(), bytes.begin() + at, bytes.begin() + at + row_bytes);
+                    }
+                }
+                mips.push_back(std::move(mip));
+                if (!cube && local + 1 < row.added) {
+                    std::size_t next;
+                    if (!aligned(end, 512, next, operation_failure)) {
+                        return false;
+                    }
+                    offset = next;
+                } else {
+                    offset = end;
+                }
+            }
+            if (offset != bytes.size()) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.image_stream_has_unconsumed_bytes"));
+                return false;
+            }
+            operation_output = std::move(mips);
+            return true;
+        }
+        bool hash(crypto::Sha256 &digest, ByteSpan bytes, diagnostics::Failure &operation_failure) {
+            return digest.append(std::as_bytes(bytes), operation_failure);
+        }
+        bool native_bc6h(const ImageInput &input,
+            asset::ImageData out,
+            std::optional<std::uint32_t> mip,
+            const StreamReader &extract,
+            asset::ImageData &operation_output,
+            diagnostics::Failure &operation_failure,
+            std::stop_token cancel) {
+            if (mip && *mip != 0) {
+                operation_failure = invalid(qcodex::localization::message(
+                    "message.images.native_array_or_cube_requires_the_complete_mip0_suffix"));
+                return false;
+            }
+            out.mip_selectable = false;
+            const auto &h = input.header;
+            const bool cube = out.dimension == asset::ImageDimension::cube;
+            std::uint32_t flags;
+            if (!u32(h, 20, flags, operation_failure)) {
+                return false;
+            }
+            std::uint32_t declared;
+            if (!u32(h, 24, declared, operation_failure)) {
+                return false;
+            }
+            if (out.dxgi_format != 95 || out.srgb || out.depth != 1 || out.array_layers != (cube ? 6u : 1u) ||
+                (cube && out.width != out.height) || (flags & 0x3800) != (cube ? 0x1800u : 0x2000u) ||
+                (flags & 0x10003804) != (cube ? 0x1804u : 0x10002004u) || h[43] != 0x31 || !(h[46] & 15) ||
+                input.streams.size() != (h[46] & 15) * 24 || !input.resident.empty()) {
+                operation_failure = unsupported(qcodex::localization::message(
+                    "message.images.unsupported_bc6h_native_array_cube_storage_contract"));
+                return false;
+            }
+            std::set<std::uint64_t> keys;
+            for (std::size_t at = 0; at < input.streams.size(); at += 24) {
+                std::uint64_t key;
+                if (!u64(input.streams, at, key, operation_failure)) {
+                    return false;
+                }
+                if (!key) {
+                    operation_failure = invalid(
+                        localization::message("message.images.invalid_or_repeated_bc6h_native_stream_descriptor"));
+                    return false;
+                }
+                std::uint64_t aux;
+                if (!u64(input.streams, at + 8, aux, operation_failure)) {
+                    return false;
+                }
+                if (aux || !keys.insert(key).second) {
+                    operation_failure = invalid(qcodex::localization::message(
+                        "message.images.invalid_or_repeated_bc6h_native_stream_descriptor"));
+                    return false;
+                }
+            }
+            std::vector<StreamMip> rows;
+            if (!layout(input.streams, rows, operation_failure)) {
+                return false;
+            }
+            std::size_t total = 0;
+            auto previous = out.mip_count;
+            for (const auto &row : rows) {
+                if (row.mips > out.mip_count) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.bc6h_native_mip_range_exceeds_header"));
+                    return false;
+                }
+                const auto first = out.mip_count - row.mips;
+                if (first + row.added != previous || row.width != dimension(out.width, first) ||
+                    row.height != dimension(out.height, first)) {
+                    operation_failure = invalid(qcodex::localization::message(
+                        "message.images.bc6h_mip_ranges_or_dimensions_are_discontinuous"));
+                    return false;
+                }
+                std::size_t read_1;
+                if (!add(total, row.size, read_1, operation_failure)) {
+                    return false;
+                }
+                total = read_1;
+                previous = first;
+            }
+            if (previous || total != declared) {
+                operation_failure = invalid(qcodex::localization::message(
+                    "message.images.bc6h_descriptors_do_not_cover_the_complete_original_mip0_suffix"));
+                return false;
+            }
+            crypto::Sha256 read_2;
+            if (!crypto::Sha256::open(read_2, operation_failure)) {
+                return false;
+            }
+            crypto::Sha256 digest = std::move(read_2);
+            for (auto it = rows.rbegin(); it != rows.rend(); ++it) {
+                if ((cancel).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                qcodex::asset_readers::ff25::native::StreamData data;
+                if (!extract(it->key, it->size, data, operation_failure)) {
+                    return false;
+                }
+                if (data.bytes.size() != it->size || data.source.empty()) {
+                    operation_failure = invalid(
+                        qcodex::localization::message("message.images.bc6h_decoded_stream_differs_from_descriptor"));
+                    return false;
+                }
+                if (out.source.empty()) {
+                    out.source = data.source;
+                }
+                if (!hash(digest, data.bytes, operation_failure)) {
+                    return false;
+                }
+
+                std::vector<asset::ImageMip> mips;
+                if (!unpack(data.bytes,
+                        *it,
+                        out.mip_count - it->mips,
+                        out.dxgi_format,
+                        cube,
+                        mips,
+                        operation_failure,
+                        cancel)) {
+                    return false;
+                }
+                for (auto &m : mips) {
+                    out.append_native_mip(std::move(m));
+                }
+            }
+            if (out.native_mips().size() != out.mip_count) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.bc6h_native_mip_suffix_is_incomplete"));
+                return false;
+            }
+            for (std::size_t i = 0; i < out.native_mips().size(); ++i) {
+                const auto &m = out.native_mips()[i];
+                const auto w = dimension(out.width, static_cast<std::uint32_t>(i));
+                const auto h2 = dimension(out.height, static_cast<std::uint32_t>(i));
+                if (m.level != i || m.width != w || m.height != h2) {
+                    operation_failure =
+                        invalid(localization::message("message.images.bc6h_native_mip_and_face_sequence_differs"));
+                    return false;
+                }
+                std::size_t face_size;
+                if (!extent(w, h2, out.dxgi_format, face_size, operation_failure)) {
+                    return false;
+                }
+                std::size_t byte_count;
+                if (!multiply(face_size, cube ? 6 : 1, byte_count, operation_failure)) {
+                    return false;
+                }
+                if (m.bytes.size() != byte_count) {
+                    operation_failure = invalid(
+                        qcodex::localization::message("message.images.bc6h_native_mip_and_face_sequence_differs"));
+                    return false;
+                }
+            }
+            out.selected_mip = 0;
+            std::string read_3;
+            if (!digest.finish(read_3, operation_failure)) {
+                return false;
+            }
+            out.source_sha256 = std::move(read_3);
+            operation_output = std::move(out);
+            return true;
+        }
+    } // namespace
+    std::uint32_t image_dxgi_format(std::uint8_t native_format) {
+        return native_format < std::size(dxgi) ? dxgi[native_format] : 0u;
+    }
+
+    bool image_input(const fastfile::PackageGraph &graph,
+        fastfile::zone::View view,
+        ImageInput &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel) {
+        if ((cancel).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        qcodex::asset_readers::ff25::native::fastfile::ByteSpan h;
+        if (!graph.bytes(view, h, operation_failure)) {
+            return false;
+        }
+        if (h.size() != 64) {
+            operation_failure =
+                invalid(qcodex::localization::message("message.images.native_image_header_must_have_64_bytes"));
+            return false;
+        }
+        ImageInput input;
+        input.header.assign(h.begin(), h.end());
+        const auto bytes = [&](std::size_t slot,
+                               std::size_t size,
+                               Bytes &operation_output,
+                               diagnostics::Failure &operation_failure) -> bool {
+            Bytes out;
+            if (!size) {
+                operation_output = std::move(out);
+                return true;
+            }
+            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
+            if (!graph.resolve(view, slot, target, operation_failure)) {
+                return false;
+            }
+            if (!target) {
+                operation_failure = diagnostics::Failure{"input_missing",
+                    qcodex::localization::message("message.images.native_image_field_has_no_bound_source")};
+                return false;
+            }
+            qcodex::asset_readers::ff25::native::fastfile::ByteSpan b;
+            if (!graph.bytes(*target, b, operation_failure)) {
+                return false;
+            }
+            if (b.size() != size) {
+                operation_failure = invalid(
+                    qcodex::localization::message("message.images.native_image_field_length_differs_from_header"));
+                return false;
+            }
+            out.assign(b.begin(), b.end());
+            operation_output = std::move(out);
+            return true;
+        };
+        Bytes streams;
+        if (!bytes(0x30, (h[46] & 15) * 24, streams, operation_failure)) {
+            return false;
+        }
+        input.streams = std::move(streams);
+        if (!(h[20] & 4)) {
+            std::uint32_t size;
+            if (!u32(h, 24, size, operation_failure)) {
+                return false;
+            }
+            Bytes resident;
+            if (!bytes(0x38, size, resident, operation_failure)) {
+                return false;
+            }
+            input.resident = std::move(resident);
+        }
+        if ((cancel).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        operation_output = std::move(input);
+        return true;
+    }
+    bool describe_image(
+        const ImageInput &input, asset::ImageData &operation_output, diagnostics::Failure &operation_failure) {
+        asset::ImageData read_1;
+        if (!describe(input, read_1, operation_failure)) {
+            return false;
+        }
+        operation_output = std::move(read_1);
+        return true;
+    }
+    static bool read_native_image(const ImageInput &input,
+        std::optional<std::uint32_t> mip,
+        bool collect_mips,
+        std::optional<std::uint32_t> native_max_edge,
+        const StreamReader &extract,
+        asset::ImageData &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel) {
+        QCODEX_MEASURE_SCOPE(Ff25::DecodeNativeImage);
+        if ((cancel).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        asset::ImageData out;
+        if (!describe(input, out, operation_failure)) {
+            return false;
+        }
+        const auto &h = input.header;
+        const auto dim = out.dimension;
+        std::uint32_t flags;
+        if (!u32(h, 20, flags, operation_failure)) {
+            return false;
+        }
+        std::uint32_t declared;
+        if (!u32(h, 24, declared, operation_failure)) {
+            return false;
+        }
+        if (!out.width || !out.height || !out.depth || !out.array_layers ||
+            (dim != asset::ImageDimension::d3 && out.depth != 1) ||
+            (dim != asset::ImageDimension::d2_array && dim != asset::ImageDimension::cube && out.array_layers != 1) ||
+            !out.mip_count ||
+            out.mip_count >
+                static_cast<std::uint32_t>(std::bit_width((std::max)({out.width, out.height, out.depth})))) {
+            operation_failure =
+                invalid(qcodex::localization::message("message.images.invalid_image_dimensions_mip_count_or_layers"));
+            return false;
+        }
+        const bool bc6h_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 95;
+        // World 直属反射探针为单层驻留 BC6H，六级连续紧凑块。原帧逐级复制层 0。
+        const bool resident_probe_array = bc6h_array && flags == 0x2000 && h[42] == 0x32 && h[43] == 0x2b &&
+            out.width == 256 && out.height == 256 && out.array_layers == 1 && out.mip_count == 6 &&
+            input.streams.empty() && declared == 87360;
+        const bool bc4_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 80;
+        const bool bc5_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 83;
+        const bool r16_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 56;
+        const bool compact_array = bc4_array || bc5_array || r16_array;
+        // 原单块数组驻留图均按 16 B 存储。BC4 尾部对齐，原 BC5 水流块正好占 16 B。
+        const bool resident_single_block = (bc4_array || bc5_array) && flags == 0x2003 && out.width == 4 &&
+            out.height == 4 && out.array_layers == 1 && out.mip_count == 1 && input.streams.empty() && declared == 16;
+        // 仅按原流标志和逐级检验的字节范围移除单层数组的 256 B 行对齐。
+        const bool padded_array_rows = compact_array && (flags & 0x10000000) != 0;
+        // 原 CloudVolume 的 R8 距离场和 BC7 噪声可使用一个紧凑流描述符，深度以原图头为准。
+        const bool compact_volume = dim == asset::ImageDimension::d3 &&
+            (out.dxgi_format == 61 || out.dxgi_format == 98) && (flags & 0x10003807) == 0x1007 &&
+            out.mip_count == 1 && input.streams.size() == 24;
+        // 风纹调度使用的原始备用体积为单个 RGBA8 纹素，驻留级按 16 B 对齐。
+        const bool resident_rgba8_texel = out.dxgi_format == 28 && flags == 0x1003 && out.width == 1 &&
+            out.height == 1 && out.depth == 1 && out.mip_count == 1 && declared == 16;
+        // MP 和 SP 的 hg_lut 均声明单 mip 的 BC4 64×64×16，按驻留 XY 块切片读取。
+        const bool resident_bc4_volume =
+            out.dxgi_format == 80 && out.width == 64 && out.height == 64 && out.depth == 16 && out.mip_count == 1;
+        // CTSkyLight 的有符号系数和无符号块图集均按 XY 块连续保存深度切片。
+        const bool resident_bc6h_volume = dim == asset::ImageDimension::d3 &&
+            (out.dxgi_format == 95 || out.dxgi_format == 96) && flags == 0x1003 && out.mip_count == 1 &&
+            input.streams.empty();
+        // 原块图集也可使用驻留 R11G11B10_FLOAT，深度切片采用原矩形的紧密行布局。
+        const bool resident_packed_float_volume = dim == asset::ImageDimension::d3 && out.dxgi_format == 26 &&
+            flags == 0x21003 && out.mip_count == 1 && input.streams.empty();
+        // WeatherTile 的原三维查表纹理使用 RG32_FLOAT，单级紧密驻留。保留位值供着色读取。
+        const bool resident_weather_lookup = dim == asset::ImageDimension::d3 && out.dxgi_format == 16 &&
+            flags == 0x1003 && out.mip_count == 1 && input.streams.empty();
+        if (dim == asset::ImageDimension::d3 && !compact_volume &&
+            ((out.dxgi_format != 10 && out.dxgi_format != 11 && out.dxgi_format != 24 && out.dxgi_format != 54 &&
+                 out.dxgi_format != 61 && !resident_rgba8_texel && !resident_bc4_volume && !resident_bc6h_volume &&
+                 !resident_packed_float_volume && !resident_weather_lookup) ||
+                (flags & 4) || !input.streams.empty())) {
+            operation_failure = unsupported(
+                qcodex::localization::message("message.images.unsupported_resident_native_volume_format_or_layout"));
+            return false;
+        }
+        // 原代码图像的单层 RGBA8 常量数组与驻留水遮罩共用 16 B 尾部对齐。
+        const bool resident_rgba8_array_texel = dim == asset::ImageDimension::d2_array && out.dxgi_format == 28 &&
+            flags == 0x2003 && out.width == 1 && out.height == 1 && out.array_layers == 1 && out.mip_count == 1 &&
+            input.streams.empty() && declared == 16 && input.resident.size() == declared;
+        // CTSkyLight 基底使用单 mip 的驻留 RGBA16F，每个数组层的末尾分别对齐 16 B。
+        const bool resident_half_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 10 &&
+            flags == 0x2003 && out.mip_count == 1 && input.streams.empty();
+        if (dim == asset::ImageDimension::d2_array && !bc6h_array && !compact_array && !resident_rgba8_array_texel &&
+            !resident_half_array &&
+            (out.dxgi_format != 61 || out.mip_count != 1 || (flags & 4) || !input.streams.empty())) {
+            operation_failure = unsupported("Only verified resident or streamed image array layouts are supported");
+            return false;
+        }
+        if (compact_array && !resident_single_block &&
+            ((flags & 0x10003804) != (padded_array_rows ? 0x10002004u : 0x2004u) ||
+                (padded_array_rows && out.array_layers != 1))) {
+            operation_failure = unsupported("FF25 compact image array has an unsupported streamed layout");
+            return false;
+        }
+        if (mip && *mip >= out.mip_count) {
+            operation_failure =
+                invalid(qcodex::localization::message("message.images.requested_mip_exceeds_image_range"));
+            return false;
+        }
+        if (dim == asset::ImageDimension::cube || (bc6h_array && !resident_probe_array)) {
+            asset::ImageData read_1;
+            if (!native_bc6h(input, std::move(out), mip, extract, read_1, operation_failure, cancel)) {
+                return false;
+            }
+            operation_output = std::move(read_1);
+            return true;
+        }
+        const auto minimum = image::mip_for_edge(out.width, out.height, out.mip_count, native_max_edge);
+        crypto::Sha256 read_2;
+        if (!crypto::Sha256::open(read_2, operation_failure)) {
+            return false;
+        }
+        crypto::Sha256 digest = std::move(read_2);
+        if (flags & 4) {
+            if (!compact_array && !compact_volume && (flags & 0x10003804) != 0x10000804) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.unsupported_image_stream_row_layout"));
+                return false;
+            }
+
+            auto packing = StreamPacking::dimensions15;
+            if (!input.streams.empty() && input.streams.size() % 24 == 0) {
+                // The complete image extent selects one packing for every stream.
+                // A direct 15-bit width and a 14-bit width plus one cannot coincide.
+                std::uint64_t last;
+                if (!u64(input.streams, input.streams.size() - 8, last, operation_failure)) {
+                    return false;
+                }
+                const bool direct = (last & 0x7fff) == out.width && ((last >> 15) & 0x7fff) == out.height;
+                const bool minus_one = (last & 0x3fff) + 1 == out.width && ((last >> 14) & 0x3fff) + 1 == out.height;
+                if (direct == minus_one) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.image_header_and_stream_ranges_differ"));
+                    return false;
+                }
+                if (minus_one) {
+                    packing = StreamPacking::dimensions14_minus_one;
+                }
+            }
+            std::vector<StreamMip> rows;
+            // MP/SP 紧凑 BC6H 逐段描述符：0x8 分支的每段 mip 请求独立，字节量仍为累计端点。
+            const bool independent_mip_counts =
+                packing == StreamPacking::dimensions14_minus_one && out.dxgi_format == 95 && (flags & 8) != 0;
+            if (!layout(input.streams, rows, operation_failure, packing, independent_mip_counts)) {
+                return false;
+            }
+            if (compact_array && packing != StreamPacking::dimensions14_minus_one) {
+                operation_failure = unsupported("FF25 compact image array has no compact stream descriptors");
+                return false;
+            }
+            if (compact_volume && packing != StreamPacking::dimensions14_minus_one) {
+                operation_failure = unsupported("FF25 volume has no compact stream descriptor");
+                return false;
+            }
+            if (rows.empty()) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.image_stream_descriptors_are_missing"));
+                return false;
+            }
+            const auto &last = rows.back();
+            std::size_t total = 0;
+            for (const auto &row : rows) {
+                std::size_t read_4;
+                if (!add(total, row.size, read_4, operation_failure)) {
+                    return false;
+                }
+                total = read_4;
+            }
+            if (rows.size() != (h[46] & 15) || last.width != out.width || last.height != out.height ||
+                last.mips != out.mip_count || total != declared) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.image_header_and_stream_ranges_differ"));
+                return false;
+            }
+            if (compact_volume) {
+                std::size_t slice_size, volume_size;
+                if (!extent(out.width, out.height, out.dxgi_format, slice_size, operation_failure) ||
+                    !multiply(slice_size, out.depth, volume_size, operation_failure)) {
+                    return false;
+                }
+                if (last.size != volume_size) {
+                    operation_failure = invalid("FF25 compact stream differs from the original volume extent");
+                    return false;
+                }
+            }
+            auto previous = out.mip_count;
+            for (const auto &row : rows) {
+                const auto first = out.mip_count - row.mips;
+                if (first + row.added != previous || (compact_array && row.added != 1)) {
+                    operation_failure = invalid(
+                        qcodex::localization::message("message.images.image_stream_mip_ranges_are_discontinuous"));
+                    return false;
+                }
+                if (compact_array) {
+                    std::pair<std::size_t, std::size_t> layout_size;
+                    if (!row_layout(row.width, row.height, out.dxgi_format, layout_size, operation_failure)) {
+                        return false;
+                    }
+                    const auto [row_bytes, row_count] = layout_size;
+                    auto pitch = row_bytes;
+                    if (padded_array_rows && !aligned(row_bytes, 256, pitch, operation_failure)) {
+                        return false;
+                    }
+                    std::size_t plane_bytes, bytes;
+                    if (!multiply(pitch, row_count, plane_bytes, operation_failure) ||
+                        !multiply(plane_bytes, out.array_layers, bytes, operation_failure)) {
+                        return false;
+                    }
+                    if (row.width != dimension(out.width, first) || row.height != dimension(out.height, first) ||
+                        row.size != bytes) {
+                        operation_failure = invalid("FF25 compact array stream differs from the original layer extent");
+                        return false;
+                    }
+                }
+                previous = first;
+            }
+            if (previous) {
+                operation_failure = invalid(
+                    qcodex::localization::message("message.images.image_streams_do_not_cover_the_complete_mip_chain"));
+                return false;
+            }
+            std::optional<std::size_t> chosen_index;
+            std::optional<StreamData> chosen_data;
+            for (std::size_t i = rows.size(); i-- > 0;) {
+                const auto &row = rows[i];
+                const auto first = out.mip_count - row.mips;
+                if (row.width != dimension(out.width, first) || row.height != dimension(out.height, first)) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.image_mip_dimensions_are_discontinuous"));
+                    return false;
+                }
+                if (mip && (*mip < first || *mip >= first + row.added)) {
+                    continue;
+                }
+                if (first + row.added <= minimum) {
+                    continue;
+                }
+                qcodex::asset_readers::ff25::native::StreamData loaded_value;
+                if (diagnostics::Failure loaded_failure; !extract(row.key, row.size, loaded_value, loaded_failure)) {
+                    if (loaded_failure.code == "missing_stream" && !mip) {
+                        continue;
+                    }
+                    operation_failure = loaded_failure;
+                    return false;
+                }
+                if (loaded_value.bytes.size() != row.size) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.decoded_image_stream_length_differs"));
+                    return false;
+                }
+                chosen_data = std::move(loaded_value);
+                chosen_index = i;
+                break;
+            }
+            if (!chosen_index) {
+                operation_failure = diagnostics::Failure{
+                    "missing_stream", qcodex::localization::message("message.images.image_streams_are_absent_locally")};
+                return false;
+            }
+            std::vector<std::optional<StreamData>> retained(*chosen_index + 1);
+            retained[*chosen_index] = std::move(chosen_data);
+            if (collect_mips) {
+                // 原生上传需要连续 mip 后缀，最高可读分片不等于后缀完整。
+                // 先从最粗级别核对到候选级别；自动请求只采用缺片以下的完整后缀。
+                // 显式 mip、取消及非缺失流错误仍失败，不发布部分图像或补造级别。
+                const auto candidate_index = *chosen_index;
+                for (std::size_t index = 0; index <= candidate_index; ++index) {
+                    if (cancel.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (retained[index]) {
+                        continue;
+                    }
+                    const auto &row = rows[index];
+                    StreamData data;
+                    diagnostics::Failure stream_failure;
+                    if (!extract(row.key, row.size, data, stream_failure)) {
+                        if (!mip && index > 0 && stream_failure.code == "missing_stream") {
+                            chosen_index = index - 1;
+                            retained.resize(index);
+                            break;
+                        }
+                        operation_failure = stream_failure;
+                        return false;
+                    }
+                    if (data.bytes.size() != row.size) {
+                        operation_failure = invalid(
+                            qcodex::localization::message("message.images.decoded_image_stream_length_differs"));
+                        return false;
+                    }
+                    retained[index] = std::move(data);
+                }
+            }
+            const auto chosen = mip.value_or((std::max)(out.mip_count - rows[*chosen_index].mips, minimum));
+            out.selected_mip = chosen;
+            for (std::size_t i = *chosen_index + 1; i-- > 0;) {
+                if (!collect_mips && i != *chosen_index) {
+                    break;
+                }
+                if ((cancel).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                const auto &row = rows[i];
+                auto data = std::move(*retained[i]);
+                if (out.source.empty()) {
+                    out.source = data.source;
+                }
+                if (!hash(digest, data.bytes, operation_failure)) {
+                    return false;
+                }
+
+                std::vector<asset::ImageMip> mips;
+                if ((compact_array && !padded_array_rows) || compact_volume) {
+                    // 紧凑水图数组和单 mip 云体纹理分别依次保存图层或深度切片。
+                    mips.push_back({out.mip_count - row.mips,
+                        row.width,
+                        row.height,
+                        out.depth,
+                        out.array_layers,
+                        std::move(data.bytes)});
+                } else if (!unpack(data.bytes,
+                               row,
+                               out.mip_count - row.mips,
+                               out.dxgi_format,
+                               false,
+                               mips,
+                               operation_failure,
+                               cancel)) {
+                    return false;
+                }
+                for (auto &m : mips) {
+                    if (m.level >= chosen) {
+                        if (m.level == chosen && !collect_mips) {
+                            out.set_native_payload(std::move(m.bytes));
+                        }
+                        if (collect_mips) {
+                            out.append_native_mip(std::move(m));
+                        }
+                    }
+                }
+            }
+            if (out.native_payload().empty()) {
+                operation_failure = invalid(
+                    qcodex::localization::message("message.images.requested_mip_is_absent_from_selected_stream"));
+                return false;
+            }
+        } else {
+            if (input.resident.size() != declared) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.resident_image_length_differs"));
+                return false;
+            }
+
+            std::size_t offset = 0;
+            const auto selected = mip.value_or(minimum);
+            out.selected_mip = selected;
+            for (std::uint32_t level = 0; level < out.mip_count; ++level) {
+                if ((cancel).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                const auto w = dimension(out.width, level);
+                const auto height = dimension(out.height, level);
+                const auto depth = dimension(out.depth, level);
+                std::size_t read_6;
+                if (!extent(w, height, out.dxgi_format, read_6, operation_failure)) {
+                    return false;
+                }
+                std::size_t read_7;
+                if (!multiply(read_6, depth, read_7, operation_failure)) {
+                    return false;
+                }
+                std::size_t size;
+                if (!multiply(read_7, out.array_layers, size, operation_failure)) {
+                    return false;
+                }
+                std::size_t padded, layer_stride = read_7;
+                if (resident_half_array) {
+                    if (!aligned(read_7, 16, layer_stride, operation_failure) ||
+                        !multiply(layer_stride, out.array_layers, padded, operation_failure)) {
+                        return false;
+                    }
+                } else if (!aligned(size, 16, padded, operation_failure)) {
+                    return false;
+                }
+                if (offset > input.resident.size() || padded > input.resident.size() - offset) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.resident_mip_chain_is_truncated"));
+                    return false;
+                }
+                if (level == selected || (collect_mips && level >= selected)) {
+                    Bytes bytes;
+                    if (layer_stride == read_7) {
+                        bytes.assign(input.resident.begin() + offset, input.resident.begin() + offset + size);
+                    } else {
+                        bytes.reserve(size);
+                        for (std::size_t layer = 0; layer < out.array_layers; ++layer) {
+                            const auto begin = input.resident.begin() + offset + layer * layer_stride;
+                            bytes.insert(bytes.end(), begin, begin + read_7);
+                        }
+                    }
+                    if (level == selected && !collect_mips) {
+                        out.set_native_payload(std::move(bytes));
+                    }
+                    if (collect_mips) {
+                        out.append_native_mip({level, w, height, depth, out.array_layers, std::move(bytes)});
+                    }
+                }
+                offset += padded;
+            }
+            if (offset != input.resident.size()) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.images.resident_mip_chain_has_unconsumed_data"));
+                return false;
+            }
+            out.source = "resident";
+            if (!hash(digest, input.resident, operation_failure)) {
+                return false;
+            }
+        }
+        std::string read_8;
+        if (!digest.finish(read_8, operation_failure)) {
+            return false;
+        }
+        out.source_sha256 = std::move(read_8);
+        if ((cancel).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        operation_output = std::move(out);
+        return true;
+    }
+    bool read_image(const ImageInput &input,
+        const asset::ImageReadOptions &options,
+        const StreamReader &extract,
+        asset::ImageData &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel) {
+        QCODEX_MEASURE_SCOPE(Ff25::ReadImage);
+        if ((cancel).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        if (options.max_edge > 4096 ||
+            (options.native_max_edge && (!*options.native_max_edge || *options.native_max_edge > 4096))) {
+            operation_failure = diagnostics::Failure{"invalid_arguments",
+                qcodex::localization::message(
+                    "message.images.preview_edge_must_be_1_4096_0_preserves_original_dimensions")};
+            return false;
+        }
+        if (options.metadata_only) {
+            asset::ImageData out;
+            if (!describe_image(input, out, operation_failure)) {
+                return false;
+            }
+            out.diagnostic = asset::DataDiagnostic{
+                "not_requested", qcodex::localization::message("message.images.image_pixels_are_not_requested")};
+            operation_output = std::move(out);
+            return true;
+        }
+        const auto native_limit = options.mip ? std::nullopt : options.native_max_edge;
+        asset::ImageData out;
+        if (!read_native_image(
+                input, options.mip, options.native_mips, native_limit, extract, out, operation_failure, cancel)) {
+            return false;
+        }
+        if (options.rgba) {
+            const auto level = *out.selected_mip;
+            const auto width = (std::max)(1u, out.width >> level);
+            const auto height = (std::max)(1u, out.height >> level);
+            std::size_t plane_bytes;
+            if (!image::encoded_size(width, height, out.dxgi_format, plane_bytes, operation_failure)) {
+                return false;
+            }
+            const auto slice = options.middle_slice ? (std::max)(1u, out.depth >> level) / 2 : options.slice;
+            const auto plane = std::size_t(options.layer) * (std::max)(1u, out.depth >> level) + slice;
+            if (slice >= (std::max)(1u, out.depth >> level) || options.layer >= out.array_layers ||
+                plane > out.native_payload().size() / plane_bytes ||
+                plane_bytes > out.native_payload().size() - plane * plane_bytes) {
+                operation_failure = {"invalid_image", "Requested image plane exceeds native payload"};
+                return false;
+            }
+            if (!image::display_rgba8(std::span(out.native_payload()).subspan(plane * plane_bytes, plane_bytes),
+                    width,
+                    height,
+                    out.dxgi_format,
+                    out.rgba,
+                    operation_failure,
+                    {options.tone_map},
+                    cancel)) {
+                return false;
+            }
+
+            out.pixel_width = width;
+            out.pixel_height = height;
+            if (!image::resize_rgba8(out.rgba,
+                    out.pixel_width,
+                    out.pixel_height,
+                    options.max_edge,
+                    options.triangle_filter ? image::ResizeFilter::triangle : image::ResizeFilter::nearest,
+                    operation_failure,
+                    cancel)) {
+                return false;
+            }
+        }
+        operation_output = std::move(out);
+        return true;
+    }
+} // namespace qcodex::asset_readers::ff25::native

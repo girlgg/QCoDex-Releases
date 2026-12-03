@@ -1,0 +1,20 @@
+{
+  "name": "SPIRV-Reflect",
+  "commit": "563dc9a16d0e86145e12a66bb61f0695ca4a14b9",
+  "source": "https://github.com/KhronosGroup/SPIRV-Reflect/tree/563dc9a16d0e86145e12a66bb61f0695ca4a14b9",
+  "license": "Apache-2.0",
+  "files": {
+    "spirv_reflect.h": {
+      "source": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Reflect/563dc9a16d0e86145e12a66bb61f0695ca4a14b9/spirv_reflect.h",
+      "sha256": "38b7fb3a91d4f8725636d01dc6e0eec4e58b5a6d12d7dbaf5ad92f8cf5f2f25b"
+    },
+    "spirv_reflect.c": {
+      "source": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Reflect/563dc9a16d0e86145e12a66bb61f0695ca4a14b9/spirv_reflect.c",
+      "sha256": "36b20aa01aa3a5cd5511565ca0f174f483d61a0f7931fc27d965d450b4f33614"
+    },
+    "LICENSE": {
+      "source": "https://raw.githubusercontent.com/KhronosGroup/SPIRV-Reflect/563dc9a16d0e86145e12a66bb61f0695ca4a14b9/LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    }
+  }
+}

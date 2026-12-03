@@ -1,0 +1,324 @@
+{
+  "program": "retro_unscoped",
+  "manifest": {
+    "source": "surface_local_channels_retro_unscoped.hlsl",
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "sample_frequency": "sample",
+    "texture_availability": true,
+    "id": "material.surface_local_channels",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.local_surface_channels"
+    },
+    "description": {
+      "text_id": "material.text.local_surface_channels_scope"
+    },
+    "libs": [
+      "mat_core",
+      "qcm_character_local"
+    ],
+    "param": [
+      {
+        "name": "source_rgb_reflectance",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "source_layer_enabled",
+        "label": {
+          "text_id": "material.text.source_layer_enabled"
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_tint_mask_enabled",
+        "label": {
+          "text_id": "material.text.source_tint_mask_enabled"
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "prefix_y",
+        "label": {
+          "text_id": "material.text.original_in_place_word",
+          "args": [
+            "R8.y"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "s_coefficient_word",
+        "label": {
+          "text_id": "material.text.original_scalar_byte",
+          "args": [
+            "R86.x alpha"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "g_normal_word",
+        "label": {
+          "text_id": "material.text.original_normal_byte",
+          "args": [
+            "R86.y G/"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "luminance_word",
+        "label": {
+          "text_id": "material.text.original_brightness_scalar_byte_2",
+          "args": [
+            "R86.z"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "tint_word",
+        "label": {
+          "text_id": "material.text.original_byte",
+          "args": [
+            "R88.x RGB"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "prefix_x",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "retro_controls",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "retro_execution",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "retro_coefficient_word",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "preview_retro_selection",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "preview_retro_colour_raise",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_geometric_normal_filter",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "preview_normal_derivative_scale",
+        "label": "Preview geometric-normal derivative scale",
+        "type": "f32",
+        "default": 1,
+        "required": false,
+        "editable": true
+      },
+      {
+        "name": "source_native_lighting_profile",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "source_native_view_energy_compensation",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R71 RGB/alpha",
+            "Native sRGB"
+          ]
+        },
+        "view": "native",
+        "base_color": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_independent",
+          "args": [
+            "R72 G/GA/",
+            "B",
+            "Native linear"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "inspection": {
+          "codec": "cod_nog",
+          "coefficients": "g_normal_word"
+        }
+      },
+      {
+        "name": "tint_mask",
+        "label": {
+          "text_id": "material.text.source_tint_mask_enabled"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "retro_side",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R78 native retro lanes",
+            "Native source"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "retro_projection",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R3 authored projection",
+            "Native source"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "native_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

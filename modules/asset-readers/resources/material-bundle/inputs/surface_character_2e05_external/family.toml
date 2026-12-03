@@ -1,0 +1,48 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+
+[[data.floats]]
+
+resource = 37
+lanes = [0, 1, 2]
+
+[[data.globals]]
+
+slot = "source_noise"
+resource = 35
+view = "native"
+
+[[data.globals]]
+
+slot = "weather_droplets"
+resource = 63
+view = "native"
+
+[[data.globals]]
+
+slot = "weather_rivulets"
+resource = 64
+view = "native"
+
+[[data.globals]]
+
+slot = "source_brdf"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "source_film"
+resource = 32
+view = "native"

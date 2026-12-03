@@ -1,0 +1,46 @@
+#include <qcodex/compression/lz4.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/localization/message.hpp>
+#include <lz4.h>
+#include <limits>
+#include <string>
+
+namespace qcodex::compression {
+    bool decode_lz4(std::span<const std::uint8_t> input,
+        std::size_t expected,
+        std::vector<std::uint8_t> &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel) {
+        if (cancel.stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        constexpr auto max_size = static_cast<std::size_t>((std::numeric_limits<int>::max)());
+        if (input.empty() || input.size() > max_size || expected > max_size) {
+            operation_failure = {"invalid_stream", "LZ4 raw block input/output size is invalid or exceeds INT_MAX"};
+            return false;
+        }
+        std::vector<std::uint8_t> output(expected);
+        // LZ4 does not expose cancellation inside one raw block. The caller also
+        // checks cancellation between blocks; only a completed vector is published.
+        char empty_output;
+        const int decoded = LZ4_decompress_safe(reinterpret_cast<const char *>(input.data()),
+            expected ? reinterpret_cast<char *>(output.data()) : &empty_output,
+            static_cast<int>(input.size()),
+            static_cast<int>(expected));
+        if (cancel.stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        if (decoded < 0) {
+            operation_failure = {"invalid_stream", "LZ4_decompress_safe failed: " + std::to_string(decoded)};
+            return false;
+        }
+        if (static_cast<std::size_t>(decoded) != expected) {
+            operation_failure = {"invalid_stream", localization::message("message.lz4.lz4_decoded_length_differs")};
+            return false;
+        }
+        operation_output = std::move(output);
+        return true;
+    }
+} // namespace qcodex::compression

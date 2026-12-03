@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.additive_smoke_radiance",
+    "version": 1,
+    "name": "Additive smoke radiance",
+    "description": "Sample the authored local smoke glow at the initial phase",
+    "shading_model": "unlit",
+    "blend": "additive",
+    "source": "additive_smoke_radiance.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "flow_bias", "type": "vec2f", "required": true, "default": [0, 0]},
+      {"name": "effect", "type": "vec4f", "required": true, "default": [1, 1, 1, 1]},
+      {"name": "flow_rate", "type": "f32", "required": true, "default": 0},
+      {"name": "opacity", "type": "f32", "required": true, "default": 0},
+      {"name": "strength", "type": "f32", "required": true, "default": 0},
+      {"name": "radiance_scale", "type": "f32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "flow_map", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "border_white", "address_v": "border_white", "filter": "linear"}},
+      {"name": "palette", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "clamp", "address_v": "repeat", "filter": "linear"}},
+      {"name": "phase_noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}}
+    ]
+  }
+}

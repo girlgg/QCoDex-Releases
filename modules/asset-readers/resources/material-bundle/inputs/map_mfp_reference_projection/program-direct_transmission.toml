@@ -1,0 +1,56 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "inspected_layered"
+colors = "layer_weights"
+source_coordinates = true
+depth_prepared = true
+uv_transform = "static"
+uv_source = "primary"
+vertex_sources = [125, 129, 131]
+depth_vertex_sources = [125, 129, 131, 128]
+diffusion_input = "positive_linear_rgb"
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+
+[data.layer_outputs]
+base_required = true
+emission = false
+weight_mask = false
+tint_mask = false
+height = "layers"
+mean_free_path = true
+side_response = false
+execution_presence = true
+ready_response = false
+color_transform = "multiply"
+smoothness_remap = false
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.halves.l1_atlas_phase]
+resource = 106
+lanes = [0]
+
+[data.register_banks]
+constant_registers = [8, 85, 86, 87, 88, 89, 90, 93, 96, 97, 98, 99, 100, 101, 104]

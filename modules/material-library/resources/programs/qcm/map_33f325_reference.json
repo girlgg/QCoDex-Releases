@@ -1,0 +1,207 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_33f325_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.bounded_reference_preview_of_layered_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "map_33f325_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_33f325_reference"
+    ],
+    "vertex_entry": "map_33f325_vertex",
+    "fragment_entry": "map_33f325_fragment",
+    "wire_fragment_entry": "map_33f325_wire",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "reference_domain",
+        "type": "vec4u",
+        "default": [
+          0,
+          1048575,
+          1048575,
+          1048575
+        ]
+      },
+      {
+        "name": "reference_time",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_visibility",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_light",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_environment",
+        "type": "vec4f",
+        "default": [
+          0.25,
+          0.25,
+          0.25,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_backlight",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ],
+    "texture": [
+      {
+        "name": "bank0",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank1",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank2",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank3",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank4",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank5",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank6",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank7",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank8",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank9",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank10",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      }
+    ]
+  }
+}

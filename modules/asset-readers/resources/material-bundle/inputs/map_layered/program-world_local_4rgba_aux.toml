@@ -1,0 +1,402 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_layered"
+world_weight_channels = ["r", "g", "b", "a"]
+layer_activation = "auxiliary_colour"
+layer_capacity = 4
+depth_prepared = true
+uv_source = "world_ordinal"
+uv_transform = "translate"
+vertex_sources = [125, 129]
+depth_vertex_sources = [125, 129, 128]
+layer_count_param = "layer_count"
+coverage_param = "coverage_kind"
+coverage_vertex_fade = "unconsumed"
+bindless_texture_mix = "unconsumed"
+backface_tangent_flip = true
+
+[data.state]
+depth_test = true
+depth_write = false
+
+[data.layer_outputs]
+base_required = false
+weights = "layers"
+weight_input = "authored"
+height = "layers"
+weight_mask = true
+emission = true
+later_emission = ["interpolate", "modulate"]
+tint_mask = true
+mean_free_path = "unconsumed"
+side_response = false
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+weight_scale_param = "reference_layer_weight_scale"
+weight_scale_required = false
+
+[[data.local_operands]]
+operand = "surface"
+
+[[data.local_operands]]
+operand = "height_weight"
+scope = "later_layers"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l0_r87]
+resource = 87
+consumer = "emission"
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.words.l2_words]
+resource = 107
+
+[data.words.l2_r86]
+resource = 108
+
+[data.words.l2_r88]
+resource = 110
+
+[data.words.l2_r89]
+resource = 111
+
+[data.words.l3_words]
+resource = 118
+
+[data.words.l3_r86]
+resource = 119
+
+[data.words.l3_r88]
+resource = 121
+
+[data.words.l3_r89]
+resource = 122
+
+[data.words.l1_r87]
+resource = 98
+consumer = "emission"
+
+[data.words.l2_r87]
+resource = 109
+consumer = "emission"
+
+[data.words.l3_r87]
+resource = 120
+consumer = "emission"
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2
+l3_uv = 3
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_height"
+resource = 91
+layer = 1
+role = "height"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_color"
+resource = 103
+layer = 2
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_normal"
+resource = 104
+layer = 2
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_tint_mask"
+resource = 108
+layer = 2
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_gate"
+resource = 113
+layer = 2
+role = "gate"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_height"
+resource = 107
+layer = 2
+role = "height"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_color"
+resource = 119
+layer = 3
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_normal"
+resource = 120
+layer = 3
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_tint_mask"
+resource = 124
+layer = 3
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_gate"
+resource = 129
+layer = 3
+role = "gate"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_mask"
+resource = 122
+layer = 3
+role = "mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_height"
+resource = 123
+layer = 3
+role = "height"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_coverage_mask"
+resource = 74
+view = "native"
+coverage_only = true
+required = true
+
+[[data.local_images]]
+slot = "l1_emissive"
+resource = 89
+layer = 1
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l2_emissive"
+resource = 105
+layer = 2
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l3_emissive"
+resource = 121
+layer = 3
+role = "emission"
+view = "native"
+required = true
+
+[[data.coverage]]
+shader = "0f1d68af68be240fedb1548c0188c1ad7bd10165ba4bb30b082ff54fe6abb946"
+vertex = "b4bb688330d7fc7634a62d31131ce5d0f98f8e2736d24d3d54b0a1de55a09884"
+kind = 1
+
+[[data.coverage]]
+shader = "2342bdb84ccc5fc53ae1cda1d805e75ae8908d02c28d171418bf23235b0d54ad"
+vertex = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+kind = 2
+
+[[data.coverage]]
+shader = "ab76485af99a1a12e2a3071e4502ff187200a8d456c5d99d2e1c1ac65dcf9213"
+vertex = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+kind = 3
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"
+
+[[data.passes.alternatives]]
+ps = "0f1d68af68be240fedb1548c0188c1ad7bd10165ba4bb30b082ff54fe6abb946"
+vs = "b4bb688330d7fc7634a62d31131ce5d0f98f8e2736d24d3d54b0a1de55a09884"
+
+[[data.passes.alternatives]]
+ps = "2342bdb84ccc5fc53ae1cda1d805e75ae8908d02c28d171418bf23235b0d54ad"
+vs = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+
+[[data.passes.alternatives]]
+ps = "ab76485af99a1a12e2a3071e4502ff187200a8d456c5d99d2e1c1ac65dcf9213"
+vs = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+
+[data.passes.state]
+blend = "opaque"
+depth_test = true
+depth_write = true
+
+[data.sample_ranges]
+l0_color = "unit"
+l0_normal = "unit"
+l0_tint_mask = "unit"
+l0_emissive = "unit"
+l1_color = "unit"
+l1_normal = "unit"
+l1_tint_mask = "unit"
+l1_gate = "unit"
+l1_mask = "unit"
+l1_height = "unit"
+l2_color = "unit"
+l2_normal = "unit"
+l2_tint_mask = "unit"
+l2_gate = "unit"
+l2_mask = "unit"
+l2_height = "unit"
+l3_color = "unit"
+l3_normal = "unit"
+l3_tint_mask = "unit"
+l3_gate = "unit"
+l3_mask = "unit"
+l3_height = "unit"
+l0_coverage_mask = "unit"
+l1_emissive = "hdr"
+l2_emissive = "hdr"
+l3_emissive = "hdr"

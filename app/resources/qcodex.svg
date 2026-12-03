@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">QCoDex</title>
+  <desc id="desc">Three chamfered asset records slide out of an olive data holder. The front ivory record has an amber extraction tab.</desc>
+  <g transform="matrix(1 .18 0 1 26 20)">
+    <path fill="#394334" d="M20 0H120L140 20V144L120 164H20L0 144V20Z"/>
+    <path fill="#68745A" d="M20 0H120L140 20H20L0 20Z"/>
+    <path fill="#242D23" d="M30 24H110L116 30V134L110 140H30L24 134V30Z"/>
+  </g>
+  <g transform="matrix(1 .18 0 1 54 46)">
+    <path fill="#58664D" d="M12 0H36V12H68V0H92L104 12V116L92 128H12L0 116V12Z"/>
+  </g>
+  <g transform="matrix(1 .18 0 1 76 64)">
+    <path fill="#242D23" d="M16 4H40V16H72V4H96L108 16V120L96 132H16L4 120V16Z"/>
+    <path fill="#8B9578" d="M12 0H36V12H68V0H92L104 12V116L92 128H12L0 116V12Z"/>
+  </g>
+  <g transform="matrix(1 .18 0 1 106 82)">
+    <path fill="#B6BBA7" d="M18 4H42V16H74V4H98L110 16V120L98 132H18L6 120V16Z"/>
+    <path fill="#E8E5D6" d="M12 0H36V12H68V0H92L104 12V116L92 128H12L0 116V12Z"/>
+    <path fill="#AD7228" d="M104 46H116L122 52V86L116 92H104Z"/>
+    <path fill="#E7A53D" d="M98 42H110L116 48V82L110 88H98Z"/>
+  </g>
+</svg>

@@ -1,0 +1,199 @@
+{
+  "program": "layered_reference",
+  "manifest": {
+    "source": "map_ps93_reference.hlsl",
+    "libs": [
+      "qcm_map_layers",
+      "qcm_ps93_reference"
+    ],
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_atlas_phase",
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l2_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_atlas_phase",
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_tint",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l1_tint",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l2_tint",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_gate",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "id": "material.map_layered",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_layered_surface_of_map_materials"
+    }
+  }
+}

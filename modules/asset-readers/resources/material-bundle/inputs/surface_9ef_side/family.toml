@@ -1,0 +1,68 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+layer_capacity = 1
+
+[data.words]
+
+
+[[data.globals]]
+
+slot = "source_energy"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "source_noise"
+resource = 35
+view = "native"
+
+[[data.local_images]]
+
+slot = "source_color"
+resource = 71
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "source_normal"
+resource = 72
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "source_side"
+resource = 78
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "source_tx"
+resource = 77
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "source_gate"
+resource = 81
+view = "native"
+dimension = "d2"
+
+[data.register_banks]
+
+constant_registers = [8, 85, 86, 87, 88, 89, 90, 91, 93]

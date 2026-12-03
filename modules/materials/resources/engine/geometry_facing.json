@@ -1,0 +1,16 @@
+{
+  "program": "facing",
+  "manifest": {
+    "id": "engine.geometry",
+    "version": 1,
+    "name": "Face orientation inspection",
+    "description": "Explicit blue front and red back orientation inspection",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "geometry_material.hlsl",
+    "ray_surface": true,
+    "ray_camera_only": true,
+    "param": [{"name":"inspection_mode","type":"u32","default":2,"editable":false}]
+  }
+}

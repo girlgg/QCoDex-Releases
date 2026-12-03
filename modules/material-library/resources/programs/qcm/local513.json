@@ -1,0 +1,151 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.local513",
+    "ray_surface": true,
+    "version": 1,
+    "name": {
+      "text_id": "material.text.single_layer_local_channels_preview_lighting",
+      "args": [
+        "513"
+      ]
+    },
+    "description": {
+      "text_id": "material.text.original_and_normal_frame_before_instance_overrides_retains_private_visibility_actual_permits_runtime_tint_overrides",
+      "args": [
+        "RGB71/S",
+        "G72/GA",
+        "fragment",
+        "B",
+        "flag",
+        "/UV",
+        "buffer",
+        "T",
+        "discard"
+      ]
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "local513.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_local513"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original",
+          "args": [
+            "71 RGB",
+            "alpha S"
+          ]
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_private_visibility",
+          "args": [
+            "72 G",
+            "GA",
+            "B"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          0,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "param": [
+      {
+        "name": "frame_words",
+        "label": {
+          "text_id": "material.text.original_normal_frame_controls"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface_words",
+        "label": {
+          "text_id": "material.text.original_and_normal_coefficients",
+          "args": [
+            "S",
+            "G"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "tint_words",
+        "label": {
+          "text_id": "material.text.original_tint_coefficients"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_uv",
+        "label": {
+          "text_id": "material.text.original_scale_and_offset",
+          "args": [
+            "UV"
+          ]
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "editable": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,388 @@
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "primary"
+colors = "argb"
+color_consumers = ["r"]
+layer_capacity = 3
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "local_surface"
+instance_scale_scope = "layers"
+operation = "multiply"
+
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = false
+weights = "layers"
+emission = false
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = true
+side_film = true
+side_extra = false
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = true
+weight_input = "authored"
+thresholded_weight_mask = true
+height_multiply = false
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+
+[data.words.l1_words]
+resource = 96
+layer = 1
+lanes = 4
+
+[data.words.l1_r86]
+resource = 97
+layer = 1
+lanes = 4
+
+[data.words.l1_r87]
+resource = 98
+layer = 1
+lanes = 4
+
+[data.words.l1_r88]
+resource = 99
+layer = 1
+lanes = 4
+
+[data.words.l1_r89]
+resource = 100
+layer = 1
+lanes = 4
+
+[data.words.l2_words]
+resource = 107
+layer = 2
+lanes = 4
+
+[data.words.l2_r86]
+resource = 108
+layer = 2
+lanes = 4
+
+[data.words.l2_r87]
+resource = 109
+layer = 2
+lanes = 4
+
+[data.words.l2_r88]
+resource = 110
+layer = 2
+lanes = 4
+
+[data.words.l2_r89]
+resource = 111
+layer = 2
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+# Independent coverage pixel consumer; not a layer-weight gate.
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l0_mask"
+resource = 74
+layer = 0
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_color"
+resource = 103
+layer = 2
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_normal"
+resource = 104
+layer = 2
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_tint_mask"
+resource = 108
+layer = 2
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_gate"
+resource = 113
+layer = 2
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.side_consumers]
+
+[[data.local_operands]]
+operand = "surface"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "layers"
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+
+[data.words.l0_r93]
+resource = 93
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "transport_side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.words.l1_r90]
+resource = 101
+layer = 1
+lanes = 4
+
+[data.words.l1_r93]
+resource = 104
+layer = 1
+lanes = 4
+
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "transport_side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.words.l2_r90]
+resource = 112
+layer = 2
+lanes = 4
+
+[data.words.l2_r93]
+resource = 115
+layer = 2
+lanes = 4
+
+[[data.local_images]]
+slot = "l2_side"
+resource = 110
+layer = 2
+role = "transport_side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_operands]]
+operand = "transmission_log"
+scope = "base"
+
+[[data.local_operands]]
+operand = "sampled_thickness"
+scope = "base"
+
+[data.transport]
+ready_scope = "base"
+thickness = "always_sampled"
+mfp = "unconsumed"
+back = "ready"
+
+# Own full f107 actually reads these two current code images in the PS texture namespace.
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed"]
+view = "linear"
+required = true
+
+[[data.globals]]
+slot = "native_thin_film"
+resource = 36
+source_profile = "code_images_36"
+shader_sha256 = ["f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed"]
+view = "native"
+required = true

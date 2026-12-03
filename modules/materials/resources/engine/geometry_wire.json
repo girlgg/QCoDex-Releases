@@ -1,0 +1,17 @@
+{
+  "program": "wire",
+  "manifest": {
+    "id": "engine.geometry",
+    "version": 1,
+    "name": "Wire inspection",
+    "description": "Explicit unlit triangle edge inspection",
+    "shading_model": "unlit",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "source": "geometry_material.hlsl",
+    "ray_surface": true,
+    "ray_camera_only": true,
+    "param": [{"name":"inspection_mode","type":"u32","default":1,"editable":false}]
+  }
+}

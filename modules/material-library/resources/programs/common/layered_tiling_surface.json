@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.layered_tiling_surface",
+    "version": 1,
+    "name": "Layered tiling surface",
+    "description": "Placed surface with authored local shaping and two color and normal layers",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "deforms_vertices": true,
+    "source": "layered_tiling_surface.hlsl",
+    "vertex_entry": "shaped_surface_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "shape_origin", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "shape_controls", "type": "vec4f", "required": true, "default": [1, 0, 0, 0]},
+      {"name": "detail_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "detail_amounts", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "base_tint", "type": "vec3f", "required": true, "default": [0.5, 0.5, 0.5]}
+    ],
+    "texture": [
+      {"name": "base_color", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "base_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1.0, 0.0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}, "sampler_share_with": "base_color"},
+      {"name": "detail_color", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0.5],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}, "sampler_share_with": "base_color"},
+      {"name": "detail_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1.0, 1.0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}, "sampler_share_with": "base_color"}
+    ]
+  }
+}

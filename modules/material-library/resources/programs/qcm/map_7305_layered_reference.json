@@ -1,0 +1,378 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_7305_layered_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.layered_scene_reference_preview"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "map_7305_layered_reference.hlsl",
+    "libs": [
+      "qcm_7305_layered_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "map_7305_layered_reference_fragment",
+    "wire_fragment_entry": "fs_wire",
+    "texture_availability": true,
+    "param": [
+      {
+        "name": "source_mode",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "face_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "weight_uses_vertex_color",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_frame_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_screen_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_glint_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_weather_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_media_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_overlay_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_lighting_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_sampler_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "layer_count",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false,
+        "min": 1.0,
+        "max": 4.0
+      },
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "l0_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "prefix_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "bank0",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank1",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank3",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank4",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank5",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank6",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank7",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank8",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank9",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank10",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank11",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank12",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank13",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank14",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      }
+    ]
+  }
+}

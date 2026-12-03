@@ -1,0 +1,442 @@
+#include <qcodex/io/error.hpp>
+#include "world_transients.hpp"
+#include "fastfile/zone/source_requests.hpp"
+#include "../name_exchange_rules.hpp"
+#include <qcodex/io/path.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
+#include <cmath>
+#include <format>
+#include <limits>
+
+namespace qcodex::asset_readers::ff25::native {
+    namespace ff = fastfile;
+    namespace {
+
+        class WorldInputLease final : public asset::ISourceLease {
+        public:
+            std::vector<std::shared_ptr<const asset::ISourceLease>> leases;
+            std::vector<std::pair<std::filesystem::path, bool>> files;
+            bool verify(diagnostics::Failure &operation_failure) const override {
+                for (const auto &lease : leases) {
+                    if (lease) {
+                        if (!lease->verify(operation_failure)) {
+                            return false;
+                        }
+                    }
+                }
+                for (const auto &[path, regular] : files) {
+                    std::filesystem::file_status status;
+                    if (!io::query_status(path, status, operation_failure)) {
+                        return false;
+                    }
+                    if (std::filesystem::is_regular_file(status) != regular) {
+                        operation_failure =
+                            diagnostics::Failure{"source_changed", "Declared transient file membership changed"};
+                        return false;
+                    }
+                }
+                return true;
+            }
+        };
+
+        /** @brief 读取同一原缓冲组的描述符与字节范围，不复制可由图借出的数据。 */
+        bool read_neural_grid_buffers(const ff::PackageGraph &graph,
+            ff::zone::View group,
+            std::span<NeuralGridBuffer> output,
+            diagnostics::Failure &failure) {
+            std::optional<ff::zone::View> descriptors, payload;
+            if (!graph.resolve(group, 8, descriptors, failure) || !graph.resolve(group, 16, payload, failure)) {
+                return false;
+            }
+            if (!descriptors || !payload) {
+                failure = {"missing_dependency", "FF25 neural light grid is missing its descriptors or buffer bytes"};
+                return false;
+            }
+            constexpr std::size_t descriptor_size = 16;
+            if (descriptors->size != output.size() * descriptor_size) {
+                failure = {"unsupported_layout", "FF25 neural light grid has an unverified buffer table"};
+                return false;
+            }
+            ff::ByteSpan fields;
+            if (!graph.bytes(*descriptors, fields, failure)) {
+                return false;
+            }
+            for (auto &buffer : output) {
+                buffer.flags = ff::zone::decode<std::uint32_t>(fields.first(4));
+                buffer.offset = ff::zone::decode<std::uint32_t>(fields.subspan(4, 4));
+                buffer.stride = ff::zone::decode<std::uint32_t>(fields.subspan(8, 4));
+                buffer.count = ff::zone::decode<std::uint32_t>(fields.subspan(12, 4));
+                const auto size = std::uint64_t(buffer.stride) * buffer.count;
+                if (buffer.offset > payload->size || size > payload->size - buffer.offset ||
+                    size > std::numeric_limits<std::uint32_t>::max() || (buffer.count && !buffer.stride)) {
+                    failure = {"invalid_content", "FF25 neural light grid buffer extends beyond its source allocation"};
+                    return false;
+                }
+                if (size && !graph.subview(*payload, buffer.offset, size, buffer.bytes, failure)) {
+                    return false;
+                }
+                fields = fields.subspan(descriptor_size);
+            }
+            return true;
+        }
+
+        /** @brief 读取原计算通道的 t0–t8 源范围及 cb4 中由状态行直接提供的空间参数。 */
+        bool read_neural_grid_state(
+            const ff::PackageGraph &graph, ff::zone::View view, NeuralGridState &state, diagnostics::Failure &failure) {
+            ff::ByteSpan fields;
+            if (!graph.bytes(view, fields, failure)) {
+                return false;
+            }
+            if (fields.size() != 0x88) {
+                failure = {"unsupported_layout", "FF25 neural light grid state is not the verified 136-byte record"};
+                return false;
+            }
+            // MP 087c53db–087c5474 / SP 086362cb–08636364 提取包围盒、整数网格尺寸及单元尺度。
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                const auto shift = axis * 4;
+                state.minimum[axis] = ff::zone::decode<float>(fields.subspan(0x3c + shift, 4));
+                state.maximum[axis] = ff::zone::decode<float>(fields.subspan(0x48 + shift, 4));
+                state.cells[axis] = ff::zone::decode<std::uint32_t>(fields.subspan(0x54 + shift, 4));
+                if (!std::isfinite(state.minimum[axis]) || !std::isfinite(state.maximum[axis])) {
+                    failure = {"invalid_content", "FF25 neural light grid has non-finite bounds"};
+                    return false;
+                }
+            }
+            state.cell_size = ff::zone::decode<float>(fields.subspan(0x60, 4));
+            const auto count = ff::zone::decode<std::int32_t>(fields.subspan(0x38, 4));
+            if (count < 0 || !std::isfinite(state.cell_size)) {
+                failure = {"invalid_content", "FF25 neural light grid has invalid spatial or variant data"};
+                return false;
+            }
+            // MP 087c4b22–087c4c30 / SP 08635a12–08635b20 取两组输入。MP 087c568a/087c56b6
+            // 将第二组第 0 项分配给 t8，第一组第 7 项分配给 t7。
+            if (!read_neural_grid_buffers(graph, view, state.buffers, failure)) {
+                return false;
+            }
+            if (!count) {
+                return true;
+            }
+            std::optional<ff::zone::View> variants, mask_table;
+            if (!graph.resolve(view, 0x28, variants, failure) || !graph.resolve(view, 0x30, mask_table, failure)) {
+                return false;
+            }
+            constexpr std::size_t group_stride = 40;
+            if (!variants || !mask_table) {
+                failure = {"missing_dependency", "FF25 neural light grid variant groups or masks are unbound"};
+                return false;
+            }
+            if (variants->size != std::uint64_t(count) * group_stride || mask_table->size != std::uint64_t(count) * 8) {
+                failure = {"unsupported_layout", "FF25 neural light grid variant tables have unexpected extents"};
+                return false;
+            }
+            ff::ByteSpan masks;
+            if (!graph.bytes(*mask_table, masks, failure)) {
+                return false;
+            }
+            for (std::size_t index = 0; index < std::size_t(count); ++index) {
+                ff::zone::View group;
+                NeuralGridVariant variant;
+                if (!graph.subview(*variants, index * group_stride, group_stride, group, failure) ||
+                    !read_neural_grid_buffers(graph, group, std::span(&variant.buffer, 1), failure)) {
+                    return false;
+                }
+                variant.mask = ff::zone::decode<std::uint64_t>(masks.subspan(index * 8, 8));
+                state.variants.push_back(variant);
+            }
+            return true;
+        }
+    } // namespace
+
+    bool read_neural_grid_header(
+        const ff::PackageGraph &graph, ff::zone::View grid, NeuralGridHeader &output, diagnostics::Failure &failure) {
+        ff::ByteSpan fields;
+        if (!graph.bytes(grid, fields, failure)) {
+            return false;
+        }
+        if (fields.size() != 0x90) {
+            failure = {"unsupported_layout", "FF25 neural light grid is not the verified 144-byte record"};
+            return false;
+        }
+        const auto count = ff::zone::decode<std::int32_t>(fields.subspan(0x80, 4));
+        if (count < 0 || std::uint32_t(count) > std::numeric_limits<std::uint32_t>::max() / 8) {
+            failure = {"invalid_content", "FF25 neural light grid state count exceeds the supported source extent"};
+            return false;
+        }
+        NeuralGridHeader result;
+        result.state_count = static_cast<std::uint32_t>(count);
+        // MP 087c6258–087c6277 / SP 08637148–08637167 从原网格头选取回退 SH 的作者坐标。
+        if (fields[0] != 0) {
+            auto &point = result.authored_point.emplace();
+            for (std::size_t axis = 0; axis < point.size(); ++axis) {
+                point[axis] = ff::zone::decode<float>(fields.subspan(4 + axis * 4, 4));
+                if (!std::isfinite(point[axis])) {
+                    failure = {"invalid_content", "FF25 neural light grid has a non-finite authored sampling point"};
+                    return false;
+                }
+            }
+        }
+        output = result;
+        return true;
+    }
+
+    bool read_neural_grid_states(const ff::PackageGraph &graph,
+        ff::zone::View grid,
+        const NeuralGridHeader &header,
+        std::vector<std::optional<NeuralGridState>> &output,
+        diagnostics::Failure &failure) {
+        std::vector<std::optional<NeuralGridState>> states;
+        if (header.state_count) {
+            std::optional<ff::zone::View> table;
+            if (!graph.resolve(grid, 0x88, table, failure)) {
+                return false;
+            }
+            if (!table) {
+                failure = {"missing_dependency", "FF25 neural light grid state table is unbound"};
+                return false;
+            }
+            if (table->size != std::uint64_t(header.state_count) * 8) {
+                failure = {"unsupported_layout", "FF25 neural light grid state table differs from its declared count"};
+                return false;
+            }
+            states.resize(header.state_count);
+            // MP 087c653b–087c6549 / SP 0863742b–08637439 顺原指针表按光照状态取行。
+            for (std::size_t index = 0; index < states.size(); ++index) {
+                std::optional<ff::zone::View> view;
+                if (!graph.resolve(*table, index * 8, view, failure) ||
+                    (view && !read_neural_grid_state(graph, *view, states[index].emplace(), failure))) {
+                    return false;
+                }
+            }
+        }
+        output = std::move(states);
+        return true;
+    }
+
+    bool read_transient_files(const ff::PackageGraph &graph,
+        ff::zone::View header,
+        std::vector<TransientFile> &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop) {
+        return read_transient_file_fields(graph, header, operation_output, operation_failure, stop);
+    }
+    struct WorldTransientSources::Impl {
+        const ff::PackageLoader &packages;
+        source::SourceContext installation;
+        std::shared_ptr<const ff::PackageGraph> parent;
+        std::uint64_t world;
+        std::stop_token stop;
+        std::optional<std::vector<TransientFile>> files;
+        std::vector<asset::SourceReceipt> receipts;
+        std::shared_ptr<WorldInputLease> lease = std::make_shared<WorldInputLease>();
+    };
+    WorldTransientSources::WorldTransientSources(const ff::PackageLoader &packages,
+        const source::SourceContext &installation,
+        std::shared_ptr<const ff::PackageGraph> parent,
+        std::uint64_t world,
+        std::stop_token stop)
+        : impl(std::make_unique<Impl>(packages, installation, std::move(parent), world & ff::zone::name_mask, stop)) {}
+    WorldTransientSources::~WorldTransientSources() = default;
+    bool WorldTransientSources::read(std::uint32_t index,
+        std::optional<WorldZoneSource> &operation_output,
+        diagnostics::Failure &operation_failure) {
+        auto &s = *impl;
+        if ((s.stop).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        if (!s.files) {
+            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> metadata;
+            if (!s.parent->assets_by_name(76, s.world, metadata, operation_failure)) {
+                return false;
+            }
+            if (!metadata) {
+                operation_failure =
+                    diagnostics::Failure{"input_missing", "World has no verified streaming file manifest"};
+                return false;
+            }
+            if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
+                std::vector<TransientFile> read_1;
+                if (!read_transient_files(*s.parent, *metadata, read_1, attempt_1_failure, s.stop)) {
+                    return false;
+                }
+                s.files = std::move(read_1);
+                return true;
+            }()) {
+                const auto &e = attempt_1_failure;
+                if (e.code != "invalid_streaminginfo") {
+                    operation_failure = diagnostics::Failure(e);
+                    return false;
+                }
+                operation_failure = diagnostics::Failure{
+                    "dependency_unresolved", localization::Text("Invalid world file manifest: ") + e.message};
+                return false;
+            }
+        }
+        if (index >= s.files->size()) {
+            operation_failure = diagnostics::Failure{
+                "input_missing", std::format("World transient {} is outside its declared file table", index)};
+            return false;
+        }
+        const auto &file = s.files->at(index);
+        std::filesystem::path relative;
+        if (!io::decode_path(file.name, relative, operation_failure)) {
+            return false;
+        }
+        if (relative.is_absolute()) {
+            operation_failure =
+                diagnostics::Failure{"unsupported_layout", "Transient filename is not a local file-table member"};
+            return false;
+        }
+        if (relative.extension().empty()) {
+            relative += L".ff";
+        }
+        if (!io::filename_equals(relative.extension(), L".ff")) {
+            operation_failure = diagnostics::Failure{"unsupported_layout", "Transient member is not a FastFile"};
+            return false;
+        }
+        const auto path = s.parent->zones()[0].source.path.parent_path() / relative;
+        std::filesystem::file_status status;
+        if (!io::query_status(path, status, operation_failure)) {
+            return false;
+        }
+        const bool regular = std::filesystem::is_regular_file(status);
+        s.lease->files.emplace_back(path, regular);
+        if (!regular) {
+            operation_failure = diagnostics::Failure{
+                "input_missing", std::format("Declared world transient file is unavailable: {}", file.name)};
+            return false;
+        }
+        bool same;
+        if (!io::same_file(path, s.parent->zones()[0].source.path, same, operation_failure)) {
+            return false;
+        }
+        auto graph = s.parent;
+        if (!same) {
+            std::shared_ptr<const qcodex::asset_readers::ff25::native::fastfile::PackageGraph> dependency;
+            if (!s.packages.open_dependent(s.installation,
+                    path,
+                    *s.parent,
+                    {.mode = ff::zone::Scope::Mode::complete, .isolate_failures = true},
+                    dependency,
+                    operation_failure,
+                    s.stop)) {
+                return false;
+            }
+            graph = std::move(dependency);
+        }
+        const auto &primary = graph->zones()[0];
+        std::optional<ff::zone::View> root;
+        for (const auto &record : primary.session->records()) {
+            if (record.kind == 42 && record.name_key && (*record.name_key & ff::zone::name_mask) == file.key) {
+                if (record.diagnostic) {
+                    operation_failure = diagnostics::Failure{record.diagnostic->code, record.diagnostic->message};
+                    return false;
+                }
+                if (!record.header) {
+                    operation_failure =
+                        diagnostics::Failure{"input_missing", "Declared transient asset has no verified header"};
+                    return false;
+                }
+                if (root) {
+                    operation_failure = diagnostics::Failure{
+                        "dependency_unresolved", "Transient file has ambiguous duplicate world-zone roots"};
+                    return false;
+                }
+                root = record.header;
+            }
+        }
+        if (!root) {
+            operation_failure = diagnostics::Failure{"input_missing",
+                std::format(
+                    "Declared world transient {} file {} has no asset with key 0x{:016x}", index, file.name, file.key)};
+            return false;
+        }
+        qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
+        if (!graph->bytes(*root, bytes, operation_failure)) {
+            return false;
+        }
+        if (root->size != 392 && root->size != 400) {
+            operation_failure =
+                diagnostics::Failure{"unsupported_layout", "World transient header layout is unsupported"};
+            return false;
+        }
+        // SP392 的绘制表从 +0x18 起，分区序号在 +0x14；+0x10 保留为独立原始字段。
+        const auto slot = root->size == 400 ? 24u : 20u;
+
+        std::uint32_t declared_zone_index;
+        if (!ff::u32(bytes, slot, declared_zone_index, operation_failure)) {
+            return false;
+        }
+        std::uint64_t asset_key;
+        if (!ff::u64(bytes, 0, asset_key, operation_failure)) {
+            return false;
+        }
+        bool declaration_matches = declared_zone_index == index && (asset_key & ff::zone::name_mask) == file.key;
+        if (root->size == 400) {
+            std::uint64_t owner_world;
+            if (!ff::u64(bytes, 16, owner_world, operation_failure)) {
+                return false;
+            }
+            declaration_matches = declaration_matches && (owner_world & ff::zone::name_mask) == s.world;
+        }
+        if (!declaration_matches) {
+            operation_failure = diagnostics::Failure{"invalid_content",
+                std::format(
+                    "Declared world transient {} file {} key 0x{:016x}: header zone {} differs from file-table index or owner world 0x{:016x}",
+                    index,
+                    file.name,
+                    file.key,
+                    declared_zone_index,
+                    s.world)};
+            return false;
+        }
+
+        if (!primary.source.lease->verify(operation_failure) || !graph->verify(operation_failure)) {
+            return false;
+        }
+        if (s.stop.stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        s.receipts.push_back(primary.source);
+        // 保留该文件头所消费的完整父图与具名引用约束，不只保留本文件的物理收据。
+        s.lease->leases.push_back(graph->source_lease());
+        operation_output = WorldZoneSource{std::move(graph), *root};
+        return true;
+    }
+    bool WorldTransientSources::resolve(ff::zone::View world,
+        std::size_t slot_base,
+        std::uint32_t partition,
+        WorldZoneSource &output,
+        diagnostics::Failure &failure) {
+        std::optional<ff::zone::View> resident;
+        if (!impl->parent->asset_field(world, slot_base + std::size_t(partition) * 8, 42, resident, failure)) {
+            return false;
+        }
+        if (resident) {
+            output = {impl->parent, *resident};
+            return true;
+        }
+        std::optional<WorldZoneSource> external;
+        if (!read(partition, external, failure)) {
+            return false;
+        }
+        if (!external) {
+            failure = {"missing_dependency", "World partition has no native asset"};
+            return false;
+        }
+        output = std::move(*external);
+        return true;
+    }
+    void WorldTransientSources::bind(asset::SourceReceipt &result) const {
+        auto combined = std::make_shared<WorldInputLease>(*impl->lease);
+        combined->leases.push_back(result.lease);
+        for (const auto &source : impl->receipts) {
+            result.components.insert(result.components.end(), source.components.begin(), source.components.end());
+            result.membership.insert(result.membership.end(), source.membership.begin(), source.membership.end());
+        }
+        result.lease = std::move(combined);
+    }
+} // namespace qcodex::asset_readers::ff25::native

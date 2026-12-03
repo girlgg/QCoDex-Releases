@@ -1,0 +1,15 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.inactive_surface",
+    "version": 1,
+    "name": "Inactive surface",
+    "description": "Render zero premultiplied color with read-only depth for a source-disabled surface",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "source": "inactive_surface.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false
+  }
+}

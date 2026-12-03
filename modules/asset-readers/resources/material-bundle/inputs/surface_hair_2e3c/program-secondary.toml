@@ -1,0 +1,44 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_transform = "scrolling"
+secondary_coordinates = true
+image_sources = [71, 72, 81, 87, 88, 97]
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "source_noise"
+resource = 35
+view = "native"
+
+[data.layer_outputs]
+
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+emission = false
+weight_mask = true
+height = "base"
+mean_free_path = true
+side_response = true
+execution_presence = true
+
+[data.register_banks]
+
+constant_registers = [8, 9, 10, 36, 77, 85, 86, 87, 88, 89, 90, 93, 96, 97, 98, 99, 100, 101, 104]

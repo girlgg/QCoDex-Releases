@@ -1,0 +1,298 @@
+#pragma once
+#include <qcodex/asset/physics.hpp>
+#include <qcodex/diagnostics/failure.hpp>
+#include <qcodex/materials/source_materials.hpp>
+#include <qcodex/render/spatial.hpp>
+#include <qcodex/render/renderer.hpp>
+#include <qcodex/render/geometry.hpp>
+#include <qcodex/render/scene_techniques.hpp>
+#include <string_view>
+
+namespace qcodex::render {
+    struct AtmosphericFog;
+    struct CloudShape;
+    struct GlobalWindResources;
+    struct ProjectedWeather;
+    struct MapClassifiedWeather;
+    struct BakedVolumeLighting;
+    struct StaticDecalInputs;
+    struct SkyAtlas;
+    struct WaterCoverage;
+}
+namespace qcodex::preview {
+    /** @brief 本次视图的原生材质或明确检查方式，与渲染技术独立。 */
+    enum class MaterialDisplay {
+        native,
+        geometry,
+        wire,
+        face_orientation
+    };
+    /** @brief 显示方式的稳定报告标识，不表示原生支持程度。 */
+    constexpr std::string_view material_display_name(MaterialDisplay display) {
+        switch (display) {
+        case MaterialDisplay::native:
+            return "native";
+        case MaterialDisplay::geometry:
+            return "geometry";
+        case MaterialDisplay::wire:
+            return "wire";
+        case MaterialDisplay::face_orientation:
+            return "face_orientation";
+        }
+        return "native";
+    }
+    using SkeletonDisplay = render::SkeletonDisplay;
+    using GeometryPose = render::ScenePose;
+
+    /** @brief 同一选择项的连续叠加顶点。前段为三角形，后段为线段。 */
+    struct CollisionDraw {
+        std::uint32_t first = 0, triangles = 0, lines = 0;
+    };
+    /** @brief 只读碰撞图层，顶点已置于现有视口显示矩阵的输入坐标。 */
+    struct CollisionDisplay {
+        std::shared_ptr<const asset::ModelPhysics> source;
+        std::vector<asset::Vec3> vertices;
+        std::vector<CollisionDraw> draws;
+    };
+
+    /** @brief 将已核验骨架世界姿态转换为辅助显示；调用期间借用输入，成功后输出独立有效。 */
+    bool prepare_pose_skeleton(const asset::SkeletonData &,
+        std::span<const asset::BoneTransform>,
+        SkeletonDisplay &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {});
+    /**
+     * @brief 已准备网格及其共享不可变材质实例。
+     */
+    struct PreparedMeshGeometry : render::MeshGeometry {
+        std::shared_ptr<const materials::Instance> material;
+        /// @brief 此绘制分区内所有三角形共同归属的可切换骨骼。
+        std::optional<std::uint32_t> visibility_bone;
+        /// @brief 真实来源与原始材质槽，仅用于定位；组装重编号保留该来源。
+        std::optional<asset::AssetRef> source;
+        std::uint32_t material_slot = 0;
+        std::string material_key;
+        /// @brief 保留原生准备诊断及算法支持；执行占位不得提升这些结论。
+        std::optional<asset::DataDiagnostic> material_diagnostic;
+        material::SupportAssessment material_support;
+        /// @brief 提供方原始选定程序身份；即使实例准备失败也保留已知字段。
+        materials::ProgramKey native_program;
+        /// @brief 原生几何 / 实例输入已闭合；不由执行占位成功反推。
+        bool material_inputs_prepared = false;
+        /// @brief 原材质技术均混合颜色且只读深度，用于阻止诊断面写入地图深度。
+        bool native_read_only_blend = false;
+        /// @brief 原始材质声明并消费该地图的投影天气路径。
+        bool projected_weather_receiver = false;
+        /// @brief 受体使用的已准备分区图集，缺省表示没有表面光照图输入。
+        std::optional<std::uint32_t> surface_lightmap;
+        /// @brief 单独保存原始光照图 UV；材质自己的 UV 通道保持原值。
+        std::vector<asset::Vec2> lightmap_coordinates;
+        /// @brief 已准备的本 mesh 不可变原始 shader 源字节；实际 pass 单独绑定，不跨文档共享可变状态。
+        std::vector<std::uint8_t> source_buffer;
+    };
+    /** @brief 指定地图天气行在预览中可用的表面参数。 */
+    struct SceneSurfaceWeather {
+        float base_wetness = 0;
+        std::optional<float> rain_strength;
+    };
+    /** @brief 单个原相机区及其可供前向帧绑定的冻结投影。 */
+    struct PreparedProjectedWeatherRegion {
+        std::uint32_t source_row = 0;
+        std::optional<asset::SceneEnvironmentCellBounds> bounds;
+        bool has_geometry = false;
+        std::shared_ptr<const render::ProjectedWeather> projection;
+    };
+    /** @brief 保留普通环境行的原选择器与已冻结光源。 */
+    struct PreparedDirectionalLightSelection {
+        std::uint16_t selector = 0;
+        std::optional<render::SceneLight> light;
+    };
+    /** @brief 原天空间接光的显式 B 状态编号及权重，状态 0 为原默认状态。 */
+    struct SkyIrradianceFallbackTransition {
+        std::uint32_t state = 0;
+        float weight = 0;
+    };
+    /** @brief 按原状态过渡准备的帧资源及实际插值路径。 */
+    struct SkyIrradianceTransitionReplay {
+        std::shared_ptr<const render::MapSkyIrradiance> resources;
+        bool svd_constants_blended = false;
+        bool fallback_blended = false;
+    };
+    /** @brief 一次显式原环境状态重放的行和天空输入。 */
+    struct SceneEnvironmentReplay {
+        std::uint32_t row = 0;
+        std::optional<std::uint32_t> sky_atlas;
+        std::uint32_t light_state = 0;
+        /// @brief 提供前向天空资源选择，包括已选状态无可用图集的值。
+        [[nodiscard]] std::uint32_t shader_atlas() const {
+            return sky_atlas.value_or(UINT32_MAX);
+        }
+    };
+    /** @brief 一个原光照掩码及按原行准备的不可变天空间接光资源。 */
+    struct PreparedMapSkyIrradiance {
+        std::uint64_t mask;
+        std::shared_ptr<const render::MapSkyIrradiance> resources;
+    };
+    /**
+     * @brief 场景几何、骨架显示与参考关节的共享准备结果。
+     */
+    struct SceneGeometry {
+        /// @brief 只在视图计划中选择的内置材质，不替换 meshes 的原生准备。
+        std::shared_ptr<const materials::Instance> diagnostic_material, inspection_material;
+        std::shared_ptr<const materials::Instance> wire_material, facing_material;
+        std::vector<PreparedMeshGeometry> meshes;
+        std::shared_ptr<const render::SkyAtlas> sky_atlas;
+        std::vector<std::shared_ptr<const render::SkyAtlas>> sky_alternatives;
+        std::vector<render::SkyRegion> sky_regions;
+        std::optional<asset::SceneEnvironmentOverrides> environment_overrides;
+        /// @brief 按原正编号选择状态；编号当前地图不可用时返回空。
+        [[nodiscard]] std::optional<SceneEnvironmentReplay> environment_replay(std::uint32_t state) const;
+        /// @brief 按实际图集索引借用天空资源。
+        [[nodiscard]] const render::SkyAtlas *sky_for_atlas(std::optional<std::uint32_t> atlas) const;
+        /** @brief 借用原天空区的图集。空区使用默认图集，区内未绑定时返回空。 */
+        [[nodiscard]] const render::SkyAtlas *sky_for_region(const render::SkyRegion *region) const;
+        std::shared_ptr<const render::WaterCoverage> water_coverage;
+        /// @brief 已准备的地图静态主光，只有确认来源时才存在。
+        std::optional<render::SceneLight> map_directional_light;
+        std::vector<PreparedDirectionalLightSelection> map_directional_light_rows;
+        /// @brief 选择相机所在的普通环境行，0 为默认行。
+        [[nodiscard]] std::uint32_t map_environment_row(const std::array<float, 3> &display_eye) const;
+        /// @brief 借用已准备的原主光，作者关闭或未绑定的行返回空。
+        [[nodiscard]] const std::optional<render::SceneLight> &map_directional_light_at(std::uint32_t row) const;
+        std::vector<render::MapSpotLight> map_spot_lights;
+        std::shared_ptr<const render::PassResource> map_light_profiles;
+        std::shared_ptr<const render::MapAreaLighting> map_area_lighting;
+        std::shared_ptr<const render::MapReflectionLighting> map_reflection_lighting;
+        std::shared_ptr<const render::MapSkyIrradiance> map_sky_irradiance;
+        std::vector<PreparedMapSkyIrradiance> map_sky_irradiance_variants;
+        /// @brief 普通视图选用状态 0，显式重放按原顺序匹配掩码。
+        [[nodiscard]] std::shared_ptr<const render::MapSkyIrradiance> sky_irradiance_for_state(
+            std::uint32_t state) const;
+        /**
+         * @brief 为前向视图准备原 A/B 基底偏置、直接边界系数及高处球谐常量，纹理继续沿用 A。
+         * @param[out] output 成功时返回本次视图绑定，零权重或无原行变化时无需覆盖。
+         * @param[out] failure 仅返回 false 时有效。
+         */
+        bool replay_sky_irradiance_transition(std::uint32_t state_a,
+            const SkyIrradianceFallbackTransition &transition,
+            SkyIrradianceTransitionReplay &output,
+            diagnostics::Failure &failure) const;
+        std::shared_ptr<const render::PassResource> color_grade;
+        std::optional<render::VeilConfiguration> veil;
+        std::optional<render::LocalExposureConfiguration> local_exposure;
+        std::shared_ptr<const render::AtmosphericFog> atmospheric_fog;
+        /// @brief 已准备的原 Vision 雾状态，编号从 1 开始。
+        std::vector<std::shared_ptr<const render::AtmosphericFog>> atmospheric_fog_states;
+        /** @brief 取得指定原雾状态，编号为 0 时返回默认雾的资源。 */
+        std::shared_ptr<const render::AtmosphericFog> fog_for_state(std::uint32_t index) const;
+        std::shared_ptr<const render::CloudShape> cloud_shape;
+        /// @brief 在同一场景各视图之间保留的普通云散射空间参数。
+        std::optional<asset::SceneCloudGainField> cloud_gain_field;
+        /** @brief 以当前显示相机计算来源空间的云直射倍率。空值沿用固定来源参数。 */
+        [[nodiscard]] std::optional<float> cloud_directional_gain(
+            const asset::Vec3 &display_eye, const render::Matrix &inverse_view_projection) const;
+        /// @brief 原始天气行的静态云体。多个行可以共用同一份上传输入。
+        std::vector<std::shared_ptr<const render::CloudShape>> weather_cloud_shapes;
+        /// @brief 选用指定原行或各行共有的云体，或返回独立静态来源。
+        [[nodiscard]] std::shared_ptr<const render::CloudShape> cloud_shape_for_weather(
+            std::optional<std::uint32_t> row) const;
+        std::shared_ptr<const render::GlobalWindResources> global_wind;
+        std::vector<PreparedProjectedWeatherRegion> projected_weather_regions;
+        std::optional<SceneSurfaceWeather> projected_surface_weather;
+        /** @brief 根据当前显示相机选择原投影行；行存在时深度资源仍可缺席。 */
+        [[nodiscard]] const PreparedProjectedWeatherRegion *projected_weather_for_eye(const asset::Vec3 &) const;
+        /// @brief 保留已校验的原始天气行和来源，视图选择在成帧时生效。
+        std::optional<asset::SceneWeather> map_weather;
+        /// @brief 各视图共享的原遮挡树上传内容。单帧深度阵列由渲染器独立生成。
+        std::shared_ptr<const render::MapWeatherDepth> map_weather_depth;
+        /// @brief 当前相机的俯视天气深度投影。数值保留原始来源坐标和单位。
+        struct WeatherDepthView {
+            /// @brief 由粗到细排列，half_extent 为正方形投影视区的半边长。
+            struct Cascade {
+                asset::Vec2 center;
+                float half_extent;
+                std::uint32_t texel_step;
+                /// @brief 与此级联视区相交的已准备瓦片数。旧归档没有瓦片网格时为空。
+                std::optional<std::size_t> prepared_tiles;
+            };
+            asset::Vec2 height_range;
+            std::uint32_t edge_texels;
+            std::vector<Cascade> cascades;
+        };
+        /// @brief 在来源 XY 格点对齐当前显示相机，并按 World 的 Z 包络计算深度区间。
+        [[nodiscard]] std::optional<WeatherDepthView> weather_depth_for_eye(const asset::Vec3 &display_eye) const;
+        /// @brief 已准备的静态分类天气帧，保留每个原天气行的对应位置。
+        std::vector<std::shared_ptr<const render::MapClassifiedWeather>> classified_weather_rows;
+        /// @brief 查找显式天气行或唯一原行的已准备静态层。歧义或未准备时返回空。
+        [[nodiscard]] std::shared_ptr<const render::MapClassifiedWeather> classified_weather_for_row(
+            std::optional<std::uint32_t> row) const;
+        /// @brief 按选中行的原时长和结束策略，把流逝秒数转换为曲线相位。
+        [[nodiscard]] std::optional<float> weather_phase_for_time(
+            std::optional<std::uint32_t> row, double elapsed_seconds) const;
+        /// @brief 返回选中行在原始曲线相位的参数；未选择的多行地图只返回已证的共同基底。
+        [[nodiscard]] std::optional<SceneSurfaceWeather> surface_weather(
+            std::optional<std::uint32_t> row, float phase = 0.f) const;
+        /// @brief 各实际模型放置所需的区内采样输入，按绘制选择对应的分区体。
+        std::vector<std::shared_ptr<const render::BakedVolumeLighting>> baked_volumes;
+        std::vector<render::SurfaceLightmap> surface_lightmaps;
+        /// @brief 原默认状态与三个可显式重放状态的表面图集增益。空值表示来源未声明此尺度。
+        /// @brief 原状态的二进制照度指数，供图集照度及天空间接光状态换算共用。
+        std::array<std::optional<std::int32_t>, 4> light_state_exponents{};
+        /// @brief 按当前原 World 光照状态返回图集入射光的线性倍率。
+        [[nodiscard]] std::optional<float> surface_lightmap_scale(std::uint32_t state) const;
+        std::shared_ptr<const render::StaticDecalInputs> decals;
+        /// @brief 已把表面 UV 交给明确声明光照图合同的材质网格数。
+        std::uint32_t surface_lightmap_receivers = 0;
+        /// @brief 在前向原生材质中具备明确光照图消费合同的受体数。
+        std::uint32_t native_surface_lightmap_receivers = 0;
+        /// @brief 由场景文档准备的地图使用原始场景光照作为默认值。
+        bool map_scene = false;
+        bool model_slots = false;
+        /// @brief 已核验来源尺度；0 表示未知，显示矩阵不修改原始资产单位。
+        float source_units_per_meter = 0;
+        /// @brief 原生几何的竖直方向，显示矩阵仍只归一化尺度和位置。
+        asset::SourceUpAxis source_up_axis = asset::SourceUpAxis::unspecified;
+        /// @brief 每米对应的显示距离；仅适用于准备链产生的均匀显示变换。
+        float display_units_per_meter() const {
+            return source_units_per_meter * std::hypot(display_model[0], display_model[1], display_model[2]);
+        }
+        /// @note 绑定 / 参考姿态变形矩阵；后续动画姿态消费者提供 current-world × inverse-reference 值。
+        std::vector<render::Matrix> reference_joints;
+        SkeletonDisplay skeleton;
+        std::shared_ptr<const CollisionDisplay> collision;
+        /// @note 仅作显示归一化，每个顶点保留来源坐标。
+        render::Matrix display_model = render::identity_matrix;
+    };
+    /// @brief 核对程序输入是否能由内置基本体生成；缺少原生通道时返回具体原因。
+    bool material_primitive_compatible(const materials::MaterialProgram &, diagnostics::Failure &);
+    /** @brief 准备原有单位球 / 平面；shape 为 1 / 2，不伪造原生来源或材质附加通道。 */
+    bool prepare_material_primitive(std::shared_ptr<const materials::Instance>,
+        int shape,
+        SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {});
+    /** @brief 准备模型网格及参考姿态；owner 非空时保留不可变来源并按需打包顶点，取消 / 失败不发布输出。 */
+    bool prepare_model_geometry(const asset::ModelGeometry &,
+        const materials::PreparedMaterials &,
+        SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {},
+        std::shared_ptr<const void> owner = {});
+    /** @brief 按真实场景放置和材质映射准备网格，保留来源坐标；display_model 仅用于显示归一化。 */
+    bool prepare_scene_geometry(const asset::SceneGeometry &,
+        const materials::PreparedMaterials &,
+        const render::Matrix &display_model,
+        SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {},
+        std::shared_ptr<const void> owner = {});
+    /** @brief 准备提供方普通几何及可选已核验骨架；材质投影通道由提供方 / MaterialGeometry 准备。 */
+    bool prepare_geometry_preview(const asset::SceneGeometry &,
+        const asset::SkeletonData *,
+        const materials::PreparedMaterials &,
+        const render::Matrix &display_model,
+        SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {},
+        std::shared_ptr<const void> owner = {});
+} // namespace qcodex::preview

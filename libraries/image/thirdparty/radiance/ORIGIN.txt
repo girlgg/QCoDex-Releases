@@ -1,0 +1,5 @@
+Radiance RGBE decoding adapted in src/radiance.cpp from image 0.25.10.
+Source: https://github.com/image-rs/image/blob/v0.25.10/src/codecs/hdr/decoder.rs
+License: MIT (LICENSE-MIT alongside this file).
+Retains strict RADIANCE, -Y/+X and flat/old/component RLE input behavior.
+The consuming preview preserves its original dimensions and radiance limits.

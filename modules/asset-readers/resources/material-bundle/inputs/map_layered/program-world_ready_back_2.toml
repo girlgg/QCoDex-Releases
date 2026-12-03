@@ -1,0 +1,248 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_layered"
+world_weight_channels = ["r", "g"]
+layer_activation = "nonzero_control_words"
+depth_prepared = true
+uv_source = "world_ordinal"
+uv_transform = "translate"
+vertex_sources = [125, 129]
+depth_vertex_sources = [125, 129, 128]
+layer_count_param = "layer_count"
+opacity_output = "opaque"
+coverage_vertex_fade = "unconsumed"
+bindless_texture_mix = "unconsumed"
+backface_tangent_flip = true
+smoothness_input = "rational_unit"
+power_input = "ready_positive_exponent"
+power_scope = "layers"
+diffusion_input = "encoded"
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[data.transport]
+ready_scope = "layers"
+thickness = "prefix_selected"
+mfp = "ready_back_lobe"
+
+[data.layer_outputs]
+base_required = false
+weights = "layers"
+height = "layers"
+weight_mask = true
+emission = true
+later_emission = []
+tint_mask = true
+mean_free_path = true
+side_response = false
+side_mix = false
+side_extra = false
+side_film = false
+ready_response = true
+ready_scope = "layers"
+execution_presence = false
+instance_overrides = "unconsumed"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r87]
+resource = 98
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_thin"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "ready_transport"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_thin"
+resource = 93
+layer = 1
+role = "ready"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "ready_transport"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_height"
+resource = 91
+layer = 1
+role = "height"
+view = "native"
+required = true
+
+[data.sample_ranges]
+l0_color = "unit"
+l0_normal = "unit"
+l0_tint_mask = "unit"
+l0_thin = "unit"
+l0_side = "unit"
+l0_emissive = "unit"
+l1_color = "unit"
+l1_normal = "unit"
+l1_tint_mask = "unit"
+l1_thin = "unit"
+l1_side = "unit"
+l1_gate = "unit"
+l1_mask = "unit"
+l1_height = "unit"
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"
+
+[[data.passes.alternatives]]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[[data.local_operands]]
+operand = "surface"
+
+[[data.local_operands]]
+operand = "height_weight"
+scope = "later_layers"

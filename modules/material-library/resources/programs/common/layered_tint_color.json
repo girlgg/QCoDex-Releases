@@ -1,0 +1,30 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.layered_tint_color",
+    "version": 1,
+    "name": "Layered tint color",
+    "description": "Show the original material layers and the authored ground and deposit tints",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "layered_tint_color.hlsl",
+    "vertex_entry": "layered_tint_vertex",
+    "param": [
+      {"name": "first_palette", "type": {"vec4f_array": 8}, "default": 0, "required": true},
+      {"name": "second_palette", "type": {"vec4f_array": 8}, "default": 0, "required": true},
+      {"name": "controls", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "regions", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "region_amount", "type": "f32", "default": 0, "required": true},
+      {"name": "ground_color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "deposit_color", "type": "vec3f", "default": [0, 0, 0], "required": true}
+    ],
+    "texture": [
+      {"name": "detail", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "deposit", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"},
+      {"name": "first_layer", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"},
+      {"name": "second_layer", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"},
+      {"name": "layer_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"}
+    ]
+  }
+}

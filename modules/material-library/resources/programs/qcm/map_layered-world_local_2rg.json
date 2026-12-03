@@ -1,0 +1,539 @@
+{
+  "program": "world_local_2rg",
+  "manifest": {
+    "source": "map_world_local_2rg.hlsl",
+    "libs": [
+      "qcm_map_layers",
+      "qcm_map_coverage",
+      "qcm_map_world_local_fold"
+    ],
+    "shading_model": "surface_lit",
+    "map_static_decals": true,
+    "flat_normal_transform_signs": true,
+    "blend": "masked",
+    "coverage": "evaluate_coverage",
+    "program_variants": [
+      {
+        "key": "opaque_side",
+        "source": "map_world_local_2rg.hlsl",
+        "ray_surface": true,
+        "when_u32": {"angular_layer_basis": 1, "coverage_kind": 0, "world_base_side": 1, "world_vertex_displacement": 0}
+      },
+      {
+        "key": "opaque",
+        "source": "map_world_local_2rg.hlsl",
+        "ray_surface": true,
+        "when_u32": {"angular_layer_basis": 1, "coverage_kind": 0, "world_base_side": 0, "world_vertex_displacement": 0}
+      },
+      {
+        "key": "opaque_displaced",
+        "source": "map_world_local_2rg.hlsl",
+        "libs": ["qcm_map_layers", "qcm_map_coverage", "qcm_map_world_local_fold", "qcm_map_world_displacement"],
+        "vertex_entry": "qcm_map_world_displacement_vertex",
+        "deforms_vertices": true,
+        "mesh_source_buffer": true,
+        "map_surface_lightmap": true,
+        "when_u32": {"angular_layer_basis": 1, "coverage_kind": 0, "world_base_side": 0, "world_vertex_displacement": 1}
+      }
+    ],
+    "param": [
+      {
+        "name": "prefix_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "coverage_kind",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "coverage_width",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "coverage_derivative_scale",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "l0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 2
+      },
+      {
+        "name": "continuous_layer_weight",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "angular_layer_basis",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "world_base_side",
+        "type": "u32",
+        "default": 0
+      },
+      {"name": "l0_r90", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "l0_r93", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "l1_r90", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "l1_r93", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {
+        "name": "world_vertex_displacement",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "world_displacement_scale_bias",
+        "type": "vec2f",
+        "default": [0, 0]
+      },
+      {
+        "name": "reference_layer_weight_scale",
+        "type": "f32",
+        "default": 1,
+        "label": {
+          "text_id": "material.text.reference_layer_weights"
+        },
+        "editable": true,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_coverage_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_side",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_side",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l1_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_height",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l2_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_height",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l3_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l3_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_height",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l3_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_side",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "world_displacement",
+        "view": "native",
+        "required": false,
+        "default": [0, 0, 0, 0]
+      }
+    ],
+    "id": "material.map_layered",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_layered_surface_of_map_materials"
+    }
+  }
+}

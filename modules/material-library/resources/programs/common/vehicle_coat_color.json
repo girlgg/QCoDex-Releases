@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.vehicle_coat_color",
+    "version": 1,
+    "name": "Vehicle coat color",
+    "description": "Show the authored pigment and original vehicle coatings",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "vehicle_coat_color.hlsl",
+    "vertex_entry": "vehicle_coat_vertex",
+    "libs": ["vehicle_coats"],
+    "param": [
+      {"name": "pigment", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "textured_pigment", "type": "f32", "default": 0},
+      {"name": "controls", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "regions", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "upper_coat", "type": "f32", "default": 0, "required": true},
+      {"name": "ground_color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "deposit_color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "wear", "type": "f32", "default": 0},
+      {"name": "wear_vertex_influence", "type": "f32", "default": 0}
+    ],
+    "texture": [
+      {"name": "detail", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "coverage", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"},
+      {"name": "pigment_texture", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}}
+    ]
+  }
+}

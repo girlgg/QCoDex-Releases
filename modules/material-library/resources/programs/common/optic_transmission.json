@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.optic_transmission",
+    "version": 1,
+    "name": "Optic transmission",
+    "description": "Evaluate authored optical transmission using both primary and secondary mesh UVs",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "optic_transmission.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "transmission", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "reflectance", "type": "f32", "default": 0},
+      {"name": "mask_width", "type": "f32", "default": 1}
+    ],
+    "texture": [
+      {"name": "mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

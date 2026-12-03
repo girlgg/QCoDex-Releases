@@ -1,0 +1,585 @@
+{
+  "program": "layered",
+  "manifest": {
+    "description": {
+      "text_id": "material.text.two_layer_loop_groups_base_coating_coating_coverage_per_layer_color_reflectance_smoothness_normals_occlusion",
+      "args": [
+        "ef517628",
+        "/",
+        "w",
+        "GA"
+      ]
+    },
+    "shading_model": "surface_lit_coat",
+    "blend": "opaque",
+    "source": "surface_layered_coat.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_layered"
+    ],
+    "texture": [
+      {
+        "name": "s0_color",
+        "label": {
+          "text_id": "material.text.layer_color",
+          "args": [
+            "0"
+          ]
+        },
+        "base_color": true,
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s0_normal",
+        "label": {
+          "text_id": "material.text.layer_normalsmoothness",
+          "args": [
+            "0",
+            "/"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "s0_tint_mask",
+        "label": {
+          "text_id": "material.text.layer_tint_mask",
+          "args": [
+            "0"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s0_emissive",
+        "label": {
+          "text_id": "material.text.layer_emission",
+          "args": [
+            "0"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_opacity_mask",
+        "label": {
+          "text_id": "material.text.layer_opacity_mask",
+          "args": [
+            "0"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s1_color",
+        "label": {
+          "text_id": "material.text.layer_color",
+          "args": [
+            "1"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s1_normal",
+        "label": {
+          "text_id": "material.text.layer_normalsmoothness",
+          "args": [
+            "1",
+            "/"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "s1_tint_mask",
+        "label": {
+          "text_id": "material.text.layer_tint_mask",
+          "args": [
+            "1"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s1_gate",
+        "label": {
+          "text_id": "material.text.layer_gate",
+          "args": [
+            "1"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_mask",
+        "label": {
+          "text_id": "material.text.layer_mask",
+          "args": [
+            "1"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s2_color",
+        "label": {
+          "text_id": "material.text.layer_color",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s2_normal",
+        "label": {
+          "text_id": "material.text.layer_normalsmoothness",
+          "args": [
+            "2",
+            "/"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "s2_tint_mask",
+        "label": {
+          "text_id": "material.text.layer_tint_mask",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "s2_gate",
+        "label": {
+          "text_id": "material.text.layer_gate",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_mask",
+        "label": {
+          "text_id": "material.text.layer_mask",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "coat_transmission",
+        "label": {
+          "text_id": "material.text.layer_transmission_color",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "coat_side",
+        "label": {
+          "text_id": "material.text.layer_thickness",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "param": [
+      {
+        "name": "color_factor",
+        "label": {
+          "text_id": "material.text.instance_color"
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ui": "color",
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "emissive_scale",
+        "label": {
+          "text_id": "material.text.emission_intensity"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 16,
+        "editable": true
+      },
+      {
+        "name": "emissive_bit20_scale",
+        "label": {
+          "text_id": "material.text.additional_emission_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 16,
+        "editable": true
+      },
+      {
+        "name": "emissive_blend_scale",
+        "label": {
+          "text_id": "material.text.emission_blend_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 16,
+        "editable": true
+      },
+      {
+        "name": "coat_transmittance",
+        "label": {
+          "text_id": "material.text.coating_transmission"
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ui": "color",
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "time",
+        "label": {
+          "text_id": "material.text.time"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1000,
+        "editable": true
+      },
+      {
+        "name": "layer_count",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "rec40",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s0_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s1_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "s2_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "coat_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "coat_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "coat_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      }
+    ],
+    "id": "material.surface_ef517",
+    "version": 2,
+    "name": {
+      "text_id": "material.text.coating_master_material",
+      "args": [
+        "EF517"
+      ]
+    }
+  }
+}

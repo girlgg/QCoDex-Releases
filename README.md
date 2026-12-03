@@ -2,37 +2,42 @@
 
 [简体中文](README.zh-CN.md)
 
-QCoDex is a Windows x64 workbench for browsing, previewing and exporting supported game assets. This repository provides binary releases and usage information.
+QCoDex is a Windows x64 workbench for browsing, previewing and exporting assets from supported game installations. It includes a desktop app and a command-line interface.
 
-## Download
+## Download and run
 
-**[Download QCoDex v0.5.2 for Windows x64](https://github.com/girlgg/QCoDex-Releases/releases/download/v0.5.2/QCoDex-0.5.2-windows-x64.zip)** · [Release notes](https://github.com/girlgg/QCoDex-Releases/releases/tag/v0.5.2)
+Download the Windows x64 portable ZIP from [Releases](https://github.com/girlgg/QCoDex-Releases/releases). Each release page lists the changes, upgrade notes and available downloads.
 
-Version 0.5.2 is a public preview update. [Detailed changes](release-notes/0.5.2.en.md). Download the program ZIP, not GitHub's automatically generated **Source code** archives.
+- Use Windows 11 x64 and a GPU and driver that support Vulkan 1.3 and the required device features.
+- Extract the entire ZIP to a writable folder. Open `QCoDex.exe` for the desktop app or run `QCoDex-Cmd.exe --help` for CLI commands.
+- Select your own game installation. For sources that require Oodle, place a lawfully obtained Oodle 8 x64 `oo2core_8_win64.dll` next to the executables.
+- Back up your existing `config/`, `data/` and projects before upgrading. The release page lists any version-specific upgrade steps.
 
-## Requirements and first run
+QCoDex supports image, model, material, animation and map previews, plus exports for supported models, images and audio. Features depend on the source format and the available assets. Some Frostbite / BF6 previews are partial. See [preview support](docs/preview-documents.md), [desktop controls](docs/ui-operations.md) and [CLI exports](docs/export-cli.md).
 
-- Windows 11 x64 and a GPU/driver supporting Vulkan 1.3 and the required device features.
-- Extract the **entire** ZIP to a folder writable by your account, then run `QCoDex.exe`.
-- The application includes Qt and the VC++ runtime. Optional GPU denoisers require compatible drivers.
-- Select your own game installation when you want to browse assets. The workbench can open without a registered game; game assets are not included.
+## Build from source
 
-The program provides asset browsing and search, image/model/material previews, model exports to CAST/FBX/glTF, image exports to PNG/DDS, and supported audio exports to WAV/FLAC. Available operations depend on the actual source format, asset type and required data. English and Simplified Chinese interfaces, light/dark themes and CLI commands are included. Run `QCoDex-Cmd.exe --help` for CLI usage.
+Install MSVC x64 with the Windows SDK, PowerShell 7 and Python 3.11 or later. Prepare a Vulkan-enabled Qt 6.12.0 kit with the required notices and Qt Linguist tools. Install Autodesk FBX SDK 2020.3.7 for VS 2022 and obtain the fixed NVIDIA OptiX and CUDA archives. [Dependency setup](docs/dependency-deployment.md) lists the sources and exact versions.
 
-## Data and upgrades
+Run this from the repository root with your local paths.
 
-In 0.5.2, configuration lives in `config/` beside the executables; the database, caches and user documents default to `data/`. Back up the complete old application folder and extract the new version into a new writable folder. Keep independent backups of existing data and projects. Cross-version compatibility for old settings, registrations, dictionaries, catalogs and documents was outside this release check.
+```powershell
+pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
+    -OptixArchive <OptiX-tar.gz> -CudaArchive <CUDA-zip>
+```
 
-Settings control automatic high-resolution texture downloads.
+If Linguist is installed separately, pass `-LinguistRoot <tools-prefix>`. The Release build writes both executables to `out/build/windows-release/bin/`. Use `-Configuration Debug` for a Debug build.
 
-## Preview status and feedback
+## Project layout
 
-The portable package has been checked after extraction to a path containing Chinese characters and spaces, with development environment overrides removed. CLI commands, visible desktop startup/shutdown and application-local runtime loading passed on the packaging machine, along with one FF24 catalog query and one FF25 DDS export. Large maps may take several minutes to display, and unsupported native materials can appear as diagnostic placeholders. Complete skeleton binding is required for animation FBX/glTF exports.
+| Path | Contents |
+| --- | --- |
+| `app/` | Desktop and CLI entry points, runtime assembly and shared application operations |
+| `modules/` | Asset formats, catalogs, previews, materials and exports |
+| `libraries/` | Shared libraries, Vulkan rendering and dependency adapters |
+| `cmake/`, `scripts/` | Build configuration and Windows tools |
+| `docs/` | User guides and architecture documentation |
 
-Please [open an issue](https://github.com/girlgg/QCoDex-Releases/issues) with the QCoDex version, Windows version, GPU/driver, reproduction steps and full error message. Include a relevant screenshot when useful.
+Report issues with the QCoDex version, Windows version, GPU and driver, reproduction steps and the full error message. [Open an issue](https://github.com/girlgg/QCoDex-Releases/issues)
 
-## Third-party components
-
-Original third-party terms are included under `licenses/` in the portable package and are accessible in the About dialog. See [third-party information](THIRD-PARTY-NOTICES.md).
-
-[Corresponding Qt 6.12.0 source and local patches](https://github.com/girlgg/QCoDex-Releases/releases/download/v0.5.2/QCoDex-0.5.2-qt-6.12.0-source.tar.gz)
+QCoDex's first-party code is available under the [MIT License](LICENSE). Third-party components retain their [original terms](THIRD-PARTY-NOTICES.md). The application deploys dependency notices under `licenses/`.

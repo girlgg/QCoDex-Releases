@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.surface_decal_color",
+    "version": 1,
+    "name": "Mesh decal color and coverage",
+    "description": "Composite the authored color and coverage of a mesh decal",
+    "shading_model": "unlit",
+    "blend": "translucent",
+    "source": "surface_decal_color.hlsl",
+    "param": [
+      {"name": "tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "uv_offset", "type": "vec2f", "default": [0, 0]},
+      {"name": "uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "opacity", "type": "f32", "default": 1},
+      {"name": "texture_color", "type": "u32", "default": 0}
+    ],
+    "texture": [
+      {"name": "coverage_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}}
+    ]
+  }
+}

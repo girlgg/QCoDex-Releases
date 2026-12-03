@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.console_display_surface",
+    "version": 1,
+    "name": "Console display surface",
+    "description": "Evaluate an authored display frame and its surface grid",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "console_display_surface.hlsl",
+    "vertex_entry": "display_vertex",
+    "libs": ["placed_tangent_basis"],
+    "ray_surface": false,
+    "param": [
+      {"name": "uv_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "uv_offset", "type": "vec2f", "required": true, "default": [0, 0]},
+      {"name": "grid_uv_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "display_atlas_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "select_face_normal", "type": "u32", "default": 0},
+      {"name": "face_normal_uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "edge_emission", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "emission_strength", "type": "f32", "required": true, "default": 0},
+      {"name": "preview_radiance_scale", "type": "f32", "required": true, "default": 1}
+    ],
+    "texture": [
+      {"name": "display", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "grid", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "display", "sample_bias": true},
+      {"name": "face_normal", "view": "native", "default": [0.5, 0.5, 1, 1], "sampler_share_with": "display"}
+    ]
+  }
+}

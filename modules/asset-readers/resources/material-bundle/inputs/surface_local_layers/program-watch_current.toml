@@ -1,0 +1,18 @@
+# PS99c7614 strict unit watch. Dynamic LCD/instance/frame inputs are not file images.
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "primary"
+colors = "argb"
+layer_capacity = 1
+layer_count_param = "layer_count"
+
+[data.words.prefix]
+resource = 8
+lanes = 4

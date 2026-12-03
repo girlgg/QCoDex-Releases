@@ -1,0 +1,16 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.authored_pigment",
+    "version": 1,
+    "name": "Authored pigment",
+    "description": "Display the authored pigment selected by the original material before surface layering",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "source": "authored_pigment.hlsl",
+    "ray_surface": true,
+    "param": [
+      {"name": "pigment", "type": "vec3f", "default": [0, 0, 0]}
+    ]
+  }
+}

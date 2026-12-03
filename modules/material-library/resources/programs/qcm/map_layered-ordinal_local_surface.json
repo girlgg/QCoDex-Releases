@@ -1,0 +1,439 @@
+{
+  "program": "ordinal_local_surface",
+  "manifest": {
+    "source": "map_ordinal_local_surface.hlsl",
+    "libs": [
+      "qcm_map_layers"
+    ],
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "two_sided": false,
+    "param": [
+      {
+        "name": "prefix_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "l1_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_atlas_phase",
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "l2_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_atlas_phase",
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "ordinal_layer_count",
+        "type": "u32",
+        "default": 3,
+        "editable": false
+      },
+      {
+        "name": "l1_r90",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r90",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      }
+    ],
+    "id": "material.map_layered",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_layered_surface_of_map_materials"
+    },
+    "texture": [
+      {
+        "name": "l0_color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l1_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_height",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l2_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_height",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

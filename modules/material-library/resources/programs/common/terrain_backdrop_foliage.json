@@ -1,0 +1,51 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_backdrop_foliage",
+    "version": 1,
+    "name": "Backdrop foliage surface",
+    "description": "View the original foliage color, angular depth mask, normal and local smoothness",
+    "shading_model": "standard",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "ray_surface": false,
+    "source": "terrain_backdrop_foliage.hlsl",
+    "vertex_entry": "card_vertex",
+    "libs": ["placed_tangent_basis", "terrain_atlas_page_lookup"],
+    "param": [
+      {"name": "terrain_available", "type": "u32", "required": false, "default": 0},
+      {"name": "terrain_distance", "type": "vec2f", "required": false, "default": [0, 1]},
+      {"name": "terrain_color", "type": "vec2f", "required": false, "default": [0, 0]},
+      {"name": "tinted_leaf", "type": "u32", "required": false, "default": 0},
+      {"name": "leaf_tint", "type": "vec4f", "required": false, "default": [1, 1, 1, 0]},
+      {"name": "vertex_ao_bias", "type": "f32", "required": false, "default": 0},
+      {"name": "terrain_normal", "type": "vec2f", "required": false, "default": [0, 0]},
+      {"name": "depth_angular_fade", "type": "f32", "required": false, "default": 0},
+      {"name": "leaf_tint_delta", "type": "vec3f", "required": false, "default": [0, 0, 0]},
+      {"name": "uniform_tint_weight", "type": "u32", "required": false, "default": 0},
+      {"name": "volume_tint_enabled", "type": "u32", "required": false, "default": 0},
+      {"name": "volume_tint_amount", "type": "f32", "required": false, "default": 0},
+      {"name": "volume_tint", "type": "vec3f", "required": false, "default": [0, 0, 0]}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1]},
+      {"name": "coverage_mask", "required": true, "view": "native", "default": [0, 0, 0, 0]},
+      {"name": "leaf_normal_smoothness", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0],
+        "sampler_share_with": "color"},
+      {"name": "raster_coverage", "dimension": "d2_array", "required": false, "view": "linear",
+        "default": [0, 0, 0, 1], "load_only": true},
+      {"name": "atlas_color", "dimension": "d2_array", "required": false, "view": "native",
+        "default": [0, 0, 0, 1], "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "atlas_surface", "dimension": "d2_array", "required": false, "view": "linear",
+        "default": [0, 0.5, 1, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"},
+        "sampler_share_with": "atlas_color"},
+      {"name": "page_transforms", "required": false, "view": "linear", "default": [0, 0, 0, 0], "load_only": true},
+      {"name": "atlas_normal_xz", "dimension": "d2_array", "required": false, "view": "linear",
+        "default": [0.5, 0.5, 0, 1], "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"},
+        "sampler_share_with": "atlas_color"},
+      {"name": "color_variation", "dimension": "d3", "required": false, "view": "native",
+        "default": [0, 0, 0, 0], "sampler_share_with": "color"}
+    ]
+  }
+}

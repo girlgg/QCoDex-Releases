@@ -1,0 +1,26 @@
+[
+  {
+    "name": "capstone",
+    "version": "6.0.0-Alpha10",
+    "archive": "capstone-6.0.0-Alpha10.tar.gz",
+    "prefix": "capstone-6.0.0-Alpha10",
+    "sha256": "af09851f76656d97f12e44f7224bd1066ea441da6efa91dd9c8d53837e8e15d5",
+    "source": "https://github.com/capstone-engine/capstone/tree/6.0.0-Alpha10"
+  },
+  {
+    "name": "zstd",
+    "version": "v1.5.7",
+    "archive": "zstd-v1.5.7.tar.gz",
+    "prefix": "zstd-1.5.7",
+    "sha256": "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+    "source": "https://github.com/facebook/zstd/tree/v1.5.7"
+  },
+  {
+    "name": "ppqsort",
+    "version": "v1.0.6",
+    "archive": "ppqsort-v1.0.6.tar.gz",
+    "prefix": "PPQSort-1.0.6",
+    "sha256": "12d9c05363fa3d36f4916a78f1c7e237748dfe111ef44b8b7a7ca0f3edad44da",
+    "source": "https://github.com/GabTux/PPQSort/tree/v1.0.6"
+  }
+]

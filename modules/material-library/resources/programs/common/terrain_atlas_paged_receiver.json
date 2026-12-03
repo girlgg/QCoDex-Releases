@@ -1,0 +1,51 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_atlas_paged_receiver",
+    "version": 1,
+    "name": "Terrain atlas paged receiver",
+    "description": "Use original terrain blend inputs across complete local virtual pages",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "terrain_atlas_paged_receiver.hlsl",
+    "libs": ["uv_derivative_normal", "weathering_projection", "terrain_receiver_response", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
+    "ray_surface": false,
+    "param": [
+      { "name": "height_scale_bias", "type": "vec2f", "default": [0, 0], "required": true },
+      { "name": "receiver_fade", "type": "vec2f", "default": [1, 1], "required": true },
+      { "name": "weather_enabled", "type": "u32", "default": 0, "required": false },
+      { "name": "weather_uv_scales", "type": "vec2f", "default": [1, 1], "required": false },
+      { "name": "weather_tint", "type": "vec4f", "default": [0, 0, 0, 0], "required": false },
+      { "name": "weather_normal_range", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_smoothness", "type": "vec2f", "default": [0, 0], "required": false },
+      { "name": "weather_polynomial", "type": "vec4f", "default": [0, 0, 0, 0], "required": false },
+      { "name": "weather_height", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_coverage_range", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_mask_bias", "type": "f32", "default": 0, "required": false },
+      { "name": "weather_normal_strength", "type": "f32", "default": 0, "required": false }
+    ],
+    "texture": [
+      { "name": "raster_coverage", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0, 0, 1], "load_only": true },
+      { "name": "atlas_color", "dimension": "d2_array", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" } },
+      { "name": "atlas_surface", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0.5, 1, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" },
+        "sampler_share_with": "atlas_color" },
+      { "name": "atlas_normal_xz", "dimension": "d2_array", "required": true, "view": "linear", "default": [0.5, 0.5, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" },
+        "sampler_share_with": "atlas_color" },
+      { "name": "atlas_local_normal", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" },
+        "sampler_share_with": "atlas_color" },
+      { "name": "ground_height", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" },
+        "sampler_share_with": "atlas_color" },
+      { "name": "page_transforms", "required": true, "view": "linear", "default": [0, 0, 0, 0], "load_only": true },
+      { "name": "weather_noise", "required": false, "view": "native", "default": [0, 0, 0, 1] },
+      { "name": "weather_mask", "required": false, "view": "native", "default": [1, 1, 1, 1],
+        "sampler_share_with": "weather_noise" },
+      { "name": "weather_surface", "required": false, "view": "native", "default": [0, 0.5, 0.5, 0.5],
+        "sampler_share_with": "weather_noise" }
+    ]
+  }
+}

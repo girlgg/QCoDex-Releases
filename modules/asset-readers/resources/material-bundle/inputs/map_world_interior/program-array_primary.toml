@@ -1,0 +1,123 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_primary"
+colors = "white"
+depth_prepared = true
+uv_transform = "reference"
+uv_clamp = true
+uv_source = "primary"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.prefix_c39]
+resource = 39
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.uv_fields]
+l0_uv = 0
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.sample_ranges]
+interior_array = "hdr"
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[[data.floats]]
+resource = 39
+lanes = [0]
+domain = "nonnegative"
+
+[[data.floats]]
+resource = 39
+lanes = [1, 2, 3]
+
+[[data.floats]]
+resource = 87
+encoding = "packed3"
+lanes = [3, 4, 5]
+
+[[data.local_images]]
+slot = "interior_array"
+resource = 21
+view = "native"
+dimension = "d2_array"
+required = true
+mip_zero = true
+mip_chain = true
+
+[[data.local_images]]
+slot = "interior_mask"
+resource = 22
+view = "native"
+dimension = "d2"
+required = true
+mip_zero = true
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+view = "native"
+layer = 0
+role = "color"
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+view = "native"
+layer = 0
+role = "normal"
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+view = "native"
+layer = 0
+role = "tint_mask"

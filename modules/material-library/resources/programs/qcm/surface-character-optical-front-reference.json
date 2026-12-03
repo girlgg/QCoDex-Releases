@@ -1,0 +1,528 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.character_optical_front_reference",
+    "version": 3,
+    "name": "FF25 file optical front reference",
+    "description": "Own file material response with explicit workbench optical reconstruction and actual workbench lighting; native external classification and ray transport remain unavailable.",
+    "shading_model": "surface_thin_transmission",
+    "blend": "accumulation",
+    "two_sided": false,
+    "texture_availability": true,
+    "source": "surface_character_optical_reference.hlsl",
+    "libs": [
+      "qcm_thin_surface",
+      "qcm_oit",
+      "qcm_character_optical_lighting"
+    ],
+    "accumulation": {
+      "group": "ff25.character.file_optical_reference.scalar64.v1",
+      "targets": [
+        "rg11b10_ufloat",
+        "rg11b10_ufloat",
+        "rg11b10_ufloat"
+      ],
+      "fragment_entry": "fs_accumulation",
+      "resolve_source": "character_optical_resolve.hlsl",
+      "resolve_vertex_entry": "vs_resolve",
+      "resolve_fragment_entry": "fs_resolve",
+      "resolve_params": [],
+      "preparation": {
+        "grid_scale": [
+          2,
+          1
+        ],
+        "params": [
+          "preview_optical_depth_units_scale",
+          "preview_optical_log_depth_abc"
+        ],
+        "buffer_clears": [
+          {
+            "resource": "packed_bins",
+            "value": 0
+          },
+          {
+            "resource": "overflow_cutoff",
+            "value": 4294967295
+          }
+        ],
+        "image_clears": [
+          {
+            "resource": "integral",
+            "value": [
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "resource": "cutoff_depth",
+            "value": [
+              1,
+              0,
+              0,
+              1
+            ]
+          }
+        ],
+        "resources": [
+          {
+            "id": "packed_bins",
+            "shape": {
+              "kind": "buffer",
+              "bytes_per_grid_pixel": 64
+            }
+          },
+          {
+            "id": "overflow_cutoff",
+            "shape": {
+              "kind": "buffer",
+              "bytes_per_grid_pixel": 4
+            }
+          },
+          {
+            "id": "integral",
+            "shape": {
+              "kind": "texture3d",
+              "format": "rgba8_unorm",
+              "depth": 64
+            }
+          },
+          {
+            "id": "cutoff_depth",
+            "shape": {
+              "kind": "texture2d",
+              "format": "rgba8_unorm"
+            }
+          },
+          {
+            "id": "volume_sampler",
+            "shape": {
+              "kind": "sampler",
+              "address_u": "clamp",
+              "address_v": "clamp",
+              "address_w": "clamp",
+              "min_filter": "linear",
+              "mag_filter": "linear",
+              "mip_filter": "nearest"
+            }
+          }
+        ],
+        "accumulation_bindings": [
+          {
+            "binding": 4,
+            "resource": "integral",
+            "access": "sampled_texture3d"
+          },
+          {
+            "binding": 5,
+            "resource": "cutoff_depth",
+            "access": "sampled_texture2d"
+          },
+          {
+            "binding": 6,
+            "resource": "volume_sampler",
+            "access": "sampler"
+          }
+        ],
+        "geometry": {
+          "fragment_entry": "fs_preparation",
+          "depth": "disabled",
+          "sample_frequency": "pixel",
+          "raster_extent": "grid",
+          "bindings": [
+            {
+              "binding": 2,
+              "resource": "packed_bins",
+              "access": "read_write_storage_buffer"
+            },
+            {
+              "binding": 3,
+              "resource": "overflow_cutoff",
+              "access": "read_write_storage_buffer"
+            }
+          ]
+        },
+        "prefix": {
+          "source": "surface_transmission_prefix.hlsl",
+          "entry": "cs_prefix",
+          "workgroup_size": [
+            8,
+            8,
+            1
+          ],
+          "bindings": [
+            {
+              "binding": 2,
+              "resource": "packed_bins",
+              "access": "read_only_storage_buffer"
+            },
+            {
+              "binding": 3,
+              "resource": "overflow_cutoff",
+              "access": "read_only_storage_buffer"
+            },
+            {
+              "binding": 4,
+              "resource": "integral",
+              "access": "write_storage_texture"
+            },
+            {
+              "binding": 5,
+              "resource": "cutoff_depth",
+              "access": "write_storage_texture"
+            }
+          ]
+        },
+        "background": {
+          "source": "character_optical_background.hlsl",
+          "vertex_entry": "thin_vs_background",
+          "fragment_entry": "thin_fs_background",
+          "bindings": [
+            {
+              "binding": 4,
+              "resource": "integral",
+              "access": "sampled_texture3d"
+            },
+            {
+              "binding": 5,
+              "resource": "cutoff_depth",
+              "access": "sampled_texture2d"
+            },
+            {
+              "binding": 6,
+              "resource": "volume_sampler",
+              "access": "sampler"
+            }
+          ]
+        }
+      },
+      "required_sample_count": 4,
+      "sample_counts": [
+        4
+      ]
+    },
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "C71 RGB/alpha S"
+          ]
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "base_color": true,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "N72 GA/G/B"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          0,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "weight_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": false
+      },
+      {
+        "name": "transmission",
+        "label": {
+          "text_id": "material.text.original_2",
+          "args": [
+            "Tx77"
+          ]
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": false
+      },
+      {
+        "name": "side",
+        "label": {
+          "text_id": "material.text.original_thickness",
+          "args": [
+            "Side78 alpha"
+          ]
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": false
+      },
+      {
+        "name": "gate",
+        "label": {
+          "text_id": "material.text.original_coverage",
+          "args": [
+            "gate81"
+          ]
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "brdf_energy",
+        "label": "Own native Source35 RG energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "thin_film",
+        "label": "Own native Source36 thin-film table",
+        "view": "native",
+        "sampler_share_with": "brdf_energy",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ],
+    "param": [
+      {
+        "name": "c8",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r85",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r86",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r87",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r88",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r89",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "r93",
+        "label": {
+          "text_id": "material.text.original_required_material",
+          "args": [
+            "word"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "character_optical_programme",
+        "type": "u32",
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "preview_optical_depth_units_scale",
+        "type": "f32",
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "preview_optical_log_depth_abc",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "preview_optical_raster_filter_scale",
+        "type": "f32",
+        "default": 1,
+        "required": true
+      }
+    ],
+    "ray_surface": false,
+    "camera_composition": true
+  }
+}

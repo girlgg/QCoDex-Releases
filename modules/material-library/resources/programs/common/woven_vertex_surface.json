@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.woven_vertex_surface",
+    "version": 1,
+    "name": "Vertex-selected woven surface",
+    "description": "Evaluate authored color and tangent-space detail for a vertex-selected woven surface",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "woven_vertex_surface.hlsl",
+    "param": [
+      {"name": "detail_layers", "type": "vec2u", "required": true, "default": [0, 0]},
+      {"name": "detail_uv_scale", "type": "f32", "required": true, "default": 1}
+    ],
+    "texture": [
+      {"name": "first_color", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "second_color", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "first_color"},
+      {"name": "first_normal", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "first_color"},
+      {"name": "second_normal", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "first_color"},
+      {"name": "detail", "dimension": "d2_array", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "first_color"}
+    ]
+  }
+}

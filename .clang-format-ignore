@@ -1,0 +1,7 @@
+**/thirdparty/**
+**/generated/**
+**/headers/**
+out/**
+research/**
+.local/**
+data/**

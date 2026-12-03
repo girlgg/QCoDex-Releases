@@ -1,0 +1,383 @@
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "primary"
+colors = "argb"
+color_consumers = ["r"]
+layer_capacity = 3
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "local_surface"
+instance_scale_scope = "layers"
+operation = "multiply"
+
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = false
+weights = "layers"
+emission = true
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = true
+side_film = false
+side_extra = false
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = "unconsumed"
+weight_input = "authored"
+thresholded_weight_mask = true
+height_multiply = false
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+
+[data.words.l1_words]
+resource = 96
+layer = 1
+lanes = 4
+
+[data.words.l1_r86]
+resource = 97
+layer = 1
+lanes = 4
+
+[data.words.l1_r87]
+resource = 98
+layer = 1
+lanes = 4
+
+[data.words.l1_r88]
+resource = 99
+layer = 1
+lanes = 4
+
+[data.words.l1_r89]
+resource = 100
+layer = 1
+lanes = 4
+
+[data.words.l2_words]
+resource = 107
+layer = 2
+lanes = 4
+
+[data.words.l2_r86]
+resource = 108
+layer = 2
+lanes = 4
+
+[data.words.l2_r87]
+resource = 109
+layer = 2
+lanes = 4
+
+[data.words.l2_r88]
+resource = 110
+layer = 2
+lanes = 4
+
+[data.words.l2_r89]
+resource = 111
+layer = 2
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l0_mask"
+resource = 74
+layer = 0
+# Prepass opacity is independent of the unit first-layer weight mask.
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_color"
+resource = 103
+layer = 2
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_normal"
+resource = 104
+layer = 2
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_tint_mask"
+resource = 108
+layer = 2
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_gate"
+resource = 113
+layer = 2
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.side_consumers]
+
+[[data.local_images]]
+slot = "l0_emission"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_operands]]
+operand = "surface"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "layers"
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+
+[data.words.l0_r93]
+resource = 93
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=86,word=2,bits_any=0xFFFF0000}
+
+[data.words.l1_r90]
+resource = 101
+layer = 1
+lanes = 4
+
+[data.words.l1_r93]
+resource = 104
+layer = 1
+lanes = 4
+
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=97,word=2,bits_any=0xFFFF0000}
+
+[data.words.l2_r90]
+resource = 112
+layer = 2
+lanes = 4
+
+[data.words.l2_r93]
+resource = 115
+layer = 2
+lanes = 4
+
+[[data.local_images]]
+slot = "l2_side"
+resource = 110
+layer = 2
+role = "side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=108,word=2,bits_any=0xFFFF0000}
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "41b2fdef6dfd4956aa2036ee469ef2ccbad65fb9a5189912ef7a73e8ee405896"
+vs = "1bf295b34a278803962536f91032da736fad68beccd513ea493d225cbe037294"
+
+[[data.passes.alternatives]]
+ps = "e1c3fa10d845c054c1feab6b4098caea44cb69c056f6becac70fdb4b43882f5c"
+vs = "b42126119beb4394344e264f99187bd5d099ebc63d70dbdbc121dad43a873c48"
+
+[[data.passes.alternatives]]
+ps = "3759c5e4ca8327722d5d4203bf572bc0561696e777073bc8a8fbdf70e8c760a2"
+vs = "6e9345a03d184fbadb541fa8894d5537109e25f8ba61c4b33ed20e570aaaa703"
+
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["a86a1c1095543137dc72d07eb5bd5e79483c8c39c516b4ee815e84cc0212c814", "6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"]
+view = "linear"
+required = true

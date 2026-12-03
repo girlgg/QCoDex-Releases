@@ -1,0 +1,11 @@
+add_library(qcodex_composition_contracts INTERFACE)
+add_library(QCoDex::CompositionContracts ALIAS qcodex_composition_contracts)
+target_include_directories(qcodex_composition_contracts INTERFACE include)
+target_link_libraries(qcodex_composition_contracts INTERFACE QCoDex::AssetContracts QCoDex::Serialization)
+
+target_link_libraries(qcodex_composition_contracts INTERFACE QCoDex::LocalizationContracts)
+add_library(qcodex_composition STATIC src/index.cpp src/configuration.cpp src/configuration_storage.cpp)
+add_library(QCoDex::Composition ALIAS qcodex_composition)
+target_include_directories(qcodex_composition PUBLIC include PRIVATE src)
+target_link_libraries(qcodex_composition PUBLIC QCoDex::CompositionContracts QCoDex::CatalogContracts PRIVATE QCoDex::Catalog QCoDex::Database QCoDex::Assets QCoDex::Io QCoDex::Crypto QCoDex::Measurement)
+target_link_libraries(qcodex_composition PRIVATE QCoDex::Animation)

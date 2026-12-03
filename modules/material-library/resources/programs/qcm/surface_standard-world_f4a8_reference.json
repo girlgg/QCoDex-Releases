@@ -1,0 +1,145 @@
+{
+  "program": "world_f4a8_reference",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "WorldF4A8 source-local reference",
+    "description": "Own F4A8 single-MRT file response, explicit workbench E exposure and actual uploaded-R12 alpha bound; independent source and World geometry qualification",
+    "source": "world_f4a8_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary"
+    ],
+    "shading_model": "packed_native_premultiplied",
+    "blend": "opaque",
+    "ray_surface": true,
+    "param": [
+      {
+        "name": "surface0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_intrinsic_emission_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface_emission_exposure",
+        "type": "f32",
+        "default": 1,
+        "required": true,
+        "editable": true
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "opacity",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "native_intrinsic_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "ray_transmission": true
+  }
+}

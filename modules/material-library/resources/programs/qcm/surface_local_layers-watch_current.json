@@ -1,0 +1,153 @@
+{
+  "program": "watch_current",
+  "manifest": {
+    "source": "surface_watch_current.hlsl",
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "sample_frequency": "sample",
+    "texture_availability": true,
+    "libs": [
+      "mat_core",
+      "qcm_character_values",
+      "qcm_character_local"
+    ],
+    "id": "material.surface_local_layers",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.iw_layered_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_surface_channels_scope"
+    },
+    "param": [
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "prefix",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_rgb_reflectance",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_rtt_gain",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_allow_instance_emission",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_apply_pre_exposure",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_frame_ready",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_color",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_emission_color",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_emission_gain",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_emission_selected",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_pre_exposure",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "watch_emissive_scale",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "watch_lcd",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

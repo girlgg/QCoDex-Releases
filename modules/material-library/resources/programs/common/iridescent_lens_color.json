@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.iridescent_lens_color",
+    "version": 1,
+    "name": "Iridescent lens color",
+    "description": "Evaluate the authored lens color for the current viewing direction",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "source": "iridescent_lens_color.hlsl",
+    "param": [
+      {"name": "attenuation", "type": "f32", "default": 0}
+    ],
+    "texture": [
+      {
+        "name": "lens_mask",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
+      },
+      {
+        "name": "iridescence",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
+      }
+    ]
+  }
+}

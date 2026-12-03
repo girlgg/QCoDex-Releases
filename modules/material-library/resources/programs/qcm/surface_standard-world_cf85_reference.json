@@ -1,0 +1,137 @@
+{
+  "program": "world_cf85_reference",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "WorldCF85 source-local reference",
+    "description": "Own CF85 single-MRT ordinary alpha response, original static primary-frame normal dot and independently bound BC4 coverage; native scene/frame output stays separate",
+    "source": "world_cf85_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary"
+    ],
+    "shading_model": "packed_native_premultiplied",
+    "blend": "opaque",
+    "ray_surface": true,
+    "param": [
+      {
+        "name": "surface0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "opacity",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "native_alternate_preload",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "ray_transmission": true
+  }
+}

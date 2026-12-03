@@ -1,0 +1,28 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_region_surface",
+    "version": 1,
+    "name": "Character region surface",
+    "description": "Evaluate authored region colors and tangent normals from the selected original array layers",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "character_region_surface.hlsl",
+    "vertex_entry": "character_region_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "region_slices", "type": "vec4u", "required": true, "default": [0, 1, 2, 3]},
+      {"name": "surface_scale", "type": "vec2f", "required": true, "default": [1, 0.25]},
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "regions", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "color"},
+      {"name": "normal_layers", "dimension": "d2_array", "required": true, "view": "native",
+        "default": [0.5, 0.5, 0, 0], "sampler_share_with": "color"}
+    ]
+  }
+}

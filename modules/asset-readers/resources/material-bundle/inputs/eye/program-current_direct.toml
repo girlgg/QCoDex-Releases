@@ -1,0 +1,58 @@
+# Provider-owned current PS d7add8 inputs; no runtime scene snapshot is inferred.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "ordinary_eye"
+colors = "white"
+
+[[data.floats]]
+
+resource = 43
+lanes = [0]
+domain = "open_unit"
+
+[[data.floats]]
+
+resource = 43
+lanes = [1]
+domain = "positive"
+
+[[data.floats]]
+
+resource = 44
+lanes = [0]
+domain = "unit"
+
+[[data.floats]]
+
+resource = 44
+lanes = [1, 2]
+domain = "nonnegative"
+
+[[data.floats]]
+
+resource = 44
+lanes = [3]
+
+[[data.floats]]
+
+resource = 45
+lanes = [0, 1]
+domain = "nonnegative"
+
+[[data.globals]]
+slot = "irradiance"
+resource = 105
+source_profile = "code_images_current"
+shader_sha256 = ["d7add8ad5bff6f3bd29e710e535440c73bd713901c67d1c3b1d5e877c6379192", "3bfcdfc0bf2ba701229a8c1d9b2e3be17f846bf2f79101833552779257877cad"]
+view = "linear"
+required = true

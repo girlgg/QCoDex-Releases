@@ -1,0 +1,840 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_curve_surface",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.curve_layered_surface"
+    },
+    "description": {
+      "text_id": "material.text.read_original_curve_parameters_and_blend_material_layers"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_curve_surface.hlsl",
+    "libs": [
+      "qcm_map_layers",
+      "qcm_curve_layers",
+      "qcm_native_bank9"
+    ],
+    "texture_availability": true,
+    "param": [
+      {
+        "name": "prefix_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "l0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l0_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l0_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l0_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l1_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l1_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l1_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l1_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l2_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l2_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l2_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l2_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l3_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l3_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l3_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l3_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l4_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l4_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l4_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l4_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l4_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l5_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l5_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l5_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l5_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l5_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "l6_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_r91",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l6_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      },
+      {
+        "name": "l6_roles",
+        "type": "u32",
+        "default": 268435455,
+        "editable": false
+      },
+      {
+        "name": "l6_operations",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "l6_curve_value",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "bank0",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank1",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank2",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank3",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank4",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank5",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank6",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank7",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "bank8",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      }
+    ]
+  }
+}

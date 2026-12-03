@@ -1,0 +1,211 @@
+{
+  "program": "world_d591_reference",
+  "manifest": {
+    "shading_model": "packed_eye_native",
+    "ray_surface": true,
+    "blend": "opaque",
+    "source": "world_d591_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_eye_material",
+      "iw24_smodel_source_geometry"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.dual_uv_color_and_a_diffuse_reduction"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.dual_uv_g_a_normal"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_eye_irradiance",
+        "label": "FF24 codeImages[80] signed eye scattering volume",
+        "view": "linear",
+        "dimension": "d3",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_d591_emission",
+        "label": "D591 original R8 iris emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_d591_preload27",
+        "label": "D591 original R27 eager declaration; sensor consumer excluded",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_d591_preload29",
+        "label": "D591 original R29 eager declaration; sensor consumer excluded",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_d591_noise_preload",
+        "label": "Original Source37 eager input; native phase/screen tail excluded",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "load_only": true
+      }
+    ],
+    "param": [
+      {
+        "name": "iris",
+        "label": {
+          "text_id": "material.text.native_iris_radius_and_transition_controls"
+        },
+        "type": "vec2f",
+        "default": [
+          0.44,
+          0.5
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "eye_controls",
+        "label": {
+          "text_id": "material.text.default_pupil_two_attenuation_terms_and_cornea_controls"
+        },
+        "type": "vec4f",
+        "default": [
+          0.05,
+          0,
+          0.05,
+          0.3
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "tint_scale",
+        "label": {
+          "text_id": "material.text.outer_ring_and_iris_color_strength"
+        },
+        "type": "vec2f",
+        "default": [
+          0.8,
+          1
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "reflectance",
+        "label": {
+          "text_id": "material.text.native_color_a_reflectance_scale_and_bias"
+        },
+        "type": "vec2f",
+        "default": [
+          0.023529412,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.native_dual_normal_strength"
+        },
+        "type": "f32",
+        "default": 1,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_eye_tint_words",
+        "label": "Native eye resource83 words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_d591_emission_words",
+        "label": "D591 original C8 words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      }
+    ],
+    "id": "material.eye",
+    "version": 7,
+    "name": {
+      "text_id": "material.text.eye"
+    },
+    "description": "Own D591/0430 World file-pose reference, original314 packed vertex frames and actual per-placement q/halfscale. Own static dual UV, native C8/R8 and signed Source80 feed independently matched wrap/directional scatter and specular response. Current native index/pages/camera/light/scene/sensor remain separate.",
+    "vertex_entry": "world_d591_reference_vertex",
+    "ray_source": "world_d591_reference_ray.hlsl",
+    "material_vertex_channels": 1,
+    "material_instance_channels": 2,
+    "mesh_source_buffer": true,
+    "prepared_positions": true
+  }
+}

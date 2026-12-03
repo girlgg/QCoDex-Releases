@@ -1,0 +1,114 @@
+# Engine code-texture sources for the supported IW FF25 build. These are input
+# identities, not material selectors. Dimensions, storage sizes, flags and mip
+# counts otherwise come from the effective image asset.
+schema = 1
+
+# MP/SP current native descriptor producers independently identify code-image35
+# as ggx_env_brdf_lut. Exact PS admission in the consuming input contract selects
+# this numbering profile; the original unprofiled31/35 declarations stay separate.
+[[source]]
+profile = "code_images_35"
+resource = 35
+key = "7b69f2f477f6be11"
+dimension = "d2"
+formats = [10]
+load_shape = [64, 64, 1, 1]
+
+# MP/SP 的原配置与图形描述表独立发布 Source68，绑定两版表面雨滴程序。
+[[source]]
+profile = "code_images_surface_rain"
+resource = 68
+key = "4acdbe4e10cb7de6"
+dimension = "d2"
+formats = [28]
+load_shape = [256, 256, 1, 1]
+
+# Current455 MP/SP CPU producers independently map this source number.
+# The eye input contract additionally requires the exact current PS identity.
+[[source]]
+profile = "code_images_current"
+resource = 105
+key = "0c44c823e5d6e09e"
+dimension = "d3"
+formats = [54]
+load_shape = [128, 64, 128, 1]
+
+[[source]]
+resource = 31
+key = "7b69f2f477f6be11"
+dimension = "d2"
+formats = [10]
+
+[[source]]
+resource = 32
+key = "4d8094f355ea14be"
+dimension = "d2"
+formats = [99]
+
+[[source]]
+resource = 35
+key = "5a1b2c31bb3f5b2b"
+dimension = "d2_array"
+formats = [61]
+# Native integer Loads wrap x/y by 128 and the array index by 64.
+load_shape = [128, 128, 1, 64]
+
+# Current MP764 resolve owner reads the original R8 blue-noise array through
+# code-image40. Keep the legacy unprofiled40 volume as its separate source.
+[[source]]
+profile = "code_images_current_mfp"
+resource = 40
+key = "5a1b2c31bb3f5b2b"
+dimension = "d2_array"
+formats = [61]
+load_shape = [128, 128, 1, 64]
+
+[[source]]
+resource = 40
+key = "437239e791934bd2"
+dimension = "d3"
+formats = [10]
+
+[[source]]
+resource = 41
+key = "4d8477a5e2e4d40a"
+dimension = "d2"
+formats = [10]
+
+[[source]]
+resource = 63
+key = "79c261bc50af4094"
+dimension = "d2"
+formats = [98]
+
+[[source]]
+resource = 64
+key = "28c9251158a070a5"
+dimension = "d2"
+formats = [71]
+
+[[source]]
+resource = 99
+key = "0c44c823e5d6e09e"
+dimension = "d3"
+formats = [54]
+
+
+# Current455 Source40 publisher; own7259 pre descriptor is independently qualified.
+# The legacy40 volume and the764 resolve-owner profile keep their identities.
+[[source]]
+profile = "code_images_current_precoverage"
+resource = 40
+key = "5a1b2c31bb3f5b2b"
+dimension = "d2_array"
+formats = [61]
+load_shape = [128, 128, 1, 64]
+
+# Current455 MP/SP descriptor producers independently publish thin_film_lut36.
+# Its legacy unprofiled32 source stays independent. No payload or stream is fabricated.
+[[source]]
+profile = "code_images_36"
+resource = 36
+key = "4d8094f355ea14be"
+dimension = "d2"
+formats = [99]

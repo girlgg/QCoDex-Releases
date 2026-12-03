@@ -1,0 +1,462 @@
+{
+  "program": "covered",
+  "manifest": {
+    "description": {
+      "text_id": "material.text.shared_layered_material_operations_and_independent_native_smooth_coverage",
+      "args": [
+        "pass"
+      ]
+    },
+    "shading_model": "surface_lit",
+    "blend": "masked",
+    "source": "map_ps87_covered.hlsl",
+    "vertex_entry": "vs_main",
+    "fragment_entry": "ps87_covered_fragment",
+    "wire_fragment_entry": "fs_wire",
+    "libs": [
+      "qcm_ps87_reference",
+      "qcm_ps87_layers",
+      "qcm_map_coverage"
+    ],
+    "coverage": "evaluate_coverage",
+    "param": [
+      {
+        "name": "prefix_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l1_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l2_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l2_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l3_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l3_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "coverage_derivative_scale",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "coverage_width",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "preview_coverage_fade",
+        "type": "f32",
+        "default": 1.0
+      }
+    ],
+    "id": "material.map_87fe",
+    "version": 2,
+    "name": {
+      "text_id": "material.text.map_master_material",
+      "args": [
+        "87FE"
+      ]
+    },
+    "texture": [
+      {
+        "name": "l0_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_tint_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_thin",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l1_height",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_tint_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_thin",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l2_height",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_tint_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_thin",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l2_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l3_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l3_height",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_tint_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_thin",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l3_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l3_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l3_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_coverage_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  }
+}

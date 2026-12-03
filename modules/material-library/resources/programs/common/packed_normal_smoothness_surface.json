@@ -1,0 +1,48 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.packed_normal_smoothness_surface",
+    "version": 1,
+    "name": "Packed normal and smoothness surface",
+    "description": "Source color with tangent normal in RG and smoothness in B",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "packed_normal_smoothness_surface.hlsl",
+    "vertex_entry": "mapped_surface_vertex",
+    "deferred_surface": true,
+    "libs": ["placed_tangent_basis", "weathering_projection"],
+    "param": [
+      { "name": "weather_enabled", "type": "u32", "default": 0, "required": false },
+      { "name": "weather_uv_scales", "type": "vec2f", "default": [1, 1], "required": false },
+      { "name": "weather_tint", "type": "vec4f", "default": [0, 0, 0, 0], "required": false },
+      { "name": "weather_normal_range", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_polynomial", "type": "vec4f", "default": [0, 0, 0, 0], "required": false },
+      { "name": "weather_height", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_coverage_range", "type": "vec2f", "default": [0, 1], "required": false },
+      { "name": "weather_mask_bias", "type": "f32", "default": 0, "required": false },
+      { "name": "weather_normal_strength", "type": "f32", "default": 0, "required": false }
+    ],
+    "texture": [
+      {
+        "name": "normal_smoothness",
+        "required": true,
+        "view": "native",
+        "default": [0.5, 0.5, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}
+      },
+      {
+        "name": "color",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler_share_with": "normal_smoothness"
+      },
+      { "name": "weather_noise", "required": false, "view": "native", "default": [0, 0, 0, 1],
+        "sampler_share_with": "normal_smoothness" },
+      { "name": "weather_mask", "required": false, "view": "native", "default": [1, 1, 1, 1],
+        "sampler_share_with": "normal_smoothness" },
+      { "name": "weather_surface", "required": false, "view": "native", "default": [0, 0.5, 0.5, 0.5],
+        "sampler_share_with": "normal_smoothness" }
+    ]
+  }
+}

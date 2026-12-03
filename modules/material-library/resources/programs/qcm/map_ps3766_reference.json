@@ -1,0 +1,183 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_ps3766_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.map_material_preview"
+    },
+    "shading_model": "surface_lit",
+    "blend": "masked",
+    "two_sided": true,
+    "alpha_cutoff": 0.0,
+    "coverage": "evaluate_coverage",
+    "source": "map_ps3766_reference.hlsl",
+    "libs": [
+      "qcm_ps3766_reference"
+    ],
+    "vertex_entry": "map_ps3766_reference_vertex",
+    "fragment_entry": "map_ps3766_reference_fragment",
+    "wire_fragment_entry": "map_ps3766_reference_wire",
+    "material_vertex_channels": 1,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "source_mode",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "face_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_frame_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_no_screen_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_no_weather_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_scene_table_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_pre_distance_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_coverage_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_lighting_lut_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_fp_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_no_media_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_no_glint_policy",
+        "type": "u32",
+        "default": 1
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_coverage",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_tint_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_mfp_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,476 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "inspected_layered"
+colors = "coverage_layer_weights"
+source_frame = true
+depth_prepared = true
+uv_transform = "reference"
+uv_clamp = true
+coverage_vertex_fade = false
+auxiliary_composition = false
+bindless_texture_mix = false
+vertex_sources = [125, 129, 131]
+depth_vertex_sources = [125, 129, 131, 128]
+coverage_uv = "vertex"
+coverage_param = "coverage_kind"
+
+[data.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = false
+
+[data.layer_outputs]
+base_required = true
+weights = "layers"
+emission = false
+height = "none"
+weight_mask = true
+mean_free_path = "unconsumed"
+side_response = true
+side_mix = true
+side_extra = false
+ready_response = "unconsumed"
+execution_presence = true
+instance_overrides = "unconsumed"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l0_r90]
+resource = 90
+
+[data.words.l0_r93]
+resource = 93
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r87]
+resource = 98
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.words.l1_r90]
+resource = 101
+
+[data.words.l1_r93]
+resource = 104
+
+[data.words.l2_words]
+resource = 107
+
+[data.words.l2_r86]
+resource = 108
+
+[data.words.l2_r87]
+resource = 109
+
+[data.words.l2_r88]
+resource = 110
+
+[data.words.l2_r89]
+resource = 111
+
+[data.words.l2_r90]
+resource = 112
+
+[data.words.l2_r93]
+resource = 115
+
+[data.words.l3_words]
+resource = 118
+
+[data.words.l3_r86]
+resource = 119
+
+[data.words.l3_r87]
+resource = 120
+
+[data.words.l3_r88]
+resource = 121
+
+[data.words.l3_r89]
+resource = 122
+
+[data.words.l3_r90]
+resource = 123
+
+[data.words.l3_r93]
+resource = 126
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2
+l3_uv = 3
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.halves.l1_atlas_phase]
+resource = 106
+lanes = [0]
+
+[data.halves.l2_atlas_phase]
+resource = 117
+lanes = [0]
+
+[data.halves.l3_atlas_phase]
+resource = 128
+lanes = [0]
+
+[[data.floats]]
+resource = 86
+encoding = "affine_unorm8_endpoint"
+lanes = [0, 1]
+domain = "unit"
+
+[data.floats.when]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats]]
+resource = 88
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 536871040
+
+[[data.floats]]
+resource = 89
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 1073742080
+
+[[data.floats]]
+resource = 90
+encoding = "half"
+lanes = [6]
+domain = "unit"
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 93
+encoding = "packed3"
+lanes = [3, 4, 5]
+domain = "nonnegative"
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 97
+encoding = "affine_unorm8_endpoint"
+lanes = [0, 1]
+domain = "unit"
+
+[data.floats.when]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats]]
+resource = 99
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 536871040
+
+[[data.floats]]
+resource = 100
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 1073742080
+
+[[data.floats]]
+resource = 101
+encoding = "half"
+lanes = [6]
+domain = "unit"
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 104
+encoding = "packed3"
+lanes = [3, 4, 5]
+domain = "nonnegative"
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 108
+encoding = "affine_unorm8_endpoint"
+lanes = [0, 1]
+domain = "unit"
+
+[data.floats.when]
+resource = 107
+word = 1
+bits_set = 8192
+
+[[data.floats]]
+resource = 110
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 107
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 107
+word = 0
+bits_set = 536871040
+
+[[data.floats]]
+resource = 111
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 107
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 107
+word = 0
+bits_set = 1073742080
+
+[[data.floats]]
+resource = 112
+encoding = "half"
+lanes = [6]
+domain = "unit"
+
+[[data.floats.when]]
+resource = 107
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 107
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 115
+encoding = "packed3"
+lanes = [3, 4, 5]
+domain = "nonnegative"
+
+[[data.floats.when]]
+resource = 107
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 107
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 119
+encoding = "affine_unorm8_endpoint"
+lanes = [0, 1]
+domain = "unit"
+
+[data.floats.when]
+resource = 118
+word = 1
+bits_set = 8192
+
+[[data.floats]]
+resource = 121
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 118
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 118
+word = 0
+bits_set = 536871040
+
+[[data.floats]]
+resource = 122
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 118
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 118
+word = 0
+bits_set = 1073742080
+
+[[data.floats]]
+resource = 123
+encoding = "half"
+lanes = [6]
+domain = "unit"
+
+[[data.floats.when]]
+resource = 118
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 118
+word = 0
+bits_set = 131072
+
+[[data.floats]]
+resource = 126
+encoding = "packed3"
+lanes = [3, 4, 5]
+domain = "nonnegative"
+
+[[data.floats.when]]
+resource = 118
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 118
+word = 0
+bits_set = 131072
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
+vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+
+[[data.passes.alternatives]]
+ps = "9e36fd0cfe10c43ce8178637e9cbdb81bbf51f8ca7515e796ccd98a45f92622a"
+vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = true
+
+[[data.coverage]]
+shader = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
+vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+kind = 3
+
+[[data.coverage]]
+shader = "9e36fd0cfe10c43ce8178637e9cbdb81bbf51f8ca7515e796ccd98a45f92622a"
+vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+kind = 3

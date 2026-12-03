@@ -1,0 +1,20 @@
+{
+  "name": "SQLite",
+  "version": "3.50.2",
+  "source_id": "2af157d77fb1304a74176eaee7fbc7c7e932d946bf25325e9c26c91db19e3079",
+  "source": "https://sqlite.org/2025/sqlite-amalgamation-3500200.zip",
+  "retrieved_from": "unchanged existing libsqlite3-sys 0.35.0 offline archive",
+  "archive_sha256": "133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f",
+  "license": "public domain dedication in sqlite3.c/sqlite3.h",
+  "files": [
+    {
+      "path": "sqlite3.c",
+      "sha256": "c9a0b6829b81d5f1b78392181f09744c818117a725667411d517b98149fcd3be"
+    },
+    {
+      "path": "sqlite3.h",
+      "sha256": "7db44ac3e95c465c30eea8d45d81474c7cda49ab76e8a681e752e535d1560f2e"
+    }
+  ],
+  "archive_url": "https://static.crates.io/crates/libsqlite3-sys/libsqlite3-sys-0.35.0.crate"
+}

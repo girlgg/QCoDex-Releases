@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.palette_glass_transmission",
+    "version": 1,
+    "name": "Palette glass transmission",
+    "description": "Composite the authored palette and film transmission over the preview scene",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "palette_glass_transmission.hlsl",
+    "vertex_entry": "palette_glass_vertex",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "overlay_uv", "type": "vec4f", "default": [0, 0, 1, 1]},
+      {"name": "film", "type": "vec4f", "default": [1, 0, 0, 0]},
+      {"name": "film_phase", "type": "f32", "default": 0},
+      {"name": "masks", "type": "vec4f", "default": [1, 1, 0, 0]},
+      {"name": "edge_tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "constant_tint", "type": "vec4f", "default": [0, 0, 0, 0]},
+      {"name": "vertex_alpha_tint", "type": "vec4f", "default": [0, 0, 0, 0]},
+      {"name": "local_normal_all_uvs", "type": "u32", "default": 0},
+      {"name": "deposit_response", "type": "u32", "default": 1}
+    ],
+    "texture": [
+      {"name": "deposit_mask", "required": false, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "film_map", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "glass_normal", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "detail_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

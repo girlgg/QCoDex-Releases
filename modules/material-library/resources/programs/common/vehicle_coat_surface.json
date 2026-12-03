@@ -1,0 +1,35 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.vehicle_coat_surface",
+    "version": 1,
+    "name": "Layered vehicle coat",
+    "description": "Preview the original pigment, coat wear, local normal and smoothness",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "vehicle_coat_surface.hlsl",
+    "vertex_entry": "coat_surface_vertex",
+    "libs": ["vehicle_coats"],
+    "ray_surface": false,
+    "param": [
+      {"name": "pigment", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "textured_pigment", "type": "f32", "default": 1},
+      {"name": "controls", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "regions", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "upper_coat", "type": "f32", "default": 0, "required": true},
+      {"name": "ground_color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "deposit_color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "wear", "type": "f32", "default": 0, "required": true},
+      {"name": "wear_vertex_influence", "type": "f32", "default": 0, "required": true},
+      {"name": "normal_controls", "type": "vec4f", "default": [0, 0, 0, 0], "required": true},
+      {"name": "smoothness", "type": "vec2f", "default": [0, 0], "required": true}
+    ],
+    "texture": [
+      {"name": "detail", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "coverage", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "detail"},
+      {"name": "pigment_texture", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}},
+      {"name": "flake_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0], "sampler_share_with": "detail"},
+      {"name": "weather_normal", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0.5], "sampler_share_with": "detail"}
+    ]
+  }
+}

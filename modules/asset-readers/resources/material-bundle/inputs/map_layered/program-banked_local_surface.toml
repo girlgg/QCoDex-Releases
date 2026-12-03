@@ -1,0 +1,306 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "inspected_layered"
+colors = "layer_weights"
+source_frame = true
+depth_prepared = true
+uv_transform = "reference"
+uv_source = "primary_secondary"
+uv_clamp = true
+secondary_coordinates = true
+opacity_output = "opaque"
+bindless_texture_mix = false
+backface_tangent_flip = true
+layer_count_param = "layer_count"
+reflectance_input = "dielectric_unit"
+vertex_sources = [125, 129, 131]
+depth_vertex_sources = [125, 129, 131, 128]
+smoothness_input = "rational_unit"
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"
+vs = "aa6e68c422328437aa954e17886249c1c1f94a6cb934e7e157397fd3cdb92c50"
+
+[[data.passes.alternatives]]
+ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"
+vs = "3bbb2810bd4e468651bf94716d31535ee3126fc20a6b23ec4772cd67a0655a0b"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[data.layer_outputs]
+base_required = true
+weights = "layers"
+emission = false
+height = "layers"
+weight_mask = true
+mean_free_path = false
+side_response = false
+execution_presence = false
+ready_response = false
+instance_overrides = "unconsumed"
+tint_mask = true
+smoothness_remap = true
+
+[[data.local_operands]]
+operand = "surface"
+
+[[data.local_operands]]
+operand = "unit_height_weight"
+scope = "later_layers"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r87]
+resource = 98
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.words.l2_words]
+resource = 107
+
+[data.words.l2_r86]
+resource = 108
+
+[data.words.l2_r87]
+resource = 109
+
+[data.words.l2_r88]
+resource = 110
+
+[data.words.l2_r89]
+resource = 111
+
+[data.words.l3_words]
+resource = 118
+
+[data.words.l3_r86]
+resource = 119
+
+[data.words.l3_r87]
+resource = 120
+
+[data.words.l3_r88]
+resource = 121
+
+[data.words.l3_r89]
+resource = 122
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2
+l3_uv = 3
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.halves.l0_atlas_phase.consumer]
+atlas_phase = 0
+
+[data.halves.l1_atlas_phase]
+resource = 106
+lanes = [0]
+
+[data.halves.l1_atlas_phase.consumer]
+atlas_phase = 1
+
+[data.halves.l2_atlas_phase]
+resource = 117
+lanes = [0]
+
+[data.halves.l2_atlas_phase.consumer]
+atlas_phase = 2
+
+[data.halves.l3_atlas_phase]
+resource = 128
+lanes = [0]
+
+[data.halves.l3_atlas_phase.consumer]
+atlas_phase = 3
+
+[data.layer_bank]
+bank_slots = ["bank0", "bank1", "bank2", "bank3", "bank4", "bank5", "bank6", "bank7", "bank8"]
+
+[[data.layer_bank.maps]]
+param = "l0_images"
+
+[[data.layer_bank.maps.roles]]
+resource = 71
+layer = 0
+role = "color"
+
+[[data.layer_bank.maps.roles]]
+resource = 72
+layer = 0
+role = "normal"
+
+[[data.layer_bank.maps.roles]]
+resource = 76
+layer = 0
+role = "tint_mask"
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps]]
+param = "l1_images"
+
+[[data.layer_bank.maps.roles]]
+resource = 87
+layer = 1
+role = "color"
+
+[[data.layer_bank.maps.roles]]
+resource = 88
+layer = 1
+role = "normal"
+
+[[data.layer_bank.maps.roles]]
+resource = 92
+layer = 1
+role = "tint_mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 97
+layer = 1
+role = "gate"
+
+[[data.layer_bank.maps.roles]]
+resource = 90
+layer = 1
+role = "mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 91
+layer = 1
+role = "height"
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps]]
+param = "l2_images"
+
+[[data.layer_bank.maps.roles]]
+resource = 103
+layer = 2
+role = "color"
+
+[[data.layer_bank.maps.roles]]
+resource = 104
+layer = 2
+role = "normal"
+
+[[data.layer_bank.maps.roles]]
+resource = 108
+layer = 2
+role = "tint_mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 113
+layer = 2
+role = "gate"
+
+[[data.layer_bank.maps.roles]]
+resource = 106
+layer = 2
+role = "mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 107
+layer = 2
+role = "height"
+
+[[data.layer_bank.maps.roles]]
+
+[[data.layer_bank.maps]]
+param = "l3_images"
+
+[[data.layer_bank.maps.roles]]
+resource = 119
+layer = 3
+role = "color"
+
+[[data.layer_bank.maps.roles]]
+resource = 120
+layer = 3
+role = "normal"
+
+[[data.layer_bank.maps.roles]]
+resource = 124
+layer = 3
+role = "tint_mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 129
+layer = 3
+role = "gate"
+
+[[data.layer_bank.maps.roles]]
+resource = 122
+layer = 3
+role = "mask"
+
+[[data.layer_bank.maps.roles]]
+resource = 123
+layer = 3
+role = "height"
+
+[[data.layer_bank.maps.roles]]

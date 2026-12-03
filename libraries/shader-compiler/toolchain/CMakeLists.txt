@@ -1,0 +1,11 @@
+# Source paths are prepared from the project's fixed archives by our parent.
+set(SPIRV-Headers_SOURCE_DIR "${spirv_headers_root}" CACHE PATH "Fixed SPIR-V headers" FORCE)
+set(SPIRV_TOOLS_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_EXECUTABLES ON CACHE BOOL "" FORCE)
+set(SPIRV_SKIP_TESTS ON CACHE BOOL "" FORCE)
+set(SKIP_SPIRV_TOOLS_INSTALL ON CACHE BOOL "" FORCE)
+set(SPIRV_WERROR OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF)
+set(CMAKE_AUTOMOC OFF)
+set(CMAKE_AUTOUIC OFF)
+add_subdirectory("${spirv_tools_root}" "${CMAKE_CURRENT_BINARY_DIR}/spirv-tools" EXCLUDE_FROM_ALL)

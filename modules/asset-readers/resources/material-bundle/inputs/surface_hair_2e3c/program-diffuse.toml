@@ -1,0 +1,125 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+image_sources = [71, 72, 74, 78]
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.r85]
+
+resource = 85
+
+[data.words.r86]
+
+resource = 86
+
+[data.words.r87]
+
+resource = 87
+
+[data.words.r88]
+
+resource = 88
+
+[data.words.r89]
+
+resource = 89
+
+[data.words.r90]
+
+resource = 90
+
+[data.words.r9_words]
+
+resource = 9
+
+[data.words.r10_words]
+
+resource = 10
+
+[data.words.r93_words]
+
+resource = 93
+
+[data.uv_fields]
+
+layer_uv = 0
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = true
+
+[[data.globals]]
+
+slot = "mask_noise"
+resource = 35
+view = "linear"
+owner = "depth"
+required = true
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "deb7a80f046cdc045c6d8380e6389f009f6f0cac2033e11260a1ebd763f03794"
+vs = "79934a620c03c11b2262f6a5dc9d3474b4d83b8cc30fac021113df9793fb8e38"
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "mask"
+resource = 74
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "control"
+resource = 84
+view = "native"
+dimension = "d2"
+array_layers = 1

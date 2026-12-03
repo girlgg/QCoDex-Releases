@@ -1,0 +1,106 @@
+{
+  "program": "packed_weapon_scope_colour_native",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": "原生武器眼距调制",
+    "description": "Own PS95eb/VS855 zero-constant modulation. Original eye-relief varying, native gain/sensor/frame and s7/s2 sampling are required; provider never prepares fallback UV or gain.",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "packed_weapon_scope_colour_native.hlsl",
+    "libs": [
+      "iw24_scope_primary"
+    ],
+    "material_vertex_channels": 1,
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {
+        "name": "native_scope_colour_gain",
+        "label": "Required observed native_scope_colour_gain",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_sensor_flags",
+        "label": "Required observed native_scope_sensor_flags",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_stable_scale",
+        "label": "Required observed native_scope_stable_scale",
+        "type": "vec2f",
+        "default": [
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_stable_ratio",
+        "label": "Required observed native_scope_stable_ratio",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_scope_sensor_cutoff",
+        "label": "Required observed native_scope_sensor_cutoff",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "scope_primary",
+        "label": "Own original scope_primary",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "scope_relief",
+        "label": "Own original scope_relief",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_scope_screen",
+        "label": "Own original native_scope_screen",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      }
+    ]
+  }
+}

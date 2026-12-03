@@ -1,0 +1,10 @@
+# Preview environment
+
+`studio_small_09_1k.hdr` is **Studio Small 09** by Sergej Majboroda, provided by Poly Haven under CC0.
+
+- Asset: https://polyhaven.com/a/studio_small_09
+- License: https://polyhaven.com/license
+- Download: https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_09_1k.hdr
+- Downloaded 2026-09-15; MD5 `d5d7eb9d26d341d6aa4d11c1a54fd97c` (matches the official files API).
+
+The environment is embedded for offline use. The viewport can also load a user-selected Radiance HDR file.

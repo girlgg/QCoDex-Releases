@@ -1,0 +1,302 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_69ec_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.reference_preview_of_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "map_69ec_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_69ec_reference"
+    ],
+    "vertex_entry": "sixec_vertex",
+    "fragment_entry": "sixec_fragment",
+    "wire_fragment_entry": "sixec_wireframe",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "l0_map0",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_map1",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_map0",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_map1",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_map0",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_map1",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_services",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_frame",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_visibility",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_weather",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_sampler",
+        "type": "vec4u",
+        "default": [
+          9,
+          11,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "reference_lighting",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          0.03,
+          1e-06,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_geometry",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          -3.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_composition",
+        "type": "vec4u",
+        "default": [
+          1,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_clock",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "texture": [
+      {
+        "name": "bank0",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank1",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank2",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank3",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank4",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank5",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank6",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank7",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank8",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank9",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      },
+      {
+        "name": "bank10",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "view": "native"
+      }
+    ]
+  }
+}

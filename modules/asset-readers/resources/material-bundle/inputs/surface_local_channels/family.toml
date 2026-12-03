@@ -1,0 +1,18 @@
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "primary"
+layer_capacity = 3
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "colour_normal_emission"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"

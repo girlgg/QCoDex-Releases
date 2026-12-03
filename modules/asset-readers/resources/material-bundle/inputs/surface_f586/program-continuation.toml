@@ -1,0 +1,148 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_transform = "translate"
+uv_source = "primary"
+diffusion_input = "linear_rgb"
+albedo_diffusion = false
+backface_tangent_flip = false
+geometry = "primary"
+layer_capacity = 1
+colors = "white"
+
+[data.words]
+
+
+[data.words.f586c_r90]
+
+resource = 90
+layer = 0
+
+[data.words.f586c_r93]
+
+resource = 93
+layer = 0
+
+[data.words.c8]
+
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = false
+
+[[data.globals]]
+
+slot = "sss_noise"
+resource = 35
+view = "linear"
+required = false
+
+[data.globals.owner]
+
+program = "547b938866eb8ae3e7c220cd7b5c4873b76c9f86771dcca52d0bfce0de3b11e4"
+
+[[data.globals]]
+
+slot = "f586_h_lut"
+resource = 32
+view = "native"
+
+[[data.local_images]]
+
+slot = "f586c_color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "f586c_normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "f586c_side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "dda5893b8bff6615af969b6dd2ad5deab2e42d6392e963f7cf46ae2db829be0b"
+
+[data.layer_outputs]
+
+require = ["active", "color_sample", "normal_sample", "sampled_thickness", "rgb_diffusion", "side_mix"]
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+ready_response = false
+weights = "all"
+emission = false
+weight_mask = false
+height = "none"
+mean_free_path = true
+side_response = true
+execution_presence = true
+side_mix = true
+side_extra = false
+side_film = false
+instance_overrides = false
+
+[data.uv_fields]
+
+l0_uv = 0

@@ -1,0 +1,28 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.layered_transparent_color",
+    "version": 1,
+    "name": "Layered transparent color",
+    "description": "Composite the authored tint and opacity masks of a transparent surface",
+    "shading_model": "unlit",
+    "blend": "translucent",
+    "two_sided": true,
+    "source": "layered_transparent_color.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "base_tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "layer_tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "base_opacity", "type": "f32", "default": 0},
+      {"name": "extra_mask_enabled", "type": "u32", "default": 0},
+      {"name": "use_vertex_tint", "type": "u32", "default": 0}
+    ],
+    "texture": [
+      {"name": "base_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "layer_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "extra_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

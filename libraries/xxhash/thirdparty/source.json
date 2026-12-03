@@ -1,0 +1,9 @@
+{
+  "name": "xxHash",
+  "version": "0.8.3",
+  "license": "BSD-2-Clause",
+  "upstream": "https://github.com/Cyan4973/xxHash/tree/v0.8.3",
+  "source": "https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/14de3c0d7b396853d81e6975aad3713984a697a6/layers/external/xxhash.h",
+  "header_sha256": "08f1eb6936d802b7397c736f9747332fd596da53e3ad9a40049d5d4550d8a08f",
+  "mode": "Unmodified pinned vendored header; private inline use by the IW delta engine, IW FF25 metadata XXH3 and CDN XXH64. No validation runtime dependency or new download."
+}

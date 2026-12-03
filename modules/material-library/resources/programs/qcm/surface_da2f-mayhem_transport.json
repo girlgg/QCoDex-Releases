@@ -1,0 +1,229 @@
+{
+  "program": "mayhem_transport",
+  "manifest": {
+    "id": "material.surface_da2f",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.iw_layered_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_surface_channels_scope"
+    },
+    "source": "surface_da2f.hlsl",
+    "shading_model": "surface_da2f",
+    "ray_surface": false,
+    "blend": "opaque",
+    "sample_frequency": "sample",
+    "texture_availability": true,
+    "vertex_entry": "da2f_vertex",
+    "fragment_entry": "da2f_fragment",
+    "material_vertex_channels": 1,
+    "libs": [
+      "mat_core"
+    ],
+    "param": [
+      {
+        "name": "prefix",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_native_lighting_profile",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_native_view_energy_compensation",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_rgb_reflectance",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_geometric_normal_filter",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "preview_normal_derivative_scale",
+        "type": "f32",
+        "default": 1.0,
+        "required": false,
+        "editable": true,
+        "label": "Preview geometric-normal derivative scale"
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "mfp",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "atlas_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "required": true
+      },
+      {
+        "name": "native_brdf_energy",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

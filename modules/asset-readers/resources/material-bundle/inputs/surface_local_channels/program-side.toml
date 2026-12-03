@@ -1,0 +1,80 @@
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "primary"
+layer_capacity = 1
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "colour_normal_emission"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+
+[data.side_consumers]
+
+[data.layer_outputs]
+base_required = true
+require = ["color_sample", "normal_sample"]
+weights = "none"
+emission = false
+tint_mask = false
+smoothness_remap = false
+height = "none"
+weight_mask = false
+mean_free_path = "unconsumed"
+side_response = true
+side_film = false
+side_extra = false
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+color_transform = "multiply"
+
+[[data.local_operands]]
+operand = "surface"
+scope = "base"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "base"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "base"
+
+[[data.local_images]]
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "side_response"
+resource = 78
+layer = 0
+role = "side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true

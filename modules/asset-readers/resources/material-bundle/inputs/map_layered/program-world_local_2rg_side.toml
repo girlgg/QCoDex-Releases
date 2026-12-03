@@ -1,0 +1,255 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_layered"
+world_weight_channels = ["r", "g"]
+layer_activation = "nonzero_control_words"
+layer_capacity = 2
+depth_prepared = true
+uv_source = "world_ordinal"
+uv_transform = "translate"
+vertex_sources = [125, 129]
+depth_vertex_sources = [125, 129, 128]
+layer_count_param = "layer_count"
+coverage_param = "coverage_kind"
+coverage_vertex_fade = "unconsumed"
+bindless_texture_mix = "unconsumed"
+backface_tangent_flip = true
+
+[data.vertex_source_requirements]
+"ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f" = [[126, 130], [125, 129]]
+"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969" = [[126, 130, 129], [125, 129, 128]]
+
+[data.state]
+depth_test = true
+depth_write = false
+
+[data.layer_outputs]
+base_required = false
+weights = "layers"
+weight_input = "authored"
+height = "layers"
+weight_mask = true
+emission = true
+later_emission = ["interpolate", "modulate"]
+tint_mask = true
+mean_free_path = "unconsumed"
+side_response = true
+ready_response = "unconsumed"
+execution_presence = false
+instance_overrides = "unconsumed"
+weight_scale_param = "reference_layer_weight_scale"
+weight_scale_required = false
+
+[[data.local_operands]]
+operand = "surface"
+
+[[data.local_operands]]
+operand = "height_weight"
+scope = "later_layers"
+
+[[data.local_operands]]
+operand = "side_colour"
+
+[[data.local_operands]]
+operand = "side_shape"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l0_r87]
+resource = 87
+consumer = "side_or_emission"
+
+[data.words.l0_r90]
+resource = 90
+consumer = "side_shape"
+
+[data.words.l0_r93]
+resource = 93
+consumer = "side_colour"
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.words.l1_r87]
+resource = 98
+consumer = "side_or_emission"
+
+[data.words.l1_r90]
+resource = 101
+consumer = "side_shape"
+
+[data.words.l1_r93]
+resource = 104
+consumer = "side_colour"
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "side_response"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+required = true
+when = {resource=96,word=0,bits_any=256}
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_height"
+resource = 91
+layer = 1
+role = "height"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_emissive"
+resource = 89
+layer = 1
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "side_response"
+view = "native"
+required = true
+
+[data.side_consumers]
+required = true
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"
+
+[data.passes.state]
+blend = "opaque"
+depth_test = true
+depth_write = true
+
+[data.sample_ranges]
+l0_color = "unit"
+l0_normal = "unit"
+l0_tint_mask = "unit"
+l0_emissive = "unit"
+l0_side = "unit"
+l1_color = "unit"
+l1_normal = "unit"
+l1_tint_mask = "unit"
+l1_gate = "unit"
+l1_mask = "unit"
+l1_height = "unit"
+l1_emissive = "hdr"
+l1_side = "unit"

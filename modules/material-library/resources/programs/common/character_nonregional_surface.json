@@ -1,0 +1,18 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_nonregional_surface",
+    "version": 1,
+    "name": "Character non-regional surface",
+    "description": "Evaluate the original tangent-space constant for the static character surface with texture selections disabled",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "character_nonregional_surface.hlsl",
+    "vertex_entry": "character_nonregional_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ]
+  }
+}

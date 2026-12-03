@@ -1,0 +1,129 @@
+{
+  "program": "dual_uv_native",
+  "manifest": {
+    "shading_model": "packed_eye_native",
+    "ray_surface": true,
+    "blend": "opaque",
+    "source": "packed_eye_native.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_eye_material"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.dual_uv_color_and_a_diffuse_reduction"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.dual_uv_g_a_normal"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "ff24_eye_irradiance",
+        "label": "FF24 codeImages[80] signed eye scattering volume",
+        "view": "linear",
+        "dimension": "d3",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "param": [
+      {
+        "name": "iris",
+        "label": {
+          "text_id": "material.text.native_iris_radius_and_transition_controls"
+        },
+        "type": "vec2f",
+        "default": [
+          0.44,
+          0.5
+        ]
+      },
+      {
+        "name": "eye_controls",
+        "label": {
+          "text_id": "material.text.default_pupil_two_attenuation_terms_and_cornea_controls"
+        },
+        "type": "vec4f",
+        "default": [
+          0.05,
+          0,
+          0.05,
+          0.3
+        ]
+      },
+      {
+        "name": "tint_scale",
+        "label": {
+          "text_id": "material.text.outer_ring_and_iris_color_strength"
+        },
+        "type": "vec2f",
+        "default": [
+          0.8,
+          1
+        ]
+      },
+      {
+        "name": "reflectance",
+        "label": {
+          "text_id": "material.text.native_color_a_reflectance_scale_and_bias"
+        },
+        "type": "vec2f",
+        "default": [
+          0.023529412,
+          0
+        ]
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.native_dual_normal_strength"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "native_eye_tint_words",
+        "label": "Native eye resource83 words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "id": "material.eye",
+    "version": 7,
+    "name": {
+      "text_id": "material.text.eye"
+    },
+    "description": "Source-qualified FF24 PS224/VS756 local eye optics, own bit-sqrt DV and exponential Fresnel, and actual source80 directional scattering. Native instance axes/pupil, scene colour replacements and SH retain their separate partial scope."
+  }
+}

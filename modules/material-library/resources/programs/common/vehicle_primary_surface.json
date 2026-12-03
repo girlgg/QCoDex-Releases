@@ -1,0 +1,26 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.vehicle_primary_surface",
+    "version": 1,
+    "name": "Authored primary surface",
+    "description": "View an authored primary color, normal, smoothness and occlusion under preview lights",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "vehicle_primary_surface.hlsl",
+    "param": [
+      {"name": "secondary_uv", "type": "u32", "required": true, "default": 0},
+      {"name": "decal_enabled", "type": "u32", "required": false, "default": 0},
+      {"name": "decal_smoothness", "type": "f32", "required": false, "default": 0.5},
+      {"name": "use_posed_basis", "type": "u32", "required": false, "default": 0},
+      {"name": "use_texture_occlusion", "type": "u32", "required": false, "default": 1},
+      {"name": "geometry_roughness_aa", "type": "u32", "required": false, "default": 0}
+    ],
+    "texture": [
+      {"name": "color_smoothness", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "normal", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler_share_with": "color_smoothness"},
+      {"name": "occlusion", "required": false, "view": "native", "default": [0, 0, 0, 1], "sampler_share_with": "color_smoothness"},
+      {"name": "decal", "required": false, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "color_smoothness"}
+    ]
+  }
+}

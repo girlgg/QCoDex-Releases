@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.glass_mask_transmission",
+    "version": 1,
+    "name": "Glass mask transmission",
+    "description": "Composite author tint and textured glass transmission over the preview scene",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "glass_mask_transmission.hlsl",
+    "libs": ["uv_derivative_normal"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "center_tint", "type": "vec3f", "default": [1, 1, 1], "required": true},
+      {"name": "edge_tint", "type": "vec3f", "default": [1, 1, 1], "required": true},
+      {"name": "damage_enabled", "type": "u32", "default": 0, "required": true},
+      {"name": "height_bias", "type": "f32", "default": 0, "required": true},
+      {"name": "height_offset", "type": "f32", "default": 0, "required": true},
+      {"name": "rain_scale", "type": "vec2f", "default": [1, 1], "required": true},
+      {"name": "damage_scale", "type": "f32", "default": 1, "required": true},
+      {"name": "surface_scale", "type": "f32", "default": 1, "required": true},
+      {"name": "use_vertex_tint", "type": "u32", "default": 0, "required": false}
+    ],
+    "texture": [
+      {"name": "damage_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "rain_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "surface_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "local_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

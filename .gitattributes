@@ -1,0 +1,21 @@
+* text=auto eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf
+/libraries/audio/thirdparty/*.tar.* -text
+/libraries/vulkan/thirdparty/*.tar.gz -text
+/libraries/shader-compiler/thirdparty/packages/* -text
+/libraries/image/thirdparty/opencv/*.tar.gz -text
+/libraries/json/thirdparty/glaze/*.tar.gz -text
+
+/libraries/measurement/thirdparty/*.tar.gz -text
+/tools/tracy/thirdparty/*.tar.gz -text
+
+# Preserve the pinned third-party header bytes, including original line endings and spaces.
+/libraries/vulkan/thirdparty/vma/vk_mem_alloc.h -text whitespace=-blank-at-eol,cr-at-eol
+/libraries/audio/thirdparty/minimp3/minimp3.h -text whitespace=-blank-at-eol,cr-at-eol
+/libraries/audio/thirdparty/minimp3/LICENSE.minimp3.txt -text whitespace=-blank-at-eol,-blank-at-eof,cr-at-eol

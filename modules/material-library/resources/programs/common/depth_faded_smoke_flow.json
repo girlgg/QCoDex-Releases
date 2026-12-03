@@ -1,0 +1,37 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.depth_faded_smoke_flow",
+    "version": 1,
+    "name": "Depth-faded smoke flow",
+    "description": "Sample the original smoke flow atlas, noise and detail mask at the initial phase",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "source": "depth_faded_smoke_flow.hlsl",
+    "libs": ["smoke_scene_fade"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      { "name": "detail_color", "type": "vec3f", "required": true, "default": [0, 0, 0] },
+      { "name": "tint_exponent", "type": "f32", "required": true, "default": 1 },
+      { "name": "tint", "type": "vec3f", "required": true, "default": [1, 1, 1] },
+      { "name": "mask_channel", "type": "u32", "required": true, "default": 0 },
+      { "name": "vertical_fade", "type": "vec2f", "required": true, "default": [0, 1] },
+      { "name": "horizontal_fade", "type": "vec2f", "required": true, "default": [0, 1] },
+      { "name": "detail_uv", "type": "vec4f", "required": true, "default": [1, 1, 0, 0] },
+      { "name": "flow_bias", "type": "vec2f", "required": true, "default": [0, 0] },
+      { "name": "flow_rate", "type": "f32", "required": true, "default": 0 },
+      { "name": "depth_fade", "type": "f32", "required": true, "default": 0 },
+      { "name": "opacity", "type": "f32", "required": true, "default": 0 }
+    ],
+    "texture": [
+      { "name": "noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "repeat", "address_v": "repeat", "filter": "linear" } },
+      { "name": "detail_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "noise" },
+      { "name": "flow_atlas", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" } }
+    ]
+  }
+}

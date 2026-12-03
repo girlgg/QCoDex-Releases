@@ -1,0 +1,305 @@
+{
+  "program": "weapon_native_direct",
+  "manifest": {
+    "source": "surface_local_channels_weapon_native_direct.hlsl",
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "sample_frequency": "sample",
+    "texture_availability": true,
+    "id": "material.surface_local_channels",
+    "version": 1,
+    "name": "Source-local native weapon direct response",
+    "description": "Exact fb94 material-local finite light kernel with required native BRDF energy image; native entity/frame/analytic light integration remains partial.",
+    "libs": [
+      "mat_core",
+      "qcm_character_local"
+    ],
+    "param": [
+      {
+        "name": "source_rgb_reflectance",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_layer_enabled",
+        "label": {
+          "text_id": "material.text.source_layer_enabled"
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_tint_mask_enabled",
+        "label": {
+          "text_id": "material.text.source_tint_mask_enabled"
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "prefix_y",
+        "label": {
+          "text_id": "material.text.original_in_place_word",
+          "args": [
+            "R8.y"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "s_coefficient_word",
+        "label": {
+          "text_id": "material.text.original_scalar_byte",
+          "args": [
+            "R86.x alpha"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "g_normal_word",
+        "label": {
+          "text_id": "material.text.original_normal_byte",
+          "args": [
+            "R86.y G/"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "luminance_word",
+        "label": {
+          "text_id": "material.text.original_brightness_scalar_byte_2",
+          "args": [
+            "R86.z"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "tint_word",
+        "label": {
+          "text_id": "material.text.original_byte",
+          "args": [
+            "R88.x RGB"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_emission_enabled",
+        "label": {
+          "text_id": "material.text.source_emission_enabled"
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "source_emission_frame_scaled",
+        "label": {
+          "text_id": "material.text.original_in_place_word",
+          "args": [
+            "S.bit20"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "emission_colour_word",
+        "label": {
+          "text_id": "material.text.original_in_place_word",
+          "args": [
+            "R87.y RGB"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "preview_emission_scale",
+        "label": {
+          "text_id": "material.text.local_emission_scale"
+        },
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "preview_emission_frame_scale",
+        "label": {
+          "text_id": "material.text.local_emission_frame_scale"
+        },
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "source_geometric_normal_filter",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_native_lighting_profile",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "source_native_view_energy_compensation",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "preview_normal_derivative_scale",
+        "label": "Workbench geometric-normal derivative scale",
+        "type": "f32",
+        "default": 1,
+        "required": false,
+        "editable": true
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R71 RGB/alpha",
+            "Native sRGB"
+          ]
+        },
+        "view": "native",
+        "base_color": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_independent",
+          "args": [
+            "R72 G/GA/",
+            "B",
+            "Native linear"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        },
+        "inspection": {
+          "codec": "cod_nog",
+          "coefficients": "g_normal_word"
+        }
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R73 RGB",
+            "Native sRGB"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "tint_mask",
+        "label": {
+          "text_id": "material.text.source_tint_mask_enabled"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "native_brdf_energy",
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

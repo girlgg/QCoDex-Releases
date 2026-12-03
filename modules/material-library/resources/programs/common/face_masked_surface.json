@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.face_masked_surface",
+    "version": 1,
+    "name": "Face-masked surface",
+    "description": "Placed surface with a per-face color and smoothness replacement and a separate tint mask",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "face_masked_surface.hlsl",
+    "vertex_entry": "face_masked_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "base_tint", "type": "vec3f", "required": true, "default": [0.5, 0.5, 0.5]},
+      {"name": "mask_tint", "type": "vec3f", "required": true, "default": [0.5, 0.5, 0.5]},
+      {"name": "mask_controls", "type": "vec3f", "required": true, "default": [0, 1, 1]},
+      {"name": "replace_tint", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "face_color", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "tint_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "base_color", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "face_color"},
+      {"name": "normal_metal_tint", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0],
+        "sampler_share_with": "face_color"}
+    ]
+  }
+}

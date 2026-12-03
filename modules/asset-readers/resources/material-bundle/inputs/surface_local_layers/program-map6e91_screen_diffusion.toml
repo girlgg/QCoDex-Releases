@@ -1,0 +1,606 @@
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "inspected_layered"
+source_frame = true
+uniform_scene_pose = true
+colors = "argb"
+layer_capacity = 4
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "local_surface"
+instance_scale_scope = "layers"
+operation = "multiply"
+
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = true
+weights = "layers"
+emission = true
+later_emission = ["interpolate"]
+weight_mask = true
+height = "layers"
+mean_free_path = true
+side_response = true
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = "unconsumed"
+weight_input = "authored"
+thresholded_weight_mask = true
+view_weight = true
+height_multiply = false
+
+[data.side_consumers]
+
+[[data.local_operands]]
+operand = "side_colour"
+
+[[data.local_operands]]
+operand = "side_shape"
+
+[data.words.l0_side_shape]
+resource = 90
+layer = 0
+lanes = 4
+consumer = "side_shape"
+
+[data.words.l0_r93]
+resource = 93
+layer = 0
+lanes = 4
+consumer = "side_colour"
+
+[data.words.l2_side_shape]
+resource = 112
+layer = 2
+lanes = 4
+consumer = "side_shape"
+
+[data.words.l2_r93]
+resource = 115
+layer = 2
+lanes = 4
+consumer = "side_colour"
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+
+[data.words.l1_words]
+resource = 96
+lanes = 4
+
+[data.words.l1_r86]
+resource = 97
+layer = 1
+lanes = 4
+
+[data.words.l1_r87]
+resource = 98
+layer = 1
+lanes = 4
+
+[data.words.l1_r88]
+resource = 99
+layer = 1
+lanes = 4
+
+[data.words.l1_r89]
+resource = 100
+layer = 1
+lanes = 4
+
+[data.words.l2_words]
+resource = 107
+lanes = 4
+
+[data.words.l2_r86]
+resource = 108
+layer = 2
+lanes = 4
+
+[data.words.l2_r87]
+resource = 109
+layer = 2
+lanes = 4
+
+[data.words.l2_r88]
+resource = 110
+layer = 2
+lanes = 4
+
+[data.words.l2_r89]
+resource = 111
+layer = 2
+lanes = 4
+
+[data.words.l0_r91]
+resource = 91
+layer = 0
+lanes = 4
+
+[data.words.l1_r91]
+resource = 102
+layer = 1
+lanes = 4
+
+[data.words.l2_r91]
+resource = 113
+layer = 2
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=128}
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=256}
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=512}
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=4096}
+
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "pre_read_gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l0_mask"
+resource = 74
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_set=3072}
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=96,word=0,bits_any=128}
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=96,word=0,bits_any=256}
+
+[[data.local_images]]
+slot = "l1_emissive"
+resource = 89
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=96,word=0,bits_any=512}
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=96,word=0,bits_any=4096}
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_color"
+resource = 103
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=107,word=0,bits_any=128}
+
+[[data.local_images]]
+slot = "l2_normal"
+resource = 104
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=107,word=0,bits_any=256}
+
+[[data.local_images]]
+slot = "l2_emissive"
+resource = 105
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=107,word=0,bits_any=512}
+
+[[data.local_images]]
+slot = "l2_tint_mask"
+resource = 108
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=107,word=0,bits_any=4096}
+
+[[data.local_images]]
+slot = "l2_gate"
+resource = 113
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own bit14 pre-read at packet+308+204*k remains required even when bit24 removes sampled lanes from this local response.
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "side"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own bit14 pre-read at packet+308+204*k remains required even when bit24 removes sampled lanes from this local response.
+[[data.local_images]]
+slot = "l1_side"
+resource = 94
+layer = 1
+role = "side"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own bit14 pre-read at packet+308+204*k remains required even when bit24 removes sampled lanes from this local response.
+[[data.local_images]]
+slot = "l2_side"
+resource = 110
+layer = 2
+role = "side"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own height is sampled even in the first layer whose fold weight is forced1.
+[[data.local_images]]
+slot = "l0_height"
+resource = 75
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=2048}
+
+# Own height is sampled even in the first layer whose fold weight is forced1.
+[[data.local_images]]
+slot = "l1_height"
+resource = 91
+layer = 1
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=96,word=0,bits_any=2048}
+
+# Own height is sampled even in the first layer whose fold weight is forced1.
+[[data.local_images]]
+slot = "l2_height"
+resource = 107
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=107,word=0,bits_any=2048}
+
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+# 这些原技术均用 kind4/source35 绑定各自安装的 ggx_env_brdf_lut。
+shader_sha256 = ["6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c"]
+view = "linear"
+required = true
+
+[[data.globals]]
+slot = "mfp_noise"
+resource = 40
+source_profile = "code_images_current_mfp"
+owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
+shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+view = "linear"
+required = true
+
+# 同一原循环的第四层；仅真实层激活时准备自己的字段、原图与 COLOR.w 权重。
+[data.words.l3_words]
+resource = 118
+lanes = 4
+
+[data.words.l3_r86]
+resource = 119
+layer = 3
+lanes = 4
+
+[data.words.l3_r87]
+resource = 120
+layer = 3
+lanes = 4
+
+[data.words.l3_r88]
+resource = 121
+layer = 3
+lanes = 4
+
+[data.words.l3_r89]
+resource = 122
+layer = 3
+lanes = 4
+
+[data.words.l3_r91]
+resource = 124
+layer = 3
+lanes = 4
+
+[[data.local_images]]
+slot = "l3_color"
+resource = 119
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=118,word=0,bits_any=128}
+
+[[data.local_images]]
+slot = "l3_normal"
+resource = 120
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=118,word=0,bits_any=256}
+
+[[data.local_images]]
+slot = "l3_emissive"
+resource = 121
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=118,word=0,bits_any=512}
+
+[[data.local_images]]
+slot = "l3_tint_mask"
+resource = 124
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=118,word=0,bits_any=4096}
+
+[[data.local_images]]
+slot = "l3_gate"
+resource = 129
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l3_mask"
+resource = 122
+layer = 3
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own bit14 pre-read at packet+308+204*k remains required even when bit24 removes sampled lanes from this local response.
+[[data.local_images]]
+slot = "l3_side"
+resource = 126
+layer = 3
+role = "side"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Own height is sampled even in the first layer whose fold weight is forced1.
+[[data.local_images]]
+slot = "l3_height"
+resource = 123
+layer = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=118,word=0,bits_any=2048}
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+consumer = {file_uv_pass=["color","normal"]}
+
+[data.words.l1_r90]
+resource = 101
+layer = 1
+lanes = 4
+consumer = {file_uv_pass=["color","normal"]}
+
+[data.words.l2_r90]
+resource = 112
+layer = 2
+lanes = 4
+consumer = {file_uv_pass=["color","normal"]}
+
+[data.words.l3_r90]
+resource = 123
+layer = 3
+lanes = 4
+consumer = {file_uv_pass=["color","normal"]}
+
+[[data.local_images]]
+slot = "l0_mfp"
+resource = 78
+layer = 0
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l1_mfp"
+resource = 94
+layer = 1
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l2_mfp"
+resource = 110
+layer = 2
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l3_mfp"
+resource = 126
+layer = 3
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true

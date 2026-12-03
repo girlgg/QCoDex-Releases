@@ -1,0 +1,30 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.teeth_surface",
+    "version": 1,
+    "name": "Teeth surface",
+    "description": "Read the original teeth color, tint mask, normal, gloss and texture occlusion",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "teeth_surface.hlsl",
+    "vertex_entry": "teeth_surface_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "color_tint", "type": "vec3f", "required": true, "default": [1, 1, 1]},
+      {"name": "replacement", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "color_scale", "type": "f32", "required": true, "default": 1},
+      {"name": "replace_tint", "type": "u32", "required": true, "default": 0},
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "surface_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler_share_with": "surface_mask"},
+      {"name": "color_gloss", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "surface_mask"}
+    ]
+  }
+}

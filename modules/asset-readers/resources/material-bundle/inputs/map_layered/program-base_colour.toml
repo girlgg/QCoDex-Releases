@@ -1,0 +1,148 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+layer_activation = "nonzero_control_words"
+surface_consumers = "colour_normal_emission"
+colors = "white"
+uv_transform = "authored_pass"
+uv_scope = "base"
+uv_samples = ["color", "normal", "tint_mask", "emission"]
+uv_source = "primary"
+uv_clamp = true
+
+[data.layer_outputs]
+scope = "base"
+weights = "none"
+emission = true
+tint_mask = true
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+
+[[data.local_operands]]
+operand = "colour_emission"
+scope = "base"
+
+[data.words]
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+
+[data.words.l0_r86.consumer]
+local_uv_samples = ["color", "normal", "tint_mask", "emission"]
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+
+[data.words.l0_r89.consumer]
+local_uv_samples = ["color", "normal", "tint_mask", "emission"]
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+
+[data.words.l0_r90.consumer]
+file_uv_pass = ["color", "normal", "tint_mask", "emission"]
+
+[data.uv_fields]
+
+[data.uv_fields.l0_uv]
+layer = 0
+lanes = [0, 1, 2, 3]
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.halves.l0_atlas_phase.consumer]
+atlas_phase = 0
+
+[data.numeric_fields]
+
+[data.numeric_fields.normal_strength]
+resource = 86
+layer = 0
+lanes = [6]
+encoding = "u8"
+scale = 0.0039215684
+
+[data.numeric_fields.normal_strength.consumer]
+samples = ["normal"]
+
+[data.numeric_fields.tint]
+resource = 88
+layer = 0
+lanes = [0, 1, 2]
+encoding = "unorm8"
+consumer = "colour"
+
+[data.numeric_fields.reference]
+resource = 88
+layer = 0
+lanes = [4, 5, 6]
+encoding = "unorm8"
+consumer = "colour_remap"
+
+[data.numeric_fields.scale]
+resource = 88
+layer = 0
+lanes = [4, 5, 6]
+encoding = "half"
+consumer = "colour_remap"
+
+[data.numeric_fields.emissive_color]
+resource = 87
+layer = 0
+lanes = [3, 4, 5]
+encoding = "packed3"
+consumer = "emission"
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+required = true

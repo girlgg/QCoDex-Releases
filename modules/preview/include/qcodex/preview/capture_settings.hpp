@@ -1,0 +1,132 @@
+#pragma once
+#include <qcodex/preview/rendering.hpp>
+#include <qcodex/render/camera.hpp>
+#include <qcodex/render/environment_input.hpp>
+#include <array>
+#include <map>
+#include <optional>
+#include <vector>
+#include <string>
+#include <stop_token>
+#include <filesystem>
+namespace qcodex::preview {
+    /// @brief 场景自身的天气深度原始捕获名称。
+    inline constexpr std::string_view weather_depth_output = "map_weather_depth";
+    inline constexpr std::array<std::string_view, 7> capture_views = {
+        "lit", "base_color", "world_normal", "roughness", "specular", "ambient_occlusion", "emissive"};
+    /**
+     * @brief 显式环境来源与显示旋转 / 强度、背景选择。
+     */
+    struct CaptureEnvironment {
+        std::optional<std::filesystem::path> path;
+        float rotation = 0, strength = 1;
+        bool background = true;
+    };
+    /**
+     * @brief 带格式和所有者约束的原始输出捕获选择，max_bytes 为字节预算。
+     */
+    struct CaptureRawOutputs {
+        source::FormatIdentity identity;
+        std::string owner;
+        /// @brief 可选的保留来源资产 ID，与逻辑键共同选择 owner；不隔离场景几何。
+        std::optional<std::string> owner_source_asset;
+        std::vector<std::string> resources;
+        bool sample_depth = false;
+        std::uint64_t max_bytes = 0;
+    };
+    /**
+     * @brief 显式捕获的像素尺寸、渲染技术、采样与材质 / 灯光参数，不修改桌面显示状态。
+     */
+    struct CaptureSettings {
+        std::uint32_t path_samples = 64, path_max_depth = 8;
+        render::DenoiseOptions denoise;
+        material::Values parameters;
+        render::Technique technique = render::Technique::forward;
+        /// @brief 明确的几何检查材质，独立于渲染技术；不声明原生材质成功。
+        MaterialDisplay material_display = MaterialDisplay::native;
+        std::uint32_t width = 0, height = 0;
+        std::uint32_t edge = 1024, view = 0, flags = 0;
+        /// @brief 显式观察方向与画面向上方向，使用源坐标。未指定的向量按来源约定选取。
+        std::optional<std::array<float, 3>> eye, up;
+        std::optional<std::array<float, 3>> center;
+        std::optional<float> radius;
+        render::CameraLens lens;
+        /// @brief 旧归档缺少单位声明时的显式每米来源单位数；已声明尺度不可被覆盖。
+        std::optional<float> source_units_per_meter;
+        float exposure = 0;
+        std::optional<CaptureEnvironment> environment;
+        std::optional<std::array<float, 3>> background;
+        /// @brief 地图天空的原始样本坐标，整数对应原图，小数在相邻两帧之间插值。
+        std::optional<float> map_sky_sample;
+        /// @brief 可显式重放的原地图环境状态，按源状态从 1 编号。
+        std::optional<std::uint32_t> map_environment_state;
+        /// @brief 本次前向合成是否使用已准备的地图调色纹理。
+        /// @brief 合成当前地图准备好的原始天空背景。
+        bool map_sky = true;
+        bool map_color_grade = true;
+        /// @brief 本次正常前向 Lit 显示中执行地图原 Veil。
+        bool map_veil = true;
+        /// @brief 本次前向原生 Lit 启用来自地图 Vision 的局部曝光。
+        bool map_local_exposure = true;
+        bool map_atmospheric_fog = true;
+        /// @brief 0 使用地图默认设置，正数选择预览文档中的原静态雾状态。
+        std::optional<std::uint32_t> map_atmospheric_fog_state;
+        bool map_water_coverage = true;
+        bool map_water_reflection = true;
+        bool map_water_hg_phase = true;
+        bool map_water_waves = true;
+        /// @brief 在原水面反射中使用已准备的移动法线，可单独停用以比较。
+        bool map_water_moving_normals = true;
+        /// @brief 相位按原地图水面时钟的秒坐标计算，缺省 0 可复现。
+        float map_water_wave_time = 0;
+        bool map_cloud_shape = true;
+        /// @brief 在光照和云密度保持原样时单独切换云内的方向散射。
+        bool map_cloud_directional_scattering = true;
+        /// @brief 分别控制原主光与局部灯，以便用同一视图比较。
+        bool map_directional_lighting = true;
+        bool map_spot_lighting = true;
+        bool map_baked_lighting = true;
+        bool map_reflection_probes = true;
+        /// @brief 是否在原生 Lit 中使用地图静态天空间接光。
+        bool map_sky_irradiance = true;
+        /// @brief 重放原高处回退球谐常量的状态插值，权重范围为 0–1。
+        std::optional<SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
+        /// @brief 独立选择作者启用的天空间接光局部块。
+        bool map_sky_irradiance_blocks = true;
+        /// @brief 总光照开关打开时独立控制分区烘焙体。
+        bool map_baked_volumes = true;
+        /// @brief 总光照开关打开时独立控制表面光照图。
+        bool map_surface_lightmap = true;
+        bool map_static_decals = true;
+        bool map_surface_weather = true;
+        /// @brief 是否在原表面天气内应用已准备的原分类层。
+        bool map_classified_weather = true;
+        /// @brief 单独控制分类层第二组投影的贡献，保留天气行及区域覆盖。
+        bool map_classified_weather_secondary_projection = true;
+        /// @brief 开关原稀疏三维天气的槽 25 分类层取样。
+        bool map_classified_weather_sparse = true;
+        /// @brief 独立控制已核验的 FF25 分类层逐像素深度滤波。
+        bool map_classified_weather_pixel_occlusion = true;
+        /// @brief 保留原湿度和降雨时，是否为材质生成原全局风页。
+        bool map_global_wind = true;
+        /// @brief 可显式选用的原始 World 天气行。缺省时只使用各行共同的静态基底。
+        std::optional<std::uint32_t> map_weather_row;
+        /// @brief 明确指定原降雨曲线相位，优先于天气时钟。
+        std::optional<float> map_weather_phase;
+        /// @brief 原天气行自启动起经过的秒数，也用于同一帧的雨和风动画。
+        std::optional<double> map_weather_time;
+        std::optional<std::vector<render::SceneLight>> lights;
+        std::optional<std::uint32_t> only_material;
+        std::optional<source::FormatIdentity> identity;
+        std::map<std::string, material::Values, std::less<>> overrides;
+        std::optional<CaptureRawOutputs> raw_outputs;
+        /// @brief 已验证的完整输入文本；保留原始字段存在性、整数宽度和显式 null。
+        std::string supplied_json;
+    };
+    /// @brief 严格读取已知捕获配置并核验字段/范围；成功才发布设置及完整原始 JSON 文本。
+    bool read_capture_settings(
+        std::string_view, CaptureSettings &, diagnostics::Failure &, const render::DenoiseOptions &defaults = {});
+    bool validate_capture_settings(const CaptureSettings &, diagnostics::Failure &);
+    /// @brief 返回已验证的原始配置文本；程序构造的设置按实际技术与尺寸直接编码。
+    bool capture_settings_json(const CaptureSettings &, std::string &, diagnostics::Failure &);
+}

@@ -1,0 +1,203 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+layer_capacity = 3
+colors = "argb"
+surface_consumers = "local_six"
+layer_count_param = "layer_count"
+uv_transform = "translate"
+uv_source = "primary"
+uv_scope = "layers"
+uv_samples = ["color", "normal", "tint_mask", "emission", "mask"]
+
+[[data.globals]]
+
+slot = "ps582_rain_noise"
+resource = 35
+view = "native"
+
+[[data.globals]]
+
+slot = "ps582_rain_droplets"
+resource = 63
+view = "native"
+
+[[data.globals]]
+
+slot = "ps582_rain_rivulets"
+resource = 64
+view = "native"
+
+[[data.local_images]]
+
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "ps582_normal_native"
+resource = 72
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_side"
+resource = 78
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.words]
+
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[data.words.c8]
+
+resource = 8
+lanes = 4
+
+[data.words.ps582_e_material72]
+
+resource = 77
+lanes = 4
+
+[data.words.ps582_w_r90]
+
+resource = 90
+lanes = 4
+layer = 0
+
+[data.words.ps582_w_r91]
+
+resource = 91
+lanes = 4
+layer = 0
+
+[data.words.ps582_w_r93]
+
+resource = 93
+lanes = 4
+layer = 0
+
+[data.words.ps582_w_r95]
+
+resource = 95
+lanes = 4
+layer = 0
+
+[data.uv_fields]
+
+l0_uv = 0
+
+[data.weight_consumers]
+
+base = "unconsumed"
+later = "local_surface"
+instance_scale_scope = "later_layers"
+operation = "replace"
+operation_param = "layer_weight_operation"
+scope_param = "layer_weight_scope"
+
+[data.layer_outputs]
+
+tint_mask = true
+smoothness_remap = true
+weights = "layers"
+emission = true
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+ready_response = "unconsumed"
+ready_scope = "base"
+weight_input = "authored"
+weight_scale_param = "layer_weight_scale"
+thresholded_weight_mask = true
+height_multiply = false
+
+[[data.local_operands]]
+
+operand = "surface"
+scope = "layers"

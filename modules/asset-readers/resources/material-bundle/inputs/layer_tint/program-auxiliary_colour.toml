@@ -1,0 +1,148 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_scope = "base"
+uv_samples = ["color", "normal", "colour_tint_mask", "emission"]
+uv_transform = "translate"
+uv_source = "primary"
+layer_activation = "auxiliary_colour"
+
+[data.numeric_fields]
+
+
+[data.numeric_fields.normal_strength]
+
+resource = 86
+layer = 0
+encoding = "u8"
+lanes = [6]
+scale = 0.0039215684
+consumer = "layer_colour"
+
+[data.numeric_fields.tint]
+
+resource = 88
+layer = 0
+encoding = "unorm8"
+lanes = [0, 1, 2]
+consumer = "colour"
+
+[data.numeric_fields.reference]
+
+resource = 88
+layer = 0
+encoding = "unorm8"
+lanes = [4, 5, 6]
+consumer = "colour_remap"
+
+[data.numeric_fields.scale]
+
+resource = 88
+layer = 0
+encoding = "half"
+lanes = [4, 5, 6]
+consumer = "colour_remap"
+
+[data.numeric_fields.emissive_color]
+
+resource = 87
+layer = 0
+encoding = "packed3"
+lanes = [3, 4, 5]
+consumer = "emission"
+
+[data.uv_fields]
+
+
+[data.uv_fields.uv_scale]
+
+layer = 0
+lanes = [0, 1]
+scale_source = "unit_when_execution22"
+
+[data.uv_fields.uv_offset]
+
+layer = 0
+lanes = [2, 3]
+scale_source = "unit_when_execution22"
+
+[data.words]
+
+
+[data.words.layer_controls]
+
+resource = 85
+layer = 0
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "tint_mask"
+resource = 76
+layer = 0
+role = "colour_tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.weight_consumers]
+
+base = "unconsumed"
+later = "unconsumed"
+
+[data.layer_outputs]
+
+scope = "base"
+base_required = true
+require = ["active"]
+weights = "none"
+emission = true
+ready_response = false
+mean_free_path = false
+side_response = false
+side_mix = false
+side_extra = false
+instance_overrides = false

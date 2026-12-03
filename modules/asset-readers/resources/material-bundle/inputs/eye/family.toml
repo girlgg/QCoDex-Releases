@@ -1,0 +1,69 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+
+[[data.globals]]
+
+slot = "irradiance"
+resource = 99
+view = "linear"
+required = true
+
+[[data.globals]]
+
+slot = "sg_angular"
+resource = 40
+view = "linear"
+required = true
+
+[[data.globals]]
+
+slot = "sg_roughness"
+resource = 41
+view = "linear"
+required = true
+
+[[data.floats]]
+
+resource = 43
+lanes = [0]
+domain = "open_unit"
+
+[[data.floats]]
+
+resource = 43
+lanes = [1]
+domain = "positive"
+
+[[data.floats]]
+
+resource = 44
+lanes = [0]
+domain = "unit"
+
+[[data.floats]]
+
+resource = 44
+lanes = [1, 2]
+domain = "nonnegative"
+
+[[data.floats]]
+
+resource = 44
+lanes = [3]
+
+[[data.floats]]
+
+resource = 45
+lanes = [0, 1]
+domain = "nonnegative"

@@ -1,0 +1,29 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.mesh_decal_surface",
+    "version": 1,
+    "name": "Mesh decal surface",
+    "description": "Evaluate the authored color, coverage, local smoothness and world normal of a mesh decal",
+    "shading_model": "standard",
+    "blend": "translucent",
+    "source": "mesh_decal_surface.hlsl",
+    "vertex_entry": "decal_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "uv_offset", "type": "vec2f", "default": [0, 0]},
+      {"name": "uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "opacity", "type": "f32", "default": 1},
+      {"name": "texture_color", "type": "u32", "default": 0},
+      {"name": "normal_enabled", "type": "u32", "default": 0},
+      {"name": "texture_smoothness", "type": "u32", "default": 0},
+      {"name": "smoothness", "type": "f32", "default": 0.5},
+      {"name": "coverage_from_texture", "type": "u32", "default": 1}
+    ],
+    "texture": [
+      {"name": "coverage_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "decal_normal_smoothness", "required": true, "view": "native", "default": [0.5, 0.5, 0, 1], "sampler_share_with": "coverage_mask"}
+    ]
+  }
+}

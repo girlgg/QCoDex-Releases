@@ -1,0 +1,50 @@
+# PS0B65 自身单层静态局部域；不声明普通模型请求等于当前 native instance/frame。
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "inspected_primary"
+source_frame = true
+uniform_scene_pose = true
+colors = "argb"
+[data.words.words]
+resource = 85
+layer = 0
+lanes = 4
+[data.words.uv_words]
+resource = 89
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "colour"
+resource = 71
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "side"
+resource = 78
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "gate"
+resource = 81
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true

@@ -1,0 +1,174 @@
+{
+  "program": "dual_uv_compact_native",
+  "manifest": {
+    "shading_model": "packed_eye_native",
+    "ray_surface": true,
+    "blend": "opaque",
+    "source": "packed_eye_compact_native.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_eye_material"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.dual_uv_color_and_a_diffuse_reduction"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.dual_uv_g_a_normal"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "ff24_eye_irradiance",
+        "label": "FF24 codeImages[80] signed eye scattering volume",
+        "view": "linear",
+        "dimension": "d3",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_eye_emission",
+        "label": "Compact eye iris emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "required": true
+      }
+    ],
+    "param": [
+      {
+        "name": "iris",
+        "label": {
+          "text_id": "material.text.native_iris_radius_and_transition_controls"
+        },
+        "type": "vec2f",
+        "default": [
+          0.44,
+          0.5
+        ]
+      },
+      {
+        "name": "eye_controls",
+        "label": {
+          "text_id": "material.text.default_pupil_two_attenuation_terms_and_cornea_controls"
+        },
+        "type": "vec4f",
+        "default": [
+          0.05,
+          0,
+          0.05,
+          0.3
+        ]
+      },
+      {
+        "name": "tint_scale",
+        "label": {
+          "text_id": "material.text.outer_ring_and_iris_color_strength"
+        },
+        "type": "vec2f",
+        "default": [
+          0.8,
+          1
+        ]
+      },
+      {
+        "name": "reflectance",
+        "label": {
+          "text_id": "material.text.native_color_a_reflectance_scale_and_bias"
+        },
+        "type": "vec2f",
+        "default": [
+          0.023529412,
+          0
+        ]
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.native_dual_normal_strength"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "native_eye_tint_words",
+        "label": "Native eye resource83 words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_eye_emission_words",
+        "label": "Compact eye original resource8 words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_eye_compact_controls",
+        "label": "Compact eye original resource36 controls",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "surface_emission_exposure",
+        "label": "Workbench eye emission exposure",
+        "type": "f32",
+        "default": 1,
+        "required": true,
+        "editable": true,
+        "min": 0
+      }
+    ],
+    "id": "material.eye",
+    "version": 7,
+    "name": {
+      "text_id": "material.text.eye"
+    },
+    "description": "Independently qualified FF24 compact PS8dd/VS03e local eye optics and primary response, own6/8/164B source80 and actual resource8 iris emission. Native instance axes/pupil, current exposure, scene replacements and SH retain separate partial scope."
+  }
+}

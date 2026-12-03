@@ -1,0 +1,325 @@
+{
+  "program": "packed_weapon_pair_anisotropic_native",
+  "manifest": {
+    "shading_model": "packed_native_weapon_pair",
+    "blend": "opaque",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary",
+      "iw24_height_optical_primary",
+      "iw24_thin_film_primary",
+      "iw24_weapon_pair_inputs"
+    ],
+    "id": "material.standard",
+    "version": 1,
+    "ray_surface": true,
+    "ray_coverage": true,
+    "ray_transmission": false,
+    "source": "packed_weapon_pair_anisotropic_native.hlsl",
+    "name": "原生武器双组各向异性",
+    "description": "Own full PSe7a selector3 pair, exact R52/C37 anisotropic lower and zero-axis upper denominator.",
+    "texture": [
+      {
+        "name": "color",
+        "label": "原 R0 下组颜色及 A 反射率",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "label": "原 R4 下组 GA 法线",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "label": "原 R38 下组厚度 / 薄膜",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "surface3_normal",
+        "label": "原 R7 上组 GA 法线",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "surface3_mask",
+        "label": "原 R15 上组独立 R 权重",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "surface3_absorption",
+        "label": "原 R37 上组吸收 RGB",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_surface3_angular_mask",
+        "label": "原 R41 上组厚度 / 薄膜",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_pair_weights",
+        "label": "原 R50 权重 B",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_pair_sensor_preload",
+        "label": "原 R29 传感输入预载；本参考颜色域不执行传感消费者",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "label": "FF24 codeImages[33] 数值 LUT",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_thin_film",
+        "label": "FF24 codeImages[34] 原薄膜 LUT",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "native_screen_mask",
+        "label": "条件 R61 原外部遮罩预载；本参考域不执行外部材质替换",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false
+      },
+      {
+        "name": "native_anisotropy_map",
+        "label": "自身 R52 RG 方向 / B 强度 / A 法线偏移",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "param": [
+      {
+        "name": "surface0_words",
+        "label": "原 R0 下组表面",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_angular_words",
+        "label": "原 R4 下组系数",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_pair_optical0",
+        "label": "原 R8 下组光学",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "label": "原 R12 下组染色",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_base_uv_control",
+        "label": "原 R16 下组 UV",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "surface3_words",
+        "label": "原 R3 上组表面",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface3_coefficients",
+        "label": "原 R7 上组系数",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_pair_optical3",
+        "label": "原 R11 上组光学",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface3_tint_words",
+        "label": "原 R15 上组染色",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "surface3_uv_control",
+        "label": "原 R19 上组 UV",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_anisotropy_words",
+        "label": "自身 C37 原始方向系数",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      }
+    ]
+  }
+}

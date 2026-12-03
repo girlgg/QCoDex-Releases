@@ -1,0 +1,227 @@
+# Own single-layer packet; only actual L0 source declarations are projected.
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "ordinary_layered"
+uv_source = "primary_secondary"
+colors = "argb"
+color_consumers = ["r", "g", "b", "a"]
+layer_capacity = 1
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+instance_scale_scope = "layers"
+operation = "multiply"
+
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = false
+weights = "layers"
+emission = false
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = true
+side_response = true
+side_film = false
+side_extra = false
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = true
+weight_input = "authored"
+thresholded_weight_mask = true
+height_multiply = false
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l0_mask"
+resource = 74
+layer = 0
+# Own 54db prepass opacity consumes R74 independently of layer blend weights.
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.side_consumers]
+
+[[data.local_operands]]
+operand = "surface"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "transmission_log"
+scope = "base"
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+
+[data.words.l0_r93]
+resource = 93
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "side"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=0x0007C000}
+
+[[data.local_images]]
+slot = "l0_transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=0x2000}
+
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223", "89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d", "4f0c1853813c2515ae96b6189ab696f2f49ac698f445674012639c647114e56f"]
+view = "linear"
+required = true
+
+# The actual source MFP and side operations share this native image identity,
+# while the screen evaluator receives it through its own explicit consumer slot.
+[[data.local_images]]
+slot = "l0_mfp"
+resource = 78
+layer = 0
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.globals]]
+slot = "mfp_noise"
+resource = 40
+source_profile = "code_images_current_mfp"
+owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
+shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+view = "linear"
+required = true
+
+[data.words.r84_prefix9]
+resource = 9
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_direction"
+resource = 84
+layer = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=1,bits_set=0x00040000}
+
+[[data.passes]]
+technique = 0
+
+[[data.passes.alternatives]]
+ps = "54dbf48b5fe52d428ff8e935565df6e38d8b7a1a2d22cf58ed77720c9cf30efd"
+vs = "74b36341bb518b11605cd2ea8493736f2b4420f25443f8e6c7508aa971ade2b2"
+
+[[data.passes.alternatives]]
+ps = "2f91dbd8ae595bbd181274df64def84ae00240345abd7c8fc34abb2966d53188"
+vs = "90f06aa0e50538ffd3d47df26cd5765adf4774c924b286dd5b66a34e4c05c14d"

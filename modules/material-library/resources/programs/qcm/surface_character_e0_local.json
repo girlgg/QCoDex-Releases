@@ -1,0 +1,492 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.surface_character_e0_local",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.character_local_material_preview_lighting_inputs",
+      "args": [
+        "e0",
+        "UV"
+      ]
+    },
+    "description": {
+      "text_id": "material.text.original_local_channel_preview_retains_historical_base_restores_its_own_actual_sampling_and_actual_base",
+      "args": [
+        "profile0",
+        "UV/",
+        "tint cut",
+        "profile1",
+        "selected UV",
+        "74/81",
+        "C/G",
+        "runtime/geometry",
+        "origin1",
+        "side/coverage/lighting/MRT"
+      ]
+    },
+    "source": "surface_character_e0_local.hlsl",
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "sample_frequency": "sample",
+    "libs": [
+      "mat_core",
+      "qcm_character_local",
+      "qcm_character_uv_and_instance",
+      "qcm_character_e0_layer"
+    ],
+    "texture_availability": true,
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.original_3",
+          "args": [
+            "R71 RGB/alpha",
+            "Native sRGB"
+          ]
+        },
+        "view": "native",
+        "base_color": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.original_independent",
+          "args": [
+            "R72 G/GA/",
+            "B",
+            "Native linear"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "weight",
+        "label": {
+          "text_id": "material.text.original_weight_preview",
+          "args": [
+            "R81@444",
+            "R",
+            "Native sRGB",
+            "Linear/Repeat"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "layer_mask",
+        "label": {
+          "text_id": "material.text.original_preview",
+          "args": [
+            "R74@424 mask R",
+            "Native linear",
+            "Linear/Repeat"
+          ]
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ],
+    "param": [
+      {
+        "name": "prefix_y",
+        "label": {
+          "text_id": "material.text.original_in_place_word",
+          "args": [
+            "R8.y"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "s_coefficient_word",
+        "label": {
+          "text_id": "material.text.original_scalar_byte",
+          "args": [
+            "R86.x alpha"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "g_normal_word",
+        "label": {
+          "text_id": "material.text.original_normal_byte",
+          "args": [
+            "R86.y G/"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "luminance_word",
+        "label": {
+          "text_id": "material.text.original_brightness_scalar_byte_2",
+          "args": [
+            "R86.z"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "tint_word",
+        "label": {
+          "text_id": "material.text.original_byte",
+          "args": [
+            "R88.x RGB"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "authored_cut_gate",
+        "label": {
+          "text_id": "material.text.preview_normal_frame_input_eligibility_not_an_original_capture",
+          "args": [
+            "UV/",
+            "origin1"
+          ]
+        },
+        "type": "vec3u",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "authored_uv_scale_offset",
+        "label": {
+          "text_id": "material.text.preview_layer_scaleoffset_not_original_animated_parallax_instance",
+          "args": [
+            "UV",
+            "/",
+            "/",
+            "/",
+            "UV"
+          ]
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "authored_normal_rotation",
+        "label": {
+          "text_id": "material.text.preview_local_normal_two_rotation_rows_not_original_runtime"
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "source_layer_profile",
+        "label": {
+          "text_id": "material.text.original_first_layer_weight_and_actual_base_branch_preview_retains_legacy_local",
+          "args": [
+            "UV/",
+            "C/G",
+            "0",
+            "cut"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "layer_words_a",
+        "label": {
+          "text_id": "material.text.original_four_words",
+          "args": [
+            "R85",
+            "flags252/256",
+            "scale260",
+            "offset264"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_words_b",
+        "label": {
+          "text_id": "material.text.original_lower_bound_slope_slopespeed",
+          "args": [
+            "R88.y/z/w",
+            "RGB",
+            "RG",
+            "B",
+            "/atlas"
+          ]
+        },
+        "type": "vec3u",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_words_c",
+        "label": {
+          "text_id": "material.text.original_four_words_thresholdslope_base_valueangular_velocity",
+          "args": [
+            "R89",
+            "G",
+            "/",
+            "/",
+            "scroll",
+            "center"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "uv_parallax_word",
+        "label": {
+          "text_id": "material.text.original_low_decoding_still_executes_with_parallax_disabled",
+          "args": [
+            "R91.x",
+            "half"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "uv_phase_word",
+        "label": {
+          "text_id": "material.text.original_still_executes_low_decoding",
+          "args": [
+            "R95.x",
+            "1×1 atlas",
+            "half"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "prelude_emission_word",
+        "label": {
+          "text_id": "material.text.original_not_used_as_preview",
+          "args": [
+            "R87.y packed RGB",
+            "emissive"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "source_raw77",
+        "label": {
+          "text_id": "material.text.original_four_in_place_words_consumed_only_by_source_branches",
+          "args": [
+            "R77",
+            "overlay"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "source_runtime_gate",
+        "label": {
+          "text_id": "material.text.independent_semantic",
+          "args": [
+            "time/scene30/t8/t0-t24",
+            "packet",
+            "provided/qualified/origin1"
+          ]
+        },
+        "type": "vec3u",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "source_geometry_gate",
+        "label": {
+          "text_id": "material.text.actual_and_normal_frame_preview",
+          "args": [
+            "mesh UV0/COLOR",
+            "cut",
+            "provided/qualified/origin1"
+          ]
+        },
+        "type": "vec3u",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "source_scene504_w",
+        "label": {
+          "text_id": "material.text.original_animation_time_second_semantic_input_is_not_an_original_capture",
+          "args": [
+            "Scene504.w",
+            "authored"
+          ]
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "source_scene30_x",
+        "label": {
+          "text_id": "material.text.original_prerequisite_multiplier_external_semantic_input",
+          "args": [
+            "Scene30.x RGB",
+            "authored"
+          ]
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      },
+      {
+        "name": "source_instance_flags_index",
+        "label": {
+          "text_id": "material.text.and_in_place_words_not_material",
+          "args": [
+            "t8 layer0 flag1086",
+            "signed index1190",
+            "file"
+          ]
+        },
+        "type": "vec2u",
+        "default": [
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "source_overlay_control",
+        "label": {
+          "text_id": "material.text.original_in_place_words_low_not",
+          "args": [
+            "t0/t24",
+            "191",
+            "202",
+            "222",
+            "222",
+            "half",
+            "R77"
+          ]
+        },
+        "type": "vec3u",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,207 @@
+{
+  "program": "base_colour",
+  "manifest": {
+    "source": "map_base_colour_surface.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_normal",
+      "qcm_layered",
+      "qcm_map_layers",
+      "qcm_colour_surface"
+    ],
+    "shading_model": "surface_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "param": [
+      {
+        "name": "l0_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_r90",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "emissive_color",
+        "label": {
+          "text_id": "material.text.emission_color"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "ui": "color",
+        "min": 0,
+        "max": 65504,
+        "editable": true
+      },
+      {
+        "name": "color_factor",
+        "label": {
+          "text_id": "material.text.color_factor"
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "ui": "color",
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.normal_strength"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "tint",
+        "label": {
+          "text_id": "material.text.tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "ui": "color",
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "reference",
+        "label": {
+          "text_id": "material.text.remapping_reference_color"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "scale",
+        "label": {
+          "text_id": "material.text.remapping_scale"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "id": "material.map_layered",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.local_layered_surface_of_map_materials"
+    },
+    "texture": [
+      {
+        "name": "l0_color",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_emissive",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

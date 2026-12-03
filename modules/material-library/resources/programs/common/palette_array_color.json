@@ -1,0 +1,25 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.palette_array_color",
+    "version": 1,
+    "name": "Palette and texture-array color",
+    "description": "Show the source color composed from two texture arrays, a palette and surface noise",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "palette_array_color.hlsl",
+    "param": [
+      {"name": "uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "layers", "type": "vec3f", "default": [16, 1, 2]},
+      {"name": "tone", "type": "vec4f", "default": [0, 0, 0, 0]},
+      {"name": "layer_mip_bias", "type": "f32", "default": 0}
+    ],
+    "texture": [
+      {"name": "palette", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "clamp", "filter": "linear"}},
+      {"name": "noise", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "secondary_layers", "dimension": "d2_array", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}, "sample_bias": true},
+      {"name": "primary_layers", "dimension": "d2_array", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "secondary_layers", "sample_bias": true}
+    ]
+  }
+}

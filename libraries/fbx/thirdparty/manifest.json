@@ -1,0 +1,1159 @@
+{
+  "name": "Autodesk FBX SDK",
+  "version": "2020.3.7",
+  "target": "x86_64-pc-windows-msvc",
+  "url": "https://damassets.autodesk.net/content/dam/autodesk/www/files/fbx202037_fbxsdk_vs2022_win.exe",
+  "archive": "fbx202037_fbxsdk_vs2022_win.exe",
+  "sha256": "6911df36f6430da6472dc48859a419f11ad6a69c376416ec6a7e369dd5a712a6",
+  "files": [
+    {
+      "path": "include/fbxsdk.h",
+      "sha256": "39d0e4158500622343a77a318af996ea7423c6ab4b6bb9f99509b68d8fcdfd82"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxalloc.h",
+      "sha256": "e71a7e1f627bbc0178a106efb842eb4d24a00e2c9227b33595c0a676b1185159"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxarch.h",
+      "sha256": "ea4cfd52746e2b3069939d8874c5aa7bf526b5d3c58a88cb5aec54d01b933863"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxdebug.h",
+      "sha256": "258befb9d72a1cdc460ff6bad0936f228a7978cfc9f4576057b824e4ba8238dd"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxnew.h",
+      "sha256": "9df8e8da7e338d798c1e0470fba0d8d581c1983d21a2e3740590479598adc5d6"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxstdcompliant.h",
+      "sha256": "025f676e8ddebba8ca748f9e97bd2c2a3c0b3ed5a2b7b52b5195ed75fccbfe9d"
+    },
+    {
+      "path": "include/fbxsdk/core/arch/fbxtypes.h",
+      "sha256": "9fef18cff0e61398a1bba6a2f8a7d1a5e8637d333f89ac9a65b5457916eb5c91"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxarray.h",
+      "sha256": "63a09dd190edeaa3e4d2217f653eebb1d6bb52fb9b18f719f527893826933ed0"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxbitset.h",
+      "sha256": "ae4e75dcd5be395cf59decda061d78579c7af187c3f05866f1bfcceecaa04546"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxcharptrset.h",
+      "sha256": "77eb73260236d1e7a5c5ed40084a84e7aefc38a1f1c78b24880d3a2eacc62a8a"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxcontainerallocators.h",
+      "sha256": "b3b277f0ef2249e9a49dbb3323b2b485cbeec830ab85083eeb83619cfd30eb7f"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxdynamicarray.h",
+      "sha256": "514d81563e9b9827ee9460d7b451e32dc6c3ce71a10c7f679f60311cea8f599c"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxfile.h",
+      "sha256": "dffd4780c913bb6dd4293ad4891a269d1a337c941d9f861bd65c55400ed4df2a"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxfolder.h",
+      "sha256": "0f3fda99a40eceaca4718fb51ead4c4dac2ff53195c7c8ae9406443c98a8f0c4"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxhashmap.h",
+      "sha256": "b88d2a2bccaef9fb82b5b43ef986cc0993ce23ad7b10eb2fd9c61dcf34c12ebe"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxintrusivelist.h",
+      "sha256": "400c675b77737dcd9a2d625bc3c30f946ab812575edff4b4dec34ebb8ff3ca6e"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxmap.h",
+      "sha256": "499f5bdd00acfdd447ae0e30225927e4578e1d7c6a64bce8ca8e2d24cfae3346"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxmemorypool.h",
+      "sha256": "0c6c14f173fc814688cf068f2de7a8658832fa9425b1f0f9b0a6dc1600e9be94"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxmultimap.h",
+      "sha256": "89f6eb62a401781c44bb0582c18f30cc4b896cabac41affefedc423b7294b852"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxpair.h",
+      "sha256": "a627b2f60706372293487719654ae88706a9038abba2fd1912c2a92d8c73f24a"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxredblacktree.h",
+      "sha256": "b1bebca90541bab044db7a846c9605a37c33a0627d86fa529facf8fd1a05ed05"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxset.h",
+      "sha256": "458cc9a156dbbe8f63426d462e8768182fe35f81a3bd18254eb5965f994b5bdb"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxstatus.h",
+      "sha256": "15026574a4d57696f7224029747fc026ea54eb4f401fe77d539aa587fcd14fb0"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxstring.h",
+      "sha256": "d03c89e83fe7348838a33b1ca7fb822b1918e1505dcdabcba7be8c9a4d5b7f49"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxstringlist.h",
+      "sha256": "176390a891f0ba90a9eb3997d18e30f9b5c04a766e35b2743dd2d6f17934122c"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxtime.h",
+      "sha256": "3f0b498d09f8ce9f29c416c842ebceb7b16b72411710a55712afc483df3a57c5"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxtimecode.h",
+      "sha256": "a6603134de4280e185a8a431632a904152057229f06c54e9a12ed4f0a4c6148f"
+    },
+    {
+      "path": "include/fbxsdk/core/base/fbxutils.h",
+      "sha256": "7060888812b5bfeb98faff7966fdd1a1a7444ed5f614b1e8efe1189a07d6e4c7"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxclassid.h",
+      "sha256": "a1e3c464664d7f7abb0438f1148311402c9f18bccb2e63c5abc4a22e4a550275"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxconnectionpoint.h",
+      "sha256": "c1b8bbeeb24601498831ac43b08ed223f95759d9fc5fa468573a381d25147458"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxdatatypes.h",
+      "sha256": "c3e159ca9555357ab09530f458a09f9c66151ee0f0c331afd85c277e976d3ef6"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxemitter.h",
+      "sha256": "7338e57f6c9c8d3a10eecc72b2b49175966ccc29b69247396f5fce9d8eda7450"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxevent.h",
+      "sha256": "be71a9e701881bf73b9319ad66747e08a21705e89dfa41329f938b33f5f9a86d"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxeventhandler.h",
+      "sha256": "c4285bbfc49331a31b245f9f3fbd398174dbb2f0bfa51347a3eb964fef933f76"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxlistener.h",
+      "sha256": "968bac711c1b02881e2d0dae3e528c7f854ad518b9b0fbe5feda54cd02862e6c"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxloadingstrategy.h",
+      "sha256": "27f998d6690a13b82c5531fc4a3d14207963c2b0d860af1dd7431828b35e9a9c"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxmanager.h",
+      "sha256": "9cceae471f979488e8c213ee3c9d15b446b29847fb8b5529e664320451b32d50"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxmodule.h",
+      "sha256": "57209de65d707451371bf25f4ef34cd39edb77d1fafa6a7e4b7cd62c01fb3c0d"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxobject.h",
+      "sha256": "0b83210ecd9f1fee1e46889437c9f2983b4d1fe4fb802a78fd96cf5a0793dc77"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxperipheral.h",
+      "sha256": "175daf8d031d9eb4ece0e30b5183464e6840c4e4c11468f7e8b1cafaf153f75f"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxplugin.h",
+      "sha256": "36d0095283379739f7d4130029e2222c491a8b1b33a7bc505932688f5e78d584"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxplugincontainer.h",
+      "sha256": "d1c0f25bd592e71f80f0e001f7399408ed567bf8cf9edd46a297b229ac813058"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxproperty.h",
+      "sha256": "d2000ed595b05e5943c9ad5efca9f7b2f5049d3b4da24565f95a6100a8b2bd3c"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxpropertydef.h",
+      "sha256": "6927f408d93eddf66b179ee8637dd9805c18ab348e1df5c77a041d29af786155"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxpropertyhandle.h",
+      "sha256": "85b85ab72c6e3946103c58d39c6e39a04a43138d1686245a9ba07e1f00250325"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxpropertypage.h",
+      "sha256": "e61b3ef37ad53e3291c8f627decbde9b8bbd300882fc50fb3ee491644b88193e"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxpropertytypes.h",
+      "sha256": "6cb631c11a2b11016bf55ecf6d477cd7b98fb974080378feee56c6c1a9ee2e17"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxquery.h",
+      "sha256": "97eeff42607cc5f2c64e5da78c6e2fd7f4397f0ae9e21767471530381f938dd8"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxqueryevent.h",
+      "sha256": "c4cac74059288c88b266e7b05536705db2b344ad8df4eccf47486cc5ad1195c2"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxscopedloadingdirectory.h",
+      "sha256": "ee54e938174e6b3b10dff398caa291436b4cffb1ecd06ddeba5b7b8a20a94580"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxscopedloadingfilename.h",
+      "sha256": "c57d9cbb26cc33240b235b733f14e209856c689ef00bb1d61d4b96b5ae9c4d28"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxstream.h",
+      "sha256": "7df5fb0ab5f6b7d43085b66bafdeb9caf96f01f727cc321133a94a79673d85b2"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxsymbol.h",
+      "sha256": "92676a0948bd27e16b9f444d5698d8652d3edc756dfc23964e2d1453b7f73eb3"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxsystemunit.h",
+      "sha256": "3f2734ab5801fe7677081acfadae75f32aacf529602922a25c091cc5b481bc38"
+    },
+    {
+      "path": "include/fbxsdk/core/fbxxref.h",
+      "sha256": "ff9fbc5656b7dfd686cf62cc8afff4cb285203fded2854d81bff56661617ef21"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxaffinematrix.h",
+      "sha256": "9d5a1377f1677ee210e5605fbdc869dfcd58d594a2899a10631d7a5c36f75a98"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxdualquaternion.h",
+      "sha256": "c61ddaf883b4d22e753c85903bc35207f1ba01a4fa93d889d19be0ddc0755cd7"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxmath.h",
+      "sha256": "7c3d072cab0990f694b155b7c035d1636750ee01a241d8df893cf9d2c9cf2398"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxmatrix.h",
+      "sha256": "e66c690f1a5f43d4b5525cfadddab04cff6a829bceca6d0e3159720587f9b73a"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxquaternion.h",
+      "sha256": "f18e4c87c66473f149c1b564350910d6ddca5b1433a011c03bc1cef25f73a18d"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxtransforms.h",
+      "sha256": "cf050b0837897fd4d69e1f051b3a2fe3b00bd940fba4e99a9a8c52c0be58229c"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxvector2.h",
+      "sha256": "0171355e1c6c9b13edf4f6f65187ffc920daead1b40a1da243850606cba9137b"
+    },
+    {
+      "path": "include/fbxsdk/core/math/fbxvector4.h",
+      "sha256": "3f1bbcef114abd62aa13bf36b61b56c2651881617238a19b311706082047d968"
+    },
+    {
+      "path": "include/fbxsdk/core/sync/fbxatomic.h",
+      "sha256": "e656ef614346cd2a76916c8c3fb1c2d8a154276a5a05b3840fbe6adb3878f061"
+    },
+    {
+      "path": "include/fbxsdk/core/sync/fbxclock.h",
+      "sha256": "6fb11cfa6a99d27361cd56341cab3b38d312c8356715c1dfaafb10d644a2ceaf"
+    },
+    {
+      "path": "include/fbxsdk/core/sync/fbxsync.h",
+      "sha256": "03f2cf6c7fcf83b38cbc4b9d9431c0dd5a9959448870cc59eb9715f0e95fcc56"
+    },
+    {
+      "path": "include/fbxsdk/core/sync/fbxthread.h",
+      "sha256": "f06255976e573ed3af46c51512377212904ef6e9f5c04994c3753cb44989fa36"
+    },
+    {
+      "path": "include/fbxsdk/fbxsdk_def.h",
+      "sha256": "dc48fbd204feb76477993fcff0b8ae81bb75a5ab7a1fff8d1d1fdcc2b4a35f01"
+    },
+    {
+      "path": "include/fbxsdk/fbxsdk_nsbegin.h",
+      "sha256": "41af6b916095620d5465da499b2c8db205c6f21602d42906233fd11b066ef9db"
+    },
+    {
+      "path": "include/fbxsdk/fbxsdk_nsend.h",
+      "sha256": "77a8055fae5929bf1781ae34028abd99cda923f30a7209bd24df1d627c5afcb7"
+    },
+    {
+      "path": "include/fbxsdk/fbxsdk_version.h",
+      "sha256": "91054ea844f644246142b1582374933dc8b1ff602b56677c19127e701153ca65"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladaanimationelement.h",
+      "sha256": "71a619dd34e527b4e033dabc08cf2ecbc8c87d5993578f36ddb71899b618a83e"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladaelement.h",
+      "sha256": "6975294a7e6bfbd5493a3d128c0428c6b01ac0488c9db3e496bc8e93d9fa4f2d"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladaiostream.h",
+      "sha256": "ed57db86ad0a10749ae8d161d0348f695cc01d9d447304dd4ff6d4308abd2db4"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladanamespace.h",
+      "sha256": "c3e5cf8914049fbeecae50033655d110d4f504fa92a2a9c2db329668ba66890a"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladatokens.h",
+      "sha256": "b7deafe7b9b4ffafe9daed2f0226d66ae595d665a2aadfb16b4b17cb52354f6d"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxcolladautils.h",
+      "sha256": "0c27a5b6ddf6769a6a192c192d3130a9d13e7b08ca5f1666c126ec1073404cea"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxreadercollada14.h",
+      "sha256": "e6a0354d6d0307755615a2421e8b3b555a68d2e90f07e8a54766b38da4b0a997"
+    },
+    {
+      "path": "include/fbxsdk/fileio/collada/fbxwritercollada14.h",
+      "sha256": "4dfdc494fc9473600200bc86efe0da6aab349ef7f5ac8cbcafba7eaca25e9128"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxio.h",
+      "sha256": "ef6320d5ad4c484061e8ca39d8bb3d6a585167271473383363e1b0c6efbdc749"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxreaderfbx5.h",
+      "sha256": "3009e8375aa7b538f693b4ecb8e72d384acbf954c2f99de7533db136f5e50e69"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxreaderfbx6.h",
+      "sha256": "822ab684befa4532d251767772b5fdcb4f378ecdf7604b932283e40622507979"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxreaderfbx7.h",
+      "sha256": "d0a1b4768930cd67f971bed5f1eabc21817f5ae0420ba975439556c9e5743ec9"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxwriterfbx5.h",
+      "sha256": "87765a3585869d1c3d1b3e0b7476f10b532c01c962cf372e2649db7c2b8e3ad5"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxwriterfbx6.h",
+      "sha256": "28c72b7f297ddbe975a6d3ccb058409d36f064de0d5aa426f66cfdc79f53bc81"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbx/fbxwriterfbx7.h",
+      "sha256": "6beb3f8a8273648cd61e466a6487670351ffa6e31af967a7cf0aa35944ae4ee3"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxbase64coder.h",
+      "sha256": "7db0643cb15317f62ea90f5d279fef56a2503763e02d10ab91f3dfc35b9fcc4c"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxcallbacks.h",
+      "sha256": "c011a43fc42119ee408f61a98e99ef0c6e2d19f1fb442826711d6212edd8289a"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxexporter.h",
+      "sha256": "360a1e83f8dfeec642af9ee35946d697841f99efae1c6457345d04d6d6ecd3c7"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxexternaldocreflistener.h",
+      "sha256": "13a0d8b23ca55c362a63be74b4cced284508d0ec5abf84054e7102fdf32cdf2e"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxfiletokens.h",
+      "sha256": "ae08e54cb564c0be495cce9c7fac091bd3b754a7f1803c2e88383e01d12f3a97"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxglobalcamerasettings.h",
+      "sha256": "a900205c3c189e41c52b8a83f9b552fd5188b8e4e6daaaf0d76495e5bafcc44c"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxgloballightsettings.h",
+      "sha256": "5897de6503aa308aa85befcba425e63f94d7c2aa3d70a75d4c5998fb53ad9e3f"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxglobalsettings.h",
+      "sha256": "a5db375e613e21a03a6f18cecd4f7370603c6ee28fa4301710da5fa26d2fe5e3"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxgobo.h",
+      "sha256": "1b476131de55cc75854497ebb0ac49d7fc4bff3b929b1726f60f98492f5758e7"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbximporter.h",
+      "sha256": "6bf9ae9bcfb06010c8f73246eb93866ab9bf7693e1a314d18970cb29fde46053"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxiobase.h",
+      "sha256": "2651164a60b70ab3187eaf8cfb415bd6b798c09032849160057edbd0201e4b9d"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxiopluginregistry.h",
+      "sha256": "a872db32e3314bab6e7b3515106a9401ce8e535f9a5f4cb50232b822cb7770d2"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxiosettings.h",
+      "sha256": "6494aefeee7500b838f4ac2952f2b32702e86dfae2b0f298b812c997dc134e27"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxiosettingspath.h",
+      "sha256": "cd7f5b7a40fccf8d7591ffb9a499e6d891fcbbbfff584a5cb1785d63aa27136c"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxprogress.h",
+      "sha256": "4ec3eee9ca8be73e17b706e1e730e502e2064c38fbedf7ff2e4c31fb3962e67c"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxreader.h",
+      "sha256": "83164c95b73fc1af193c6e39349e663cd8b6e61f8d0dc1c28ce2dd1919b28498"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxstatistics.h",
+      "sha256": "8b2b7347d8cc4c95463d0075e125973e2a4768bee9a9903425ac818a6698a949"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxstatisticsfbx.h",
+      "sha256": "038c42731d09c2e9254f7b69626541c516aa66b22eb3f29043d92625a58250eb"
+    },
+    {
+      "path": "include/fbxsdk/fileio/fbxwriter.h",
+      "sha256": "0941bbcb250bab2b9e20da23f083259e996834532789321b13afe44e30cf1d03"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimcurve.h",
+      "sha256": "eb02a5c6c8289a6da7f2933f20632e1135c05b4db21fc01de686d2c472ce8622"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimcurvebase.h",
+      "sha256": "723168f79eb77bbf64d87c43daadf2e6dabe57272f97cb468b2b2637e5616795"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimcurvefilters.h",
+      "sha256": "c7e118151befd7c17d0c8e17f25ffe67d757b5041130b3a298ef712262c5870e"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimcurvenode.h",
+      "sha256": "3e8743f565ac560229b773fb72c95799ec7096df10801edb7cf3e46e1385fb5b"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimevalclassic.h",
+      "sha256": "27c4890c3327b5a10c2b618200d6fe17fd9b78b385beb7dc315b5bdebd0cf206"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimevalstate.h",
+      "sha256": "2e8a4bb330c27404a14b8cdbe9ef6fe200527aff777404c7e7da7e52c7af1715"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimevaluator.h",
+      "sha256": "5e45090c0a5b7e2d044756a4f315708c20ab0432f20216af4ffe32cb8801ffe0"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimlayer.h",
+      "sha256": "3ecd786dcc03f660f9670e968b5a1e70e23a026918ef6ed27107a6e3c37a4ea5"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimstack.h",
+      "sha256": "f573a39f135b537d9d6d70c288a0e560f58e370e2b03c08922d3fe88a75f1f21"
+    },
+    {
+      "path": "include/fbxsdk/scene/animation/fbxanimutilities.h",
+      "sha256": "c10842cf72ef1277b08a961a7a83c59fd28cee7549fa19c125f486f3a96ecb51"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxcharacter.h",
+      "sha256": "9dca4a587d47a3aeb42a61619262fb568ae33aca7275c369688b7359da6212a9"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxcharacternodename.h",
+      "sha256": "e9b7c74ded8f06733cbd79af71e3968c0de0408c33587ffdd6f2c09b834f784a"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxcharacterpose.h",
+      "sha256": "1af7fc90d5293923ee6809be93c1f2ba8a36c415d470b47afd1f5aa3f7fd8d11"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraint.h",
+      "sha256": "1f6610f6037e04d0ca69d5acdaecfd8346a7ec7bbbe62f6a60a78356b6494ea4"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintaim.h",
+      "sha256": "b1dccb57d94ba3a0fa94b8fc89391827b865699c5e00eb5bad45ba4e18b58ed5"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintcustom.h",
+      "sha256": "ca2a735a3bc7c432d3af7724c315f842281ad30729e37054688e96deff10a508"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintparent.h",
+      "sha256": "60409b1783a4803971a21aecf8a0df792b6cc2b061837af2933a0d74ffba02b6"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintposition.h",
+      "sha256": "3c15966b24e6e751c4ed407ed1d53772d5a9ffa9bd1de1078df8adb31bb6761e"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintrotation.h",
+      "sha256": "3bcff6106c9e8a4143b9aff68564bb2d086167e09dd4f2c126482b5173ea71a7"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintscale.h",
+      "sha256": "3ca05ae93587f6399d968d576e5cdb0d90f591beb27007095f31b85f11c892a9"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintsinglechainik.h",
+      "sha256": "60d2a4f5142868339a69b319b0e9cce5b0fd05bfd412bfc1f2c2d5dac6eb3cca"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxconstraintutils.h",
+      "sha256": "fff58d61e8a0ae4619663dd2d2974b3e52d4a1499a9f5e6a0ee62b2d2ccd7f36"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxcontrolset.h",
+      "sha256": "b4bab2fadc2eb23cdfc4ebcb86dd9fb17d1aaba1b5838397e527bf31a241b040"
+    },
+    {
+      "path": "include/fbxsdk/scene/constraint/fbxhik2fbxcharacter.h",
+      "sha256": "6c0649bc5041ae18691867c82d45b8d2daa5960bfb7d08e661a96a77a4c4a871"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxaudio.h",
+      "sha256": "82ab62ff2ad6c0c0fa4929112aa22808185bd8551eec4dccc03598b543e3759b"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxaudiolayer.h",
+      "sha256": "7c52785fc2b58618b2544ff12b85856cf1d091a7aa7bb9644de22e67ea2e72e6"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxaxissystem.h",
+      "sha256": "ec2457d779e54a1f14b0a10f216a7abb635af0a6d2df0c76098df805b4c4f42e"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxcollection.h",
+      "sha256": "917c4a0540d4601943ae3c07f0d1d59ea5c37b73f4b9353ce0570ac9337c179e"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxcollectionexclusive.h",
+      "sha256": "2929dca585661c25d4bcd661f3c4f1e959cc6feab3ce9bf37beb634c21c43978"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxcontainer.h",
+      "sha256": "b8aef1e5c78399242bb9fed3896a9e7c9a60a9595fb1b414b40203d39148dc0f"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxcontainertemplate.h",
+      "sha256": "bb83acfcdc3bc448ccec7b918de61fa26f0a379bced0fe6ce993ee022328af9d"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxdisplaylayer.h",
+      "sha256": "f0a8b55242a428789919e8d6d8bf0f888f483d7bf353f01523951db9769657f4"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxdocument.h",
+      "sha256": "31d6ac41f7b567e65fc93daa3ba9d3e5909c5132e107336d0b34411b1ff3c164"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxdocumentinfo.h",
+      "sha256": "95f924a457bb3d36ff3e0381e68c9bef1c07538f94502cbf76c741673be5a75e"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxenvironment.h",
+      "sha256": "e06a5f6b9c1f05d016b9af4a248431e4659e694962a973ae87d2106ef56614e0"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxgroupname.h",
+      "sha256": "692d2e659466543fd4eed7b2067aed948776b64cfddee68dd3cbba65c54d0b94"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxlibrary.h",
+      "sha256": "685e6790eba174b76c839bb18f8b240d25f52c94b2805720b60a120b0e6e18bc"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxmediaclip.h",
+      "sha256": "bf2322ffa28f043a8a0ae90ebd3c8c31afa1e4f71668e38ae798f9b047cb514a"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxobjectfilter.h",
+      "sha256": "3744dc19c9658cb14a8ff23e7fe80375b50f8d3be643e16827c10599515a91ef"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxobjectmetadata.h",
+      "sha256": "736ad1094580ed25ed4fb0cfe72782118fa09f1df71d20b6c4cfac58374cca56"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxobjectscontainer.h",
+      "sha256": "83e3bc95d7cac092177f69566b1762f47f7da94150d0337fa075d02e5f32ef8d"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxpose.h",
+      "sha256": "1efb9d450bdc0d29f5702cb7b55a6f8aec707f4a5c950756f98d63ce44edaf9b"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxreference.h",
+      "sha256": "43b12f62ae8fae32acebca4573cb7c80b4e04b5bd6b35a33cd8021031e346aee"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxscene.h",
+      "sha256": "be3344080e2db1821033e0ac9f1138a6925de1b6a65ca2f86e55b6759f6aba78"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxselectionnode.h",
+      "sha256": "06c51f91b441839f9dd43b074abcbd1a6905d876fe1bb78a713b4a649540f638"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxselectionset.h",
+      "sha256": "bcada9e6863e0917979398d4a9a5e87377ae54255dff236dcf0a254b906594cb"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxtakeinfo.h",
+      "sha256": "ef2b5907cce9c07e5866d2cff8a80f3afa1cbbd4837ee24cfb37aec0dabc9c5d"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxthumbnail.h",
+      "sha256": "5deeb3c0ac838f98f685c0093038482967018e3232b3a6f391da9ad6bb9c1982"
+    },
+    {
+      "path": "include/fbxsdk/scene/fbxvideo.h",
+      "sha256": "55c9688e22b9e4d1fe39c5447606957fd042aa0f324b6683cf2e39940fb0f291"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxblendshape.h",
+      "sha256": "93d394c6832c8b40560e421ac3058759e3e2b9abb8eaa5abb0762a94ca64cb06"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxblendshapechannel.h",
+      "sha256": "45fb0e7370328d0597012cad54ea8d02278cc24c3e7fcfdee08083c84af98d64"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcache.h",
+      "sha256": "db0dc20f01945708a266b2ae8e3e91e35cde5acd4c6872b5aea803f641c9ce90"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcachedeffect.h",
+      "sha256": "6eeb586e0ee2512096725f21aac504f5ed5aa49fb1cc6b74715b89f8eadd04bd"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcamera.h",
+      "sha256": "176c95a2ba36540d6db54400417f4b7adc4f7e54d8e49fe165f9825164403616"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcamerastereo.h",
+      "sha256": "a7abdc2fa7483511b20f17f94972a8228d3f1a7aeaca02b439d7d1764ae295a9"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcameraswitcher.h",
+      "sha256": "baefc26709ac7847dcca57f0da7c754ab5abf72eb4e9cd32f68eb9e08d42d30b"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxcluster.h",
+      "sha256": "90ce6f4d5e1630084c9b56d2c5026e0ddb063c20b5886a0af787a0d62d3e99df"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxdeformer.h",
+      "sha256": "6dc53754f58e0940ef2ffee6f03e88f4d0708bc0cc9986e891b38c25c3245a04"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxgenericnode.h",
+      "sha256": "eeee87431bb2d6227a4a739d5bc74a5cfcc954f2f123e290862e3e169c265b6d"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxgeometry.h",
+      "sha256": "e5c3a801c9e70fe1c3ad0ae1ca7ad69c5bc3aa94e35957cd5b800fff19fb7d4b"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxgeometrybase.h",
+      "sha256": "a80508cfd2bb82e09a4a7129b68d72b9b2b5a3940a7f58088f87865ded99a2f0"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxgeometryweightedmap.h",
+      "sha256": "6767425102c20670d4c97dbfb1a7a4247e63516469fccec289a65d3fecf3c9a8"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxlayer.h",
+      "sha256": "cf8918570ae413e27275adab1d992ed183c15dbbe904bc5b8e38a5616d3b7ed5"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxlayercontainer.h",
+      "sha256": "90c135c7b7d3a845a80a39d272575b8b6b31c474d11cc99ace0b6fc5ef0edbe8"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxlight.h",
+      "sha256": "037cb163f2de2938f588b27a93d98187fa0de2064c417b8925f696da4324a87e"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxlimitsutilities.h",
+      "sha256": "ea36450ee3d40e2bb94585e24e6e26ca1bdd80594de7edafdc1de1ec8182cd32"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxline.h",
+      "sha256": "c3d1e37bab5aa5ac9120c909ed4ff63291abe8bb3cea8639b26957f4cc350e8b"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxlodgroup.h",
+      "sha256": "764e60d2b8e4b9b5cfeb9cdf524d7a3130afb3a108600c1dc2af46efa8454f97"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxmarker.h",
+      "sha256": "1efa59b471978824f5768b90f4ef7768867db52767dcf82b7c6aff3758368a88"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxmesh.h",
+      "sha256": "8eebd93025381e5df562b1bbd5a3f88b96ef4c9193b15a24c24f851e327a52d4"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnode.h",
+      "sha256": "859c314156e8888df97b1a1a2808ddba073e581bd26efdaa572d955da470f257"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnodeattribute.h",
+      "sha256": "4b5ca9dcd2171e36672652611a70d5b0c5de90d789baeedf9c6cc9cbf5a4c7bc"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnull.h",
+      "sha256": "88b405e3f58ca5b0457036c11e49b6db5f29841e33b6bdc6ecd8ba1d1e05e2c2"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnurbs.h",
+      "sha256": "6b85b9db05812582ef4866f2a9065eed401acb7e9d42ca23fe2d906bc1485474"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnurbscurve.h",
+      "sha256": "25b58b2dea859606a1e6ef67881bd0725dac0fc1f04a1452949855f03ccadcb2"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxnurbssurface.h",
+      "sha256": "7ed24468f892e100551f7dc10d06adf0b924fefbe4b642c8d3ec5a30e670f58f"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxopticalreference.h",
+      "sha256": "f7e1780b8fe9f4e0f3dc6ceb133fe0336ea3260dd39b19f376088b64e5e59746"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxpatch.h",
+      "sha256": "fdec473972749b6a6336c322e4e7f068003d0a070807a451f199107492884976"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxproceduralgeometry.h",
+      "sha256": "e2c0670dfd76387eddd03d8ad1e33cd54282141935cd2fa419e41530dfa65c45"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxshape.h",
+      "sha256": "4aa78294e611a27e9c369fa6ffe1aa50d8824afb05f62322abc36dda38137a6a"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxskeleton.h",
+      "sha256": "5f4ed4f1206f428eac52036d3e74ad2278da5b57410217e08748d55d4f707a10"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxskin.h",
+      "sha256": "55892c44b870df3dc4f27f3591ce88a5452bc038cf9577aa465a83e598149909"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxsubdeformer.h",
+      "sha256": "67283d85199413b1595489e9a57a798c41e15978af522b747e84c27833e4c53f"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxsubdiv.h",
+      "sha256": "46940d7ac51dd61ccb19a1b4f28466edb7d3ebe049314a6e03169b5af6132e8a"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxtrimnurbssurface.h",
+      "sha256": "d0306876c332bd24cc76616b1179fa10bf401b64898ca56465afbecc65dd6d2b"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxvertexcachedeformer.h",
+      "sha256": "fa136e51313e01d22da912ca2c5923c791a4d4053c79daf7e7d38547cfd26105"
+    },
+    {
+      "path": "include/fbxsdk/scene/geometry/fbxweightedmapping.h",
+      "sha256": "0d67a3f7e417afa82b4a2692186bc34f0f3e920a86120669dabb492294b9126c"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxbindingoperator.h",
+      "sha256": "be4002c8dcd15148c43947dd21c03c22209977d9cb013dc5bc94065b50686ab9"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxbindingsentryview.h",
+      "sha256": "d7b1376c5fa8e3d3d2e5c1ac3188f67084b1efa3561b206e05f5e84085930499"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxbindingtable.h",
+      "sha256": "78e1abd0745842dc7992ac33f6a438b08234b86721a785d4cd89dd868c7bae0c"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxbindingtablebase.h",
+      "sha256": "739ff78041757eb93611f3f682a1da6438365f2ac1f937db804f1c0cf9bbd3ee"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxbindingtableentry.h",
+      "sha256": "f83660f7fbee4f0276f156ea3753845bf579f93bcf5bcae5db6f0ef7b63b6cf7"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxconstantentryview.h",
+      "sha256": "b22358897dce255505940c1941ce162664ec4591c2a8a8b46af60b062b616b3e"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxentryview.h",
+      "sha256": "622234650bd2945f0dd4e9d0c5137d9a47bb9d1b9b4a0b4bd8e15ec2ff2f10b5"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxfiletexture.h",
+      "sha256": "0e7af37e07efee140b4d0169efca0d698f42ea3b32146aac638f2aea70c9b583"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbximplementation.h",
+      "sha256": "1238d115d7b07aa076cf71e89f93cbfab9bc0637792997d8310c5b3624a1303f"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbximplementationfilter.h",
+      "sha256": "3ab61a551bcc81212ff0969f038fe83708eb8583c574d0b473df9db4da5bb554"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbximplementationutils.h",
+      "sha256": "30b2c697f3a0e5c86cceb8505780100041e6d19ab5332b0fa2099d4726b29b7c"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxlayeredtexture.h",
+      "sha256": "d78e83dd0ff1ea16783e728a8a3666badef9b422cbc04cb68e5297be59ac2f51"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxlayerentryview.h",
+      "sha256": "06e07a0595db46233837510c619d22345305f500f1a978cc3ca99ed8cd73e62c"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxoperatorentryview.h",
+      "sha256": "0a09e1b4368e3d168ee27078bd6a15caa827fe284674f0b9d7c0e6b146ff82fd"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxproceduraltexture.h",
+      "sha256": "79fbb2e6774b5c2f7d0041057a025f59dc396b1e7cca5d247b8345649d66ac7b"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxpropertyentryview.h",
+      "sha256": "ff2b0b84e005bc52f7e6030cc7e58b03c86bfcce4c2032dee38376658ce6c49a"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxsemanticentryview.h",
+      "sha256": "443f0ba54e08961eddab4165d6f0b28412e0a50d9e63aa5d4a41a2bb098ef07f"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxshadingconventions.h",
+      "sha256": "eb95d10e000790f311f2679d3a979dd0a42cb02c8c2e51b07f660fb7ce9c505e"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxsurfacelambert.h",
+      "sha256": "26c952d8ca5742327d536123e49a47559aad59f0c78b4c031ad7160b525d2089"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxsurfacematerial.h",
+      "sha256": "af1823fdd57f15f258912d6746197372592da319edbb6b0d9562116cedcd53c8"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxsurfacematerialutils.h",
+      "sha256": "e24bf5a966c4985bc95fec1b7a0ba1b3801e0fd513daddbdba477e614fd278f9"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxsurfacephong.h",
+      "sha256": "d68744209281ac512807ff2439f63e19bb0d7dc27124649cc0cbba37102b7d15"
+    },
+    {
+      "path": "include/fbxsdk/scene/shading/fbxtexture.h",
+      "sha256": "9bb55b50909315e72818d97beedb9901aa5a10bd14e0f4150461e7831f4713f1"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxclonemanager.h",
+      "sha256": "22405e3709fdf1ba40a68fa24db143fe5f26f50782894d9868be9835478a3fe8"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxdeformationsevaluator.h",
+      "sha256": "2ffc8cc9a51335da93eb683755d856cbaba072f15496f0bc01b97efdf1aa5377"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxembeddedfilesaccumulator.h",
+      "sha256": "2e5bf181e5a0890c2dc5eeb88eeed439e3b7e78867326f1d26a3b7f0696f8116"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxgeometryconverter.h",
+      "sha256": "a709668a5c226ddcd55b89cf803c738d77b66e18ab2eaec580d815638b6e9182"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxmanipulators.h",
+      "sha256": "f2b39238d0c9d6211908886e0af9836aa1140c2f2ba4f1ebfb57ace87426839e"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxmaterialconverter.h",
+      "sha256": "a506f3407f78d774046679c7b82fb40175f98911e6c1a5d0507d08629522af8c"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxnamehandler.h",
+      "sha256": "a7f881dcb93d07b927a484b6ceb282a8199d1843c60a188669b654a9c1a4efe6"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxprocessor.h",
+      "sha256": "33c04e15de687d4a3809dd0438c5ad15ffbceaf3392ed45c0fd9e78ed3f7f92e"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxprocessorshaderdependency.h",
+      "sha256": "ead72f9f0743783c1fc2de36c768487c04bc6dfa0d7c0132912f6abf6e9c7110"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxprocessorxref.h",
+      "sha256": "ca39989b0b172e2cabc4d92701d6632fd52c7ba4b6bf8300591b1128160ee31b"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxprocessorxrefuserlib.h",
+      "sha256": "c7a7d39c58443819840ff1b57dbdd5a3752b67832f3bfa98cee124ead6e93638"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategy.h",
+      "sha256": "0071bea3a2798fe8275bf28c86d7ba48890bf2ef8b6229cb26c961d30bb6f5a3"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategybase.h",
+      "sha256": "123eb15268b3bf42ae87f74c6cba4345524d754b23c8d1e7a2f73d868b474333"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategyfbx5.h",
+      "sha256": "5e9099b89f117c18746de0d9cffa3cb86449f1705ab91b922150c15bba44b95a"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategyfbx6.h",
+      "sha256": "94b6e243ba5d4c6f563a1cffab52d156fd26a2d4128364b600962e6eb27b3ffe"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategyfbx7.h",
+      "sha256": "b4ebeff32dfaf453dd6f6db1f000970ca128c155f84aba21cff84dd1377812ef"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrenamingstrategyutilities.h",
+      "sha256": "85009d7b86b550acbdf0eaa02113951bf2e390e3a9a98d6ea17337d2ee4a3f08"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxrootnodeutility.h",
+      "sha256": "41d09269c4214c3ba45e69a206f6bba9433b26421eb114181eea5fb190b95a61"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxscenecheckutility.h",
+      "sha256": "03f2e6163f87eeba860a1f5ff7f5bc2fdc5e7c73bf4f622e06f808a625ea73ee"
+    },
+    {
+      "path": "include/fbxsdk/utils/fbxusernotification.h",
+      "sha256": "8392359b648f6591e82494147491d8b0fced6b8302e41fddcb6c2e12e864e42a"
+    },
+    {
+      "path": "include/libxml2/libxml/c14n.h",
+      "sha256": "680934adc706a288928ebf696abfc0be92c355e588bf78558853fae1eead567d"
+    },
+    {
+      "path": "include/libxml2/libxml/catalog.h",
+      "sha256": "d3890650bdfdc13fdfc87331a5d62e7c31de7cde87c7a8250d5367b55f846499"
+    },
+    {
+      "path": "include/libxml2/libxml/chvalid.h",
+      "sha256": "95d21132a972c443fc4d41e495ca47b629eab885e8d4be3d522ccf481051f177"
+    },
+    {
+      "path": "include/libxml2/libxml/debugXML.h",
+      "sha256": "51d555d783cd92ec97d5cc8e0e7cd95b86ae286b8e28602f003947985d440c93"
+    },
+    {
+      "path": "include/libxml2/libxml/dict.h",
+      "sha256": "03ac6fc4972aa7e796c83949642b524f4e571d73b5e3813f0127944d02d57cce"
+    },
+    {
+      "path": "include/libxml2/libxml/encoding.h",
+      "sha256": "8c95ed582fa0aabb077d28a6ca9900462337cdbe6a70214fa554204c071de16c"
+    },
+    {
+      "path": "include/libxml2/libxml/entities.h",
+      "sha256": "44f79488049980a3887a7841a5d9d867175ba1df808e2a569d078671d894f3dc"
+    },
+    {
+      "path": "include/libxml2/libxml/globals.h",
+      "sha256": "8b41e0b47c51942f4b98ad9ffd8a0a3ef08e3efe93c9b4b73f0c51e4ad5594c5"
+    },
+    {
+      "path": "include/libxml2/libxml/hash.h",
+      "sha256": "792d842138a0ddba7822331929186a473fe39c3ed152625079d9ab826c00420e"
+    },
+    {
+      "path": "include/libxml2/libxml/HTMLparser.h",
+      "sha256": "1fe83fe36bccfedfcb28cb9ad4e1ac9f5bd49b67429276758b8ebf9e7fc7a4bc"
+    },
+    {
+      "path": "include/libxml2/libxml/HTMLtree.h",
+      "sha256": "48fc581f9f995517c696e9637919184875210f7fc8ca2a3737d96527fc32a30d"
+    },
+    {
+      "path": "include/libxml2/libxml/list.h",
+      "sha256": "53ab842d6c360ebae87a0fc14391eb00583793e33c7ba72b58c2ac7aeb61ee45"
+    },
+    {
+      "path": "include/libxml2/libxml/nanoftp.h",
+      "sha256": "9e681edb174a626757102b2c4d410ed74c99c8be4ce7ec5daa5ac216bf348234"
+    },
+    {
+      "path": "include/libxml2/libxml/nanohttp.h",
+      "sha256": "47bfa9d098e2a1ef1a2f239e26c4755d4a5635531f7ebdc531ecb1dad55f5c84"
+    },
+    {
+      "path": "include/libxml2/libxml/parser.h",
+      "sha256": "2c1ba41b5be16f04398d9b9b146b3774fa4b47f7d57b718510970fba8ac5ba24"
+    },
+    {
+      "path": "include/libxml2/libxml/parserInternals.h",
+      "sha256": "d538e0012d5b08f0ae9a0504d5717d71ca90d7f9590af681b6bb39178532aaf0"
+    },
+    {
+      "path": "include/libxml2/libxml/pattern.h",
+      "sha256": "d680bb6bca3d1737d96d6660c9f8f3b92a81f547e8137f1356df917341637f1c"
+    },
+    {
+      "path": "include/libxml2/libxml/relaxng.h",
+      "sha256": "31a0c5aa3082039a8e78a45b3254e5435000a9e368920b1176440b0724fe6916"
+    },
+    {
+      "path": "include/libxml2/libxml/SAX.h",
+      "sha256": "44b2d28851c8092035458a02de695a277c447dddb0a48d2a60699db1c2b4955f"
+    },
+    {
+      "path": "include/libxml2/libxml/SAX2.h",
+      "sha256": "c460270f35f5a197a439eade9c9d76dbfa496709824e704e608750812fbd6d95"
+    },
+    {
+      "path": "include/libxml2/libxml/schemasInternals.h",
+      "sha256": "a6e970e6e4510a9fadf72560e55ccb76910a1cf2a665e1da76fc985be777bcf5"
+    },
+    {
+      "path": "include/libxml2/libxml/schematron.h",
+      "sha256": "3a792ed8b2b1371ca48c80c83f7ddc0c6417934bd21e86a4314f6560baa24fa2"
+    },
+    {
+      "path": "include/libxml2/libxml/threads.h",
+      "sha256": "24f1c3fe29aa43b077144796955d23a8bdb27ee6295fad1b9ed999c046ce25b3"
+    },
+    {
+      "path": "include/libxml2/libxml/tree.h",
+      "sha256": "8339397a4bbd05b7827b0047abed9bbcb547a2e10ebcda436c92e89a8b9bdeb7"
+    },
+    {
+      "path": "include/libxml2/libxml/uri.h",
+      "sha256": "1eb5dc339cfef9f2791a61dfaf85d531e550e5921dee39bb83d1258dccc97185"
+    },
+    {
+      "path": "include/libxml2/libxml/valid.h",
+      "sha256": "37ab9e3d163d6796dab5b2d4cdfe9eccab8018c6399314a68091a14c6e8290b8"
+    },
+    {
+      "path": "include/libxml2/libxml/xinclude.h",
+      "sha256": "5eb02b427d51afe653e8785b42fc5e1e1b42f30d690605f686df6cea020541bb"
+    },
+    {
+      "path": "include/libxml2/libxml/xlink.h",
+      "sha256": "0ebd52a048934335aa8b637d89b7fcb9ae0a60ab463db0b9a7ab74fcfebbb50e"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlautomata.h",
+      "sha256": "5d13007461d3f5b7ad1500f0fd870ef789e82b6e495e1b4cf02d9c72983add9b"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlerror.h",
+      "sha256": "9bb23e8a1ee7c08384aba65164892c00d8dfb68c66e4b53ad1e5a6f01bdaa39a"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlexports.h",
+      "sha256": "c40acb0aa1b6acdcf1b55f91923a5d7f768bb8575746eaa7a65e32b200a6b312"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlIO.h",
+      "sha256": "527e18f68b9c79d584af645f9f8f9ebbd8f64f63e116304cabee308c83d1ae2c"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlmemory.h",
+      "sha256": "78fe364911ed1fe2b39302030b3bcc676f885ed955693e05f040583cda6b0dbc"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlmodule.h",
+      "sha256": "08965935b941018e9414b2362234af83efc416da8d778cd30602ff3917f05970"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlreader.h",
+      "sha256": "dd551b77b471bc254624727d5f084ece28a7beb5f002a0f42d7a5b5571cfa41f"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlregexp.h",
+      "sha256": "710e5763924e28e9ce49034dd1a18e64b34c33b2cd9e4bdddf4ff9fc4af4a409"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlsave.h",
+      "sha256": "af2dac7a4fb3daeba3b0fc960d826d1125874153eae245e0708b9909601df4fe"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlschemas.h",
+      "sha256": "bdad035f00c2dbc4306c57993fd6c373a51780f20d099d25f4ec9792a42aaa29"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlschemastypes.h",
+      "sha256": "65254d94b9531d65655de6e79271eedae10ffa71ddf32612ff26cb38f047de0f"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlstring.h",
+      "sha256": "e2030019b4ec0dca96f5f26d233ea6b8baff1ec62069e408d5fc8896a8e1e2e3"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlunicode.h",
+      "sha256": "1c984069f6c07842099b04ba2871b251b0e6a5effe39275245f4ca672fa7ad7e"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlversion.h",
+      "sha256": "c66f7a86c2e37735315a2011ff3b5dfaf1704d07cd047d71604fcdb50529730a"
+    },
+    {
+      "path": "include/libxml2/libxml/xmlwriter.h",
+      "sha256": "dbda097c21bae9ad5d958e07020721bae34b1210a00a10b9d54824310af66371"
+    },
+    {
+      "path": "include/libxml2/libxml/xpath.h",
+      "sha256": "aa2d6cb72ad9f39c62279da5fccb5e95f5493258e231725c26bff5bce00f3491"
+    },
+    {
+      "path": "include/libxml2/libxml/xpathInternals.h",
+      "sha256": "73b09bc042b12bbe8c0127934e6f50e6469b26e809ca7b59322b340724679ce6"
+    },
+    {
+      "path": "include/libxml2/libxml/xpointer.h",
+      "sha256": "7380c64922a01e048ff9fb7ab13d35ae0d22684e31889f25b8bb58bdc0ab9999"
+    },
+    {
+      "path": "lib/x64/release/libfbxsdk-md.lib",
+      "sha256": "386faae24f9839b5fff521e2d58914c1dadd68efa185e68a97757c1538c150eb"
+    },
+    {
+      "path": "lib/x64/release/libxml2-md.lib",
+      "sha256": "f7ab837cd2b9296340fc9e4c209faca83add0b786bf53a1553b2446d36758f66"
+    },
+    {
+      "path": "lib/x64/release/zlib-md.lib",
+      "sha256": "e8925f3ec791c230dfeea31af8f58544cdb6d22d679d756317ca8bd6ab6cbe8a"
+    },
+    {
+      "path": "License.rtf",
+      "sha256": "42f714d3900e22e9a124d95256eecf57671fb0e992c8f3ddd1996d1308d3ac16"
+    },
+    {
+      "path": "readme.txt",
+      "sha256": "f59ae65fa62470c2c30773d87223d880a7678e905192cb8b27af3896d118f600"
+    },
+    {
+      "path": "samples/README.txt",
+      "sha256": "92e0ffa822dd4b54d8dd11f6c320a31980e6bd350ea4ce045aeb0256d8336132"
+    }
+  ],
+  "file_count": 287
+}

@@ -1,0 +1,19 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.textured_emission_coverage",
+    "version": 1,
+    "name": "Textured emission coverage",
+    "description": "Composite the original emissive texture using authored face coverage and read-only depth",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "source": "textured_emission_coverage.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "texture": [
+      {"name": "emission_coverage", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

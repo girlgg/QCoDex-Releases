@@ -1,0 +1,595 @@
+#include <qcodex/preview/rendering.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/localization/message.hpp>
+#include <algorithm>
+#include <limits>
+#include <chrono>
+#include <map>
+#include <numeric>
+#include <set>
+namespace qcodex::preview {
+    namespace {
+        class TransformedVertices final : public render::GeometryVertexSource {
+        public:
+            TransformedVertices(render::GeometryVertices base,
+                asset::BoneTransform transform,
+                bool rigid,
+                std::optional<std::uint32_t> root,
+                std::vector<std::uint32_t> bones)
+                : base(std::move(base)), transform(std::move(transform)), rigid(rigid), root(root),
+                  bones(std::move(bones)) {}
+            std::size_t size() const override {
+                return this->base.size();
+            }
+            render::SceneVertex at(std::size_t n) const override {
+                auto vertex = this->base.at(n);
+                vertex.position = animation::rotate(this->transform.rotation, vertex.position);
+                for (std::size_t a = 0; a < 3; ++a) {
+                    vertex.position[a] += this->transform.translation[a];
+                }
+                vertex.normal = animation::rotate(this->transform.rotation, vertex.normal);
+                const auto tangent = animation::rotate(
+                    this->transform.rotation, {vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]});
+                std::copy(tangent.begin(), tangent.end(), vertex.tangent.begin());
+                if (this->rigid) {
+                    vertex.joints = {this->root.value_or(0), 0, 0, 0};
+                    vertex.weights0 = this->root ? asset::Vec4{1, 0, 0, 0} : asset::Vec4{};
+                    vertex.weights1 = {};
+                } else {
+                    for (auto &pair : vertex.joints) {
+                        const auto low = this->bones.at(pair & 0xffffu), high = this->bones.at(pair >> 16);
+                        pair = low | (high << 16);
+                    }
+                }
+                return vertex;
+            }
+
+        private:
+            render::GeometryVertices base;
+            asset::BoneTransform transform;
+            bool rigid;
+            std::optional<std::uint32_t> root;
+            std::vector<std::uint32_t> bones;
+        };
+
+        /** @brief 找出两个影响范围最近的共同可切换骨骼。 */
+        std::optional<std::uint32_t> common_visibility_bone(std::optional<std::uint32_t> first,
+            std::optional<std::uint32_t> second,
+            std::span<const std::optional<std::uint32_t>> ancestors) {
+            if (first == second) {
+                return first;
+            }
+            for (auto left = first; left; left = ancestors[*left]) {
+                for (auto right = second; right; right = ancestors[*right]) {
+                    if (left == right) {
+                        return left;
+                    }
+                }
+            }
+            return {};
+        }
+
+        /** @brief 同一原表面可同时含两支弹匣，仅按三角形的完整骨骼影响拆分绘制。 */
+        std::vector<PreparedMeshGeometry> visibility_partitions(PreparedMeshGeometry mesh,
+            std::span<const std::optional<std::uint32_t>> vertices,
+            std::span<const std::optional<std::uint32_t>> ancestors,
+            std::stop_token stop) {
+            std::vector<PreparedMeshGeometry> result;
+            if (vertices.empty() || std::ranges::all_of(vertices, [&](const auto bone) {
+                return bone == vertices.front();
+            })) {
+                if (!vertices.empty()) {
+                    mesh.visibility_bone = vertices.front();
+                }
+                result.push_back(std::move(mesh));
+                return result;
+            }
+            std::map<std::optional<std::uint32_t>, std::vector<std::uint32_t>> groups;
+            for (std::size_t n = 0; n < mesh.indices.size(); n += 3) {
+                if ((n & 4095) == 0 && stop.stop_requested()) {
+                    return {};
+                }
+                const auto triangle = std::span(mesh.indices).subspan(n, 3);
+                const auto edge = common_visibility_bone(vertices[triangle[0]], vertices[triangle[1]], ancestors);
+                const auto bone = common_visibility_bone(edge, vertices[triangle[2]], ancestors);
+                groups[bone].append_range(triangle);
+            }
+            if (groups.size() < 2) {
+                if (!groups.empty()) {
+                    mesh.visibility_bone = groups.begin()->first;
+                }
+                result.push_back(std::move(mesh));
+                return result;
+            }
+            const bool has_wire = !mesh.wire_indices.empty();
+            mesh.indices.clear();
+            mesh.wire_indices.clear();
+            for (auto &[bone, indices] : groups) {
+                auto part = mesh;
+                part.visibility_bone = bone;
+                part.indices = std::move(indices);
+                if (has_wire) {
+                    std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
+                    for (std::size_t n = 0; n < part.indices.size(); n += 3) {
+                        if ((n & 4095) == 0 && stop.stop_requested()) {
+                            return {};
+                        }
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            const auto a = part.indices[n + k], b = part.indices[n + (k + 1) % 3];
+                            edges.insert(std::minmax(a, b));
+                        }
+                    }
+                    part.wire_indices.reserve(edges.size() * 2);
+                    for (const auto &[a, b] : edges) {
+                        part.wire_indices.push_back(a);
+                        part.wire_indices.push_back(b);
+                    }
+                }
+                result.push_back(std::move(part));
+            }
+            return result;
+        }
+    } // namespace
+
+    bool prepare_sequence_geometry(const sequence::Scene &source,
+        std::span<const std::vector<PreparedGeometry>> parts,
+        PreparedGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop,
+        std::span<const std::uint32_t> visibility_targets) {
+        if (parts.size() != source.sources.size()) {
+            operation_failure = diagnostics::Failure{"invalid_sequence",
+                qcodex::localization::message("message.scene-preview.sequence_display_source_count_mismatch")};
+            return false;
+        }
+        auto scene = std::make_shared<preview::SceneGeometry>();
+        bool has_source_scale = false;
+        scene->model_slots = true;
+        scene->reference_joints.assign(source.skeleton.bones.size(), render::identity_matrix);
+        std::vector<asset::BoneTransform> reference;
+        for (const auto &bone : source.skeleton.bones) {
+            reference.push_back(bone.reference_world);
+        }
+        qcodex::preview::SkeletonDisplay read_1;
+        if (!preview::prepare_pose_skeleton(source.skeleton, reference, read_1, operation_failure, stop)) {
+            return false;
+        }
+        scene->skeleton = std::move(read_1);
+        auto materials = std::make_shared<materials::PreparedMaterials>();
+        auto appearance = std::make_shared<asset::AppearanceData>();
+        materials->appearance = appearance;
+        auto images = std::make_shared<materials::PreparedImageUploads>();
+        std::vector<GeometrySlot> rows;
+        render::SpatialBounds bounds{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
+        bool any = false;
+        std::uint64_t next_texture = 0;
+        std::size_t triangles = 0, restricted = 0;
+        using VisibilityBone = std::optional<std::uint32_t>;
+        std::vector<VisibilityBone> visibility_bones, visibility_ancestors;
+        if (!visibility_targets.empty()) {
+            visibility_bones.resize(source.skeleton.bones.size());
+            visibility_ancestors.resize(visibility_bones.size());
+            std::vector<bool> resolved(visibility_bones.size());
+            std::vector<std::uint32_t> pending;
+            for (std::uint32_t start = 0; start < visibility_bones.size(); ++start) {
+                auto bone = VisibilityBone{start};
+                while (bone && !resolved[*bone]) {
+                    pending.push_back(*bone);
+                    bone = source.bone_parents[*bone];
+                }
+                auto nearest = bone ? visibility_bones[*bone] : VisibilityBone{};
+                while (!pending.empty()) {
+                    const auto current = pending.back();
+                    pending.pop_back();
+                    visibility_ancestors[current] = nearest;
+                    if (std::ranges::binary_search(visibility_targets, current)) {
+                        nearest = current;
+                    }
+                    visibility_bones[current] = nearest;
+                    resolved[current] = true;
+                }
+            }
+        }
+        for (const auto &rig : source.objects) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            const auto &document = *source.sources[rig.source].model;
+            if (parts[rig.source].size() != document.parts.size()) {
+                operation_failure = diagnostics::Failure{"invalid_sequence",
+                    qcodex::localization::message("message.scene-preview.prepared_object_part_count_mismatch")};
+                return false;
+            }
+            for (std::size_t part_index = 0; part_index < document.parts.size(); ++part_index) {
+                const auto &component = document.parts[part_index];
+                const auto &part = parts[rig.source][part_index];
+                if (component.placement_error) {
+                    continue;
+                }
+                if (!part.scene && component.meshes().empty()) {
+                    continue;
+                }
+                if (!part.scene || !part.images || !part.materials ||
+                    (part.model_source != component.source || part.preview_source != component.preview)) {
+                    operation_failure = diagnostics::Failure{"invalid_sequence",
+                        qcodex::localization::message("message.scene-preview.sequence_prepared_source_mismatch")};
+                    return false;
+                }
+                if (!has_source_scale) {
+                    scene->source_units_per_meter = part.scene->source_units_per_meter;
+                    scene->source_up_axis = part.scene->source_up_axis;
+                    has_source_scale = true;
+                }
+                if (scene->source_units_per_meter != part.scene->source_units_per_meter) {
+                    operation_failure = {
+                        "source_scale_unavailable", "Composition requires matching verified source units"};
+                    return false;
+                }
+                if (!scene->diagnostic_material) {
+                    scene->diagnostic_material = part.scene->diagnostic_material;
+                    scene->inspection_material = part.scene->inspection_material;
+                    scene->wire_material = part.scene->wire_material;
+                    scene->facing_material = part.scene->facing_material;
+                    materials->diagnostic_material = part.materials->diagnostic_material;
+                    materials->inspection_material = part.materials->inspection_material;
+                    materials->wire_material = part.materials->wire_material;
+                    materials->facing_material = part.materials->facing_material;
+                }
+                const auto transform = animation::compose(rig.reference, component.reference);
+                std::map<std::uint32_t, std::uint32_t> texture_ids;
+                const auto texture = [&](std::uint32_t id,
+                                         std::uint32_t &operation_output,
+                                         diagnostics::Failure &operation_failure) -> bool {
+                    const auto found = texture_ids.find(id);
+                    if (found != texture_ids.end()) {
+                        operation_output = found->second;
+                        return true;
+                    }
+                    if (next_texture > UINT32_MAX) {
+                        operation_failure = diagnostics::Failure{"resource_limit",
+                            qcodex::localization::message("message.scene-preview.scene_texture_identity_overflow")};
+                        return false;
+                    }
+                    const auto value = static_cast<std::uint32_t>(next_texture++);
+                    texture_ids.emplace(id, value);
+                    operation_output = std::move(value);
+                    return true;
+                };
+                const auto material_base = static_cast<std::uint32_t>(appearance->materials.size());
+                if (part.materials->appearance) {
+                    const auto &input = *part.materials->appearance;
+                    for (std::uint32_t i = 0; i < input.images.size(); ++i) {
+                        std::uint32_t operation_checked;
+                        if (!texture(i, operation_checked, operation_failure)) {
+                            return false;
+                        }
+                    }
+                    for (auto value : input.materials) {
+                        for (auto &slot : value.texture_slots) {
+                            if (slot.image) {
+                                std::uint32_t read_2;
+                                if (!texture(*slot.image, read_2, operation_failure)) {
+                                    return false;
+                                }
+                                slot.image = read_2;
+                            }
+                        }
+                        if (value.adaptation) {
+                            for (auto &candidate : value.adaptation->candidates) {
+                                if (candidate.instance) {
+                                    for (auto &[name, ref] : candidate.instance->textures) {
+                                        std::uint32_t read_3;
+                                        if (!texture(ref.image, read_3, operation_failure)) {
+                                            return false;
+                                        }
+                                        ref.image = read_3;
+                                    }
+                                }
+                            }
+                        }
+                        appearance->materials.push_back(std::move(value));
+                    }
+                    appearance->images.insert(appearance->images.end(), input.images.begin(), input.images.end());
+                }
+                const auto prefix =
+                    "sequence/object/" + std::to_string(rig.id) + "/part/" + std::to_string(part_index) + "/";
+                for (auto resource : part.images->resources) {
+                    resource.id = prefix + resource.id;
+                    images->resources.push_back(std::move(resource));
+                }
+                for (const auto &[key, value] : part.images->textures) {
+                    auto resident = value;
+                    resident.resource = prefix + resident.resource;
+                    std::uint32_t read_4;
+                    if (!texture(key.first, read_4, operation_failure)) {
+                        return false;
+                    }
+                    images->textures.emplace(std::pair{read_4, key.second}, std::move(resident));
+                }
+                for (auto diagnostic : part.images->diagnostics) {
+                    std::uint32_t read_5;
+                    if (!texture(diagnostic.image, read_5, operation_failure)) {
+                        return false;
+                    }
+                    diagnostic.image = read_5;
+                    images->diagnostics.push_back(std::move(diagnostic));
+                }
+                for (const auto &[key, value] : part.images->sources) {
+                    std::uint32_t read_6;
+                    if (!texture(key.first, read_6, operation_failure)) {
+                        return false;
+                    }
+                    images->sources.emplace(std::pair{read_6, key.second}, value);
+                }
+                std::map<const materials::Instance *, std::shared_ptr<const materials::Instance>> instances;
+                const auto instance = [&](std::shared_ptr<const materials::Instance> original,
+                                          std::shared_ptr<const materials::Instance> &operation_output,
+                                          diagnostics::Failure &operation_failure) -> bool {
+                    const auto found = instances.find(original.get());
+                    if (found != instances.end()) {
+                        operation_output = found->second;
+                        return true;
+                    }
+                    auto value = std::make_shared<materials::Instance>(*original);
+                    for (auto &binding : value->bindings) {
+                        auto *input = std::get_if<materials::TextureInput>(&binding.value);
+                        if (input && input->texture) {
+                            std::uint32_t read_1;
+                            if (!texture(input->texture->value, read_1, operation_failure)) {
+                                return false;
+                            }
+                            input->texture->value = read_1;
+                        }
+                    }
+                    std::shared_ptr<const materials::Instance> result = std::move(value);
+                    instances.emplace(original.get(), result);
+                    operation_output = std::move(result);
+                    return true;
+                };
+                for (auto value : part.materials->materials) {
+                    std::shared_ptr<const materials::Instance> read_7;
+                    if (!instance(value.instance, read_7, operation_failure)) {
+                        return false;
+                    }
+                    value.instance = std::move(read_7);
+                    materials->materials.push_back(std::move(value));
+                }
+                for (const auto &prepared : part.scene->meshes) {
+                    if ((stop).stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+
+                    auto mesh = prepared;
+                    const auto source_meshes = component.meshes();
+                    if (prepared.mesh >= source_meshes.size()) {
+                        operation_failure = diagnostics::Failure{
+                            "invalid_sequence", "Prepared mesh index exceeds its verified composition source"};
+                        return false;
+                    }
+                    const auto &original = source_meshes[prepared.mesh];
+                    const bool rigid = !original.skin || original.skin->reference_pose_only || !document.skeleton ||
+                        !document.skeleton->bind_pose_verified;
+                    if (original.skin && original.skin->reference_pose_only) {
+                        ++restricted;
+                    }
+                    std::shared_ptr<const materials::Instance> read_8;
+                    if (!instance(prepared.material, read_8, operation_failure)) {
+                        return false;
+                    }
+                    mesh.material = std::move(read_8);
+                    render::SpatialBounds local{{INFINITY, INFINITY, INFINITY}, {-INFINITY, -INFINITY, -INFINITY}};
+                    std::vector<std::uint32_t> bones;
+                    if (!rigid) {
+                        bones.reserve(component.bone_map.size());
+                        for (const auto bone : component.bone_map) {
+                            bones.push_back(rig.bone_map.at(bone));
+                        }
+                    }
+                    auto rigid_root = rig.root;
+                    if (document.rigid_parts_follow_roots && !component.bone_map.empty()) {
+                        rigid_root = rig.bone_map.at(component.bone_map.front());
+                    }
+                    const bool partition = !visibility_bones.empty() &&
+                        (rigid ? rigid_root && visibility_bones[*rigid_root].has_value()
+                               : std::ranges::any_of(bones, [&](const auto bone) {
+                        return visibility_bones[bone].has_value();
+                    }));
+                    std::vector<VisibilityBone> vertex_visibility;
+                    if (partition && rigid) {
+                        mesh.visibility_bone = visibility_bones[*rigid_root];
+                    }
+                    if (partition && !rigid) {
+                        vertex_visibility.reserve(mesh.vertices.size());
+                        for (std::size_t n = 0; n < original.skin->joints.size(); ++n) {
+                            if ((n & 4095) == 0 && stop.stop_requested()) {
+                                operation_failure = diagnostics::cancellation_failure();
+                                return false;
+                            }
+                            VisibilityBone shared;
+                            bool first = true;
+                            for (std::size_t lane = 0; lane < original.skin->joints[n].size(); ++lane) {
+                                if (original.skin->weights[n][lane] <= 0) {
+                                    continue;
+                                }
+                                const auto joint = bones[original.skin->joints[n][lane]];
+                                const auto owner = visibility_bones[joint];
+                                shared = first ? owner : common_visibility_bone(shared, owner, visibility_ancestors);
+                                first = false;
+                            }
+                            vertex_visibility.push_back(shared);
+                        }
+                    }
+                    mesh.vertices.source(std::make_shared<TransformedVertices>(
+                        prepared.vertices, transform, rigid, rigid_root, std::move(bones)));
+                    for (std::size_t n = 0; n < mesh.vertices.size(); ++n) {
+                        if ((n & 4095) == 0) {
+                            if ((stop).stop_requested()) {
+                                operation_failure = diagnostics::cancellation_failure();
+                                return false;
+                            }
+                        }
+                        const auto vertex = mesh.vertices[n];
+                        for (std::size_t a = 0; a < 3; ++a) {
+                            local.min[a] = std::min(local.min[a], vertex.position[a]);
+                            local.max[a] = std::max(local.max[a], vertex.position[a]);
+                            bounds.min[a] = std::min(bounds.min[a], vertex.position[a]);
+                            bounds.max[a] = std::max(bounds.max[a], vertex.position[a]);
+                        }
+                        any = true;
+                    }
+                    // Sequence objects may deform by their control root. Static
+                    // composition has no control root and retains reference geometry.
+                    auto placements = prepared.placements->values();
+                    std::shared_ptr<const qcodex::render::InstanceSet> read_9;
+                    if (!render::InstanceSet::prepare(
+                            std::move(placements), local, false, read_9, operation_failure, {}, stop)) {
+                        return false;
+                    }
+                    mesh.placements = std::move(read_9);
+                    auto partitions =
+                        visibility_partitions(std::move(mesh), vertex_visibility, visibility_ancestors, stop);
+                    if (stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    for (auto &draw : partitions) {
+                        if (scene->meshes.size() >= UINT32_MAX) {
+                            operation_failure = diagnostics::Failure{"resource_limit",
+                                qcodex::localization::message("message.scene-preview.scene_mesh_identity_overflow")};
+                            return false;
+                        }
+                        const auto mesh_index = static_cast<std::uint32_t>(scene->meshes.size());
+                        draw.mesh = mesh_index;
+                        auto material = part.materials->meshes.at(prepared.mesh);
+                        material.mesh = material.slot = mesh_index;
+                        if (material.material) {
+                            material.material = *material.material + material_base;
+                        }
+                        material.instance = draw.material;
+                        appearance->model_slots.push_back({mesh_index, material.material, material.diagnostic, {}});
+                        materials->meshes.push_back(std::move(material));
+                        auto row = part.material_slots.at(prepared.mesh);
+                        row.slot = row.mesh = mesh_index;
+                        row.source_part = part_index;
+                        rows.push_back(std::move(row));
+                        triangles += draw.indices.size() / 3;
+                        scene->meshes.push_back(std::move(draw));
+                    }
+                }
+            }
+        }
+        if (!any && scene->skeleton.bounds) {
+            bounds = *scene->skeleton.bounds;
+        }
+        const auto normalized = render::display_normalization(bounds);
+        if (normalized) {
+            scene->display_model = normalized->transform;
+        } else if (any) {
+            operation_failure = diagnostics::Failure{"geometry_unavailable",
+                qcodex::localization::message(
+                    "message.scene-preview.the_sequence_scene_has_no_finite_nonzero_display_bounds")};
+            return false;
+        }
+        std::shared_ptr<const render::GeometrySummary> geometry;
+        if (!summarize_geometry(*scene, geometry, operation_failure, stop)) {
+            return false;
+        }
+        if (!source.verify(operation_failure)) {
+            return false;
+        }
+
+        if ((stop).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        PreparedGeometry result;
+        result.geometry = std::move(geometry);
+        result.materials = std::move(materials);
+        result.images = std::move(images);
+        result.scene = std::move(scene);
+        result.material_slots = std::move(rows);
+        result.statistics = {result.geometry->vertex_count, triangles, restricted};
+        operation_output = std::move(result);
+        return true;
+    }
+    bool assemble_composition_geometry(std::shared_ptr<const composition::ModelDocument> document,
+        std::span<const PreparedGeometry> parts,
+        PreparedGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop) {
+        if (!document->verify(operation_failure)) {
+            return false;
+        }
+
+        if (!document->skeleton) {
+            operation_failure = diagnostics::Failure{"character_alignment_failed",
+                qcodex::localization::message("message.scene-preview.composition_preview_has_no_reference_skeleton")};
+            return false;
+        }
+        if (!document->skeleton->validate(operation_failure)) {
+            return false;
+        }
+
+        sequence::Scene scene;
+        scene.skeleton = *document->skeleton;
+        scene.sources.push_back({1, document});
+        sequence::ObjectRig rig;
+        rig.id = 1;
+        rig.bone_map.resize(scene.skeleton.bones.size());
+        std::iota(rig.bone_map.begin(), rig.bone_map.end(), 0u);
+        rig.bones = rig.bone_map;
+        rig.scopes = document->scopes;
+        scene.objects.push_back(std::move(rig));
+        const std::vector<std::vector<PreparedGeometry>> inputs{
+            std::vector<PreparedGeometry>(parts.begin(), parts.end())};
+        PreparedGeometry result;
+        if (!prepare_sequence_geometry(scene, inputs, result, operation_failure, stop)) {
+            return false;
+        }
+        result.source = document->parts.front().receipt();
+        result.composition_source = document;
+        result.composition_parts.assign(parts.begin(), parts.end());
+        for (std::size_t n = 0; n < parts.size(); ++n) {
+            if (!document->parts[n].placement_error && parts[n].materials && parts[n].materials->appearance) {
+                for (std::uint32_t i = 0; i < parts[n].materials->appearance->materials.size(); ++i) {
+                    result.composition_materials.push_back({n, i});
+                }
+            }
+        }
+        operation_output = std::move(result);
+        return true;
+    }
+    bool prepare_composition_geometry(std::shared_ptr<const composition::ModelDocument> document,
+        const materials::Compiler &compiler,
+        PreparedGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop) {
+        if (!document->verify(operation_failure)) {
+            return false;
+        }
+
+        std::vector<PreparedGeometry> parts;
+        for (const auto &part : document->parts) {
+            if (part.placement_error || part.meshes().empty()) {
+                PreparedGeometry missing;
+                missing.source = part.receipt();
+                missing.preview_source = part.preview;
+                missing.model_source = part.source;
+                parts.push_back(std::move(missing));
+                continue;
+            }
+            PreparedGeometry value;
+            if (!part.visit([&](const auto &source) {
+                return prepare_geometry(source, compiler, value, operation_failure, stop);
+            })) {
+                return false;
+            }
+            parts.push_back(std::move(value));
+        }
+        return assemble_composition_geometry(std::move(document), parts, operation_output, operation_failure, stop);
+    }
+} // namespace qcodex::preview

@@ -1,0 +1,33 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.foliage_card_surface",
+    "version": 1,
+    "name": "Foliage card surface",
+    "description": "View the original foliage color, depth mask, tangent normal and smoothness",
+    "shading_model": "standard",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "source": "foliage_card_surface.hlsl",
+    "vertex_entry": "card_vertex",
+    "libs": ["foliage_card", "placed_tangent_basis"],
+    "param": [
+      {"name": "angle_falloff", "type": "f32", "default": 0},
+      {"name": "first_tint", "type": "vec3f", "default": [0.5, 0.5, 0.5]},
+      {"name": "second_tint", "type": "vec3f", "default": [0.5, 0.5, 0.5]},
+      {"name": "tint_amount", "type": "f32", "default": 0},
+      {"name": "uniform_tint_weight", "type": "u32", "default": 0},
+      {"name": "vertex_tint_position", "type": "u32", "default": 0},
+      {"name": "volume_tint_enabled", "type": "u32", "required": false, "default": 0},
+      {"name": "volume_tint_amount", "type": "f32", "required": false, "default": 0},
+      {"name": "volume_tint", "type": "vec3f", "required": false, "default": [0, 0, 0]}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "coverage_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "leaf_normal_smoothness", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler_share_with": "color"},
+      {"name": "color_variation", "dimension": "d3", "required": false, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

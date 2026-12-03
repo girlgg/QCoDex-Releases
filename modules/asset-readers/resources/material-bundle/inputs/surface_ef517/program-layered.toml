@@ -1,0 +1,312 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+colors = "model_layer_weights"
+uv_transform = "scrolling"
+uv_source = "primary"
+layer_capacity = 3
+layer_count_param = "layer_count"
+
+[data.words]
+
+
+[data.words.rec40]
+
+resource = 8
+
+[data.words.s0_words]
+
+resource = 85
+layer = 0
+
+[data.words.s0_r86]
+
+resource = 86
+layer = 0
+
+[data.words.s0_r87]
+
+resource = 87
+layer = 0
+
+[data.words.s0_r88]
+
+resource = 88
+layer = 0
+
+[data.words.s0_r89]
+
+resource = 89
+layer = 0
+
+[data.words.s1_words]
+
+resource = 96
+layer = 1
+
+[data.words.s1_r86]
+
+resource = 97
+layer = 1
+
+[data.words.s1_r87]
+
+resource = 98
+layer = 1
+
+[data.words.s1_r88]
+
+resource = 99
+layer = 1
+
+[data.words.s1_r89]
+
+resource = 100
+layer = 1
+
+[data.words.s2_words]
+
+resource = 107
+layer = 2
+
+[data.words.s2_r86]
+
+resource = 108
+layer = 2
+
+[data.words.s2_r87]
+
+resource = 109
+layer = 2
+
+[data.words.s2_r88]
+
+resource = 110
+layer = 2
+
+[data.words.s2_r89]
+
+resource = 111
+layer = 2
+
+[data.words.coat_words]
+
+resource = 85
+layer = 0
+select_layer = "partition_base"
+
+[data.words.coat_r87]
+
+resource = 87
+layer = 0
+select_layer = "partition_base"
+
+[data.words.coat_r87.consumer]
+
+samples = ["ready"]
+
+[data.words.coat_r89]
+
+resource = 89
+layer = 0
+select_layer = "partition_base"
+
+[data.words.coat_r89.consumer]
+
+samples = ["ready"]
+
+[data.layer_outputs]
+
+weights = "layers"
+emission = true
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+execution_presence = true
+ready_response = true
+instance_overrides = "unconsumed"
+later_emission = []
+ready_layer = "partition_base"
+region_weight = false
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "64895a5c76608183d0ff83804e93cad3d8fb7965b55ef0ef58c816872c32b721"
+vs = "494ce1447190b0d3e99ddc216d1d73599b0b1ce1ae644fd389780277563cb475"
+
+[[data.local_images]]
+
+slot = "s0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s2_color"
+resource = 103
+layer = 2
+role = "color"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s2_normal"
+resource = 104
+layer = 2
+role = "normal"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s2_tint_mask"
+resource = 108
+layer = 2
+role = "tint_mask"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s2_gate"
+resource = 113
+layer = 2
+role = "gate"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "s0_opacity_mask"
+resource = 74
+layer = 0
+view = "linear"
+required = true
+coverage_only = true
+
+[[data.local_images]]
+
+slot = "coat_transmission"
+resource = 77
+layer = 0
+select_layer = "partition_base"
+role = "ready"
+view = "linear"
+required = true
+
+[[data.local_images]]
+
+slot = "coat_side"
+resource = 78
+layer = 0
+select_layer = "partition_base"
+role = "ready_thickness"
+view = "linear"
+required = true
+
+[[data.coverage]]
+
+shader = "64895a5c76608183d0ff83804e93cad3d8fb7965b55ef0ef58c816872c32b721"
+vertex = "494ce1447190b0d3e99ddc216d1d73599b0b1ce1ae644fd389780277563cb475"
+kind = 1

@@ -1,0 +1,84 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+layer_activation = "nonzero_control_words"
+layer_capacity = 1
+uv_transform = "translate"
+uv_source = "primary"
+uv_scope = "base"
+uv_samples = ["color", "normal"]
+
+[data.words]
+
+
+[data.words.frame_words]
+
+resource = 8
+
+[data.words.surface_words]
+
+resource = 86
+layer = 0
+
+[data.words.tint_words]
+
+resource = 88
+layer = 0
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.uv_fields]
+
+
+[data.uv_fields.layer_uv]
+
+layer = 0
+lanes = [0, 1, 2, 3]
+scale_source = "unit_when_execution22"
+
+[data.layer_outputs]
+
+scope = "base"
+require = ["active", "color_sample", "normal_sample"]
+base_required = true
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+weights = "none"
+emission = false
+instance_overrides = false
+
+[data.weight_consumers]
+
+base = "unconsumed"
+later = "unconsumed"

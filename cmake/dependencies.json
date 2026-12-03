@@ -1,0 +1,246 @@
+{
+  "format": "qcodex-dependency-inputs-v1",
+  "qt": {
+    "version": "6.12.0",
+    "source": "https://code.qt.io/cgit/qt/",
+    "mode": "Installed shared MSVC x64 toolchain with Vulkan; prepare from fixed source archives using scripts/prepare-qt.ps1",
+    "source_archives": [
+      {
+        "component": "qtbase",
+        "version": "6.12.0",
+        "archive": "qtbase-everywhere-src-6.12.0.tar.xz",
+        "sha256": "a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307"
+      },
+      {
+        "component": "qtdeclarative",
+        "version": "6.12.0",
+        "archive": "qtdeclarative-everywhere-src-6.12.0.tar.xz",
+        "sha256": "311f3a2603e1973bb59baef9dfa740a376de713157d4782ee043681e889c9260"
+      },
+      {
+        "component": "qtshadertools",
+        "version": "6.12.0",
+        "archive": "qtshadertools-everywhere-src-6.12.0.tar.xz",
+        "sha256": "c7d84f436e1aaef39fdcadebf2bd71bdf24dc69497e13f2e0198873cbbfea2ab"
+      },
+      {
+        "component": "qtsvg",
+        "version": "6.12.0",
+        "archive": "qtsvg-everywhere-src-6.12.0.tar.xz",
+        "sha256": "e4ab39534ec97987b1b9b60ef7f4d3253d5912a69f8c713a01753174a4029331"
+      },
+      {
+        "component": "qtimageformats",
+        "version": "6.12.0",
+        "archive": "qtimageformats-everywhere-src-6.12.0.tar.xz",
+        "sha256": "0943132b5db8de6b6a7f1d162682173e8763c7ed94e80fd39113292845f67762"
+      }
+    ],
+    "license_records": "Qt component SPDX headers, LICENSES directories and installed SDK sbom/*.spdx; preserve dependency notices with deployment",
+    "patch_scope": "Qt internal Vulkan declaration / Fluent build-path fixes and active-swapchain finish() acquisition semaphore wait; modified compilation unit generated only in our binary tree, original Qt source and installed kit unchanged",
+    "local_patches": [
+      "scripts/qt/vulkan-declarations.cmake",
+      "scripts/qt/vulkan-swapchain-finish.cmake"
+    ],
+    "linguist_tools": {
+      "version": "6.12.0",
+      "archive": "qttools-everywhere-src-6.12.0.tar.xz",
+      "sha256": "8dab8f3611496486a470ad5f115ceea584f36bc22a2b8b6f6ebdbafbb8160693",
+      "bytes": 10819720,
+      "source": "https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/qttools-everywhere-src-6.12.0.tar.xz",
+      "mode": "Optional offline preparation of lrelease and lupdate with scripts/prepare-linguist.ps1; existing Qt kit remains read-only"
+    }
+  },
+  "vulkan_headers": {
+    "name": "Vulkan-Headers",
+    "version": "1.4.341",
+    "commit": "b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2",
+    "source": "https://github.com/KhronosGroup/Vulkan-Headers/tree/b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2",
+    "archive_sha256": "7937d8ec21785736436d9ff52564db7d55992070b5ac98324472cce6e425a7ba",
+    "archive_bytes": 3059121,
+    "license": "Apache-2.0 OR MIT",
+    "mode": "Vendored source archive; one header target shared by Qt and the native renderer"
+  },
+  "validation": {
+    "name": "Vulkan-ValidationLayers",
+    "version": "1.4.341.0",
+    "commit": "14de3c0d7b396853d81e6975aad3713984a697a6",
+    "source": "https://github.com/KhronosGroup/Vulkan-ValidationLayers/tree/14de3c0d7b396853d81e6975aad3713984a697a6",
+    "archive_sha256": "f130b7bd96faff8d30306d133266cfee9ba1c0ded43b75e3a4d0f48f48ab0347",
+    "license": "Apache-2.0",
+    "mode": "optional local development tool, not a production runtime dependency",
+    "build_recipe": "scripts/prepare-validation.ps1",
+    "dependencies": [
+      {
+        "name": "Vulkan-Utility-Libraries",
+        "commit": "a663eca87ba71294dd4b74ba9d3e64a72d725453",
+        "source": "https://github.com/KhronosGroup/Vulkan-Utility-Libraries/tree/a663eca87ba71294dd4b74ba9d3e64a72d725453",
+        "archive_sha256": "802fd1d1b4dc8bf18d059cd4fb147342dde421dcc13bf5e2c50ab38b8577be4a",
+        "license": "Apache-2.0"
+      },
+      {
+        "name": "SPIRV-Headers",
+        "commit": "04f10f650d514df88b76d25e83db360142c7b174",
+        "source": "https://github.com/KhronosGroup/SPIRV-Headers/tree/04f10f650d514df88b76d25e83db360142c7b174",
+        "archive_sha256": "1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded",
+        "license": "MIT"
+      },
+      {
+        "name": "SPIRV-Tools",
+        "commit": "fbe4f3ad913c44fe8700545f8ffe35d1382b7093",
+        "source": "https://github.com/KhronosGroup/SPIRV-Tools/tree/fbe4f3ad913c44fe8700545f8ffe35d1382b7093",
+        "archive_sha256": "cabb35f4eef0da3ef72ad9edd596af4191d7507a8f35c05df526d2d5ff889f59",
+        "license": "Apache-2.0"
+      }
+    ]
+  },
+  "shader_compiler": {
+    "directory": "SPIRV-Tools-35fe089ca8c614715bda29465ccfb093576331e2",
+    "commit": "35fe089ca8c614715bda29465ccfb093576331e2",
+    "archive": "SPIRV-Tools-35fe089ca8c614715bda29465ccfb093576331e2.tar.gz",
+    "archive_sha256": "f8aef28e78160f230706fca6470aeb537202bf37cf5e2e5cad8d55704861d03e",
+    "source": "https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/35fe089ca8c614715bda29465ccfb093576331e2",
+    "license": "Apache-2.0",
+    "layout": "prefixed",
+    "name": "SPIRV-Tools",
+    "dependencies": [
+      {
+        "directory": "SPIRV-Headers-86f980c731e62ae4eaf383d320449d71687936bf",
+        "commit": "86f980c731e62ae4eaf383d320449d71687936bf",
+        "archive": "SPIRV-Headers-86f980c731e62ae4eaf383d320449d71687936bf.tar.gz",
+        "archive_sha256": "d11ef011d0788ed002d7cc96224d298f43b126cabe887cd4d46199cb19ecf386",
+        "source": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/86f980c731e62ae4eaf383d320449d71687936bf",
+        "license": "MIT",
+        "layout": "prefixed",
+        "name": "SPIRV-Headers"
+      }
+    ],
+    "integration": "libraries/shader-compiler/CMakeLists.txt",
+    "mode": "Static SPIR-V bounded-access processing and Vulkan validation for the fixed HLSL/DXC compiler"
+  },
+  "xxhash": {
+    "name": "xxHash",
+    "version": "0.8.3",
+    "license": "BSD-2-Clause",
+    "upstream": "https://github.com/Cyan4973/xxHash/tree/v0.8.3",
+    "source": "https://github.com/KhronosGroup/Vulkan-ValidationLayers/blob/14de3c0d7b396853d81e6975aad3713984a697a6/layers/external/xxhash.h",
+    "header_sha256": "08f1eb6936d802b7397c736f9747332fd596da53e3ad9a40049d5d4550d8a08f",
+    "mode": "Unmodified pinned header; private inline use by shared IW delta, IW FF25 metadata XXH3 and CDN XXH64. No validation runtime dependency or new download.",
+    "manifest": "libraries/xxhash/thirdparty/source.json"
+  },
+  "sqlite": {
+    "name": "SQLite",
+    "version": "3.50.2",
+    "source_id": "2af157d77fb1304a74176eaee7fbc7c7e932d946bf25325e9c26c91db19e3079",
+    "source": "https://sqlite.org/2025/sqlite-amalgamation-3500200.zip",
+    "retrieved_from": "unchanged existing libsqlite3-sys 0.35.0 offline archive",
+    "archive_sha256": "133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f",
+    "license": "public domain dedication in sqlite3.c/sqlite3.h",
+    "files": [
+      {
+        "path": "sqlite3.c",
+        "sha256": "c9a0b6829b81d5f1b78392181f09744c818117a725667411d517b98149fcd3be"
+      },
+      {
+        "path": "sqlite3.h",
+        "sha256": "7db44ac3e95c465c30eea8d45d81474c7cda49ab76e8a681e752e535d1560f2e"
+      }
+    ],
+    "archive_url": "https://static.crates.io/crates/libsqlite3-sys/libsqlite3-sys-0.35.0.crate"
+  },
+  "hlsl_compiler": {
+    "name": "DirectXShaderCompiler",
+    "version": "v1.9.2609",
+    "commit": "v1.9.2609",
+    "directory": "DirectXShaderCompiler-v1.9.2609",
+    "archive": "dxc_2026_09_29.zip",
+    "archive_sha256": "ad31b1fc8443175d204f77a611fdb3ef2ec42759bdc2f1167368de24a4a7e7f1",
+    "archive_bytes": 32287592,
+    "layout": "flat",
+    "source": "https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.9.2609",
+    "download": "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip",
+    "license": "Microsoft binary release terms (LICENSE-MS.txt), MIT component notices (LICENCE-MIT.txt), LLVM notices (LICENSE-LLVM.txt)",
+    "integration": "libraries/shader-compiler/CMakeLists.txt",
+    "mode": "Windows x64 dxcompiler.dll, HLSL 2021 to Vulkan 1.3 SPIR-V; offline runtime compilation; no DXIL runtime deployed"
+  },
+  "spirv_reflect": {
+    "name": "SPIRV-Reflect",
+    "commit": "563dc9a16d0e86145e12a66bb61f0695ca4a14b9",
+    "license": "Apache-2.0",
+    "mode": "Unmodified vendored C source; private static shader compiler dependency",
+    "manifest": "libraries/shader-compiler/thirdparty/spirv-reflect/source.json"
+  },
+  "glaze": {
+    "name": "glaze",
+    "version": "9.1.0",
+    "archive": "glaze-9.1.0.tar.gz",
+    "archive_sha256": "55f8a675397c505f9bee6c160e1c26b0085868f185d04d7a7727531fdbff4bd4",
+    "archive_bytes": 2378235,
+    "directory": "glaze-9.1.0",
+    "source": "https://github.com/stephenberry/glaze/releases/tag/v9.1.0",
+    "download": "https://codeload.github.com/stephenberry/glaze/tar.gz/refs/tags/v9.1.0",
+    "license": "MIT",
+    "integration": "libraries/serialization/CMakeLists.txt"
+  },
+  "opencv": {
+    "name": "opencv",
+    "version": "4.13.0",
+    "archive": "opencv-4.13.0.tar.gz",
+    "archive_sha256": "1d40ca017ea51c533cf9fd5cbde5b5fe7ae248291ddf2af99d4c17cf8e13017d",
+    "archive_bytes": 95420275,
+    "directory": "opencv-4.13.0",
+    "source": "https://github.com/opencv/opencv/releases/tag/4.13.0",
+    "download": "https://codeload.github.com/opencv/opencv/tar.gz/refs/tags/4.13.0",
+    "license": "Apache-2.0",
+    "integration": "libraries/image/CMakeLists.txt"
+  },
+  "tracy": {
+    "version": "0.14.1",
+    "source": "https://github.com/wolfpld/tracy/releases/tag/v0.14.1",
+    "license": "BSD-3-Clause",
+    "manifest": "libraries/measurement/thirdparty/source.json",
+    "tool_dependencies": "tools/tracy/thirdparty/sources.json",
+    "mode": "Offline pinned client; optional separately built official headless tools with Windows process control hook; no GUI requirement"
+  },
+  "minimp3": {
+    "revision": "afb604c06bc8beb145fecd42c0ceb5bda8795144",
+    "source": "https://github.com/lieff/minimp3/tree/afb604c06bc8beb145fecd42c0ceb5bda8795144",
+    "license": "CC0-1.0",
+    "manifest": "libraries/audio/thirdparty/minimp3/source.json",
+    "mode": "Offline vendored MPEG Layer III header, private to the audio decoder"
+  },
+  "vma": {
+    "name": "VulkanMemoryAllocator",
+    "version": "3.3.0",
+    "license": "MIT",
+    "source": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tree/v3.3.0",
+    "manifest": "libraries/vulkan/thirdparty/vma/source.json",
+    "mode": "Offline vendored standalone header; private Context allocator"
+  },
+  "render_denoise": {
+    "oidn": {
+      "version": "2.5.1",
+      "archive": "oidn-2.5.1.x64.windows.zip",
+      "directory": "oidn-2.5.1.x64.windows",
+      "archive_sha256": "f11f91bc072a5e3a564515724cb72ab8fcfbc445c84a84c197ff9b16cc01396f",
+      "source": "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip",
+      "license": "Apache-2.0"
+    },
+    "optix": {
+      "version": "9.1.0",
+      "archive": "optix-9.1.0.tar.gz",
+      "directory": "optix-dev-f1f6dd803f3159992d248178f6e09421c6eb8b6d",
+      "archive_sha256": "c36d6e52289138685dcce77befb8f966d2761c6840556f6a04945b01700c8ebc",
+      "source": "https://github.com/NVIDIA/optix-dev/tree/f1f6dd803f3159992d248178f6e09421c6eb8b6d",
+      "license": "NVIDIA OptiX SDK license; public stubs BSD-3-Clause"
+    },
+    "cuda": {
+      "version": "13.0.96",
+      "archive": "cuda-cudart-13.0.96.zip",
+      "directory": "cuda_cudart-windows-x86_64-13.0.96-archive",
+      "archive_sha256": "a2ed875f9997aa24904fb70cc9db3acd9308433cde99bc8e63ec1271c9da31b4",
+      "source": "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.0.2.json",
+      "license": "CUDA Toolkit EULA"
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.window_mask_transmission",
+    "version": 1,
+    "name": "Window mask transmission",
+    "description": "Composite authored achromatic glass transmission from the paired mask and geometric frame",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "window_mask_transmission.hlsl",
+    "vertex_entry": "window_mask_vertex",
+    "libs": ["placed_tangent_basis"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "normal_strength", "type": "f32", "required": true, "default": 0},
+      {"name": "mask_scale", "type": "f32", "required": true, "default": 0},
+      {"name": "reflectance", "type": "f32", "required": true, "default": 0.5},
+      {"name": "reflectance_scale", "type": "f32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "pair_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}}
+    ]
+  }
+}

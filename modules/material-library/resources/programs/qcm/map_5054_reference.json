@@ -1,0 +1,310 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_5054_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.material_preview_of_map_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": false,
+    "source": "map_5054_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_map_layers",
+      "qcm_5054_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "ps5054_reference_fragment",
+    "wire_fragment_entry": "fs_wire",
+    "material_vertex_channels": 0,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "reference_frame_neutral",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_no_scene_overlay",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_no_scene_material",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_no_weather",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_no_screen_composite",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_illumination_neutral",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      },
+      {
+        "name": "reference_no_fog",
+        "type": "f32",
+        "default": 1.0,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_ready",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_packed",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_ready",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_packed",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "weather_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

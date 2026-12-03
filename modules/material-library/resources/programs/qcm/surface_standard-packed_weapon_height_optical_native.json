@@ -1,0 +1,434 @@
+{
+  "program": "packed_weapon_height_optical_native",
+  "manifest": {
+    "shading_model": "packed_native_transparent",
+    "blend": "opaque",
+    "libs": [
+      "mat_core",
+      "iw24_ga_optical_inputs"
+    ],
+    "id": "material.standard",
+    "version": 1,
+    "ray_surface": true,
+    "ray_coverage": true,
+    "ray_transmission": false,
+    "source": "packed_weapon_height_optical_native.hlsl",
+    "name": "原生武器高度光学",
+    "description": "Own PSdafc four height curves and dot4 cutoff, third-layer emission/thickness mode0, single-DV optical primary and ordinary destination0; explicit reference scalar and workbench-time requests.",
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.color_and_a_reflectance"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "required": true
+      },
+      {
+        "name": "absorption",
+        "label": {
+          "text_id": "material.text.rgb_transmission_absorption"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "label": "Local angular-response mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "label": "FF24 codeImages[33] BRDF energy LUT",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "opacity",
+        "label": {
+          "text_id": "material.text.r_alpha_clipping"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.text.base_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "required": false
+      },
+      {
+        "name": "native_height_weights",
+        "label": "原始 R51 四通道高度",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_surface3_angular_mask",
+        "label": "原始 R41 第三层厚度 A",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "surface3_emission",
+        "label": "原始 R11 第三层发光 RGB",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ],
+    "param": [
+      {
+        "name": "surface0_words",
+        "label": {
+          "text_id": "material.text.native_base_uv_record"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          1967040,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_angular_words",
+        "label": "Native angular-response coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_ga_optical_words",
+        "label": "Original own C8 optical words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "label": "Original base tint words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_base_uv_control",
+        "label": "Original authored base UV words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_optical_controls",
+        "label": "原始 resource36 光学控制字",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "face_oriented_normal",
+        "label": {
+          "text_id": "material.text.native_sh_front_back_normal"
+        },
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface_emission_exposure",
+        "label": {
+          "text_id": "material.text.workbench_emission_exposure_input"
+        },
+        "type": "f32",
+        "default": 1,
+        "required": true,
+        "editable": true
+      },
+      {
+        "name": "preview_material_time_seconds",
+        "label": "工作台材质时间（秒）",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "required": true
+      },
+      {
+        "name": "height0_words",
+        "label": "原始高度层字 0",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height0_coefficients",
+        "label": "原始高度系数 0",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height1_words",
+        "label": "原始高度层字 1",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height1_coefficients",
+        "label": "原始高度系数 1",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height2_words",
+        "label": "原始高度层字 2",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height2_coefficients",
+        "label": "原始高度系数 2",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height3_words",
+        "label": "原始高度层字 3",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "height3_coefficients",
+        "label": "原始高度系数 3",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_words",
+        "label": "原始 C3 第三层字",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_surface3_optical_words",
+        "label": "原始 C11 第三层光学字",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "surface3_uv_control",
+        "label": "原始 C19 第三层 UV 控制",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_height_reference_thresholds",
+        "label": "明确零号参考阈值",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_weapon_reference_instance_flags",
+        "label": "明确零号参考实例标量",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_weapon_reference_emission_gain",
+        "label": "明确零号参考第三层发光倍率",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      }
+    ]
+  }
+}

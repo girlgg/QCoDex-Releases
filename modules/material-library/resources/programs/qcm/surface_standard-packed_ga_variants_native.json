@@ -1,0 +1,558 @@
+{
+  "program": "packed_ga_variants_native",
+  "manifest": {
+    "shading_model": "packed_native077",
+    "blend": "opaque",
+    "source": "packed_ga_variants_native.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_ga_primary"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.color_and_a_reflectance"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "tint_mask",
+        "label": {
+          "text_id": "material.text.r_color_tint_mask"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "thickness_map",
+        "label": {
+          "text_id": "material.text.a_transmission_thickness"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "coverage",
+        "label": {
+          "text_id": "material.text.a_coverage_and_r_second_layer_mask"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "layer_color",
+        "label": {
+          "text_id": "material.text.second_layer_color_and_a_reflectance"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "layer_normal",
+        "label": {
+          "text_id": "material.text.second_layer_g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "layer_absorption",
+        "label": {
+          "text_id": "material.text.second_layer_rgb_transmission_absorption"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "layer_thickness",
+        "label": {
+          "text_id": "material.text.second_layer_a_transmission_thickness"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "absorption",
+        "label": {
+          "text_id": "material.text.rgb_transmission_absorption"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "opacity",
+        "label": {
+          "text_id": "material.text.r_alpha_clipping"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.text.base_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "native_occlusion",
+        "label": "Native resource4 blue occlusion",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "label": "FF24 codeImages[33] BRDF energy LUT",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "label": "Local angular-response mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ],
+    "param": [
+      {
+        "name": "smoothness_scale",
+        "label": {
+          "text_id": "material.text.smoothness_scale"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "tint_mask_enabled",
+        "label": {
+          "text_id": "material.text.native_tint_mask"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "tint",
+        "label": {
+          "text_id": "material.text.linear_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.normal_strength"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "face_oriented_normal",
+        "label": {
+          "text_id": "material.text.native_sh_front_back_normal"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "smoothness_bias",
+        "label": {
+          "text_id": "material.text.smoothness_bias"
+        },
+        "type": "f32",
+        "default": 0.35
+      },
+      {
+        "name": "reflectance_scale",
+        "label": {
+          "text_id": "material.text.reflectance_scale"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "reflectance_bias",
+        "label": {
+          "text_id": "material.text.reflectance_bias"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "transmission_enabled",
+        "label": {
+          "text_id": "material.text.per_channel_transmission"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "absorption_tint",
+        "label": {
+          "text_id": "material.text.linear_transmission_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "absorption_factor",
+        "label": {
+          "text_id": "material.text.absorption_coefficient"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "thickness",
+        "label": {
+          "text_id": "material.text.transmission_thickness"
+        },
+        "type": "f32",
+        "default": 0.003921568859368563
+      },
+      {
+        "name": "thickness_map_enabled",
+        "label": {
+          "text_id": "material.text.native_thickness_texture"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "thickness_factor",
+        "label": {
+          "text_id": "material.text.thickness_coefficient"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "coverage_map_enabled",
+        "label": {
+          "text_id": "material.text.native_coverage_mask"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "layer_enabled",
+        "label": {
+          "text_id": "material.text.native_second_transmission_layer"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "native_normal_projection",
+        "label": {
+          "text_id": "material.text.native_tangent_normal_reconstruction"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "premultiplied_coverage",
+        "label": {
+          "text_id": "material.text.native_premultiplied_coverage"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "layer_tint",
+        "label": {
+          "text_id": "material.text.second_layer_linear_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "layer_normal_strength",
+        "label": {
+          "text_id": "material.text.second_layer_normal_strength"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "layer_smoothness_scale",
+        "label": {
+          "text_id": "material.text.second_layer_smoothness_scale"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "layer_smoothness_bias",
+        "label": {
+          "text_id": "material.text.second_layer_smoothness_bias"
+        },
+        "type": "f32",
+        "default": 0.35
+      },
+      {
+        "name": "layer_reflectance_scale",
+        "label": {
+          "text_id": "material.text.second_layer_reflectance_scale"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "layer_reflectance_bias",
+        "label": {
+          "text_id": "material.text.second_layer_reflectance_bias"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "layer_absorption_tint",
+        "label": {
+          "text_id": "material.text.second_layer_linear_transmission_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "layer_absorption_factor",
+        "label": {
+          "text_id": "material.text.second_layer_absorption_coefficient"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "layer_thickness_factor",
+        "label": {
+          "text_id": "material.text.second_layer_thickness_coefficient"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "surface0_words",
+        "label": {
+          "text_id": "material.text.native_base_uv_record"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          1967040,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "emission_coefficients",
+        "label": {
+          "text_id": "material.text.base_native_emission_coefficient"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "emission_exposed",
+        "label": {
+          "text_id": "material.text.base_emission_exposure_branch"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "surface_emission_exposure",
+        "label": {
+          "text_id": "material.text.workbench_emission_exposure_input"
+        },
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "native_angular_words",
+        "label": "Native angular-response coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "label": "Original authored base UV words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "label": "Original base tint words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_ga_optical_words",
+        "label": "Original own C8 optical words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "native_ga_scatter",
+        "label": "Own source back-response variant",
+        "type": "u32",
+        "default": 0,
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "preview_material_time_seconds",
+        "label": "工作台材质时间（秒）",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "required": true
+      }
+    ],
+    "id": "material.standard",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.iw_standard_surface"
+    },
+    "description": "Own full opaque GA PS/VS, prepass, material-table39 and source33 qualification with original centred authored-time base UV, tint bytes, normal/AO and angular response. The separately proven scatter variant retains own C8 thickness and a single-DV front. Native runtime replacement and SH/view-frame tails remain outside the explicit source-model workbench request.",
+    "ray_surface": true,
+    "ray_coverage": true
+  }
+}

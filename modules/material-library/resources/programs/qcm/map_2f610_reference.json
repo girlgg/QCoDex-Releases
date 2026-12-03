@@ -1,0 +1,364 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_2f610_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.layered_surface_preview_of_map_materials"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_2f610_reference.hlsl",
+    "libs": [
+      "qcm_2f610_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "map_2f610_reference_fragment",
+    "wire_fragment_entry": "fs_wire",
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "source_mode",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "face_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_frame_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_animation_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_scene_media_table_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_decal_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_weather_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_classification_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_screen_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_glint_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_lighting_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_sampler_policy",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l1_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l2_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l2_atlas_phase",
+        "type": "f32",
+        "default": 0.0
+      }
+    ],
+    "texture": [
+      {
+        "name": "base_media",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "prefix_t5",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_latent_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_weight_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l1_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_latent_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_weight_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l2_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l2_latent_side",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l2_weight_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  }
+}

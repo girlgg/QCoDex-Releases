@@ -1,0 +1,7 @@
+{
+  "name": "RenderDoc application API header",
+  "version": "1.46",
+  "source": "https://github.com/baldurk/renderdoc/blob/v1.46/renderdoc/api/app/renderdoc_app.h",
+  "license": "MIT (included in the header)",
+  "sha256": "b7005e7dc34c3635046868bbd76d81b9b055aede0f56daa0bd39fedee0639ffb"
+}

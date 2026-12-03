@@ -1,0 +1,266 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+layer_capacity = 3
+colors = "argb"
+surface_consumers = "local_six"
+layer_count_param = "layer_count"
+uv_transform = "translate"
+uv_source = "primary"
+uv_scope = "layers"
+uv_samples = ["color", "normal", "tint_mask", "emission", "mask", "ready", "ready_thickness"]
+power_input = "ready_positive_exponent"
+power_scope = "base"
+
+[[data.globals]]
+
+slot = "rare1a_noise"
+resource = 35
+view = "linear"
+
+[[data.globals]]
+
+slot = "rare1a_energy"
+resource = 31
+view = "linear"
+
+[[data.globals]]
+
+slot = "rare1a_film"
+resource = 32
+view = "native"
+
+[[data.local_images]]
+
+slot = "rare1a_c"
+resource = 71
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_n"
+resource = 72
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_side"
+resource = 78
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_tx"
+resource = 77
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_gate"
+resource = 81
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_mask"
+resource = 74
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "rare1a_r5"
+resource = 5
+view = "native"
+dimension = "d2"
+
+[[data.local_images]]
+
+slot = "l0_transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "ready_thickness"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_weight_mask"
+resource = 74
+layer = 0
+role = "mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[data.uv_fields]
+
+l0_uv = 0
+
+[data.weight_consumers]
+
+base = "prefix_thickness"
+later = "local_surface"
+instance_scale_scope = "layers"
+operation = "replace"
+operation_param = "layer_weight_operation"
+scope_param = "layer_weight_scope"
+
+[data.layer_outputs]
+
+tint_mask = true
+smoothness_remap = true
+weights = "layers"
+emission = true
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+ready_response = true
+ready_scope = "base"
+weight_input = "authored"
+weight_scale_param = "layer_weight_scale"
+thresholded_weight_mask = true
+height_multiply = false
+
+[data.transport]
+
+ready_scope = "base"
+thickness = "prefix_selected"
+mfp = "unconsumed"
+back = "prefix_ready"
+
+[[data.local_operands]]
+
+operand = "surface"
+scope = "layers"
+
+[data.register_banks]
+
+constant_registers = [8, 36, 77, 85, 86, 87, 88, 89, 90, 91, 92, 93, 95]

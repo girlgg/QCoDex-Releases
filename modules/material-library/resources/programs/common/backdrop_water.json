@@ -1,0 +1,36 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.backdrop_water",
+    "version": 1,
+    "name": "Backdrop water",
+    "description": "Original water detail, cube sparkle and local ground color response",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "two_sided": false,
+    "ray_surface": false,
+    "source": "backdrop_water.hlsl",
+    "vertex_entry": "water_vertex",
+    "libs": ["placed_tangent_basis", "terrain_atlas_page_lookup"],
+    "param": [
+      {"name": "ground_sampling", "type": "vec4f", "required": true, "default": [0.5, 0.126, 1, 1]},
+      {"name": "ground_blend", "type": "vec3f", "required": true, "default": [3, 0.7, 0.3]},
+      {"name": "terrain_available", "type": "u32", "required": false, "default": 0},
+      {"name": "height_scale_bias", "type": "vec2f", "required": false, "default": [0, 0]}
+    ],
+    "texture": [
+      {"name": "water_detail", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sample_bias": true},
+      {"name": "sparkle", "dimension": "cube", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sample_bias": true, "sampler_share_with": "water_detail"},
+      {"name": "raster_coverage", "dimension": "d2_array", "required": false, "view": "linear",
+        "default": [0, 0, 0, 1], "load_only": true},
+      {"name": "atlas_color", "dimension": "d2_array", "required": false, "view": "native",
+        "default": [0, 0, 0, 1], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp",
+          "filter": "linear"}},
+      {"name": "ground_height", "dimension": "d2_array", "required": false, "view": "linear",
+        "default": [0, 0, 0, 1], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp",
+          "filter": "linear"}, "sampler_share_with": "atlas_color"},
+      {"name": "page_transforms", "required": false, "view": "linear", "default": [0, 0, 0, 0], "load_only": true}
+    ]
+  }
+}

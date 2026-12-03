@@ -1,0 +1,28 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_atlas_decal",
+    "version": 1,
+    "name": "Terrain atlas decal",
+    "description": "Blend the authored decal mask with complete local terrain atlas footprints",
+    "shading_model": "standard",
+    "blend": "translucent",
+    "source": "terrain_atlas_decal.hlsl",
+    "libs": ["uv_derivative_normal", "terrain_receiver_response", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
+    "ray_surface": false,
+    "texture": [
+      {"name": "decal_coverage", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "raster_coverage", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0, 0, 1], "load_only": true},
+      {"name": "atlas_color", "dimension": "d2_array", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}},
+      {"name": "atlas_surface", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0.5, 1, 0],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}, "sampler_share_with": "atlas_color"},
+      {"name": "atlas_normal_xz", "dimension": "d2_array", "required": true, "view": "linear", "default": [0.5, 0.5, 0, 1],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}, "sampler_share_with": "atlas_color"},
+      {"name": "atlas_local_normal", "dimension": "d2_array", "required": true, "view": "linear", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}, "sampler_share_with": "atlas_color"},
+      {"name": "page_transforms", "required": true, "view": "linear", "default": [0, 0, 0, 0], "load_only": true}
+    ]
+  }
+}

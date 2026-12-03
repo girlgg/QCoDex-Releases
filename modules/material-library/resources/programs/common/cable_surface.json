@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.cable_surface",
+    "version": 1,
+    "name": "Cable surface",
+    "description": "Evaluate the original cable tint, tangent normal and smoothness",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "cable_surface.hlsl",
+    "libs": ["uv_derivative_normal"],
+    "ray_surface": false,
+    "param": [
+      {"name": "tint", "type": "vec3f", "default": [1, 1, 1], "required": true},
+      {"name": "smoothness", "type": "f32", "default": 0.5, "required": true}
+    ],
+    "texture": [
+      {"name": "cable_surface", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "cable_color", "required": true, "view": "native", "default": [0, 0, 0, 1], "sampler_share_with": "cable_surface"}
+    ]
+  }
+}

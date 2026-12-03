@@ -1,0 +1,99 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+uv_transform = "translate"
+coverage_param = "coverage_kind"
+layer_capacity = 1
+uv_source = "primary"
+albedo_diffusion = false
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.r85]
+
+resource = 85
+
+[data.words.r86]
+
+resource = 86
+
+[data.words.r88]
+
+resource = 88
+
+[data.words.r89]
+
+resource = 89
+
+[data.words.r90]
+
+resource = 90
+consumer = "side_shape"
+
+[data.uv_fields]
+
+layer_uv = 0
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+
+[[data.globals]]
+
+slot = "mask_noise"
+resource = 35
+owner = "depth"
+coverage_only = true
+view = "linear"
+
+[[data.coverage]]
+
+shader = "ace2a9a0e3b2f0347e6bf32ad3e4386a0c7b4e1950b771e66ef77dd0aa1bbe30"
+vertex = "eeeeaf9cba3a114c9356c71cb986193821ed154c22dde7108112968921ea7704"
+kind = 1
+
+[data.side_consumers]
+
+required = false
+
+[data.state]
+
+blend = "opaque"
+
+[data.layer_outputs]
+
+scope = "base"
+require = ["active", "color_sample", "normal_sample"]
+base_required = true
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+weights = "none"
+emission = false
+ready_response = "unconsumed"
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+execution_presence = "unconsumed"
+side_extra = false
+side_film = false
+side_shape = false
+scene_uv = false
+instance_overrides = false

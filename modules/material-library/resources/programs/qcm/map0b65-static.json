@@ -1,0 +1,108 @@
+{
+  "program": "map0b65_static",
+  "manifest": {
+    "id": "material.map0b65_local",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.reference_preview_of_scene_surfaces"
+    },
+    "source": "map0b65_static.hlsl",
+    "shading_model": "map0b65_rough_diffuse",
+    "blend": "opaque",
+    "ray_surface": true,
+    "texture_availability": true,
+    "libs": [
+      "mat_core",
+      "qcm_material_uv"
+    ],
+    "param": [
+      {
+        "name": "words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "uv_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "uv_time",
+        "type": "f32",
+        "default": 0.0,
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "colour",
+        "view": "native",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "side",
+        "view": "native",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "gate",
+        "view": "native",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

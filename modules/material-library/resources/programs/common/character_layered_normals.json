@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_layered_normals",
+    "version": 1,
+    "name": "Character layered normals",
+    "description": "Combine authored character normal layers under preview lights",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "character_layered_normals.hlsl",
+    "param": [
+      {"name": "detail_layers_low", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "detail_layers_high", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "detail_uv_scale", "type": "f32", "required": true, "default": 1},
+      {"name": "texture_surface_scalars", "type": "u32", "required": false, "default": 0}
+    ],
+    "texture": [
+      {"name": "normal", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "color", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "normal"},
+      {"name": "detail", "dimension": "d2_array", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler_share_with": "normal"},
+      {"name": "regions", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler_share_with": "normal"}
+    ]
+  }
+}

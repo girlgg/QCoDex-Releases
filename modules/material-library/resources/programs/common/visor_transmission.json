@@ -1,0 +1,23 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.visor_transmission",
+    "version": 1,
+    "name": "Visor transmission",
+    "description": "Evaluate the original local optical coefficient over the preview scene",
+    "shading_model": "native_scope_colour",
+    "blend": "scene_composite",
+    "source": "visor_transmission.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "gradient", "type": "vec4f", "default": [0, 0, 1, 1]},
+      {"name": "weights", "type": "vec4f", "default": [0, 1, 0, 0]},
+      {"name": "transmission", "type": "vec3f", "default": [1, 1, 1]}
+    ],
+    "texture": [
+      {"name": "smudge", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

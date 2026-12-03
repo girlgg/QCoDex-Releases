@@ -1,0 +1,278 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "primary"
+layer_capacity = 3
+colors = "argb"
+surface_consumers = "local_six"
+layer_count_param = "layer_count"
+uv_transform = "translate"
+uv_source = "primary"
+uv_scope = "layers"
+uv_samples = ["color", "normal", "tint_mask", "emission", "mask"]
+
+[data.words]
+
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[data.words.l1_words]
+
+resource = 96
+lanes = 4
+layer = 1
+
+[data.words.l1_r86]
+
+resource = 97
+lanes = 4
+layer = 1
+
+[data.words.l1_r87]
+
+resource = 98
+lanes = 4
+layer = 1
+
+[data.words.l1_r88]
+
+resource = 99
+lanes = 4
+layer = 1
+
+[data.words.l1_r89]
+
+resource = 100
+lanes = 4
+layer = 1
+
+[data.uv_fields]
+
+l0_uv = 0
+l1_uv = 1
+
+[data.weight_consumers]
+
+base = "unconsumed"
+later = "local_surface"
+instance_scale_scope = "later_layers"
+operation = "replace"
+operation_param = "layer_weight_operation"
+scope_param = "layer_weight_scope"
+
+[data.layer_outputs]
+
+tint_mask = true
+smoothness_remap = true
+weights = "layers"
+emission = true
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+ready_response = "unconsumed"
+ready_scope = "base"
+weight_input = "authored"
+weight_scale_param = "layer_weight_scale"
+thresholded_weight_mask = true
+height_multiply = false
+
+[[data.local_operands]]
+
+operand = "surface"
+scope = "layers"
+
+[[data.local_images]]
+
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l2_color"
+resource = 103
+layer = 2
+role = "color"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l2_normal"
+resource = 104
+layer = 2
+role = "normal"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l2_tint_mask"
+resource = 108
+layer = 2
+role = "tint_mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l2_gate"
+resource = 113
+layer = 2
+role = "gate"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "l2_mask"
+resource = 106
+layer = 2
+role = "mask"
+view = "linear"
+dimension = "d2"
+array_layers = 1
+required = true

@@ -1,0 +1,353 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_samples = ["color", "normal", "side"]
+uv_scope = "layers"
+layer_count_params = ["f586m_source_layers", "f586m_runtime_count"]
+geometry = "primary"
+layer_capacity = 3
+colors = "white"
+
+[data.words]
+
+
+[data.words.f586m_l0_r85]
+
+resource = 85
+layer = 0
+
+[data.words.f586m_l0_r86]
+
+resource = 86
+layer = 0
+
+[data.words.f586m_l0_r87]
+
+resource = 87
+layer = 0
+
+[data.words.f586m_l0_r88]
+
+resource = 88
+layer = 0
+
+[data.words.f586m_l0_r89]
+
+resource = 89
+layer = 0
+
+[data.words.f586m_l0_r90]
+
+resource = 90
+layer = 0
+
+[data.words.f586m_l0_r91]
+
+resource = 91
+layer = 0
+
+[data.words.f586m_l0_r92]
+
+resource = 92
+layer = 0
+
+[data.words.f586m_l0_r93]
+
+resource = 93
+layer = 0
+
+[data.words.f586m_l0_r95]
+
+resource = 95
+layer = 0
+
+[data.words.f586m_l1_r85]
+
+resource = 96
+layer = 1
+
+[data.words.f586m_l1_r86]
+
+resource = 97
+layer = 1
+
+[data.words.f586m_l1_r87]
+
+resource = 98
+layer = 1
+
+[data.words.f586m_l1_r88]
+
+resource = 99
+layer = 1
+
+[data.words.f586m_l1_r89]
+
+resource = 100
+layer = 1
+
+[data.words.f586m_l1_r90]
+
+resource = 101
+layer = 1
+
+[data.words.f586m_l1_r91]
+
+resource = 102
+layer = 1
+
+[data.words.f586m_l1_r92]
+
+resource = 103
+layer = 1
+
+[data.words.f586m_l1_r93]
+
+resource = 104
+layer = 1
+
+[data.words.f586m_l1_r95]
+
+resource = 106
+layer = 1
+
+[data.words.f586m_l2_r85]
+
+resource = 107
+layer = 2
+
+[data.words.f586m_l2_r86]
+
+resource = 108
+layer = 2
+
+[data.words.f586m_l2_r87]
+
+resource = 109
+layer = 2
+
+[data.words.f586m_l2_r88]
+
+resource = 110
+layer = 2
+
+[data.words.f586m_l2_r89]
+
+resource = 111
+layer = 2
+
+[data.words.f586m_l2_r90]
+
+resource = 112
+layer = 2
+
+[data.words.f586m_l2_r91]
+
+resource = 113
+layer = 2
+
+[data.words.f586m_l2_r92]
+
+resource = 114
+layer = 2
+
+[data.words.f586m_l2_r93]
+
+resource = 115
+layer = 2
+
+[data.words.f586m_l2_r95]
+
+resource = 117
+layer = 2
+
+[data.words.f586m_r8]
+
+resource = 8
+
+[data.words.f586m_r36]
+
+resource = 36
+
+[data.words.f586m_r77]
+
+resource = 77
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = false
+
+[[data.globals]]
+
+slot = "sss_noise"
+resource = 35
+view = "linear"
+required = false
+
+[data.globals.owner]
+
+program = "547b938866eb8ae3e7c220cd7b5c4873b76c9f86771dcca52d0bfce0de3b11e4"
+
+[[data.globals]]
+
+slot = "f586_h_lut"
+resource = 32
+view = "native"
+
+[[data.globals]]
+
+slot = "f586m_noise"
+resource = 35
+view = "linear"
+
+[[data.local_images]]
+
+slot = "f586m_prefix_r5"
+resource = 5
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[data.local_images.when]
+
+resource = 8
+word = 1
+bits_set = 6
+
+[[data.local_images]]
+
+slot = "f586m_l0_gate"
+resource = 81
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 0
+
+[[data.local_images]]
+
+slot = "f586m_l0_color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 0
+role = "color"
+
+[[data.local_images]]
+
+slot = "f586m_l0_normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 0
+role = "normal"
+
+[[data.local_images]]
+
+slot = "f586m_l0_side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 0
+role = "side"
+
+[[data.local_images]]
+
+slot = "f586m_l1_gate"
+resource = 97
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 1
+
+[[data.local_images]]
+
+slot = "f586m_l1_normal"
+resource = 88
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 1
+role = "normal"
+
+[[data.local_images]]
+
+slot = "f586m_l1_side"
+resource = 94
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 1
+role = "side"
+
+[[data.local_images]]
+
+slot = "f586m_l2_gate"
+resource = 113
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 2
+
+[[data.local_images]]
+
+slot = "f586m_l2_color"
+resource = 103
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 2
+role = "color"
+
+[[data.local_images]]
+
+slot = "f586m_l2_side"
+resource = 110
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 2
+role = "side"
+
+[[data.local_images]]
+
+slot = "f586m_l1_color"
+resource = 87
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 1
+role = "color"
+
+[[data.local_images]]
+
+slot = "f586m_l2_normal"
+resource = 104
+view = "native"
+dimension = "d2"
+array_layers = 1
+layer = 2
+role = "normal"
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "dda5893b8bff6615af969b6dd2ad5deab2e42d6392e963f7cf46ae2db829be0b"

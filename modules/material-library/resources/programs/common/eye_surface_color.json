@@ -1,0 +1,20 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.eye_surface_color",
+    "version": 1,
+    "name": "Iris and sclera color",
+    "description": "Preview the original iris and sclera color from their mesh UVs and blend channel",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "source": "eye_surface_color.hlsl",
+    "param": [
+      {"name": "sclera_color", "type": "vec3f", "default": [1, 1, 1]}
+    ],
+    "texture": [
+      {"name": "iris", "required": true, "view": "native", "default": [1, 1, 1, 1], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "sclera", "required": true, "view": "native", "default": [1, 1, 1, 1], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "sclera_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+    ]
+  }
+}

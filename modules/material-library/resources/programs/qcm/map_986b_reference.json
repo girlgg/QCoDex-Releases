@@ -1,0 +1,179 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_986b_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.map_scene_material_preview"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_986b_reference.hlsl",
+    "libs": [
+      "qcm_986b_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "map_986b_reference_fragment",
+    "wire_fragment_entry": "fs_wire",
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0.0,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        },
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_ready",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_thickness",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_emissive",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_weight_mask",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_tint",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l0_weight_gate",
+        "dimension": "d2",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

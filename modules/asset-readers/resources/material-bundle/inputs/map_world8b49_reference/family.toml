@@ -1,0 +1,96 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_packed"
+colors = "white"
+depth_prepared = true
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l0_r90]
+resource = 90
+
+[data.words.l0_r91]
+resource = 91
+
+[data.words.l0_r93]
+resource = 93
+
+[data.words.l0_r95]
+resource = 95
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r87]
+resource = 98
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.words.l1_r90]
+resource = 101
+
+[data.words.l1_r91]
+resource = 102
+
+[data.words.l1_r93]
+resource = 104
+
+[data.words.l1_r95]
+resource = 106
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
+vs = "44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[data.sample_ranges]
+l0_emission = "hdr"
+l1_emission = "hdr"

@@ -1,0 +1,171 @@
+{
+  "program": "table_primary",
+  "manifest": {
+    "shading_model": "surface_lit",
+    "blend": "masked",
+    "coverage": "evaluate_coverage",
+    "source": "map_card_three_ray.hlsl",
+    "vertex_entry": "card0940_vertex",
+    "fragment_entry": "card0940_fragment",
+    "wire_fragment_entry": "card0940_wire",
+    "material_vertex_channels": 3,
+    "deforms_vertices": true,
+    "id": "material.map_card_three_ray",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_vegetation"
+    },
+    "description": {
+      "text_id": "material.text.static_reference_preview_of_card_materials"
+    },
+    "libs": [
+      "mat_core",
+      "qcm_card_geometry"
+    ],
+    "param": [
+      {
+        "name": "c61",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "c62",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "c63",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "c64",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "seasonal_enabled",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "ao_enabled",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "back_uses_native_diffuse",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_season",
+        "type": "f32",
+        "default": -1
+      }
+    ],
+    "texture": [
+      {
+        "name": "card_t44",
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "card_t45",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "card_t46",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "card_t47",
+        "view": "native",
+        "default": [
+          0.04,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "card_t48",
+        "view": "native",
+        "default": [
+          0.5,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "card_t49",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "card_t69",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "card_t76",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

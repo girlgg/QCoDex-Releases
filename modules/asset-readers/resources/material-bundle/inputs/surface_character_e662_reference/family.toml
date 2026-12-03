@@ -1,0 +1,168 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+layer_activation = "execution_enabled"
+layer_execution_bit = 13
+geometry = "primary"
+layer_capacity = 3
+colors = "white"
+local_images = []
+
+[[data.globals]]
+
+slot = "e662_noise"
+resource = 35
+view = "native"
+
+[data.words]
+
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[data.words.l1_words]
+
+resource = 96
+lanes = 4
+layer = 1
+
+[data.words.l1_r86]
+
+resource = 97
+lanes = 4
+layer = 1
+
+[data.words.l1_r87]
+
+resource = 98
+lanes = 4
+layer = 1
+
+[data.words.l1_r88]
+
+resource = 99
+lanes = 4
+layer = 1
+
+[data.words.l1_r89]
+
+resource = 100
+lanes = 4
+layer = 1
+
+[data.words.l2_words]
+
+resource = 107
+lanes = 4
+layer = 2
+
+[data.words.l2_r86]
+
+resource = 108
+lanes = 4
+layer = 2
+
+[data.words.l2_r87]
+
+resource = 109
+lanes = 4
+layer = 2
+
+[data.words.l2_r88]
+
+resource = 110
+lanes = 4
+layer = 2
+
+[data.words.l2_r89]
+
+resource = 111
+lanes = 4
+layer = 2
+
+[data.words.e662_prefix8]
+
+resource = 8
+lanes = 4
+
+[data.words.e662_raw36]
+
+resource = 36
+lanes = 4
+
+[data.words.e662_raw77]
+
+resource = 77
+lanes = 4
+
+[data.words.e662_raw83]
+
+resource = 83
+lanes = 4
+
+[data.words.e662_r90]
+
+resource = 90
+lanes = 4
+layer = 0
+
+[data.words.e662_r91]
+
+resource = 91
+lanes = 4
+layer = 0
+
+[data.words.e662_r93]
+
+resource = 93
+lanes = 4
+layer = 0
+
+[data.words.e662_r95]
+
+resource = 95
+lanes = 4
+layer = 0
+
+[data.uv_fields]
+
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2

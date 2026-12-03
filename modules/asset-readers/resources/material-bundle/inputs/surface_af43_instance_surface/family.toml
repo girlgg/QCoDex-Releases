@@ -1,0 +1,45 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+uv_transform = "scrolling"
+
+[data.uv_fields]
+
+l0_uv = 0
+l1_uv = 1
+l2_uv = 2
+
+[data.layer_outputs]
+
+emission = false
+weight_mask = true
+height = "base"
+mean_free_path = true
+side_response = true
+execution_presence = false
+
+[[data.globals]]
+
+slot = "af43_brdf_energy"
+resource = 31
+view = "native"
+
+[[data.globals]]
+
+slot = "af43_thin_film"
+resource = 32
+view = "native"
+
+[data.register_banks]
+
+constant_registers = [85, 86, 87, 88, 89, 90, 91, 93, 95, 96, 97, 98, 99, 100, 101, 102, 104, 106, 107, 108, 109, 110, 111, 112, 113, 115, 117]

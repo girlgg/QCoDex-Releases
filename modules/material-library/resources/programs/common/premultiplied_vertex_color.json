@@ -1,0 +1,15 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.premultiplied_vertex_color",
+    "version": 1,
+    "name": "Premultiplied vertex color",
+    "description": "Composite prepared linear vertex color and coverage with read-only depth",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "source": "premultiplied_vertex_color.hlsl",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false
+  }
+}

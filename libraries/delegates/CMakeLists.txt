@@ -1,0 +1,4 @@
+add_library(qcodex_delegates INTERFACE)
+add_library(QCoDex::Delegates ALIAS qcodex_delegates)
+target_include_directories(qcodex_delegates INTERFACE include)
+target_link_libraries(qcodex_delegates INTERFACE QCoDex::ProjectOptions)

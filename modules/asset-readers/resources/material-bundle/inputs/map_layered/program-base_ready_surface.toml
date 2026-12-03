@@ -1,0 +1,287 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "inspected_primary"
+colors = "layer_weights"
+source_frame = true
+depth_prepared = true
+uv_transform = "reference"
+uv_clamp = true
+uv_source = "primary"
+diffusion_input = "encoded"
+power_input = "ready_positive_exponent"
+power_scope = "base"
+bindless_texture_mix = "unconsumed"
+vertex_sources = [125, 129, 131]
+depth_vertex_sources = [125, 129, 131, 128]
+
+[data.state]
+blend = "additive"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"
+vs = "a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[data.layer_outputs]
+base_required = true
+weights = "layers"
+emission = true
+later_emission = ["interpolate", "modulate"]
+height = "layers"
+weight_mask = true
+mean_free_path = false
+side_response = false
+ready_response = true
+ready_scope = "base"
+execution_presence = true
+instance_overrides = "unconsumed"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r87]
+resource = 87
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l1_words]
+resource = 96
+
+[data.words.l1_r86]
+resource = 97
+
+[data.words.l1_r87]
+resource = 98
+
+[data.words.l1_r88]
+resource = 99
+
+[data.words.l1_r89]
+resource = 100
+
+[data.halves]
+
+[data.halves.l0_atlas_phase]
+resource = 95
+lanes = [0]
+
+[data.halves.l1_atlas_phase]
+resource = 106
+lanes = [0]
+
+[data.uv_fields]
+l0_uv = 0
+l1_uv = 1
+
+[[data.floats]]
+resource = 87
+encoding = "packed3"
+lanes = [3, 4, 5]
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 512
+
+[[data.floats]]
+resource = 88
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 536870912
+
+[[data.floats]]
+resource = 89
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 85
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 85
+word = 0
+bits_set = 1073741824
+
+[[data.floats]]
+resource = 98
+encoding = "packed3"
+lanes = [3, 4, 5]
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 512
+
+[[data.floats]]
+resource = 99
+encoding = "half"
+lanes = [4, 5, 6]
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 536870912
+
+[[data.floats]]
+resource = 100
+encoding = "half"
+lanes = [0, 1, 2]
+
+[[data.floats.when]]
+resource = 96
+word = 1
+bits_set = 8192
+
+[[data.floats.when]]
+resource = 96
+word = 0
+bits_set = 1073741824
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_color"
+resource = 87
+layer = 1
+role = "color"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_normal"
+resource = 88
+layer = 1
+role = "normal"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_tint_mask"
+resource = 92
+layer = 1
+role = "tint_mask"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_emissive"
+resource = 89
+layer = 1
+role = "emission"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_gate"
+resource = 97
+layer = 1
+role = "gate"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_mask"
+resource = 90
+layer = 1
+role = "mask"
+view = "native"
+
+[[data.local_images]]
+slot = "l1_height"
+resource = 91
+layer = 1
+role = "height"
+view = "native"
+
+[[data.local_images]]
+slot = "l0_thin"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "ready_thickness"
+view = "native"

@@ -1,0 +1,140 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_layered"
+world_weight_channels = []
+layer_activation = "nonzero_control_words"
+layer_capacity = 1
+depth_prepared = true
+uv_source = "world_ordinal"
+uv_transform = "static"
+vertex_sources = [125, 129]
+depth_vertex_sources = [125, 129, 128]
+layer_count_param = "layer_count"
+coverage_param = "coverage_kind"
+coverage_vertex_fade = "unconsumed"
+bindless_texture_mix = "unconsumed"
+backface_tangent_flip = true
+coverage_colour = "selected_argb"
+coverage_uv = "vertex"
+
+[data.state]
+depth_test = true
+depth_write = false
+
+[data.layer_outputs]
+base_required = false
+weights = "layers"
+weight_input = "authored"
+height = "layers"
+weight_mask = true
+emission = true
+later_emission = []
+tint_mask = true
+mean_free_path = "unconsumed"
+side_response = false
+ready_response = "unconsumed"
+execution_presence = false
+instance_overrides = "unconsumed"
+
+[[data.local_operands]]
+operand = "surface"
+
+[[data.local_operands]]
+operand = "height_weight"
+scope = "later_layers"
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.l0_words]
+resource = 85
+
+[data.words.l0_r86]
+resource = 86
+
+[data.words.l0_r88]
+resource = 88
+
+[data.words.l0_r89]
+resource = 89
+
+[data.words.l0_r87]
+resource = 87
+consumer = "emission"
+
+[data.uv_fields]
+l0_uv = 0
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_emissive"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_coverage_mask"
+resource = 74
+view = "native"
+coverage_only = true
+required = true
+
+[[data.coverage]]
+shader = "25136b84730551a2779b330c620072536daf4a710eb65fa1c9de64165a9c9a30"
+vertex = "31e0035bde5bea898ef3402b93d00cc5b20344a6ef599702232638415df26a60"
+kind = 1
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "25136b84730551a2779b330c620072536daf4a710eb65fa1c9de64165a9c9a30"
+vs = "31e0035bde5bea898ef3402b93d00cc5b20344a6ef599702232638415df26a60"
+
+[data.passes.state]
+blend = "opaque"
+depth_test = true
+depth_write = true
+
+[data.sample_ranges]
+l0_color = "unit"
+l0_normal = "unit"
+l0_tint_mask = "unit"
+l0_emissive = "unit"
+l0_coverage_mask = "unit"

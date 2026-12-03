@@ -1,0 +1,185 @@
+# Own 746/5120 one-layer sampled thickness and explicit source-local screen diffusion.
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "primary"
+colors = "argb"
+layer_capacity = 1
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+instance_scale_scope = "layers"
+operation = "multiply"
+
+[data.layer_outputs]
+base_required = true
+tint_mask = true
+smoothness_remap = false
+weights = "layers"
+emission = false
+later_emission = []
+weight_mask = true
+height = "none"
+mean_free_path = true
+side_response = true
+side_film = false
+side_extra = false
+execution_presence = "unconsumed"
+instance_overrides = true
+ready_response = "unconsumed"
+weight_input = "authored"
+thresholded_weight_mask = true
+height_multiply = false
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+resource = 85
+layer = 0
+lanes = 4
+
+[data.words.l0_r86]
+resource = 86
+layer = 0
+lanes = 4
+
+[data.words.l0_r87]
+resource = 87
+layer = 0
+lanes = 4
+
+[data.words.l0_r88]
+resource = 88
+layer = 0
+lanes = 4
+
+[data.words.l0_r89]
+resource = 89
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l0_gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
+
+[[data.local_images]]
+slot = "l0_mask"
+resource = 74
+layer = 0
+role = "mask"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.side_consumers]
+
+[[data.local_operands]]
+operand = "surface"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "layers"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "layers"
+
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+
+[data.words.l0_r93]
+resource = 93
+layer = 0
+lanes = 4
+
+[[data.local_images]]
+slot = "l0_side"
+resource = 78
+layer = 0
+role = "transport_side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.transport]
+thickness = "always_sampled"
+mfp = "ready_back_lobe"
+back = "prefix_ready_or_diffuse"
+
+[[data.local_operands]]
+operand = "sampled_thickness"
+scope = "layers"
+
+# Own active RGB-MFP image is the same original R78 used by thickness/side.
+[[data.local_images]]
+slot = "l0_mfp"
+resource = 78
+layer = 0
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Independent workbench screen-resolve owner; not an inferred material code image.
+[[data.globals]]
+slot = "mfp_noise"
+resource = 40
+source_profile = "code_images_current_mfp"
+owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
+shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+view = "linear"
+required = true

@@ -1,0 +1,184 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+main_technique = 18
+uv_transform = "scrolling"
+uv_source = "primary"
+diffusion_input = "linear_rgb"
+geometry = "parsed_primary"
+colors = "argb"
+color_scope = "constant_consumed_weights"
+
+[[data.passes]]
+
+technique = 19
+
+[data.passes.shaders]
+
+ps = "2f8bddf22f415739916c2379143c18578502b6cd7ec14609d041cd59d37e34a7"
+vs = "7c0e4b0077b52368346c08741abc799330b3e48ddb4594ccb6774e9e12bdb253"
+
+[data.passes.state]
+
+blend = "additive"
+two_sided = true
+depth_test = true
+depth_write = false
+shared_blend = true
+
+[data.state]
+
+blend = "additive"
+two_sided = true
+depth_test = true
+depth_write = false
+shared_blend = true
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.prefix36_word]
+
+resource = 36
+
+[data.words.prefix77_word]
+
+resource = 77
+
+[data.words.r85]
+
+resource = 85
+
+[data.words.r86]
+
+resource = 86
+
+[data.words.r87]
+
+resource = 87
+
+[data.words.r88]
+
+resource = 88
+
+[data.words.r89]
+
+resource = 89
+
+[data.words.r90]
+
+resource = 90
+
+[data.words.r91]
+
+resource = 91
+
+[data.words.r92]
+
+resource = 92
+
+[data.words.r93]
+
+resource = 93
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = true
+
+[[data.globals]]
+
+slot = "thin_film"
+resource = 32
+view = "native"
+required = true
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "coverage"
+resource = 74
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "gate"
+resource = 81
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+
+slot = "prefix_scalar"
+resource = 5
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[data.layer_outputs]
+
+require = ["active", "color_sample", "normal_sample", "weight_mask", "sampled_thickness", "rgb_diffusion"]
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+ready_response = false
+weights = "all"
+emission = false
+weight_mask = true
+height = "none"
+mean_free_path = "unconsumed"
+side_response = false
+execution_presence = true
+side_mix = false
+side_extra = false
+side_film = false
+instance_overrides = false
+thresholded_weight_mask = false

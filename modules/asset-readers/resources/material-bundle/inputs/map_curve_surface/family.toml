@@ -1,0 +1,141 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "inspected_primary"
+colors = "argb"
+color_scope = "constant_consumed_weights"
+source_frame = true
+depth_prepared = true
+main_technique = 18
+opacity_output = "opaque"
+backface_tangent_flip = true
+bindless_texture_mix = "unconsumed"
+vertex_sources = [125, 129, 131]
+depth_vertex_sources = [125, 129, 131, 128]
+layer_count_param = "layer_count"
+
+[data.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = false
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "4bacbeaafaaa4671972eeb915d83c4e398c672209b9425c010e139103b71a557"
+vs = "992fbb9559ea9fe93570e3032d479b0587ed02fe9ff5cfca636dd0897e6bbce4"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = false
+depth_test = true
+depth_write = true
+
+[data.words]
+
+[data.words.prefix_words]
+resource = 8
+
+[data.curve]
+bank_slots = ["bank0", "bank1", "bank2", "bank3", "bank4", "bank5", "bank6", "bank7", "bank8"]
+
+[[data.curve.layers]]
+words = "l0_words"
+r86 = "l0_r86"
+r87 = "l0_r87"
+r88 = "l0_r88"
+r89 = "l0_r89"
+r91 = "l0_r91"
+uv = "l0_uv"
+atlas_phase = "l0_atlas_phase"
+roles = "l0_roles"
+operations = "l0_operations"
+curve_value = "l0_curve_value"
+
+[[data.curve.layers]]
+words = "l1_words"
+r86 = "l1_r86"
+r87 = "l1_r87"
+r88 = "l1_r88"
+r89 = "l1_r89"
+r91 = "l1_r91"
+uv = "l1_uv"
+atlas_phase = "l1_atlas_phase"
+roles = "l1_roles"
+operations = "l1_operations"
+curve_value = "l1_curve_value"
+
+[[data.curve.layers]]
+words = "l2_words"
+r86 = "l2_r86"
+r87 = "l2_r87"
+r88 = "l2_r88"
+r89 = "l2_r89"
+r91 = "l2_r91"
+uv = "l2_uv"
+atlas_phase = "l2_atlas_phase"
+roles = "l2_roles"
+operations = "l2_operations"
+curve_value = "l2_curve_value"
+
+[[data.curve.layers]]
+words = "l3_words"
+r86 = "l3_r86"
+r87 = "l3_r87"
+r88 = "l3_r88"
+r89 = "l3_r89"
+r91 = "l3_r91"
+uv = "l3_uv"
+atlas_phase = "l3_atlas_phase"
+roles = "l3_roles"
+operations = "l3_operations"
+curve_value = "l3_curve_value"
+
+[[data.curve.layers]]
+words = "l4_words"
+r86 = "l4_r86"
+r87 = "l4_r87"
+r88 = "l4_r88"
+r89 = "l4_r89"
+r91 = "l4_r91"
+uv = "l4_uv"
+atlas_phase = "l4_atlas_phase"
+roles = "l4_roles"
+operations = "l4_operations"
+curve_value = "l4_curve_value"
+
+[[data.curve.layers]]
+words = "l5_words"
+r86 = "l5_r86"
+r87 = "l5_r87"
+r88 = "l5_r88"
+r89 = "l5_r89"
+r91 = "l5_r91"
+uv = "l5_uv"
+atlas_phase = "l5_atlas_phase"
+roles = "l5_roles"
+operations = "l5_operations"
+curve_value = "l5_curve_value"
+
+[[data.curve.layers]]
+words = "l6_words"
+r86 = "l6_r86"
+r87 = "l6_r87"
+r88 = "l6_r88"
+r89 = "l6_r89"
+r91 = "l6_r91"
+uv = "l6_uv"
+atlas_phase = "l6_atlas_phase"
+roles = "l6_roles"
+operations = "l6_operations"
+curve_value = "l6_curve_value"

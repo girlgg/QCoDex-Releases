@@ -1,0 +1,260 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_de1d_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.reference_preview_of_scene_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_de1d_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_de1d_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "de1d_reference_fragment",
+    "wire_fragment_entry": "de1d_reference_wire",
+    "material_vertex_channels": 0,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "l0_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l1_uv",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "layer_count",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_instance_flags",
+        "type": "u32",
+        "default": 64
+      },
+      {
+        "name": "reference_distance_scale",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_season_base",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_pixel_scale",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_emission_scales",
+        "type": "vec2f",
+        "default": [
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_weather_controls",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_frame_special",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_overlay",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_screen",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_state",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_sampling",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_lighting",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_pose",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_fog_density",
+        "type": "f32",
+        "default": 0.001
+      }
+    ],
+    "texture": [
+      {
+        "name": "season",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_color",
+        "view": "native",
+        "default": [
+          1,
+          0,
+          1,
+          1
+        ],
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_tint",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_medium",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l0_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_color",
+        "view": "native",
+        "default": [
+          1,
+          0,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_normal",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l1_mask",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_medium",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_1a0_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.reference_preview_of_scene_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "source": "map_1a0_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_material_uv",
+      "qcm_1a0_reference"
+    ],
+    "vertex_entry": "vs_main",
+    "fragment_entry": "onea0_reference_fragment",
+    "wire_fragment_entry": "onea0_reference_wire",
+    "coverage": "onea0_reference_coverage",
+    "material_vertex_channels": 0,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "reference_clock",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_exposure",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_shader_flags",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_profile_z",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_profile_word0",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_volume_flags",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_scattering",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_blue_noise",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_derivative_scale",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_pixel_scale",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_dirt_controls",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_sampling",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_coverage",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_lighting",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_pose",
+        "type": "u32",
+        "default": 1
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "view": "native",
+        "default": [
+          1,
+          0,
+          1,
+          1
+        ],
+        "base_color": true
+      },
+      {
+        "name": "normal",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "coverage",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "height",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "tint_mask",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "compound",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "gate",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ]
+  }
+}

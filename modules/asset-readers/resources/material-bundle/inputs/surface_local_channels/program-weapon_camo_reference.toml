@@ -1,0 +1,44 @@
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "primary"
+layer_capacity = 3
+layer_activation = "nonzero_control_words"
+surface_consumers = "colour_normal_emission"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+
+[data.layer_outputs]
+scope = "layers"
+base_required = true
+require = ["active"]
+weights = "none"
+emission = false
+tint_mask = false
+smoothness_remap = false
+height = "none"
+weight_mask = false
+mean_free_path = "unconsumed"
+side_response = true
+side_film = false
+side_extra = false
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+color_transform = "multiply"
+
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["f74ab4c69b243c5145149777c8739f9de0526e992ba6cbc5e83efae9e714a7f9"]
+view = "linear"
+required = true

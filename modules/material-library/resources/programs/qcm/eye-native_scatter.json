@@ -1,0 +1,902 @@
+{
+  "program": "native_scatter",
+  "manifest": {
+    "shading_model": "surface_eye",
+    "blend": "opaque",
+    "two_sided": true,
+    "sample_frequency": "sample",
+    "fragment_depth_output": true,
+    "source": "eye.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_eye_material",
+      "qcm_eye_calibration"
+    ],
+    "preview_geometry": [
+      {
+        "point": [
+          0.5,
+          0.5
+        ],
+        "axis_signs": [
+          1,
+          -1,
+          -1
+        ],
+        "paired_caps": true,
+        "duplicate_single": true,
+        "note": "Editable calibration only; native instance quaternion, scale and slot identity were not captured.",
+        "outputs": [
+          {
+            "anchor": "eye0_anchor",
+            "axis_u": "eye0_axis_u",
+            "axis_v": "eye0_axis_v",
+            "axis_w": "eye0_axis_w"
+          },
+          {
+            "anchor": "eye1_anchor",
+            "axis_u": "eye1_axis_u",
+            "axis_v": "eye1_axis_v",
+            "axis_w": "eye1_axis_w"
+          }
+        ]
+      }
+    ],
+    "accumulation_contribution": {
+      "group": "ff25.f586.main547b.authored_preview.v2",
+      "targets": [
+        "rg11b10_ufloat",
+        "rg11b10_ufloat",
+        "rgba8_unorm",
+        "rg8_unorm"
+      ],
+      "output_locations": [
+        1
+      ],
+      "fragment_entry": "fs_eye_diffuse_mrt",
+      "grid_scale": [
+        2,
+        1
+      ],
+      "buffers": [
+        {
+          "binding": 2,
+          "resource": "skin_status",
+          "bytes_per_grid_pixel": 4,
+          "access": "read_write_storage_buffer"
+        }
+      ]
+    },
+    "id": "material.eye",
+    "version": 7,
+    "name": {
+      "text_id": "material.text.eye"
+    },
+    "description": {
+      "text_id": "material.text.eye_refraction_radial_remapping_dual_normals_rgb_fresnel_iris_emission_native_scattering_sg_luts_and"
+    },
+    "param": [
+      {
+        "name": "preview_diffuse_ready",
+        "label": {
+          "text_id": "material.text.explicit_ordinary_color_selectedcd_without_native_decal_coverage_lighting_and_nonnegative_d_preview_domain_0"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "preview_diffuse_scene24",
+        "label": {
+          "text_id": "material.text.native_cb3_24_x_classification_for_independent_d_u32_preview_currently_requires_explicit_0_for"
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "preview_owner_domain_ready",
+        "label": {
+          "text_id": "material.text.explicit_preview_extent_sharing_per_sample_depth_ownership_default_0_is_unavailable"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "light_smoothness_scale",
+        "label": {
+          "text_id": "material.text.specular_light_smoothness_scale_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "light_width_term",
+        "label": {
+          "text_id": "material.text.specular_light_width_term_preview"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "light_shape_threshold",
+        "label": {
+          "text_id": "material.text.representative_light_direction_threshold_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": -1,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "light_transverse_coefficient",
+        "label": {
+          "text_id": "material.text.representative_light_lateral_coefficient_preview"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "instance_radiance_scale",
+        "label": {
+          "text_id": "material.text.instance_total_radiance_scale_preview_2"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 100,
+        "editable": true
+      },
+      {
+        "name": "iris_diameter",
+        "label": {
+          "text_id": "material.text.iris_diameter"
+        },
+        "type": "f32",
+        "default": 0.43,
+        "min": 0.05,
+        "max": 0.9,
+        "editable": true
+      },
+      {
+        "name": "limbus_width",
+        "label": {
+          "text_id": "material.text.limbus_width"
+        },
+        "type": "f32",
+        "default": 0.25,
+        "min": 0.05,
+        "max": 0.9,
+        "editable": true
+      },
+      {
+        "name": "pupil_size",
+        "label": {
+          "text_id": "material.text.pupil_size"
+        },
+        "type": "f32",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "low_blue_darkening",
+        "label": {
+          "text_id": "material.text.low_blue_g_b_darkening"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "rim_darkening",
+        "label": {
+          "text_id": "material.text.outer_edge_g_b_darkening"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "sclera_brightness",
+        "label": {
+          "text_id": "material.text.sclera_brightness"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "iris_brightness",
+        "label": {
+          "text_id": "material.text.iris_brightness"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "editable": true
+      },
+      {
+        "name": "fade_scale",
+        "label": {
+          "text_id": "material.text.transparency_fade_scale_native"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "fade_bias",
+        "label": {
+          "text_id": "material.text.transparency_fade_bias_native"
+        },
+        "type": "f32",
+        "default": 0
+      },
+      {
+        "name": "fresnel_fit",
+        "label": {
+          "text_id": "material.text.rgb_fresnel_fit_parameters"
+        },
+        "type": "f32",
+        "default": 0.4,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.eye_normal_strength"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "emissive_flags",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "emissive_tint",
+        "type": "u32",
+        "default": 2015232960
+      },
+      {
+        "name": "eye0_pupil_override",
+        "label": {
+          "text_id": "material.text.eye_axis_1_instance_pupil_override_preview_0_uses_material_value"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "eye1_pupil_override",
+        "label": {
+          "text_id": "material.text.eye_axis_2_instance_pupil_override_preview_0_uses_material_value"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "derivative_scale",
+        "label": {
+          "text_id": "material.text.normal_derivative_scale_preview_runtime_input"
+        },
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "editable": true
+      },
+      {
+        "name": "radiance_scale",
+        "label": {
+          "text_id": "material.text.iris_radiance_scale_preview_runtime_input"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 100,
+        "editable": true
+      },
+      {
+        "name": "radiance_exposure_scale",
+        "label": {
+          "text_id": "material.text.iris_condition_scale_preview_runtime_input"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "max": 100,
+        "editable": true
+      },
+      {
+        "name": "eye0_anchor",
+        "label": {
+          "text_id": "material.text.eye_axis_1_anchor_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye0_axis_u",
+        "label": {
+          "text_id": "material.text.eye_axis_1_e0_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye0_axis_v",
+        "label": {
+          "text_id": "material.text.eye_axis_1_e1_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          -1,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye0_axis_w",
+        "label": {
+          "text_id": "material.text.eye_axis_1_e2_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          -1
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye0_scale",
+        "label": {
+          "text_id": "material.text.eye_axis_1_uniform_scale_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0.01,
+        "max": 100,
+        "editable": true
+      },
+      {
+        "name": "eye1_anchor",
+        "label": {
+          "text_id": "material.text.eye_axis_2_anchor_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye1_axis_u",
+        "label": {
+          "text_id": "material.text.eye_axis_2_e0_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye1_axis_v",
+        "label": {
+          "text_id": "material.text.eye_axis_2_e1_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          -1,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye1_axis_w",
+        "label": {
+          "text_id": "material.text.eye_axis_2_e2_geometry_preview"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          -1
+        ],
+        "editable": true
+      },
+      {
+        "name": "eye1_scale",
+        "label": {
+          "text_id": "material.text.eye_axis_2_uniform_scale_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0.01,
+        "max": 100,
+        "editable": true
+      },
+      {
+        "name": "reflection_sg",
+        "label": {
+          "text_id": "material.text.native_sg_parameter_reflection_off_preview_hdri"
+        },
+        "type": "f32",
+        "default": 0,
+        "ui": "toggle",
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_scale",
+        "label": {
+          "text_id": "material.text.sg_probe_scale_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_exposure_scale",
+        "label": {
+          "text_id": "material.text.sg_scene_radiance_scale_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "min": 0,
+        "editable": true
+      },
+      {
+        "name": "probe_local_correction",
+        "label": {
+          "text_id": "material.text.sg_local_direction_correction_preview"
+        },
+        "type": "f32",
+        "default": 0,
+        "ui": "toggle",
+        "min": 0,
+        "max": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_center",
+        "label": {
+          "text_id": "material.text.sg_center_preview_world_coordinates"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_px",
+        "label": {
+          "text_id": "material.text.sg_px_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_nx",
+        "label": {
+          "text_id": "material.text.sg_nx_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_py",
+        "label": {
+          "text_id": "material.text.sg_py_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_ny",
+        "label": {
+          "text_id": "material.text.sg_ny_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_pz",
+        "label": {
+          "text_id": "material.text.sg_pz_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_nz",
+        "label": {
+          "text_id": "material.text.sg_nz_rgb_coefficients_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe0_direction",
+        "label": {
+          "text_id": "material.text.sg_extra_1_direction_preview_world_coordinates"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe0_lambda",
+        "label": {
+          "text_id": "material.text.sg_extra_1_lambda_preview"
+        },
+        "type": "f32",
+        "default": 4,
+        "min": 0,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe0_radiance",
+        "label": {
+          "text_id": "material.text.sg_extra_1_rgb_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe0_distance",
+        "label": {
+          "text_id": "material.text.sg_extra_1_auxiliary_distance_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe1_direction",
+        "label": {
+          "text_id": "material.text.sg_extra_2_direction_preview_world_coordinates"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe1_lambda",
+        "label": {
+          "text_id": "material.text.sg_extra_2_lambda_preview"
+        },
+        "type": "f32",
+        "default": 4,
+        "min": 0,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe1_radiance",
+        "label": {
+          "text_id": "material.text.sg_extra_2_rgb_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe1_distance",
+        "label": {
+          "text_id": "material.text.sg_extra_2_auxiliary_distance_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe2_direction",
+        "label": {
+          "text_id": "material.text.sg_extra_3_direction_preview_world_coordinates"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe2_lambda",
+        "label": {
+          "text_id": "material.text.sg_extra_3_lambda_preview"
+        },
+        "type": "f32",
+        "default": 4,
+        "min": 0,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe2_radiance",
+        "label": {
+          "text_id": "material.text.sg_extra_3_rgb_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe2_distance",
+        "label": {
+          "text_id": "material.text.sg_extra_3_auxiliary_distance_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe3_direction",
+        "label": {
+          "text_id": "material.text.sg_extra_4_direction_preview_world_coordinates"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe3_lambda",
+        "label": {
+          "text_id": "material.text.sg_extra_4_lambda_preview"
+        },
+        "type": "f32",
+        "default": 4,
+        "min": 0,
+        "editable": true
+      },
+      {
+        "name": "probe_lobe3_radiance",
+        "label": {
+          "text_id": "material.text.sg_extra_4_rgb_not_captured"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "probe_lobe3_distance",
+        "label": {
+          "text_id": "material.text.sg_extra_4_auxiliary_distance_preview"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": true
+      }
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.eye_texture"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.iris_sclera_ga_normal"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          0,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "emissive",
+        "label": {
+          "text_id": "material.text.independent_iris_radiance"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "irradiance",
+        "label": {
+          "text_id": "material.text.native_eye_scattering_volume_lut"
+        },
+        "dimension": "d3",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "sg_angular",
+        "label": {
+          "text_id": "material.text.native_sg_brdf_angle_volume_lut"
+        },
+        "dimension": "d3",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "sg_roughness",
+        "label": {
+          "text_id": "material.text.native_sg_brdf_roughness_lut"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      }
+    ]
+  }
+}

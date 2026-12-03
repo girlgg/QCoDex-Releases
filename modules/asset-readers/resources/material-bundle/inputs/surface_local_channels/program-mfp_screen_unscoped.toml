@@ -1,0 +1,108 @@
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "primary"
+layer_capacity = 1
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "colour_normal_emission"
+
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+
+[data.side_consumers]
+
+[data.layer_outputs]
+base_required = true
+require = ["color_sample", "normal_sample"]
+weights = "none"
+emission = false
+tint_mask = false
+smoothness_remap = false
+height = "none"
+weight_mask = false
+mean_free_path = true
+side_response = true
+side_film = false
+side_extra = true
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+color_transform = "multiply"
+
+[[data.local_operands]]
+operand = "surface"
+scope = "base"
+
+[[data.local_operands]]
+operand = "side_colour"
+scope = "base"
+
+[[data.local_operands]]
+operand = "side_shape"
+scope = "base"
+
+[[data.local_images]]
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "retro_side"
+resource = 78
+layer = 0
+role = "side_response"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Prefix image is unscoped; no layer index may be added here.
+[[data.local_images]]
+slot = "retro_projection"
+resource = 3
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+# Current SP2335 typed pass4 destination35/source35; exact current PS only.
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"]
+view = "linear"
+required = true
+
+# Independent SP3632 resolve owner; the surface PS2335 does not bind40 itself.
+[[data.globals]]
+slot = "mfp_noise"
+resource = 40
+source_profile = "code_images_current_mfp"
+owner = {program="3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"}
+shader_sha256 = ["3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"]
+view = "linear"
+required = true

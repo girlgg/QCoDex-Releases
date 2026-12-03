@@ -1,0 +1,344 @@
+#pragma once
+#include <qcodex/diagnostics/failure.hpp>
+#include <qcodex/localization/message.hpp>
+#include <qcodex/asset/asset_ref.hpp>
+#include <qcodex/asset/stream_progress.hpp>
+#include <qcodex/asset/geometry_read_progress.hpp>
+#include <qcodex/asset/image.hpp>
+#include <array>
+#include <cmath>
+#include <algorithm>
+
+namespace qcodex::asset {
+    using Vec2 = std::array<float, 2>;
+    using Vec3 = std::array<float, 3>;
+    using Vec4 = std::array<float, 4>;
+    /** @brief 提供方从文件解析的平移基准和比例，保留来源数值。
+     * @note 记录通道的来源约定，不执行动画或辅助骨骼程序；原始布局由提供方解释。
+     */
+    struct BoneTranslationBasis {
+        Vec3 offset{};
+        float scale = 1;
+    };
+    /**
+     * @brief 骨骼平移与 quaternion 旋转值，保持来源坐标约定。
+     */
+    struct BoneTransform {
+        Vec3 translation{};
+        Vec4 rotation{0, 0, 0, 1};
+        bool validate(diagnostics::Failure &operation_failure) const {
+            float norm = 0;
+            for (auto v : rotation) {
+                if (!std::isfinite(v)) {
+                    operation_failure = diagnostics::Failure{
+                        "invalid_content", qcodex::localization::message("message.model.invalid_bone_rotation")};
+                    return false;
+                }
+                norm += v * v;
+            }
+            if (std::abs(norm - 1) > 0.002f || !std::ranges::all_of(translation, [](float v) {
+                return std::isfinite(v);
+            })) {
+                operation_failure = diagnostics::Failure{
+                    "invalid_content", qcodex::localization::message("message.model.invalid_bone_transform")};
+                return false;
+            }
+            return true;
+        }
+    };
+    /**
+     * @brief 骨骼稳定 identifier、可选显示名、父索引及局部 / 参考世界变换。
+     */
+    struct Bone {
+        std::string identifier;
+        std::optional<std::string> name;
+        std::optional<std::uint32_t> parent;
+        BoneTransform local, reference_world;
+        std::optional<BoneTranslationBasis> translation_basis;
+    };
+    /** @brief 骨上的有名局部框架；不计入骨数、父表或蒙皮joint索引。
+     * @note 当前模型框架为 bone.world * local；identifier保留提供方声明的稳定身份。
+     */
+    struct BoneAttachmentFrame {
+        std::string identifier;
+        std::uint32_t bone = 0;
+        BoneTransform local;
+    };
+    /**
+     * @brief 骨架层次、原始骨数及绑定姿态证据，不以标签替代标识。
+     */
+    struct SkeletonData {
+        std::vector<Bone> bones;
+        /// @brief 原骨数组中ordinary分类的首段数量。
+        std::uint32_t ordinary_bone_count = 0;
+        /** @brief 解析后首段无父骨数量，独立client根也计入。
+         * @note 不一定等于原header的ordinary-root字段；原生计数由提供方原始载荷保留。
+         */
+        std::uint32_t root_count = 0;
+        bool bind_pose_verified = false;
+        ProviderPayload payload;
+        std::vector<BoneAttachmentFrame> attachment_frames;
+        bool validate(diagnostics::Failure &operation_failure) const {
+            if (bones.empty() || !root_count || root_count > bones.size() || ordinary_bone_count > bones.size()) {
+                operation_failure = diagnostics::Failure{
+                    "invalid_content", qcodex::localization::message("message.model.invalid_skeleton_counts")};
+                return false;
+            }
+            for (std::size_t n = 0; n < bones.size(); ++n) {
+                const auto &b = bones[n];
+                if (b.identifier.empty() || ((n < root_count) != !b.parent) || (b.parent && *b.parent >= n)) {
+                    operation_failure = diagnostics::Failure{
+                        "invalid_content", qcodex::localization::message("message.model.invalid_bone_hierarchy")};
+                    return false;
+                }
+                if (!b.local.validate(operation_failure)) {
+                    return false;
+                }
+
+                if (!b.reference_world.validate(operation_failure)) {
+                    return false;
+                }
+                if (b.translation_basis &&
+                    (!std::isfinite(b.translation_basis->scale) ||
+                        !std::ranges::all_of(b.translation_basis->offset, [](float v) {
+                    return std::isfinite(v);
+                }))) {
+                    operation_failure = {"invalid_translation_basis", "Bone translation channel basis is not finite"};
+                    return false;
+                }
+            }
+            for (const auto &frame : attachment_frames) {
+                if (frame.identifier.empty() || frame.bone >= bones.size()) {
+                    operation_failure = {
+                        "invalid_attachment_frame", "Bone attachment frame identity or bone is invalid"};
+                    return false;
+                }
+                if (!frame.local.validate(operation_failure)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+    /**
+     * @brief 提供方核验得到的仅参考姿态等变形限制。
+     */
+    struct DeformationRestriction {
+        std::string reason;
+        localization::Text message;
+    };
+    /**
+     * @brief 每顶点最多八个骨骼索引 / 权重及可选变形限制。
+     */
+    struct SkinWeights {
+        std::vector<std::array<std::uint16_t, 8>> joints;
+        std::vector<std::array<float, 8>> weights;
+        std::optional<DeformationRestriction> reference_pose_only;
+        bool validate(std::size_t vertices, std::size_t bones, diagnostics::Failure &operation_failure) const {
+            if (!vertices || !bones || bones > 65536 || joints.size() != vertices || weights.size() != vertices) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    qcodex::localization::message("message.model.skin_vertex_or_bone_counts_differ")};
+                return false;
+            }
+            for (std::size_t n = 0; n < vertices; ++n) {
+                double sum = 0;
+                for (std::size_t i = 0; i < 8; ++i) {
+                    const auto w = weights[n][i];
+                    if (joints[n][i] >= bones || !std::isfinite(w) || w < 0 || w > 1) {
+                        operation_failure = diagnostics::Failure{"invalid_content",
+                            qcodex::localization::message("message.model.invalid_skin_joint_or_weight")};
+                        return false;
+                    }
+                    sum += w;
+                }
+                if (std::abs(sum - 1) > 1e-6) {
+                    operation_failure = diagnostics::Failure{"invalid_content",
+                        qcodex::localization::message("message.model.skin_weights_do_not_sum_to_one")};
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+    /**
+     * @brief 单原始 surface 的几何及明确可用通道，不为缺失通道补猜语义。
+     */
+    struct MeshData {
+        std::uint32_t surface_index = 0, material_slot = 0;
+        std::vector<Vec3> positions;
+        std::optional<std::vector<Vec3>> normals;
+        std::optional<std::vector<Vec4>> tangents;
+        std::optional<std::vector<Vec2>> uvs;
+        /// @note 在已发布来源坐标系中为逆时针绕序。
+        std::vector<std::array<std::uint32_t, 3>> triangles;
+        std::optional<SkinWeights> skin;
+        ProviderPayload payload;
+        bool validate(diagnostics::Failure &operation_failure) const {
+            const auto size = positions.size();
+            if (!size || triangles.empty()) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    qcodex::localization::message("message.model.mesh_has_no_vertices_or_triangles")};
+                return false;
+            }
+            const auto finite = [](const auto &values) {
+                return std::ranges::all_of(values, [](const auto &v) {
+                    return std::ranges::all_of(v, [](float c) {
+                        return std::isfinite(c);
+                    });
+                });
+            };
+            if (!finite(positions) || (normals && (normals->size() != size || !finite(*normals))) ||
+                (tangents && (tangents->size() != size || !finite(*tangents))) ||
+                (uvs && (uvs->size() != size || !finite(*uvs)))) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    qcodex::localization::message("message.model.mesh_vertex_channel_count_or_value_is_invalid")};
+                return false;
+            }
+            for (auto t : triangles) {
+                if (t[0] >= size || t[1] >= size || t[2] >= size || t[0] == t[1] || t[0] == t[2] || t[1] == t[2]) {
+                    operation_failure = diagnostics::Failure{
+                        "invalid_content", qcodex::localization::message("message.model.invalid_triangle_indices")};
+                    return false;
+                }
+            }
+            if (skin) {
+                if (!skin->validate(size, 65536, operation_failure)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+    /**
+     * @brief 原始 LOD 索引与 surface 覆盖及不可用原因。
+     */
+    struct ModelLod {
+        std::uint32_t index = 0, surface_start = 0, surface_count = 0;
+        std::optional<localization::Text> unavailable_reason;
+    };
+    /// @brief 提供方从原生资产核验的竖直方向，缺少声明时由预览器使用自身默认镜头。
+    enum class SourceUpAxis : std::uint8_t {
+        unspecified,
+        positive_y,
+        positive_z
+    };
+    constexpr bool valid_source_up_axis(SourceUpAxis axis) {
+        return axis == SourceUpAxis::unspecified || axis == SourceUpAxis::positive_y ||
+            axis == SourceUpAxis::positive_z;
+    }
+    /**
+     * @brief 选定 LOD 的模型几何、材质原始键与骨架数据。
+     */
+    struct ModelGeometry {
+        /// @brief 提供方核验的每米来源单位数；0 表示未知，不改变原始坐标。
+        float source_units_per_meter = 0;
+        std::optional<std::string> name;
+        std::string logical_key;
+        std::uint32_t selected_lod = 0;
+        std::vector<ModelLod> lods;
+        std::vector<std::optional<std::string>> material_keys;
+        std::vector<MeshData> meshes;
+        std::optional<SkeletonData> skeleton;
+        ProviderPayload payload;
+        std::optional<DataDiagnostic> skeleton_diagnostic;
+        /// @brief 原生竖直方向，供观察镜头使用，原始顶点和骨骼保留来源坐标。
+        SourceUpAxis source_up_axis = SourceUpAxis::unspecified;
+        bool validate(diagnostics::Failure &operation_failure) const {
+            if (!std::isfinite(source_units_per_meter) || source_units_per_meter < 0) {
+                operation_failure = {"invalid_source_scale",
+                    "Source units per metre must be finite and nonnegative; zero means unknown"};
+                return false;
+            }
+            if (!valid_source_up_axis(source_up_axis)) {
+                operation_failure = {"invalid_source_axis", "Source up axis declaration is invalid"};
+                return false;
+            }
+
+            if (skeleton) {
+                if (!skeleton->validate(operation_failure)) {
+                    return false;
+                }
+            }
+            /// @note 明确无几何的记录可提供有效参考骨架，不代表原生 mesh / palette 绑定坐标系已核验。
+            const bool reference_only = std::ranges::all_of(lods, [](const auto &l) {
+                return l.unavailable_reason == "no_geometry_declared";
+            });
+            const bool skeleton_only = meshes.empty() && material_keys.empty() && skeleton &&
+                (skeleton->bind_pose_verified || reference_only) && std::ranges::all_of(lods, [](const auto &l) {
+                return !l.surface_start && !l.surface_count &&
+                    (!l.unavailable_reason || *l.unavailable_reason == "no_geometry_declared");
+            });
+            if (selected_lod >= lods.size() || lods[selected_lod].index != selected_lod ||
+                (lods[selected_lod].unavailable_reason && !skeleton_only)) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    qcodex::localization::message("message.model.selected_model_lod_is_unavailable")};
+                return false;
+            }
+            const auto &lod = lods[selected_lod];
+            if ((meshes.empty() && !skeleton_only) || meshes.size() != lod.surface_count) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    qcodex::localization::message("message.model.selected_model_lod_is_empty_or_incomplete")};
+                return false;
+            }
+            for (std::size_t n = 0; n < meshes.size(); ++n) {
+                const auto &m = meshes[n];
+                if (!m.validate(operation_failure)) {
+                    return false;
+                }
+
+                if (m.surface_index != n || m.material_slot != lod.surface_start + n ||
+                    m.material_slot >= material_keys.size()) {
+                    operation_failure = diagnostics::Failure{"invalid_content",
+                        qcodex::localization::message("message.model.lod_surface_and_material_slot_differ")};
+                    return false;
+                }
+                if (m.skin) {
+                    if (!skeleton || !skeleton->bind_pose_verified) {
+                        operation_failure = diagnostics::Failure{"invalid_content",
+                            qcodex::localization::message("message.model.skin_requires_a_verified_bind_skeleton")};
+                        return false;
+                    }
+                    if (!m.skin->validate(m.positions.size(), skeleton->bones.size(), operation_failure)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+    };
+    /**
+     * @brief 模型 LOD、原始字段和外观输入读取选项，与视口显示状态分开。
+     */
+    struct ModelReadOptions {
+        std::uint32_t lod = 0;
+        bool materials = false, shaders = false, images = false;
+        StreamProgressSink stream_progress;
+        bool native_fields = false;
+        ImageReadOptions image_options;
+        bool all_images = false;
+        bool discover_references = false;
+        bool inspect_materials = false;
+        /** @brief 读取作者参考材质，不请求场景逐实例的材质覆盖。
+         * @note 默认关闭；仅真实参考模型调用方显式请求，由提供方解释和保存来源上下文。
+         * 此选项不代表已观察原生实例记录，也不改变 native_fields 导出。
+         */
+        bool authored_reference_materials = false;
+        /** @brief 明确请求提供方已核验的参考顶点材质缺流默认分支。
+         * @note 默认关闭；默认值及缺席条件由提供方分别核验，不推断原生运行期流发布状态。
+         * 与作者材质实例覆盖策略分开；native_fields 导出不创建该预览上下文。
+         */
+        bool reference_vertex_material_defaults = false;
+        /** @brief 实际调用方给出的附加参考材质请求，私有格式仅由所属提供方解释。
+         * @note 默认空；不从其他参考选项推断其能力，native_fields 导出不创建该预览上下文。
+         */
+        std::optional<ProviderPayload> reference_material_request;
+        /** @brief 用户明确给出的依赖完整来源，保留请求原序；顺序不表示候选优先级。
+         * @note 提供方按原生类型与键核验冻结引用，只用于本次真实依赖请求；
+         * 同一类型和键的不同选择须明确拒绝，不能覆盖已经证明的文件内所有权。
+         * 异步预览、缓存与导出计划须捕获同一列表，并核验实际消费来源及 lease。
+         */
+        std::vector<AssetRef> dependency_selections;
+        /// @brief 可选的本次预览读取进度；不参与来源选择或缓存身份。
+        GeometryReadProgressSink read_progress;
+    };
+} // namespace qcodex::asset

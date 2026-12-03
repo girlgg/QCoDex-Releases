@@ -1,0 +1,21 @@
+add_library(qcodex_material_contracts INTERFACE)
+add_library(QCoDex::MaterialContracts ALIAS qcodex_material_contracts)
+target_include_directories(qcodex_material_contracts INTERFACE include)
+target_link_libraries(qcodex_material_contracts INTERFACE QCoDex::ProjectOptions QCoDex::SourceContracts QCoDex::DiagnosticContracts)
+
+target_link_libraries(qcodex_material_contracts INTERFACE QCoDex::LocalizationContracts)
+
+include("${PROJECT_SOURCE_DIR}/cmake/EmbedText.cmake")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_library(qcodex_material_library STATIC src/material_declarations.cpp)
+add_library(QCoDex::MaterialLibrary ALIAS qcodex_material_library)
+target_include_directories(qcodex_material_library PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(qcodex_material_library PUBLIC QCoDex::MaterialContracts)
+qcodex_embed_text("${CMAKE_CURRENT_BINARY_DIR}/generated/material_bundle_data.inc" "${CMAKE_CURRENT_SOURCE_DIR}/resources")
+target_sources(qcodex_material_library PRIVATE src/material_bundle.cpp)
+
+qcodex_embed_text("${CMAKE_CURRENT_BINARY_DIR}/generated/surface_shaders.inc" "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+add_library(qcodex_material_surface_shaders STATIC src/surface_shader.cpp)
+add_library(QCoDex::MaterialSurfaceShaders ALIAS qcodex_material_surface_shaders)
+target_include_directories(qcodex_material_surface_shaders PUBLIC include PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_link_libraries(qcodex_material_surface_shaders PUBLIC QCoDex::MaterialContracts)

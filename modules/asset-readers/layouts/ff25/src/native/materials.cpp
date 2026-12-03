@@ -1,0 +1,2190 @@
+#include <qcodex/measurement/scope.hpp>
+#include "../parallel_read.hpp"
+#include <qcodex/materials/declaration_values.hpp>
+#include <qcodex/localization/message.hpp>
+// Native material relationships and source fields from preview/appearance/controller.rs.
+#include "materials.hpp"
+#include "geometry.hpp"
+#include "images.hpp"
+#include "image_resource.hpp"
+#include "material_packet.hpp"
+#include "cod_material_system.hpp"
+#include "material_images.hpp"
+#include "material_vertex.hpp"
+#include "material_model_source.hpp"
+#include "material_instance.hpp"
+#include "material_source.hpp"
+#include "material_outputs.hpp"
+#include "read_progress.hpp"
+#include <qcodex/materials/geometry.hpp>
+#include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/io/path.hpp>
+#include <algorithm>
+#include <bit>
+#include <format>
+#include <tuple>
+
+namespace qcodex::asset_readers::ff25::native::material_evidence {
+    bool retain(const MaterialSnapshot &record, asset::ProviderPayload &output, diagnostics::Failure &failure) {
+        std::string bytes;
+        constexpr glz::opts options{.format = glz::CBOR, .skip_null_members = false};
+        if (const auto error = glz::write<options>(record, bytes)) {
+            failure = {"invalid_content", glz::format_error(error, bytes)};
+            return false;
+        }
+        output = {"native", "ff25.material", 2, std::vector<std::uint8_t>(bytes.begin(), bytes.end())};
+        return true;
+    }
+    /// @brief 只解码本提供方的当前版本，完整消费并验证所有必需键后才发布记录。
+    bool read(const asset::ProviderPayload &payload, MaterialSnapshot &output, diagnostics::Failure &failure) {
+        if (payload.provider_id != "native" || payload.format != "ff25.material" || payload.version != 2) {
+            failure = {"invalid_content", "Native material source payload format differs"};
+            return false;
+        }
+        MaterialSnapshot candidate;
+        constexpr glz::opts options{.format = glz::CBOR,
+            .error_on_unknown_keys = false,
+            .skip_null_members = false,
+            .error_on_missing_keys = true};
+        const auto error = glz::read<options>(candidate, payload.bytes);
+        if (error || error.count != payload.bytes.size()) {
+            failure = {"invalid_content", "Invalid retained native material payload"};
+            return false;
+        }
+        output = std::move(candidate);
+        return true;
+    }
+}
+namespace qcodex::asset_readers::ff25::native {
+    namespace {
+        using namespace fastfile;
+        material_evidence::ByteString binary(ByteSpan b) {
+            return material_evidence::ByteString{Bytes(b.begin(), b.end())};
+        }
+        material_evidence::Diagnostic evidence_diagnostic(const asset::DataDiagnostic &value) {
+            return {value.code, localization::render(value.message, "en")};
+        }
+        std::optional<material_evidence::Diagnostic> evidence_diagnostic(
+            const std::optional<asset::DataDiagnostic> &value) {
+            return value ? std::optional{evidence_diagnostic(*value)} : std::nullopt;
+        }
+        asset::DataDiagnostic diagnostic(const char *code, localization::Text message) {
+            return {code, std::move(message)};
+        }
+        bool unavailable_dependency(const diagnostics::Failure &failure) {
+            return failure.code == "ambiguous_dependency" || failure.code == "dependency_unresolved" ||
+                failure.code == "dependency_index_pending" || failure.code == "dependency_index_incomplete" ||
+                failure.code == "dependency_index_stale" || failure.code == "missing_dependency" ||
+                failure.code == "input_missing" || failure.code == "semantic_unknown";
+        }
+        bool reference(
+            std::uint32_t kind, Bytes bytes, material_evidence::Dependency &output, diagnostics::Failure &failure) {
+            std::optional<std::string> key;
+            if (bytes.size() >= 8) {
+                std::uint64_t value;
+                if (!u64(bytes, 0, value, failure)) {
+                    return false;
+                }
+                key = std::format("{:016x}", value);
+            }
+            output = {kind, std::move(key), binary(bytes)};
+            return true;
+        }
+
+        bool gpu_layout(ByteSpan h,
+            ByteSpan textures,
+            ByteSpan constants,
+            bool type171,
+            std::vector<asset::DataDiagnostic> &diagnostics,
+            std::optional<material_evidence::GpuLayout> &operation_output,
+            diagnostics::Failure &operation_failure) {
+            const auto t = std::uint64_t(textures.size() / 2);
+            const auto c = std::uint64_t(constants.size() / 2);
+            std::uint32_t read_1;
+            if (!u32(h, 0x5c, read_1, operation_failure)) {
+                return false;
+            }
+            const auto layers = std::uint64_t(read_1);
+            const auto tl = std::uint64_t(h[0x6a]);
+            const auto cl = std::uint64_t(h[0x6b]);
+            if (t != h[0x68] || c != h[0x69] || layers * tl > t || layers * cl > c) {
+                diagnostics.push_back(diagnostic("gpu_layout_not_derivable",
+                    qcodex::localization::message(
+                        "message.materials.binding_count_and_layer_count_do_not_permit_construction_of_the_gpu_record")));
+                operation_output.reset();
+                return true;
+            }
+            const auto pc = c - layers * cl;
+            const auto pt = t - layers * tl;
+            const auto total = 40 + 16 * c + 4 * t;
+            const auto prefix_textures = 40 + 16 * pc;
+            const auto first_layer = prefix_textures + 4 * pt;
+            const auto stride = 16 * cl + 4 * tl;
+            std::uint32_t gpu_bytes;
+            if (!u32(h, 0x60, gpu_bytes, operation_failure)) {
+                return false;
+            }
+            std::optional<bool> matches;
+            if (gpu_bytes) {
+                matches = total == gpu_bytes;
+                if (total != gpu_bytes) {
+                    diagnostics.push_back(diagnostic("gpu_layout_header_mismatch",
+                        qcodex::localization::message(
+                            "message.materials.formula_layout_differs_from_0x60_the_field_may_have_been_overwritten_with_a")));
+                }
+            } else if (!c && !t && !layers) {
+                diagnostics.push_back(diagnostic("gpu_record_absent",
+                    qcodex::localization::message(
+                        "message.materials.the_zero_value_branch_does_not_construct_a_gpu_record")));
+                operation_output.reset();
+                return true;
+
+            } else {
+                diagnostics.push_back(diagnostic("gpu_record_not_built",
+                    qcodex::localization::message(
+                        "message.materials.gpu_record_not_constructed_only_the_formula_derived_layout_is_recorded")));
+            }
+            std::vector<material_evidence::BindingOffset> offsets;
+            for (std::size_t n = 0; n < c; ++n) {
+                const auto within = n >= pc ? n - pc : 0;
+                const auto offset = n < pc
+                    ? 40 + 16 * n
+                    : first_layer + (cl ? within / cl : 0) * stride + 16 * (within % (std::max)(cl, std::uint64_t{1}));
+                std::optional<std::string> lane;
+                if (n < pc && constants[n * 2] == 37) {
+                    lane = (h[0x65] & 2) && type171 ? "type171_pool_index_unavailable" : "0x1fff";
+                }
+                offsets.push_back({"constant", n, constants[n * 2], offset, std::move(lane)});
+            }
+            for (std::size_t n = 0; n < t; ++n) {
+                const auto within = n >= pt ? n - pt : 0;
+                const auto offset = n < pt ? prefix_textures + 4 * n
+                                           : first_layer + (tl ? within / tl : 0) * stride + 16 * cl +
+                        4 * (within % (std::max)(tl, std::uint64_t{1}));
+                offsets.push_back({"texture", n, textures[n * 2], offset, {}});
+            }
+            operation_output = material_evidence::GpuLayout{
+                total, layers, 40, prefix_textures, first_layer, stride, matches, std::move(offsets)};
+            return true;
+        }
+        template<class T> bool serialize_record(const T &record, std::string &output, diagnostics::Failure &failure) {
+            std::string candidate;
+            if (const auto error = glz::write<serialization::JsonWriteOptions{}>(record, candidate)) {
+                failure = {"invalid_content", glz::format_error(error, candidate)};
+                return false;
+            }
+            output = std::move(candidate);
+            return true;
+        }
+    } // namespace
+    bool MaterialReader::copy(
+        View view, std::size_t size, fastfile::Bytes &operation_output, diagnostics::Failure &operation_failure) const {
+        if ((stop).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
+        if (!graph.subview(view, 0, size, read_1, operation_failure)) {
+            return false;
+        }
+        qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
+        if (!graph.bytes(std::move(read_1), bytes, operation_failure)) {
+            return false;
+        }
+        operation_output = Bytes(bytes.begin(), bytes.end());
+        return true;
+    }
+    bool MaterialReader::array_view(View parent,
+        std::size_t field,
+        std::size_t size,
+        MaterialReader::View &operation_output,
+        diagnostics::Failure &operation_failure) const {
+        std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> view;
+        if (!graph.resolve(parent, field, view, operation_failure)) {
+            return false;
+        }
+        if (!view) {
+            operation_failure = diagnostics::Failure{"input_missing",
+                qcodex::localization::message("message.materials.nonempty_material_array_has_a_null_reference")};
+            return false;
+        }
+        qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
+        if (!graph.subview(*view, 0, size, read_1, operation_failure)) {
+            return false;
+        }
+        operation_output = std::move(read_1);
+        return true;
+    }
+    bool MaterialReader::array_bytes(View parent,
+        std::size_t field,
+        std::size_t size,
+        fastfile::Bytes &operation_output,
+        diagnostics::Failure &operation_failure) const {
+        if (!size) {
+            operation_output = Bytes{};
+            return true;
+        }
+        View view;
+        if (!array_view(parent, field, size, view, operation_failure)) {
+            return false;
+        }
+        fastfile::Bytes read_1;
+        if (!copy(view, size, read_1, operation_failure)) {
+            return false;
+        }
+        operation_output = std::move(read_1);
+        return true;
+    }
+    bool MaterialReader::image(View view, std::uint32_t &operation_output, diagnostics::Failure &operation_failure) {
+        if (const auto found = this->images.find(view); found != this->images.end()) {
+            operation_output = found->second;
+            return true;
+        }
+        qcodex::asset_readers::ff25::native::ImageInput input;
+        if (!image_input(graph, view, input, operation_failure, stop)) {
+            return false;
+        }
+        asset::ImageData description;
+        if (!describe_image(input, description, operation_failure)) {
+            return false;
+        }
+        std::fill(input.header.begin() + 8, input.header.begin() + 16, 0);
+        std::fill(input.header.begin() + 48, input.header.begin() + 64, 0);
+        const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *read_1;
+        if (!graph.origin(view, read_1, operation_failure)) {
+            return false;
+        }
+        const auto &origin = (*read_1).source;
+        std::string read_2;
+        if (!io::encode_path(origin.path, read_2, operation_failure)) {
+            return false;
+        }
+        description.source = std::move(read_2);
+        asset::ProviderPayload payload;
+        if (!retain_image_payload(origin, std::move(input), payload, operation_failure)) {
+            return false;
+        }
+        const auto index = static_cast<std::uint32_t>(this->result.images.size());
+        this->result.images.push_back({std::move(description),
+            std::move(payload),
+            diagnostic("not_requested",
+                qcodex::localization::message(
+                    "message.materials.pixel_reading_has_not_been_requested_for_this_image"))});
+        this->images.emplace(view, index);
+        operation_output = std::move(index);
+        return true;
+    }
+    bool MaterialReader::shader(std::optional<View> view,
+        const char *stage,
+        std::optional<material_evidence::Shader> &output,
+        diagnostics::Failure &failure) {
+        if (!view) {
+            output.reset();
+            return true;
+        }
+        Bytes header;
+        if (!copy(*view, view->size, header, failure)) {
+            return false;
+        }
+        std::uint64_t storage, key;
+        std::uint32_t size;
+        if (!u64(header, 0x20, storage, failure) || !u64(header, 0, key, failure) ||
+            !u32(header, 0x2c, size, failure)) {
+            return false;
+        }
+        const bool resident = (storage & (1ull << 63)) != 0;
+        auto &sources = shader_sources[header];
+        if (std::ranges::find(sources, *view) == sources.end()) {
+            sources.push_back(*view);
+        }
+        output = material_evidence::Shader{std::format("{:016x}", key),
+            storage && !resident ? std::optional{std::format("{:016x}", storage)} : std::nullopt,
+            size,
+            stage,
+            "not_requested",
+            {},
+            {},
+            binary(header)};
+        return true;
+    }
+    bool MaterialReader::technique(
+        View view, std::uint32_t index, material_evidence::Technique &output, diagnostics::Failure &failure) {
+        Bytes header;
+        if (!copy(view, 0xa8, header, failure)) {
+            return false;
+        }
+        material_evidence::Technique result{index, binary(header), {}, {}};
+        constexpr const char *stages[] = {"vs", "ps", "structural", "structural", "structural"};
+        for (std::size_t n = 0; n < 5; ++n) {
+            std::optional<View> target;
+            if (!graph.resolve(view, 0x38 + n * 8, target, failure)) {
+                return false;
+            }
+            std::optional<material_evidence::Shader> descriptor;
+            if (!shader(target, stages[n], descriptor, failure)) {
+                return false;
+            }
+            result.shaders.push_back(std::move(descriptor));
+        }
+        for (const auto [offset, stride, count] :
+            {std::tuple<std::size_t, std::size_t, std::size_t>{8, 16, header[0xa0]},
+                std::tuple<std::size_t, std::size_t, std::size_t>{0x60, 8, header[0xa0]},
+                std::tuple<std::size_t, std::size_t, std::size_t>{0x80, 8, header[0x9e]}}) {
+            Bytes bytes;
+            if (!array_bytes(view, offset, stride * count, bytes, failure)) {
+                return false;
+            }
+            result.arrays.push_back({offset, stride, count, binary(bytes)});
+        }
+        output = std::move(result);
+        return true;
+    }
+    bool MaterialReader::techset(
+        std::optional<View> view, std::optional<material_evidence::Techset> &output, diagnostics::Failure &failure) {
+        if (!view) {
+            output.reset();
+            return true;
+        }
+        if (const auto found = techsets.find(*view); found != techsets.end()) {
+            output = found->second;
+            return true;
+        }
+        Bytes header;
+        if (!copy(*view, view->size, header, failure)) {
+            return false;
+        }
+        TechniqueSetLayout layout;
+        if (!technique_set_layout(header, layout, failure)) {
+            return false;
+        }
+        std::uint64_t key;
+        if (!u64(header, 0, key, failure)) {
+            return false;
+        }
+        material_evidence::Techset result{std::format("{:016x}", key), binary(header), std::move(layout.masks), {}};
+        if (layout.technique_count) {
+            View refs;
+            if (!array_view(*view, layout.references_offset, layout.technique_count * 8, refs, failure)) {
+                return false;
+            }
+            for (std::size_t n = 0; n < layout.technique_count; ++n) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::optional<View> target;
+                if (!graph.resolve(refs, n * 8, target, failure)) {
+                    return false;
+                }
+                if (target) {
+                    material_evidence::Technique record;
+                    if (!technique(*target, static_cast<std::uint32_t>(n), record, failure)) {
+                        return false;
+                    }
+                    result.techniques.push_back(std::move(record));
+                } else {
+                    result.techniques.push_back(std::nullopt);
+                }
+            }
+        }
+        output = std::move(result);
+        return true;
+    }
+    bool MaterialReader::fetch_shaders(
+        std::optional<material_evidence::Techset> &snapshot, diagnostics::Failure &failure) {
+        if (!shaders || !snapshot) {
+            return true;
+        }
+        for (auto &technique : snapshot->techniques) {
+            if (!technique) {
+                continue;
+            }
+            for (std::size_t n = 0; n < 2; ++n) {
+                auto &descriptor = technique->shaders[n];
+                if (!descriptor) {
+                    continue;
+                }
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto &bytes = descriptor->header.bytes;
+                const auto &sources = shader_sources.at(bytes);
+                ShaderFetch result;
+                if (!shaders->fetch(graph, bytes, sources, result, failure)) {
+                    return false;
+                }
+                descriptor->stream_state = result.state;
+                descriptor->dxbc_sha256 = result.sha256;
+                descriptor->dxbc_size = result.sha256 ? std::optional{descriptor->bytecode_size} : std::nullopt;
+                if (result.diagnostic) {
+                    descriptor->diagnostic = evidence_diagnostic(*result.diagnostic);
+                }
+            }
+        }
+        return true;
+    }
+    bool MaterialReader::material(View view, std::uint32_t &operation_output, diagnostics::Failure &operation_failure) {
+        if ((stop).stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        if (const auto found = this->materials.find(view); found != this->materials.end()) {
+            operation_output = found->second;
+            return true;
+        }
+        fastfile::Bytes h;
+        if (!copy(view, 0x78, h, operation_failure)) {
+            return false;
+        }
+        asset::MaterialData material;
+        std::uint64_t read_1;
+        if (!u64(h, 0, read_1, operation_failure)) {
+            return false;
+        }
+        material.logical_key = std::format("{:016x}", read_1);
+        std::optional<View> image_refs;
+        if (h[0x6d]) {
+            View refs;
+            if (!array_view(view, 0x30, std::size_t(h[0x6d]) * 8, refs, operation_failure)) {
+                return false;
+            }
+            image_refs = refs;
+        }
+        fastfile::Bytes textures;
+        if (!array_bytes(view, 0x28, std::size_t(h[0x68]) * 2, textures, operation_failure)) {
+            return false;
+        }
+        fastfile::Bytes constants;
+        if (!array_bytes(view, 0x38, std::size_t(h[0x69]) * 2, constants, operation_failure)) {
+            return false;
+        }
+        fastfile::Bytes values;
+        if (!array_bytes(view, 0x40, std::size_t(h[0x6e]) * 16, values, operation_failure)) {
+            return false;
+        }
+        std::uint64_t read_2;
+        if (!u64(h, 0x18, read_2, operation_failure)) {
+            return false;
+        }
+        const auto dependency_kind = read_2 == 0x1000000 ? 125u : 13u;
+        std::optional<View> dependency_view;
+        std::optional<material_evidence::Dependency> dependency;
+        std::optional<std::string> techset_key;
+        std::optional<material_evidence::Techset> snapshot;
+        std::vector<material_evidence::DependencyIssue> dependency_issues;
+        const fastfile::LoadedZone *material_origin;
+        if (!graph.origin(view, material_origin, operation_failure)) {
+            return false;
+        }
+        const auto &native_references = material_origin->session->storage().asset_references;
+        const auto declared_dependency = [&](std::size_t field) -> std::optional<std::string> {
+            const auto found = native_references.find({view.allocation, view.offset + field});
+            if (found == native_references.end()) {
+                return {};
+            }
+            return std::format("{:016x}", found->second.key);
+        };
+        if (dependency_kind == 13) {
+            techset_key = declared_dependency(0x20);
+        }
+        diagnostics::Failure dependency_failure;
+        const auto read_dependency = [&]() -> bool {
+            if (!graph.asset_field(view, 0x20, dependency_kind, dependency_view, dependency_failure)) {
+                return false;
+            }
+            if (dependency_view) {
+                fastfile::Bytes read_3;
+                if (!copy(*dependency_view,
+                        dependency_kind == 125 ? 0x80 : dependency_view->size,
+                        read_3,
+                        dependency_failure)) {
+                    return false;
+                }
+                material_evidence::Dependency read_4;
+                if (!reference(dependency_kind, std::move(read_3), read_4, dependency_failure)) {
+                    return false;
+                }
+                dependency = std::move(read_4);
+                if (dependency_kind == 13) {
+                    techset_key = dependency->key;
+                }
+            } else {
+                material.diagnostics.push_back(
+                    diagnostic(dependency_kind == 13 ? "missing_techset" : "missing_material_dependency",
+                        qcodex::localization::message("message.materials.material_dependency_reference_missing")));
+            }
+            if (dependency_kind == 13) {
+                std::optional<material_evidence::Techset> value;
+                if (!techset(dependency_view, value, dependency_failure)) {
+                    return false;
+                }
+                snapshot = std::move(value);
+            }
+            if (dependency_kind == 13 && dependency_view) {
+                if (!techsets.contains(*dependency_view)) {
+                    if (!fetch_shaders(snapshot, dependency_failure)) {
+                        return false;
+                    }
+
+                    techsets.emplace(*dependency_view, snapshot);
+                }
+            }
+            return true;
+        };
+        if (!read_dependency()) {
+            if (!unavailable_dependency(dependency_failure)) {
+                operation_failure = dependency_failure;
+                return false;
+            }
+            const auto issue = asset::DataDiagnostic{dependency_failure.code,
+                std::format("FF25 material {} dependency kind {} field 0x20: ", material.logical_key, dependency_kind) +
+                    dependency_failure.message};
+            dependency_issues.push_back({dependency_kind, 0x20, declared_dependency(0x20), evidence_diagnostic(issue)});
+            material.diagnostics.push_back(issue);
+        }
+        std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> state_view;
+        if (!graph.resolve(view, 0x48, state_view, operation_failure)) {
+            return false;
+        }
+        Bytes state;
+        if (state_view) {
+            fastfile::Bytes value;
+            if (!copy(*state_view, 32, value, operation_failure)) {
+                return false;
+            }
+            state = std::move(value);
+        }
+        // 原始状态块随 gpu.state 保留；具体 pass 状态由准备链解码，存在本身不是问题。
+        std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> type171_view;
+        diagnostics::Failure type171_failure;
+        if (!graph.asset_field(view, 0x50, 171, type171_view, type171_failure)) {
+            if (!unavailable_dependency(type171_failure)) {
+                operation_failure = type171_failure;
+                return false;
+            }
+            const auto issue = asset::DataDiagnostic{type171_failure.code,
+                std::format("FF25 material {} dependency kind 171 field 0x50: ", material.logical_key) +
+                    type171_failure.message};
+            dependency_issues.push_back({171, 0x50, declared_dependency(0x50), evidence_diagnostic(issue)});
+            material.diagnostics.push_back(issue);
+        }
+        std::optional<material_evidence::Dependency> type171;
+        if (type171_view) {
+            fastfile::Bytes bytes;
+            if (!copy(*type171_view, 0xb0, bytes, operation_failure)) {
+                return false;
+            }
+            material_evidence::Dependency value;
+            if (!reference(171, std::move(bytes), value, operation_failure)) {
+                return false;
+            }
+            type171 = std::move(value);
+        }
+        std::vector<material_evidence::Slot> native_slots;
+        for (std::size_t n = 0; n < h[0x6d]; ++n) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            asset::MaterialTextureSlot slot;
+            slot.index = static_cast<std::uint32_t>(n);
+            const char *source_state = "unresolved";
+            if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
+                std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
+                diagnostics::Failure target_failure;
+                if (!graph.asset_field(*image_refs, n * 8, 14, target, target_failure)) {
+                    attempt_1_failure = target_failure;
+                    return false;
+                }
+                if (target) {
+                    std::uint32_t read_1;
+                    if (!image(*target, read_1, attempt_1_failure)) {
+                        return false;
+                    }
+                    slot.image = read_1;
+                    source_state = "resolved";
+                } else {
+                    slot.diagnostic = diagnostic(
+                        "null_image", qcodex::localization::message("message.materials.empty_image_reference"));
+                    source_state = "known_null";
+                }
+                return true;
+            }()) {
+                const auto &e = attempt_1_failure;
+                if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                    operation_failure = e;
+                    return false;
+                }
+                slot.diagnostic = asset::DataDiagnostic{e.code, e.message};
+            }
+
+            std::vector<std::uint32_t> resources;
+            for (std::size_t at = 0; at < textures.size(); at += 2) {
+                if (textures[at + 1] == n) {
+                    resources.push_back(textures[at]);
+                }
+            }
+            native_slots.push_back({source_state,
+                static_cast<std::uint32_t>(n),
+                std::move(resources),
+                slot.image,
+                evidence_diagnostic(slot.diagnostic)});
+            material.texture_slots.push_back(std::move(slot));
+        }
+        std::vector<material_evidence::TextureBinding> texture_bindings;
+        std::vector<material_evidence::ConstantBinding> constant_bindings;
+        std::vector<material_evidence::ConstantValue> constant_values;
+        bool invalid_texture = false, invalid_constant = false;
+        for (std::size_t at = 0; at < textures.size(); at += 2) {
+            const auto slot = textures[at + 1];
+            std::optional<std::uint32_t> target;
+            std::optional<asset::DataDiagnostic> reason;
+            if (slot < material.texture_slots.size()) {
+                target = material.texture_slots[slot].image;
+                if (!target) {
+                    reason = material.texture_slots[slot].diagnostic.value_or(diagnostic(
+                        "missing_image", qcodex::localization::message("message.materials.empty_image_slot")));
+                }
+            } else {
+                reason = diagnostic("invalid_texture_binding",
+                    qcodex::localization::message("message.materials.texture_binding_image_index_out_of_range"));
+                invalid_texture = true;
+            }
+            texture_bindings.push_back({textures[at], slot, target, evidence_diagnostic(reason)});
+        }
+        for (std::size_t at = 0; at < values.size(); at += 16) {
+            constant_values.push_back({static_cast<std::uint32_t>(at / 16), binary(ByteSpan(values).subspan(at, 16))});
+        }
+        for (std::size_t at = 0; at < constants.size(); at += 2) {
+            const auto slot = constants[at + 1];
+            const bool valid = slot < values.size() / 16;
+            invalid_constant = invalid_constant || !valid;
+            constant_bindings.push_back({constants[at],
+                slot,
+                valid ? std::optional<std::uint32_t>{slot} : std::nullopt,
+                valid ? std::nullopt
+                      : std::optional{evidence_diagnostic(diagnostic("invalid_constant_binding",
+                            localization::message("message.materials.constant_binding_value_index_out_of_range")))}});
+        }
+        if (invalid_texture) {
+            material.diagnostics.push_back(diagnostic("invalid_texture_binding",
+                qcodex::localization::message("message.materials.texture_binding_points_outside_the_image_array")));
+        }
+        if (invalid_constant) {
+            material.diagnostics.push_back(diagnostic("invalid_constant_binding",
+                qcodex::localization::message("message.materials.constant_binding_points_outside_the_value_array")));
+        }
+        std::optional<material_evidence::GpuLayout> layout;
+        if (dependency_issues.empty() &&
+            !gpu_layout(h, textures, constants, bool(type171_view), material.diagnostics, layout, operation_failure)) {
+            return false;
+        }
+        std::uint32_t read_5;
+        if (!u32(h, 0x58, read_5, operation_failure)) {
+            return false;
+        }
+        std::uint32_t read_6;
+        if (!u32(h, 0x60, read_6, operation_failure)) {
+            return false;
+        }
+        std::uint32_t read_7;
+        if (!u32(h, 0x5c, read_7, operation_failure)) {
+            return false;
+        }
+        const material_evidence::Gpu gpu{read_5,
+            read_6,
+            read_7,
+            h[0x65],
+            h[0x68],
+            h[0x69],
+            h[0x6a],
+            h[0x6b],
+            h[0x6d],
+            h[0x6e],
+            binary(state),
+            std::move(type171),
+            evidence_diagnostic(diagnostic("offline_gpu_fields",
+                localization::message(
+                    "message.materials.load_fields_and_formula_layout_preserved_they_do_not_indicate_allocated_gpu_records")))};
+        std::vector<material_evidence::Diagnostic> diagnostics;
+        for (const auto &value : material.diagnostics) {
+            diagnostics.push_back(evidence_diagnostic(value));
+        }
+        const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *read_8;
+        if (!graph.origin(view, read_8, operation_failure)) {
+            return false;
+        }
+        const auto &source = (*read_8).source;
+        std::string read_9;
+        if (!io::encode_path(source.path, read_9, operation_failure)) {
+            return false;
+        }
+        const material_evidence::MaterialSnapshot raw{material.logical_key,
+            binary(h),
+            std::move(techset_key),
+            std::move(dependency),
+            std::move(native_slots),
+            std::move(texture_bindings),
+            std::move(constant_bindings),
+            std::move(constant_values),
+            gpu,
+            std::move(snapshot),
+            std::move(layout),
+            {},
+            nullptr,
+            nullptr,
+            std::move(diagnostics),
+            {std::move(read_9),
+                source.input_sha256,
+                source.adapter_revision,
+                source.reader_revision,
+                source.patched,
+                {source.identity.provider_id, source.identity.family_id, source.identity.format_version}},
+            std::move(dependency_issues)};
+        if (!material_evidence::retain(raw, material.payload, operation_failure)) {
+            return false;
+        }
+        const auto index = static_cast<std::uint32_t>(this->result.materials.size());
+        this->result.materials.push_back(std::move(material));
+        this->materials.emplace(view, index);
+        if (dependency_kind == 13 && dependency_view) {
+            material_techsets.emplace(index, *dependency_view);
+        }
+        operation_output = std::move(index);
+        return true;
+    }
+    bool MaterialReader::sky_program(
+        View view, bool sequence, std::optional<SkyProgram> &output, diagnostics::Failure &failure) {
+        std::uint32_t index;
+        if (!material(view, index, failure)) {
+            return false;
+        }
+        material_evidence::MaterialSnapshot raw;
+        if (!material_evidence::read(result.materials.at(index).payload, raw, failure)) {
+            return false;
+        }
+        constexpr std::array sequence_programs{
+            std::string_view("510ce22778f37765c712f326f214891daedf5d3cfe5362f33d24d3bcdfad9c8d"),
+            std::string_view("c0101c40b286b13026e205d1560ae7e2a14c71e590eb084d5fa322995f9a6ab8"),
+            std::string_view("31b8bfbe549bf3bb1727b50d7a13c839da056448f62c3bcc24792b5db4d1896f"),
+            std::string_view("72427f8ffd9b343b8224e69f0788f42fc33387a2011c2efd1d15b1008b41b607")};
+        constexpr std::array material_programs{
+            std::string_view("e18414506c1e1991d86a259e22333fbaae2f0ffc90a2507ea2835dc2fc9c369e"),
+            std::string_view("242640df18cddb66e727b69a66d1b0f038316724e0a408c0094b3e082f3f99c3"),
+            std::string_view("091fad14966cb19d465014aabb75f7c83267170e23f072b334ae71654ac8f23f"),
+            std::string_view("3ca35b4fd156197dc843ef8eeb352949aa45a06fa2aefe7979a71a9e1f923dea"),
+            // MP 与 SP 原始普通背景程序的彩色图集投影一致，辅助遮罩由原显示模式控制。
+            std::string_view("159a05c079aad033b804969f4f0ca33cfe3238586a6a0de07daf9c06caba7b9f"),
+            std::string_view("5431d481956a1fb4b4052dbbf17493be36b4380536529d51b9e09081d2927709"),
+            std::string_view("1729529c13c9dd3bf43f39cd5331d217986fe37563588753820297879325adec"),
+            std::string_view("7789974122f03e2a5be59833303f7e8277c468a8212c4e3b3cc566df8e3bc6d0")};
+        constexpr std::array distortion_programs{
+            std::string_view("5555a565c42d36103ee6bae9ffbf9f95b9cc678cc5b3c3d54cdda236b0fcead1"),
+            std::string_view("75f6c2b7076651cdae9bb2bad4ceac2cc07085dcf9b8f88acf0e0d9b1d2a879f")};
+        SkyProgram result_program;
+        bool recognized = false;
+        bool masked_blend = false;
+        bool distortion = false;
+        if (raw.techset_snapshot) {
+            for (const auto &technique : raw.techset_snapshot->techniques) {
+                if (!technique) {
+                    continue;
+                }
+                for (const auto &shader : technique->shaders) {
+                    if (!shader || shader->stage != "ps" || !shader->dxbc_sha256) {
+                        continue;
+                    }
+                    if (!sequence) {
+                        masked_blend |=
+                            *shader->dxbc_sha256 == "39cde01fd92a1355543cc8f7e863c3791f8e71d8293cf8d22fc3461b162f4cbb";
+                        distortion |= std::ranges::contains(distortion_programs, *shader->dxbc_sha256);
+                        recognized |= masked_blend || distortion ||
+                            std::ranges::contains(material_programs, *shader->dxbc_sha256);
+                        continue;
+                    }
+                    const auto match = std::ranges::find(sequence_programs, *shader->dxbc_sha256);
+                    recognized |= match != sequence_programs.end();
+                    // 两侧原始首组程序和实际 BC5／相邻 BC6H 图像独立核验。
+                    result_program.sequence_inputs_verified |=
+                        match == sequence_programs.begin() || match == sequence_programs.begin() + 2;
+                }
+            }
+        }
+        if (!recognized) {
+            const auto issue = std::ranges::find_if(raw.dependency_issues, [](const auto &value) {
+                return value.kind == 13 && value.field == 0x20;
+            });
+            if (issue != raw.dependency_issues.end()) {
+                failure = {issue->diagnostic.code, issue->diagnostic.message};
+                return false;
+            }
+            output.reset();
+            return true;
+        }
+        if (!raw.gpu_layout || !raw.gpu_layout->matches_header.value_or(false)) {
+            failure = {"unsupported_layout", "FF25 sky material has no verified GPU material layout"};
+            return false;
+        }
+        const auto constant = [&](std::uint32_t resource, std::uint32_t offset, ByteSpan &bytes) {
+            const auto binding = std::ranges::find_if(raw.gpu_layout->binding_offsets, [&](const auto &value) {
+                return value.kind == "constant" && value.resource == resource && value.offset == offset;
+            });
+            if (binding != raw.gpu_layout->binding_offsets.end() &&
+                binding->binding_index < raw.constant_bindings.size()) {
+                const auto value = raw.constant_bindings[binding->binding_index].value;
+                if (value && *value < raw.constant_values.size()) {
+                    bytes = raw.constant_values[*value].bytes.bytes;
+                    return true;
+                }
+            }
+            failure = {"missing_dependency", "FF25 sky material does not bind its native constant slot"};
+            return false;
+        };
+        ByteSpan radiance;
+        float gain;
+        if (!constant(58, distortion ? 56 : 40, radiance) || !geometry::f32(radiance, 0, gain, failure)) {
+            return false;
+        }
+        if (!std::isfinite(gain) || gain < 0) {
+            failure = {"invalid_content", "FF25 sky material radiance value is negative or nonfinite"};
+            return false;
+        }
+        result_program.radiance = gain;
+        if (!sequence) {
+            // 原普通天空 PS 读取辐亮度后一个字的 bit0，图像描述符由实际程序决定。
+            std::uint32_t packing;
+            if (!u32(radiance, 4, packing, failure)) {
+                return false;
+            }
+            std::optional<View> images;
+            if (!graph.resolve(view, 48, images, failure)) {
+                return false;
+            }
+            const auto read_image = [&](std::uint32_t resource, std::uint32_t offset, std::optional<View> &image) {
+                const auto binding = std::ranges::find_if(raw.gpu_layout->binding_offsets, [&](const auto &value) {
+                    return value.kind == "texture" && value.resource == resource && value.offset == offset;
+                });
+                if (binding == raw.gpu_layout->binding_offsets.end() ||
+                    binding->binding_index >= raw.texture_bindings.size()) {
+                    failure = {"missing_dependency", "FF25 sky material does not bind its native image slot"};
+                    return false;
+                }
+                const auto slot = raw.texture_bindings[binding->binding_index].image_slot;
+                if (!images || images->size / 8 <= slot) {
+                    failure = {"invalid_content", "FF25 sky material image slot exceeds its native array"};
+                    return false;
+                }
+                if (!graph.asset_field(*images, std::size_t(slot) * 8, 14, image, failure)) {
+                    return false;
+                }
+                if (!image) {
+                    failure = {"missing_dependency", "FF25 sky material has no bound image in its native slot"};
+                    return false;
+                }
+                return true;
+            };
+            if (!read_image(31, distortion ? 104 : 56, result_program.image) ||
+                (masked_blend &&
+                    (!read_image(33, 64, result_program.blend_color) ||
+                        !read_image(34, 68, result_program.blend_mask)))) {
+                return false;
+            }
+            if (distortion) {
+                // 原 PS 主层双半球分支。Vision 特殊模式与作者启用的第二层另行核验。
+                ByteSpan transition, rates;
+                std::uint32_t layer_flags;
+                std::array<float, 4> sampling;
+                if (!constant(59, 72, transition) || !constant(60, 88, rates) ||
+                    !u32(transition, 0, layer_flags, failure) || !geometry::f32(transition, 4, sampling[0], failure) ||
+                    !geometry::f32(transition, 8, sampling[1], failure) ||
+                    !geometry::f32(rates, 0, sampling[2], failure) || !geometry::f32(rates, 4, sampling[3], failure)) {
+                    return false;
+                }
+                if (packing != 6 || layer_flags != 0 || masked_blend) {
+                    failure = {"unsupported_layout", "FF25 distorted sky uses an unverified packing or layer mode"};
+                    return false;
+                }
+                std::optional<View> vectors, blend;
+                if (!read_image(35, 112, vectors) || !read_image(36, 116, blend)) {
+                    return false;
+                }
+                result_program.distortion = SkyProgram::Distortion{*vectors, *blend, sampling};
+            }
+            if ((packing & 1u) == 0) {
+                result_program.projection = asset::SceneSkyProjection::packed_hemispheres;
+            }
+        }
+        output = result_program;
+        return true;
+    }
+    bool MaterialReader::model(View view,
+        const asset::ModelGeometry &model,
+        diagnostics::Failure &operation_failure,
+        bool all_lods,
+        std::uint32_t base) {
+        if (model.material_keys.empty()) {
+            return true;
+        }
+        if (model.selected_lod >= model.lods.size()) {
+            operation_failure = diagnostics::Failure{
+                "invalid_lod", localization::message("message.models.model_lod_index_exceeds_its_declaration")};
+            return false;
+        }
+        View refs;
+        if (!array_view(view, 0x88, model.material_keys.size() * 8, refs, operation_failure)) {
+            return false;
+        }
+        const auto &selected = model.lods.at(model.selected_lod);
+        for (std::size_t n = 0; n < model.material_keys.size(); ++n) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            asset::ModelMaterialBinding binding;
+            binding.slot = base + static_cast<std::uint32_t>(n);
+            if (!all_lods &&
+                (n < selected.surface_start || n >= std::size_t(selected.surface_start) + selected.surface_count)) {
+                binding.diagnostic = diagnostic("unselected_lod",
+                    qcodex::localization::message("message.materials.the_material_belongs_to_another_lod"));
+            } else {
+                if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
+                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
+                    diagnostics::Failure target_failure;
+                    if (!graph.asset_field(refs, n * 8, 10, target, target_failure)) {
+                        attempt_1_failure = target_failure;
+                        return false;
+                    }
+                    if (target) {
+                        std::uint32_t read_1;
+                        if (!material(*target, read_1, attempt_1_failure)) {
+                            return false;
+                        }
+                        binding.material = read_1;
+                        ordinary_model_materials.insert(read_1);
+                    } else {
+                        binding.diagnostic = diagnostic("null_material",
+                            qcodex::localization::message("message.materials.empty_material_reference"));
+                    }
+                    return true;
+                }()) {
+                    const auto &e = attempt_1_failure;
+                    binding.diagnostic = asset::DataDiagnostic{e.code, e.message};
+                }
+            }
+            this->result.model_slots.push_back(std::move(binding));
+        }
+
+        return true;
+    }
+    bool MaterialReader::set_instance_preview_request(std::uint32_t index, diagnostics::Failure &failure) {
+        auto &payload = result.materials[index].payload;
+        material_evidence::MaterialSnapshot raw;
+        if (!material_evidence::read(payload, raw, failure)) {
+            return false;
+        }
+        raw.preview_request = ordinary_model_draw_request();
+        return material_evidence::retain(raw, payload, failure);
+    }
+    bool MaterialReader::reference_material_request(
+        const std::optional<asset::ProviderPayload> &request, diagnostics::Failure &failure) {
+        if (!request) {
+            camo_reference_policy.reset();
+            reference_emission.reset();
+            optical_reference.reset();
+            return true;
+        }
+        if (request->format == "ff25.model-reference-material-request") {
+            material_evidence::ModelReferenceMaterialRequest model_request;
+            if (!read_model_reference_material_request(*request, model_request, failure)) {
+                return false;
+            }
+            camo_reference_policy.reset();
+            reference_emission = std::move(model_request.reference_emission);
+            optical_reference = std::move(model_request.optical_reference);
+            return true;
+        }
+        material_evidence::WeaponReferenceMaterialRequest weapon_request;
+        if (!read_weapon_reference_material_request(*request, weapon_request, failure)) {
+            return false;
+        }
+        camo_reference_policy = std::move(weapon_request.camo_reference_policy);
+        reference_emission = std::move(weapon_request.reference_emission);
+        optical_reference = std::move(weapon_request.optical_reference);
+        return true;
+    }
+    bool MaterialReader::evaluate(
+        std::uint32_t index, MaterialProgramEvaluation *&operation_output, MaterialError &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Ff25::EvaluateMaterialProgram);
+
+        if (index >= this->result.materials.size()) {
+            operation_failure = diagnostics::Failure{"invalid_content", "Material index exceeds document"};
+            return false;
+        }
+        if (const auto found = evaluations.find(index); found != evaluations.end()) {
+            operation_output = &found->second;
+            return true;
+        }
+        QCODEX_MEASURE_COUNT(Ff25::MaterialProgramEvaluations, 1);
+        material_evidence::MaterialSnapshot raw;
+        if (diagnostics::Failure raw_failure;
+            !material_evidence::read(this->result.materials[index].payload, raw, raw_failure)) {
+            operation_failure = raw_failure;
+            return false;
+        }
+        const bool draw_bound = std::ranges::any_of(this->result.model_slots, [&](const auto &binding) {
+            return binding.material == index;
+        });
+        if (!raw.preview_request && !draw_bound) {
+            // material-data 等只读检查没有提交绘制目标；只识别完整来源程序，不启动实例/shader准备。
+            MaterialProgramEvaluation inspection;
+            MaterialProgramRecognition recognition;
+            if (!cod_material_system().resolve_program_sources(raw, recognition, operation_failure)) {
+                return false;
+            }
+            inspection.inspection.family_recognition = std::move(recognition.inspection);
+            inspection.inspection.stage = "not_requested";
+            inspection.inspection.program_inputs = "not_requested";
+            MaterialSelectionReport report;
+            report.state = "not_requested";
+            inspection.resolutions.push_back({{}, {}, {}, std::move(report)});
+            operation_output = &evaluations.emplace(index, std::move(inspection)).first->second;
+            return true;
+        }
+        if (ordinary_model_materials.contains(index) || reference_world_materials.contains(index)) {
+            if (ordinary_model_materials.contains(index)) {
+                raw.preview_request = ordinary_model_draw_request();
+                raw.preview_request->camo_reference_policy = camo_reference_policy;
+                raw.preview_request->reference_emission = reference_emission;
+                raw.preview_request->optical_reference = optical_reference;
+            } else {
+                raw.preview_request = raw.spline_reference ? reference_world_spline_draw_request()
+                                                           : reference_world_surface_draw_request();
+            }
+            diagnostics::Failure retained_failure;
+            if (!material_evidence::retain(raw, this->result.materials[index].payload, retained_failure)) {
+                operation_failure = retained_failure;
+                return false;
+            }
+        }
+        if (!raw.dependency_issues.empty()) {
+            MaterialProgramEvaluation evaluated;
+            MaterialProgramRecognition recognition;
+            if (!cod_material_system().resolve_program_sources(raw, recognition, operation_failure)) {
+                return false;
+            }
+            evaluated.inspection.family_recognition = std::move(recognition.inspection);
+            const auto &issue = raw.dependency_issues.front();
+            MaterialSelectionReport report;
+            report.state = "source_unavailable";
+            report.near_misses = std::vector<MaterialGateMiss>{{"native_dependency", issue.diagnostic.message, {}, {}}};
+            evaluated.resolutions.push_back({{}, {}, issue.diagnostic.code, std::move(report)});
+            operation_output = &evaluations.emplace(index, std::move(evaluated)).first->second;
+            return true;
+        }
+        std::vector<std::uint32_t> formats;
+        for (const auto &image : this->result.images) {
+            formats.push_back(image.description.dxgi_format);
+        }
+        const MaterialProgramRecognition *family = nullptr;
+        if (const auto techset = material_techsets.find(index); techset != material_techsets.end()) {
+            auto found = families.find(techset->second);
+            if (found == families.end()) {
+                MaterialProgramRecognition read_1;
+                if (!cod_material_system().resolve_program_sources(raw, read_1, operation_failure)) {
+                    return false;
+                }
+                found = families.emplace(techset->second, std::move(read_1)).first;
+            }
+            family = &found->second;
+        }
+        ColourTechniques read_2;
+        if (!prepare_material_draw_request(raw, read_2, operation_failure)) {
+            return false;
+        }
+        MaterialPacket packet(raw, this->result.images.size());
+        MaterialProgramEvaluation evaluated;
+        if (!cod_material_system().prepare_program_candidates(
+                raw, packet, std::move(read_2), formats, programs, evaluated, operation_failure, family)) {
+            return false;
+        }
+
+        for (auto &candidate : evaluated.candidates) {
+            material::SourceRecord read_3;
+            if (!material_source_record(this->result.materials[index].payload,
+                    raw,
+                    packet,
+                    candidate.technique,
+                    read_3,
+                    operation_failure)) {
+                return false;
+            }
+            candidate.instance.source_record = std::move(read_3);
+        }
+        operation_output = &evaluations.emplace(index, std::move(evaluated)).first->second;
+        return true;
+    }
+    bool MaterialReader::acquire_images(const StreamReader &extract,
+        MaterialError &operation_failure,
+        const asset::ImageReadOptions &options,
+        bool all_images,
+        const asset::GeometryReadProgressSink &progress) {
+
+        struct Work {
+            std::uint32_t material;
+            std::size_t candidate;
+            NativeMaterialBindings bindings;
+            materials::Declaration contract;
+            material::InstanceDesc instance;
+        };
+        std::vector<Work> work;
+        std::map<std::uint32_t, asset::ImageReadOptions> reads;
+        const auto report = [](MaterialProgramEvaluation &evaluation,
+                                const MaterialCandidateInputs &candidate,
+                                MaterialImagePreparation *&output,
+                                MaterialError &failure) {
+            auto &rows = evaluation.inspection.candidates;
+            if (candidate.candidate_index >= rows.size()) {
+                failure = diagnostics::Failure{"invalid_content", "Material inspection candidate is out of range"};
+                return false;
+            }
+            auto &inputs = rows[candidate.candidate_index].input_candidates;
+            if (candidate.rule_index >= inputs.size()) {
+                failure = diagnostics::Failure{"invalid_content", "Material input candidate is out of range"};
+                return false;
+            }
+            auto &preparation = inputs[candidate.rule_index].image_preparation;
+            if (!preparation) {
+                preparation.emplace();
+            }
+            output = &*preparation;
+            return true;
+        };
+        ReadStage material_inputs(progress, asset::GeometryReadPhase::material_inputs, this->result.materials.size());
+        for (std::uint32_t m = 0; m < this->result.materials.size(); ++m) {
+            material_inputs.update(m);
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            MaterialProgramEvaluation *read_1;
+            if (!evaluate(m, read_1, operation_failure)) {
+                return false;
+            }
+            auto &evaluation = (*read_1);
+            material_evidence::MaterialSnapshot raw;
+            if (diagnostics::Failure raw_failure;
+                !material_evidence::read(this->result.materials[m].payload, raw, raw_failure)) {
+                operation_failure = raw_failure;
+                return false;
+            }
+            MaterialPacket packet(raw, this->result.images.size());
+            std::map<std::pair<std::string, std::uint32_t>, MaterialGlobalImageRequest> globals;
+            for (const auto &candidate : evaluation.candidates) {
+                MaterialDemand demand(raw, packet);
+                if (!demand.initialize(candidate.provider_inputs, operation_failure)) {
+                    return false;
+                }
+                std::vector<MaterialGlobalImageRequest> requests;
+                if (!material_global_image_requests(raw, demand, candidate.technique, requests, operation_failure)) {
+                    return false;
+                }
+                for (auto request : requests) {
+                    globals.try_emplace(std::pair{request.shader, request.resource}, std::move(request));
+                }
+            }
+            for (const auto &[identity, request] : globals) {
+                if ((stop).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                material_evidence::GlobalTexture binding{request.shader, request.resource, {}, {}, {}, {}, {}, {}};
+                if (MaterialError attempt_material_3_failure; ![&]() -> bool {
+                    std::uint64_t read_1;
+                    qcodex::asset_readers::ff25::native::MaterialError read_1_failure;
+                    if (!material_global_image_key(request.resource, request.source_profile, read_1, read_1_failure)) {
+                        attempt_material_3_failure = read_1_failure;
+                        return false;
+                    }
+                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
+                    diagnostics::Failure target_failure;
+                    if (!graph.assets_by_name(14, read_1, target, target_failure)) {
+                        attempt_material_3_failure = target_failure;
+                        return false;
+                    }
+                    if (!target) {
+                        binding.diagnostic = evidence_diagnostic(diagnostic("input_missing",
+                            qcodex::localization::message(
+                                "message.materials.global_image_lacks_an_original_source", {request.slot})));
+                    } else {
+                        qcodex::asset_readers::ff25::native::ImageInput read_2;
+                        diagnostics::Failure read_2_failure;
+                        if (!image_input(graph, *target, read_2, read_2_failure, stop)) {
+                            attempt_material_3_failure = read_2_failure;
+                            return false;
+                        }
+                        asset::ImageData read_3;
+                        diagnostics::Failure read_3_failure;
+                        if (!describe_image(std::move(read_2), read_3, read_3_failure)) {
+                            attempt_material_3_failure = read_3_failure;
+                            return false;
+                        }
+                        bool read_4;
+                        qcodex::asset_readers::ff25::native::MaterialError read_4_failure;
+                        if (!material_global_image_matches(
+                                request.resource, request.source_profile, std::move(read_3), read_4, read_4_failure)) {
+                            attempt_material_3_failure = read_4_failure;
+                            return false;
+                        }
+                        if (!read_4) {
+                            binding.diagnostic = evidence_diagnostic(diagnostic("invalid_image",
+                                qcodex::localization::message(
+                                    "message.materials.global_image_does_not_match_the_native_input_contract",
+                                    {request.slot})));
+                        } else {
+                            const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *read_5;
+                            diagnostics::Failure read_5_failure;
+                            if (!graph.origin(*target, read_5, read_5_failure)) {
+                                attempt_material_3_failure = read_5_failure;
+                                return false;
+                            }
+                            const auto &origin = (*read_5).source;
+                            std::string read_6;
+                            diagnostics::Failure read_6_failure;
+                            if (!io::encode_path(origin.path, read_6, read_6_failure)) {
+                                attempt_material_3_failure = read_6_failure;
+                                return false;
+                            }
+                            binding.source_path = std::move(read_6);
+                            binding.source_input_sha256 = origin.input_sha256;
+                            binding.source_revision = origin.observation_key;
+                            binding.source_patched = origin.patched;
+                            std::uint32_t read_7;
+                            diagnostics::Failure read_7_failure;
+                            if (!image(*target, read_7, read_7_failure)) {
+                                attempt_material_3_failure = read_7_failure;
+                                return false;
+                            }
+                            binding.image = read_7;
+                        }
+                    }
+                    return true;
+                }()) {
+                    if (const auto *source_failure = std::get_if<diagnostics::Failure>(&attempt_material_3_failure)) {
+                        const auto &e = *source_failure;
+                        if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                            operation_failure = MaterialError(e);
+                            return false;
+                        }
+                        binding.diagnostic = evidence_diagnostic(diagnostic(e.code.c_str(), e.message));
+                    } else {
+                        operation_failure = attempt_material_3_failure;
+                        return false;
+                    }
+                }
+
+                raw.global_textures.push_back(std::move(binding));
+            }
+            if (diagnostics::Failure retained_failure;
+                !material_evidence::retain(raw, this->result.materials[m].payload, retained_failure)) {
+                operation_failure = retained_failure;
+                return false;
+            }
+            for (std::size_t c = 0; c < evaluation.candidates.size(); ++c) {
+                auto &candidate = evaluation.candidates[c];
+                MaterialDemand demand(raw, packet);
+                if (!demand.initialize(candidate.provider_inputs, operation_failure)) {
+                    return false;
+                }
+                MaterialImagePreparation *read_2;
+                if (!report(evaluation, candidate, read_2, operation_failure)) {
+                    return false;
+                }
+                auto &result = (*read_2);
+                if (MaterialError attempt_material_2_failure; ![&]() -> bool {
+                    material::InstanceDesc instance;
+                    qcodex::asset_readers::ff25::native::MaterialError instance_failure;
+                    if (!prepare_material_source(this->result.materials[m],
+                            candidate.technique,
+                            candidate.instance,
+                            candidate.selection,
+                            this->result.images,
+                            programs,
+                            false,
+                            instance,
+                            instance_failure)) {
+                        attempt_material_2_failure = instance_failure;
+                        return false;
+                    }
+                    NativeMaterialBindings bindings{instance.textures, instance.params};
+                    std::map<std::uint32_t, asset::ImageReadOptions> requested;
+                    qcodex::asset_readers::ff25::native::MaterialError requested_failure;
+                    if (!material_image_reads(demand.contract(), bindings, requested, requested_failure)) {
+                        attempt_material_2_failure = requested_failure;
+                        return false;
+                    }
+                    for (const auto &[index, options] : requested) {
+                        auto &merged = reads[index];
+                        if (options.mip) {
+                            merged.mip = options.mip;
+                        }
+                        merged.rgba = merged.rgba || options.rgba;
+                    }
+                    work.push_back({m, c, std::move(bindings), demand.contract(), std::move(instance)});
+                    result = MaterialImagesRequested{"requested", requested.size()};
+                    return true;
+                }()) {
+                    if (const auto *source_failure = std::get_if<diagnostics::Failure>(&attempt_material_2_failure)) {
+                        const auto &e = *source_failure;
+                        if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                            operation_failure = MaterialError(e);
+                            return false;
+                        }
+                        result = MaterialImagesUnavailable{
+                            "unavailable", evidence_diagnostic(asset::DataDiagnostic{e.code, e.message})};
+                        candidate.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                        candidate.source_diagnostic = asset::DataDiagnostic{e.code, e.message};
+                    } else if (const auto *input_failure =
+                                   std::get_if<MaterialInputError>(&attempt_material_2_failure)) {
+                        const auto &e = *input_failure;
+                        result = MaterialImagesUnavailable{"unavailable", e.report()};
+                        candidate.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                        std::string read_3;
+                        diagnostics::Failure read_3_failure;
+                        if (!serialize_record(e.report(), read_3, read_3_failure)) {
+                            operation_failure = read_3_failure;
+                            return false;
+                        }
+                        candidate.source_diagnostic =
+                            asset::DataDiagnostic{"material_contract_unsatisfied", std::move(read_3)};
+                    } else {
+                        operation_failure = attempt_material_2_failure;
+                        return false;
+                    }
+                }
+            }
+        }
+        material_inputs.update(this->result.materials.size());
+        if (all_images) {
+            for (std::uint32_t index = 0; index < this->result.images.size(); ++index) {
+                reads.try_emplace(index);
+            }
+        }
+        std::vector<std::pair<std::uint32_t, asset::ImageReadOptions>> requested_reads;
+        for (auto &[index, read] : reads) {
+            const bool data_pixels = read.rgba;
+            // A native table/curve requirement keeps its exact mip ahead of display preferences.
+            if (!read.mip) {
+                read.mip = options.mip;
+                read.max_edge = options.max_edge;
+                read.native_max_edge = options.native_max_edge;
+                read.native_mips = options.native_mips;
+            }
+            read.rgba = read.rgba || options.rgba;
+            read.tone_map = !data_pixels && options.tone_map;
+            read.slice = data_pixels ? 0 : options.slice;
+            read.layer = data_pixels ? 0 : options.layer;
+            read.middle_slice = !data_pixels && options.middle_slice;
+            read.triangle_filter = options.triangle_filter;
+            requested_reads.emplace_back(index, read);
+        }
+        ReadStage image_progress(progress, asset::GeometryReadPhase::images, requested_reads.size());
+        std::atomic_size_t images_read = 0;
+        diagnostics::Failure read_failure;
+        if (!read_parallel(requested_reads.size(),
+                stop,
+                [&](std::size_t index, std::stop_token cancel, diagnostics::Failure &failure) {
+            QCODEX_MEASURE_SCOPE(Ff25::AcquireMaterialImage);
+            MaterialError image_failure;
+            const auto &[image, settings] = requested_reads[index];
+            if (!acquire_image(image, settings, extract, image_failure, cancel)) {
+                failure = material_failure(image_failure);
+                return false;
+            }
+            if (progress) {
+                images_read.fetch_add(1, std::memory_order_relaxed);
+            }
+            return true;
+        },
+                [&] {
+            image_progress.update(images_read.load(std::memory_order_relaxed));
+        },
+                read_failure)) {
+            operation_failure = read_failure;
+            return false;
+        }
+        for (auto &pending : work) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            auto &evaluation = evaluations.find(pending.material)->second;
+            auto &candidate = evaluation.candidates[pending.candidate];
+            MaterialImagePreparation *read_4;
+            if (!report(evaluation, candidate, read_4, operation_failure)) {
+                return false;
+            }
+            auto &result = (*read_4);
+            if (MaterialError attempt_material_1_failure; ![&]() -> bool {
+                if (qcodex::asset_readers::ff25::native::MaterialError validation_failure;
+                    !validate_material_image_payloads(
+                        pending.contract, pending.bindings, this->result.images, validation_failure)) {
+                    attempt_material_1_failure = validation_failure;
+                    return false;
+                }
+                auto instance = std::move(pending.instance);
+                instance.textures = pending.bindings.textures;
+                instance.params = pending.bindings.params;
+
+                qcodex::material::ProgramInputSelection projected_program_inputs;
+                diagnostics::Failure projected_program_inputs_failure;
+                if (!programs.select_provider_inputs(
+                        instance, projected_program_inputs, projected_program_inputs_failure, "ff25.material")) {
+                    attempt_material_1_failure = projected_program_inputs_failure;
+                    return false;
+                }
+                if (std::move(projected_program_inputs) != candidate.selection) {
+                    attempt_material_1_failure = diagnostics::Failure{"material_config_invalid",
+                        qcodex::localization::message(
+                            "message.materials.image_projection_changed_the_selected_material_program")};
+                    return false;
+                }
+
+                result = MaterialImagesReady{"ready", material_bindings_report(pending.bindings)};
+                candidate.bindings = std::move(pending.bindings);
+                candidate.instance = std::move(instance);
+                candidate.source_preparation = asset::MaterialSourcePreparation::ready;
+                candidate.source_diagnostic.reset();
+                return true;
+            }()) {
+                if (const auto *source_failure = std::get_if<diagnostics::Failure>(&attempt_material_1_failure)) {
+                    const auto &e = *source_failure;
+                    if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                        operation_failure = MaterialError(e);
+                        return false;
+                    }
+                    result = MaterialImagesUnavailable{
+                        "unavailable", evidence_diagnostic(asset::DataDiagnostic{e.code, e.message})};
+                    candidate.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                    candidate.source_diagnostic = asset::DataDiagnostic{e.code, e.message};
+                } else {
+                    operation_failure = attempt_material_1_failure;
+                    return false;
+                }
+            }
+        }
+        for (auto &[material, evaluation] : evaluations) {
+            const auto rank = [&](const MaterialProgramResolution &r) {
+                return r.input
+                    ? (evaluation.candidates[*r.input].source_preparation == asset::MaterialSourcePreparation::ready
+                              ? 0
+                              : 1)
+                    : r.code == "material_program_unrecognized" ? 2
+                                                                : 1;
+            };
+            auto selected = std::size_t{0};
+            for (std::size_t n = 1; n < evaluation.resolutions.size(); ++n) {
+                if (rank(evaluation.resolutions[n]) < rank(evaluation.resolutions[selected])) {
+                    selected = n;
+                }
+            }
+            evaluation.source_selected = selected;
+            evaluation.inspection.source_selected = selected;
+        }
+
+        return true;
+    }
+    bool MaterialReader::prepare_preview_geometry(const asset::ModelGeometry *model, MaterialError &operation_failure) {
+        QCODEX_MEASURE_SCOPE(Ff25::PrepareMaterialGeometry);
+
+        for (std::uint32_t n = 0; n < this->result.materials.size(); ++n) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            MaterialProgramEvaluation *read_1;
+            if (!evaluate(n, read_1, operation_failure)) {
+                return false;
+            }
+            auto &evaluation = (*read_1);
+            for (auto &candidate : evaluation.candidates) {
+                if (candidate.source_preparation == asset::MaterialSourcePreparation::unavailable ||
+                    candidate.instance.preview_geometry.empty()) {
+                    continue;
+                }
+                auto instance = candidate.instance;
+                if (diagnostics::Failure validation_failure; !materials::apply_preview_geometry(
+                        model, this->result.model_slots, n, instance, validation_failure)) {
+                    operation_failure = validation_failure;
+                    return false;
+                }
+
+                qcodex::material::ProgramInputSelection calibrated_program_inputs;
+                if (diagnostics::Failure calibrated_program_inputs_failure; !programs.select_provider_inputs(
+                        instance, calibrated_program_inputs, calibrated_program_inputs_failure, "ff25.material")) {
+                    operation_failure = calibrated_program_inputs_failure;
+                    return false;
+                }
+                if (std::move(calibrated_program_inputs) != candidate.selection) {
+                    operation_failure = diagnostics::Failure{"material_config_invalid",
+                        qcodex::localization::message(
+                            "message.materials.preview_calibration_changed_the_selected_material_program")};
+                    return false;
+                }
+
+                candidate.bindings.params = instance.params;
+                candidate.instance = std::move(instance);
+            }
+        }
+
+        return true;
+    }
+    bool MaterialReader::prepare_vertices(
+        std::span<const asset::MeshData> meshes, MaterialError &operation_failure, const asset::SceneGeometry *scene) {
+        QCODEX_MEASURE_SCOPE(Ff25::PrepareMaterialVertices);
+
+        std::vector<std::uint32_t> formats;
+        for (const auto &image : this->result.images) {
+            formats.push_back(image.description.dxgi_format);
+        }
+        std::map<std::uint32_t, std::vector<std::size_t>> by_slot;
+        for (std::size_t n = 0; n < meshes.size(); ++n) {
+            by_slot[meshes[n].material_slot].push_back(n);
+        }
+        material_model_source::ScenePoses scene_poses(scene, stop);
+        std::optional<MaterialInstanceReader> instance_sources;
+        std::map<std::pair<std::uint32_t, std::size_t>, std::optional<asset::DataDiagnostic>> source_checks;
+        for (auto &binding : this->result.model_slots) {
+            if (!binding.material) {
+                continue;
+            }
+            const auto selected = by_slot.find(binding.slot);
+            if (selected == by_slot.end()) {
+                continue;
+            }
+            material_evidence::MaterialSnapshot raw;
+            if (diagnostics::Failure raw_failure;
+                !material_evidence::read(this->result.materials[*binding.material].payload, raw, raw_failure)) {
+                operation_failure = raw_failure;
+                return false;
+            }
+            MaterialPacket packet(raw, this->result.images.size());
+            MaterialProgramEvaluation *read_1;
+            if (!evaluate(*binding.material, read_1, operation_failure)) {
+                return false;
+            }
+            auto &evaluated = (*read_1);
+            const auto selected_input =
+                evaluated.resolutions[evaluated.source_selected.value_or(evaluated.selected)].input;
+            for (std::size_t c = 0; c < evaluated.candidates.size(); ++c) {
+                const auto key = std::pair{*binding.material, c};
+                if (source_checks.contains(key)) {
+                    continue;
+                }
+                const auto &candidate = evaluated.candidates[c];
+                std::optional<asset::DataDiagnostic> error;
+                if (candidate.source_preparation != asset::MaterialSourcePreparation::ready) {
+                    error = candidate.source_diagnostic.value_or(diagnostic("required_input_missing",
+                        qcodex::localization::message(
+                            "message.materials.selected_material_source_preparation_is_incomplete")));
+                } else {
+                    if (MaterialError attempt_material_2_failure; ![&]() -> bool {
+                        material::InstanceDesc expected;
+                        qcodex::asset_readers::ff25::native::MaterialError expected_failure;
+                        if (!prepare_material_source(this->result.materials[*binding.material],
+                                candidate.technique,
+                                candidate.instance,
+                                candidate.selection,
+                                this->result.images,
+                                programs,
+                                true,
+                                expected,
+                                expected_failure)) {
+                            attempt_material_2_failure = expected_failure;
+                            return false;
+                        }
+                        if (expected.textures != candidate.instance.textures ||
+                            expected.params != candidate.instance.params) {
+                            attempt_material_2_failure = diagnostics::Failure{"invalid_content",
+                                qcodex::localization::message(
+                                    "message.materials.selected_source_bindings_differ_from_the_effective_material_instance")};
+                            return false;
+                        }
+                        if (candidate.bindings.textures != candidate.instance.textures ||
+                            candidate.bindings.params != candidate.instance.params) {
+                            attempt_material_2_failure = diagnostics::Failure{"invalid_content",
+                                qcodex::localization::message(
+                                    "message.materials.geometry_input_bindings_differ_from_the_effective_material_instance")};
+                            return false;
+                        }
+                        return true;
+                    }()) {
+                        if (const auto *source_failure =
+                                std::get_if<diagnostics::Failure>(&attempt_material_2_failure)) {
+                            const auto &e = *source_failure;
+                            if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                                operation_failure = MaterialError(e);
+                                return false;
+                            }
+                            error = diagnostic(e.code.c_str(), e.message);
+                        } else if (const auto *input_failure =
+                                       std::get_if<MaterialInputError>(&attempt_material_2_failure)) {
+                            const auto &e = *input_failure;
+                            std::string read_2;
+                            diagnostics::Failure read_2_failure;
+                            if (!serialize_record(e.report(), read_2, read_2_failure)) {
+                                operation_failure = read_2_failure;
+                                return false;
+                            }
+                            error = diagnostic("material_contract_unsatisfied", std::move(read_2));
+                        } else {
+                            operation_failure = attempt_material_2_failure;
+                            return false;
+                        }
+                    }
+                }
+                source_checks.emplace(key, std::move(error));
+            }
+            // 同一材质槽的网格共享已验证的输入声明和原图像表。顶点与实例数据仍逐网格验证。
+            std::vector<std::optional<MaterialDemand>> vertex_demands(evaluated.candidates.size());
+            for (const auto mesh_index : selected->second) {
+                const auto mesh = meshes.begin() + mesh_index;
+                if ((stop).stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+
+                MaterialGeometrySource snapshot;
+                std::optional<asset::DataDiagnostic> geometry_error;
+                if (diagnostics::Failure snapshot_failure;
+                    !read_material_geometry_source(mesh->payload, snapshot, snapshot_failure)) {
+                    const auto &payload = mesh->payload;
+                    const bool reference_curve = payload.provider_id == "native" && payload.version == 1 &&
+                        (payload.format == "ff25.spline_mesh" || payload.format == "ff25.procedural_rest_mesh");
+                    if (!reference_curve || snapshot_failure.code != "semantic_unknown") {
+                        operation_failure = snapshot_failure;
+                        return false;
+                    }
+                    // 已有曲线来源门仅阻断本 mesh 的候选；不把原始网格当作变形后的材质帧。
+                    geometry_error = diagnostic(snapshot_failure.code.c_str(), snapshot_failure.message);
+                }
+                for (std::size_t c = 0; c < evaluated.candidates.size(); ++c) {
+                    auto &candidate = evaluated.candidates[c];
+                    if ((stop).stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+
+                    if (candidate.candidate_index >= evaluated.inspection.candidates.size() ||
+                        candidate.rule_index >=
+                            evaluated.inspection.candidates[candidate.candidate_index].input_candidates.size()) {
+                        operation_failure =
+                            diagnostics::Failure{"invalid_content", "Material inspection candidate is out of range"};
+                        return false;
+                    }
+                    const auto &entry = evaluated.inspection.candidates[candidate.candidate_index]
+                                            .input_candidates[candidate.rule_index];
+                    asset::MaterialVertexPreparation prepared;
+                    prepared.mesh_index = static_cast<std::uint32_t>(mesh_index);
+                    prepared.rule_id = entry.rule_id;
+                    prepared.algorithm = entry.algorithm;
+                    prepared.program = entry.program.value_or(std::string{});
+                    prepared.variant = entry.variant;
+                    prepared.instance_channels = candidate.instance_channels;
+                    prepared.selected = selected_input && *selected_input == c;
+
+                    const auto &cached_source_error = source_checks.find({*binding.material, c})->second;
+                    if (cached_source_error) {
+                        prepared.diagnostic = cached_source_error;
+                        binding.vertex_candidates.push_back(std::move(prepared));
+                        continue;
+                    }
+
+                    if (geometry_error) {
+                        prepared.diagnostic = geometry_error;
+                        binding.vertex_candidates.push_back(std::move(prepared));
+                        continue;
+                    }
+
+                    if (MaterialError attempt_material_1_failure; ![&]() -> bool {
+                        auto &cached_demand = vertex_demands[c];
+                        if (!cached_demand) {
+                            MaterialDemand demand(raw, packet);
+                            if (!demand.initialize(candidate.provider_inputs, attempt_material_1_failure) ||
+                                !validate_material_data_tables(demand.contract(),
+                                    candidate.bindings,
+                                    this->result.images,
+                                    attempt_material_1_failure)) {
+                                return false;
+                            }
+                            cached_demand.emplace(std::move(demand));
+                        }
+                        const auto &demand = *cached_demand;
+                        material::VertexMaterialInputs inputs;
+                        qcodex::asset_readers::ff25::native::MaterialError inputs_failure;
+                        if (!material_model_vertices(raw,
+                                packet,
+                                demand,
+                                prepared.rule_id,
+                                snapshot,
+                                *mesh,
+                                formats,
+                                candidate.vertex_channels,
+                                inputs,
+                                inputs_failure,
+                                scene,
+                                static_cast<std::uint32_t>(mesh_index),
+                                scene_poses)) {
+                            attempt_material_1_failure = inputs_failure;
+                            return false;
+                        }
+                        std::string mode;
+                        diagnostics::Failure mode_failure;
+                        if (!materials::declarations::optional(
+                                demand.contract(), "geometry", std::string{}, mode, mode_failure)) {
+                            attempt_material_1_failure = mode_failure;
+                            return false;
+                        }
+                        if (!mode.empty() && mode != "primary" && mode != "decoded_primary" && mode != "packed_card") {
+                            if (!entry.image_preparation) {
+                                attempt_material_1_failure = diagnostics::Failure{
+                                    "invalid_content", "Missing material image preparation report"};
+                                return false;
+                            }
+                            if (!std::holds_alternative<MaterialImagesReady>(*entry.image_preparation)) {
+                                attempt_material_1_failure = diagnostics::Failure{"required_input_missing",
+                                    qcodex::localization::message(
+                                        "message.material-preview.source_bound_material_images_are_unavailable")};
+                                return false;
+                            }
+                        }
+                        prepared.inputs = std::move(inputs);
+                        if (candidate.instance_channels) {
+                            if (!instance_sources) {
+                                MaterialInstanceReader reader(meshes, scene, stop);
+                                diagnostics::Failure reader_failure;
+                                if (!reader.initialize(reader_failure)) {
+                                    attempt_material_1_failure = reader_failure;
+                                    return false;
+                                }
+                                instance_sources.emplace(std::move(reader));
+                            }
+                            std::vector<asset::MaterialInstancePreparation> prepared_instances;
+                            diagnostics::Failure candidates_field_failure;
+                            if (!instance_sources->prepare(raw,
+                                    demand.contract(),
+                                    static_cast<std::uint32_t>(mesh_index),
+                                    candidate.instance_channels,
+                                    prepared_instances,
+                                    candidates_field_failure)) {
+                                attempt_material_1_failure = candidates_field_failure;
+                                return false;
+                            }
+                            prepared.instances = std::move(prepared_instances);
+                        }
+                        return true;
+                    }()) {
+                        if (const auto *source_failure =
+                                std::get_if<diagnostics::Failure>(&attempt_material_1_failure)) {
+                            const auto &e = *source_failure;
+                            if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                                operation_failure = MaterialError(e);
+                                return false;
+                            }
+                            prepared.inputs.reset();
+                            prepared.instances.clear();
+                            prepared.diagnostic = diagnostic(e.code.c_str(), e.message);
+                        } else if (const auto *input_failure =
+                                       std::get_if<MaterialInputError>(&attempt_material_1_failure)) {
+                            const auto &e = *input_failure;
+                            prepared.inputs.reset();
+                            prepared.instances.clear();
+                            if (e.operation == "native_frame.da2f_source27_weights") {
+                                // 此必需 float4 producer 失败后只保留程序描述；
+                                // common 层必须在 instantiate 之前看到来源不可用。
+                                std::string source_report;
+                                diagnostics::Failure report_failure;
+                                if (!serialize_record(e.report(), source_report, report_failure)) {
+                                    operation_failure = report_failure;
+                                    return false;
+                                }
+                                prepared.diagnostic = diagnostic("material_contract_unsatisfied", source_report);
+                                candidate.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                                candidate.source_diagnostic = prepared.diagnostic;
+                            } else {
+                                prepared.diagnostic = diagnostic("semantic_unknown", e.operation + ": " + e.detail);
+                            }
+                        } else {
+                            operation_failure = attempt_material_1_failure;
+                            return false;
+                        }
+                    }
+
+                    binding.vertex_candidates.push_back(std::move(prepared));
+                }
+            }
+        }
+
+        return true;
+    }
+    bool MaterialReader::acquire_image(std::uint32_t index,
+        const asset::ImageReadOptions &options,
+        const StreamReader &extract,
+        MaterialError &operation_failure,
+        std::stop_token cancel) {
+        if (cancel.stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
+
+        if (index >= this->result.images.size()) {
+            operation_failure = diagnostics::Failure{"invalid_content",
+                qcodex::localization::message("message.materials.material_image_index_exceeds_document")};
+            return false;
+        }
+        auto &record = this->result.images[index];
+        if (MaterialError attempt_material_1_failure; ![&]() -> bool {
+            ImageInput input;
+            diagnostics::Failure snapshot_failure;
+            if (!restore_image_payload(record.payload, input, snapshot_failure)) {
+                attempt_material_1_failure = snapshot_failure;
+                return false;
+            }
+            asset::ImageData decoded;
+            diagnostics::Failure decoded_failure;
+            if (!read_image(input, options, extract, decoded, decoded_failure, cancel)) {
+                attempt_material_1_failure = decoded_failure;
+                return false;
+            }
+            record.description = std::move(decoded);
+            record.diagnostic.reset();
+            return true;
+        }()) {
+            if (const auto *source_failure = std::get_if<diagnostics::Failure>(&attempt_material_1_failure)) {
+                const auto &e = *source_failure;
+                if (e.kind == diagnostics::FailureKind::cancelled || e.code == "source_changed") {
+                    operation_failure = MaterialError(e);
+                    return false;
+                }
+                record.diagnostic = diagnostic(e.code.c_str(), e.message);
+            } else {
+                operation_failure = attempt_material_1_failure;
+                return false;
+            }
+        }
+
+        return true;
+    }
+    bool MaterialReader::acquire_source_images(
+        const asset::ImageReadOptions &options, const StreamReader &extract, MaterialError &operation_failure) {
+
+        for (std::uint32_t index = 0; index < this->result.images.size(); ++index) {
+            if (!acquire_image(index, options, extract, operation_failure, stop)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+    bool MaterialReader::take(asset::AppearanceData &operation_output, MaterialError &operation_failure, bool inspect) {
+        QCODEX_MEASURE_SCOPE(Ff25::PublishMaterialAppearance);
+
+        for (std::uint32_t n = 0; n < this->result.materials.size(); ++n) {
+            if ((stop).stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+
+            MaterialProgramEvaluation *read_1;
+            if (!evaluate(n, read_1, operation_failure)) {
+                return false;
+            }
+            const auto &evaluated = (*read_1);
+            material_evidence::MaterialSnapshot support_source;
+            diagnostics::Failure support_source_failure;
+            if (!material_evidence::read(this->result.materials[n].payload, support_source, support_source_failure)) {
+                operation_failure = support_source_failure;
+                return false;
+            }
+            asset::MaterialAdaptation adaptation;
+            adaptation.selected = evaluated.source_selected.value_or(evaluated.selected);
+            for (const auto &resolution : evaluated.resolutions) {
+                asset::MaterialResolution result;
+                result.technique = resolution.technique;
+                if (resolution.diagnostic.state == "not_requested") {
+                    // 未请求准备不等同于算法未解决或真实来源失败；不创建可执行 instance。
+                    result.support.checked = false;
+                    result.source_preparation = asset::MaterialSourcePreparation::not_requested;
+                    adaptation.candidates.push_back(std::move(result));
+                    continue;
+                }
+                result.support.checked = true;
+                if (resolution.input) {
+                    const auto &candidate = evaluated.candidates[*resolution.input];
+                    result.source_preparation = candidate.source_preparation;
+                    // 支持判定来自启用行为与程序声明，不从后续编译或上传结果推断。
+                    MaterialPacket support_packet(support_source, this->result.images.size());
+                    MaterialDemand support_demand(support_source, support_packet);
+                    if (!support_demand.initialize(candidate.provider_inputs, operation_failure) ||
+                        !collect_unimplemented_material_outputs(support_demand,
+                            candidate.instance.algorithm == "material.surface_local_channels" &&
+                                candidate.instance.program == "local",
+                            result.support.issues,
+                            operation_failure)) {
+                        return false;
+                    }
+                    collect_cod_program_support(candidate.instance, result.support.issues);
+                    if (result.support.issues.empty()) {
+                        result.support.level = material::SupportLevel::complete;
+                    } else if (std::ranges::any_of(result.support.issues, [](const material::SupportIssue &issue) {
+                        return issue.severity == material::IssueSeverity::error;
+                    })) {
+                        result.support.level = material::SupportLevel::partial_blocked;
+                    } else {
+                        result.support.level = material::SupportLevel::partial_previewable;
+                    }
+                    if (candidate.source_preparation == asset::MaterialSourcePreparation::unavailable) {
+                        result.diagnostic = candidate.source_diagnostic;
+                        const auto &contract = support_demand.contract();
+                        if (contract.contains("geometry") && contract.at("geometry").is_string() &&
+                            contract.at("geometry").get_string() == "ordinary_da2f_mayhem") {
+                            // 此已选程序有必需的原生四 float producer。来源失败
+                            // 不改变已实现数学，但四类结果必须保留无法预览状态。
+                            result.support.level = material::SupportLevel::partial_blocked;
+                            result.support.issues.push_back({material::IssueSeverity::error,
+                                "input",
+                                candidate.source_diagnostic ? candidate.source_diagnostic->code
+                                                            : "required_input_missing",
+                                "source_preparation",
+                                candidate.source_diagnostic
+                                    ? candidate.source_diagnostic->message
+                                    : "The own da2f programme's required native source inputs are unavailable"});
+                        }
+                    }
+                    result.instance = candidate.instance;
+                } else {
+                    auto failure_report = resolution.diagnostic;
+                    if (resolution.technique && support_source.techset && support_source.techset_snapshot &&
+                        support_source.techset_snapshot->key == *support_source.techset) {
+                        // resolution 来自明确的提供方 draw 请求；保留实际技术和重建资格，不声称 observed。
+                        // 不从其它技术或来源借用缺失的 VS、PS 或摘要。
+                        MaterialNativeCandidateIdentity identity;
+                        identity.technique = *resolution.technique;
+                        if (evaluated.inspection.draw_request) {
+                            identity.native_selection = evaluated.inspection.draw_request->native_selection;
+                        }
+                        const auto &techniques = support_source.techset_snapshot->techniques;
+                        if (*resolution.technique < techniques.size() && techniques[*resolution.technique]) {
+                            identity.technique_present = true;
+                            const auto &native_technique = *techniques[*resolution.technique];
+                            for (const auto stage : {"vs", "ps"}) {
+                                bool present = false;
+                                for (const auto &shader : native_technique.shaders) {
+                                    if (shader && shader->stage == stage) {
+                                        identity.shaders.push_back({shader->stage,
+                                            shader->stream_state,
+                                            shader->key,
+                                            shader->dxbc_sha256,
+                                            shader->diagnostic});
+                                        present = true;
+                                    }
+                                }
+                                if (!present) {
+                                    identity.shaders.push_back({stage, "not_declared", {}, {}, {}});
+                                }
+                            }
+                        }
+                        failure_report.native_candidate_identity = std::move(identity);
+                    }
+                    std::string read_2;
+                    if (diagnostics::Failure read_2_failure;
+                        !serialize_record(failure_report, read_2, read_2_failure)) {
+                        operation_failure = read_2_failure;
+                        return false;
+                    }
+                    result.diagnostic = asset::DataDiagnostic{resolution.code, read_2};
+                    if (resolution.code == "native_draw_request_unavailable") {
+                        result.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                        result.support.checked = false;
+                        result.support.issues.push_back({material::IssueSeverity::error,
+                            "input",
+                            resolution.code,
+                            "native_draw_request",
+                            result.diagnostic->message});
+                        adaptation.candidates.push_back(std::move(result));
+                        continue;
+                    }
+                    const bool program_known = std::ranges::any_of(
+                        evaluated.inspection.family_recognition.candidates, [&](const auto &candidate) {
+                        return candidate.technique == resolution.technique && !candidate.programs.empty();
+                    });
+                    const bool native_inputs_blocked = resolution.diagnostic.state == "native_inputs_unavailable";
+                    result.support.level = program_known || native_inputs_blocked
+                        ? material::SupportLevel::partial_blocked
+                        : material::SupportLevel::unresolved;
+                    if (native_inputs_blocked) {
+                        // 只有来源身份和缺口已核验，未准备任何算法或 instance；后续原来源错误仍可覆盖此报告。
+                        result.support.checked = false;
+                        result.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                    }
+                    result.support.issues.push_back({material::IssueSeverity::error,
+                        native_inputs_blocked ? "input" : "interpretation",
+                        resolution.code,
+                        "native_program_inputs",
+                        result.diagnostic->message});
+                    // 未取得原始 shader 身份时，不能把未检查的输入误归入未知算法。
+                    bool identity_unavailable = support_source.techset && !support_source.techset_snapshot;
+                    if (resolution.technique && support_source.techset_snapshot) {
+                        const auto &techniques = support_source.techset_snapshot->techniques;
+                        if (*resolution.technique >= techniques.size() || !techniques[*resolution.technique]) {
+                            identity_unavailable = true;
+                        } else {
+                            for (const auto &shader : techniques[*resolution.technique]->shaders) {
+                                if (shader && (shader->stage == "vs" || shader->stage == "ps") &&
+                                    !shader->dxbc_sha256) {
+                                    identity_unavailable = true;
+                                }
+                            }
+                        }
+                    }
+                    if (identity_unavailable) {
+                        result.support.checked = false;
+                        result.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                        result.diagnostic = asset::DataDiagnostic{"shader_identity_unavailable",
+                            failure_report.native_candidate_identity
+                                ? "The original shader identity is unavailable; native program support was not checked; offline candidate: " +
+                                    read_2
+                                : "The original shader identity is unavailable; native program support was not checked"};
+                        result.support.issues = {{material::IssueSeverity::error,
+                            "source",
+                            "shader_identity_unavailable",
+                            "native_program_identity",
+                            result.diagnostic->message}};
+                    }
+                    if (!support_source.dependency_issues.empty()) {
+                        const auto &issue = support_source.dependency_issues.front();
+                        result.support.checked = false;
+                        result.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                        result.diagnostic = asset::DataDiagnostic{issue.diagnostic.code, issue.diagnostic.message};
+                        result.support.issues.clear();
+                        for (const auto &dependency_issue : support_source.dependency_issues) {
+                            result.support.issues.push_back({material::IssueSeverity::error,
+                                "source",
+                                dependency_issue.diagnostic.code,
+                                std::format("kind_{}_field_0x{:x}", dependency_issue.kind, dependency_issue.field),
+                                dependency_issue.diagnostic.message});
+                        }
+                    }
+                }
+                // 来源问题属于实际消费的技术，不能把其他技术的未加载描述符升级为本路径失败。
+                if (resolution.technique && support_source.techset_snapshot) {
+                    const auto &techniques = support_source.techset_snapshot->techniques;
+                    if (*resolution.technique < techniques.size() && techniques[*resolution.technique]) {
+                        for (const auto &shader : techniques[*resolution.technique]->shaders) {
+                            if (!shader || (shader->stage != "vs" && shader->stage != "ps") || !shader->diagnostic) {
+                                continue;
+                            }
+                            const auto &issue = *shader->diagnostic;
+                            result.support.issues.push_back({material::IssueSeverity::warning,
+                                "source",
+                                issue.code,
+                                "native_program_identity",
+                                std::format("technique {} {} shader {}: {}",
+                                    *resolution.technique,
+                                    shader->stage,
+                                    shader->key,
+                                    issue.message)});
+                        }
+                    }
+                }
+                adaptation.candidates.push_back(std::move(result));
+            }
+            this->result.materials[n].adaptation = std::move(adaptation);
+            if (inspect && !inspection_material(n, this->result.materials[n].inspection_json, operation_failure)) {
+                return false;
+            }
+        }
+        if (inspect) {
+            if (diagnostics::Failure report_failure;
+                !serialize_record(glz::obj{"schema", "qcodex.ff25-material-fields/1", "images", inspection_images()},
+                    this->result.inspection_json,
+                    report_failure)) {
+                operation_failure = report_failure;
+                return false;
+            }
+        }
+        operation_output = std::move(this->result);
+        return true;
+    }
+    bool MaterialReader::inspection_material(
+        std::uint32_t index, std::string &output, MaterialError &failure, bool include_images) {
+        if (index >= result.materials.size()) {
+            failure = diagnostics::Failure{"invalid_content", "Material index exceeds document"};
+            return false;
+        }
+        const auto &material = result.materials[index];
+        material_evidence::MaterialSnapshot raw;
+        if (diagnostics::Failure read_failure; !material_evidence::read(material.payload, raw, read_failure)) {
+            failure = read_failure;
+            return false;
+        }
+        PacketInspection packet_reads;
+        if (!MaterialPacket(raw, result.images.size()).inspect(packet_reads, failure)) {
+            return false;
+        }
+        ColourTechniques colour;
+        if (!inspect_material_techniques(raw, colour, failure)) {
+            return false;
+        }
+        MaterialProgramEvaluation *evaluation;
+        if (!evaluate(index, evaluation, failure)) {
+            return false;
+        }
+        material_evidence::Grouping grouping;
+        if (raw.techset_snapshot) {
+            grouping.techset = raw.techset_snapshot->key;
+        }
+        const auto detail = glz::merge{raw,
+            glz::obj{
+                "packet_reads", packet_reads, "colour_techniques", colour, "rule_admission", evaluation->inspection}};
+        const auto envelope =
+            glz::obj{"schema", "qcodex.ff25-material-fields/1", "material", detail, "grouping", grouping};
+        diagnostics::Failure encoded_failure;
+        const bool encoded = include_images
+            ? serialize_record(glz::merge{envelope, glz::obj{"images", inspection_images()}}, output, encoded_failure)
+            : serialize_record(envelope, output, encoded_failure);
+        if (!encoded) {
+            failure = encoded_failure;
+            return false;
+        }
+        return true;
+    }
+    std::vector<material_evidence::ImageInspection> MaterialReader::inspection_images() const {
+        std::vector<material_evidence::ImageInspection> images;
+        for (std::size_t n = 0; n < result.images.size(); ++n) {
+            const auto &record = result.images[n];
+            const auto &d = record.description;
+            images.push_back({n,
+                d.logical_key,
+                d.width,
+                d.height,
+                d.depth,
+                d.array_layers,
+                d.mip_count,
+                d.dxgi_format,
+                evidence_diagnostic(record.diagnostic)});
+        }
+        return images;
+    }
+    bool MaterialReader::inspection(std::uint32_t index, std::string &output, MaterialError &failure) {
+        return inspection_material(index, output, failure, true);
+    }
+} // namespace qcodex::asset_readers::ff25::native

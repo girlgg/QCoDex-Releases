@@ -1,0 +1,439 @@
+{
+  "program": "local",
+  "manifest": {
+    "description": {
+      "text_id": "material.text.reference_preview_of_scene_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "map_5f32_reference.hlsl",
+    "vertex_entry": "fivef32_vertex",
+    "fragment_entry": "fivef32_fragment",
+    "wire_fragment_entry": "fivef32_wireframe",
+    "coverage": "fivef32_coverage",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "libs": [
+      "mat_core",
+      "qcm_5f32_reference"
+    ],
+    "texture_availability": true,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1,
+        "editable": false,
+        "min": 1,
+        "max": 4
+      },
+      {
+        "name": "clock",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "l0_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l1_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l2_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "l3_native_roles",
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          4294967295,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "reference_cb30",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_cb4",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_scene_emission",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_dynamic_fade",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_fade",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_weather",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_media",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_screen",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_coverage",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.501960813999176,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_lut",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          0.0,
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_normal_cone",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_projection",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_ordinary",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_overlay",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_glint",
+        "type": "u32",
+        "default": 0
+      }
+    ],
+    "id": "material.map_5f32",
+    "version": 2,
+    "name": {
+      "text_id": "material.text.map_master_material",
+      "args": [
+        "5F32"
+      ]
+    },
+    "texture": [
+      {
+        "name": "bank0",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank1",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank2",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank3",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank4",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank5",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank6",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank7",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank8",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank9",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank10",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank11",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank12",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank13",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      },
+      {
+        "name": "bank14",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "filter": "linear",
+          "address_u": "repeat",
+          "address_v": "repeat"
+        }
+      }
+    ]
+  }
+}

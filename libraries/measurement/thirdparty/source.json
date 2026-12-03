@@ -1,0 +1,9 @@
+{
+  "name": "Tracy",
+  "version": "0.14.1",
+  "source": "https://github.com/wolfpld/tracy/releases/tag/v0.14.1",
+  "archive": "tracy-0.14.1.tar.gz",
+  "sha256": "bf4af567e9c7524d07f3caa745fad02fb33bd5694f11910750382d1efbb251c1",
+  "license": "BSD-3-Clause",
+  "tools": "tools/tracy/CMakeLists.txt; official capture with generated Windows stop-event/no-console hook; official csvexport unchanged"
+}

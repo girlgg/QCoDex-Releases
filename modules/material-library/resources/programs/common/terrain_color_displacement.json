@@ -1,0 +1,35 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_color_displacement",
+    "version": 1,
+    "name": "Terrain color and base displacement",
+    "description": "Use the original terrain color, optional raster color and hole mask, and prepared base displacement",
+    "shading_model": "unlit",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "vertex_entry": "terrain_displacement_vertex",
+    "deforms_vertices": true,
+    "mesh_source_buffer": true,
+    "source": "terrain_color_displacement.hlsl",
+    "libs": ["terrain_displacement", "terrain_coverage", "terrain_raster_inputs"],
+    "param": [
+      { "name": "mask_uv", "type": "vec4f", "default": [1, 1, 0, 0] },
+      { "name": "distance_fade", "type": "vec2f", "default": [0, 1] },
+      { "name": "raster_uv", "type": "vec4f", "default": [0, 0, 0, 0] },
+      { "name": "raster_color", "type": "f32", "default": 0 }
+    ],
+    "texture": [
+      { "name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1] },
+      {
+        "name": "hole_mask",
+        "required": false,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      { "name": "raster_coverage", "required": false, "view": "linear", "default": [0, 0, 0, 1] }
+    ]
+  }
+}

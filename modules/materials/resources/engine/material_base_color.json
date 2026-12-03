@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "engine.material_base_color",
+    "version": 1,
+    "name": "Material base color",
+    "description": "Display the declared base color texture when the native program needs source geometry",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": true,
+    "ray_surface": true,
+    "source": "material_base_color.hlsl",
+    "texture": [
+      {
+        "name": "color",
+        "required": true,
+        "view": "native",
+        "default": [1, 1, 1, 1]
+      }
+    ]
+  }
+}

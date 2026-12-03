@@ -1,0 +1,26 @@
+{
+  "oidn": {
+    "version": "2.5.1",
+    "archive": "oidn-2.5.1.x64.windows.zip",
+    "directory": "oidn-2.5.1.x64.windows",
+    "archive_sha256": "f11f91bc072a5e3a564515724cb72ab8fcfbc445c84a84c197ff9b16cc01396f",
+    "source": "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip",
+    "license": "Apache-2.0"
+  },
+  "optix": {
+    "version": "9.1.0",
+    "archive": "optix-9.1.0.tar.gz",
+    "directory": "optix-dev-f1f6dd803f3159992d248178f6e09421c6eb8b6d",
+    "archive_sha256": "c36d6e52289138685dcce77befb8f966d2761c6840556f6a04945b01700c8ebc",
+    "source": "https://github.com/NVIDIA/optix-dev/tree/f1f6dd803f3159992d248178f6e09421c6eb8b6d",
+    "license": "NVIDIA OptiX SDK license; public stubs BSD-3-Clause"
+  },
+  "cuda": {
+    "version": "13.0.96",
+    "archive": "cuda-cudart-13.0.96.zip",
+    "directory": "cuda_cudart-windows-x86_64-13.0.96-archive",
+    "archive_sha256": "a2ed875f9997aa24904fb70cc9db3acd9308433cde99bc8e63ec1271c9da31b4",
+    "source": "https://developer.download.nvidia.com/compute/cuda/redist/redistrib_13.0.2.json",
+    "license": "CUDA Toolkit EULA"
+  }
+}

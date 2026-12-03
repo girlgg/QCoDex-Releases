@@ -1,0 +1,24 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_color_holes",
+    "version": 1,
+    "name": "Terrain color and hole mask",
+    "description": "Project an original terrain color page and apply its declared nonzero hole mask",
+    "shading_model": "unlit",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "source": "terrain_color_holes.hlsl",
+    "param": [
+      {"name": "mask_uv", "type": "vec4f", "default": [1, 1, 0, 0]}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1]},
+      {
+        "name": "hole_mask", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}
+      }
+    ]
+  }
+}

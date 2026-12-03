@@ -1,0 +1,8 @@
+{
+  "name": "VulkanMemoryAllocator",
+  "version": "3.3.0",
+  "source": "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/tree/v3.3.0",
+  "license": "MIT",
+  "header_sha256": "19720eefa469c1fe4463cd798871bd39f7f13378da2e71a43ed8e71ac01ad6c6",
+  "mode": "Offline reused standalone header, no engine macros or dependencies; unmodified vendored bytes"
+}

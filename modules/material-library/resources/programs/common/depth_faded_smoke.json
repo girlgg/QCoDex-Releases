@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.depth_faded_smoke",
+    "version": 1,
+    "name": "Depth-faded smoke",
+    "description": "Composite the original smoke textures at the initial phase against scene depth",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "source": "depth_faded_smoke.hlsl",
+    "libs": ["smoke_scene_fade"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      { "name": "rgb_exponent", "type": "vec3f", "required": true, "default": [1, 1, 1] },
+      { "name": "tint", "type": "vec3f", "required": true, "default": [1, 1, 1] },
+      { "name": "horizontal_fade", "type": "vec2f", "required": true, "default": [0, 1] },
+      { "name": "vertical_fade", "type": "vec2f", "required": true, "default": [0, 1] },
+      { "name": "depth_fade", "type": "f32", "required": true, "default": 0 },
+      { "name": "opacity", "type": "f32", "required": true, "default": 0 },
+      { "name": "distortion", "type": "f32", "required": true, "default": 0 }
+    ],
+    "texture": [
+      { "name": "smoke", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" } },
+      { "name": "distortion_noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "repeat", "address_v": "repeat", "filter": "linear" } }
+    ]
+  }
+}

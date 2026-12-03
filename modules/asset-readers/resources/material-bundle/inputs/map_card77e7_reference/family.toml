@@ -1,0 +1,65 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+layer_capacity = 1
+layer_count_param = "layer_count"
+geometry = "packed_card"
+source_coordinates = true
+depth_prepared = true
+reflection_input = "external"
+
+[data.packed_card]
+primary_frame = true
+nonzero_scale = true
+
+[data.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = false
+
+[[data.floats]]
+resource = 61
+lanes = [0, 1, 2, 3]
+domain = "positive"
+
+[[data.floats]]
+resource = 62
+lanes = [0, 1, 2]
+
+[[data.floats]]
+resource = 62
+lanes = [3]
+domain = "signed_integer_convertible"
+
+[data.words]
+
+[data.words.c61]
+resource = 61
+
+[data.words.c62]
+resource = 62
+
+[data.words.c64]
+resource = 64
+
+[[data.passes]]
+technique = 0
+
+[data.passes.shaders]
+ps = "6f796e778f019d391a501b7a2d82f1514e782d9ebf890264e23eae2a51a42ee7"
+vs = "26fc5828cf1180f7bc0b5e84acdbd3c18edd92d5c759432f44fa25c9660171d5"
+
+[data.passes.state]
+blend = "opaque"
+two_sided = true
+depth_test = true
+depth_write = true

@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.angular_coat_surface",
+    "version": 1,
+    "name": "Angular coat surface",
+    "description": "Apply the authored UV color gradient and viewing angle with smudge-modulated smoothness",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "angular_coat_surface.hlsl",
+    "param": [
+      {"name": "first_color", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "second_color", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "grazing_color", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "gradient", "type": "vec4f", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "smudge_mapping", "type": "vec2f", "required": true, "default": [1, 0]}
+    ],
+    "texture": [
+      {"name": "smudge", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}}
+    ]
+  }
+}

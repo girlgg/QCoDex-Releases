@@ -1,0 +1,28 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.hair_card_color",
+    "version": 1,
+    "name": "Hair card color and coverage",
+    "description": "Evaluate the authored local color and coverage of a hair card",
+    "shading_model": "unlit",
+    "blend": "translucent",
+    "source": "hair_card_color.hlsl",
+    "param": [
+      {"name": "first_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "second_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "coverage_multiplier", "type": "f32", "default": 1},
+      {"name": "third_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "third_color_cutoff", "type": "f32", "default": 2}
+    ],
+    "texture": [
+      {
+        "name": "hair_card",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
+      }
+    ]
+  }
+}

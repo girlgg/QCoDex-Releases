@@ -1,0 +1,22 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.world_projected_grid_surface",
+    "version": 1,
+    "name": "World-projected grid surface",
+    "description": "Source grid sampled in a world plane selected by the geometric normal",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "world_projected_grid_surface.hlsl",
+    "vertex_entry": "projected_grid_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "tint", "type": "vec3f", "required": true, "default": [0.0, 0.0, 0.0]}
+    ],
+    "texture": [
+      {"name": "grid", "required": true, "view": "native", "default": [0.0, 0.0, 0.0, 1.0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}}
+    ]
+  }
+}

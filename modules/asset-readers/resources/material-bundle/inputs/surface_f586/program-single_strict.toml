@@ -1,0 +1,234 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+layer_count_params = ["f586s_source_layers", "f586s_runtime_count"]
+uv_transform = "reference"
+uv_source = "primary"
+diffusion_input = "linear_rgb"
+geometry = "primary"
+layer_capacity = 1
+colors = "white"
+
+[data.words]
+
+
+[data.words.f586s_l0_r85]
+
+resource = 85
+layer = 0
+
+[data.words.f586s_l0_r86]
+
+resource = 86
+layer = 0
+
+[data.words.f586s_l0_r87]
+
+resource = 87
+layer = 0
+
+[data.words.f586s_l0_r88]
+
+resource = 88
+layer = 0
+
+[data.words.f586s_l0_r89]
+
+resource = 89
+layer = 0
+
+[data.words.f586s_l0_r90]
+
+resource = 90
+layer = 0
+
+[data.words.f586s_l0_r91]
+
+resource = 91
+layer = 0
+
+[data.words.f586s_l0_r92]
+
+resource = 92
+layer = 0
+
+[data.words.f586s_l0_r93]
+
+resource = 93
+layer = 0
+
+[data.words.f586s_l0_r95]
+
+resource = 95
+layer = 0
+
+[data.words.f586s_r8]
+
+resource = 8
+
+[data.words.f586s_r36]
+
+resource = 36
+
+[data.words.f586s_r77]
+
+resource = 77
+
+[data.words.c8]
+
+resource = 8
+lanes = 4
+
+[data.words.l0_words]
+
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.l0_r86]
+
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.l0_r87]
+
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.l0_r88]
+
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.l0_r89]
+
+resource = 89
+lanes = 4
+layer = 0
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = false
+
+[[data.globals]]
+
+slot = "sss_noise"
+resource = 35
+view = "linear"
+required = false
+
+[data.globals.owner]
+
+program = "547b938866eb8ae3e7c220cd7b5c4873b76c9f86771dcca52d0bfce0de3b11e4"
+
+[[data.globals]]
+
+slot = "f586_h_lut"
+resource = 32
+view = "native"
+
+[[data.globals]]
+
+slot = "f586s_noise"
+resource = 35
+view = "linear"
+
+[[data.globals]]
+
+slot = "f586_sg_angular"
+resource = 40
+view = "linear"
+
+[[data.globals]]
+
+slot = "f586_sg_roughness"
+resource = 41
+view = "linear"
+
+[[data.local_images]]
+
+slot = "f586s_prefix_r5"
+resource = 5
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[data.local_images.when]
+
+resource = 8
+word = 1
+bits_set = 6
+
+[[data.local_images]]
+
+slot = "f586s_l0_gate"
+resource = 81
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "f586s_l0_color"
+resource = 71
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "f586s_l0_normal"
+resource = 72
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.local_images]]
+
+slot = "f586s_l0_side"
+resource = 78
+view = "native"
+dimension = "d2"
+array_layers = 1
+
+[[data.passes]]
+
+technique = 0
+
+[data.passes.shaders]
+
+ps = "dda5893b8bff6615af969b6dd2ad5deab2e42d6392e963f7cf46ae2db829be0b"
+
+[data.layer_outputs]
+
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+ready_response = false
+weights = "none"
+emission = false
+weight_mask = false
+height = "none"
+mean_free_path = true
+side_response = true
+execution_presence = true
+
+[data.uv_fields]
+
+l0_uv = 0

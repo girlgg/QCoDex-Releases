@@ -1,0 +1,18 @@
+{
+  "program": "neutral",
+  "manifest": {
+    "id": "engine.geometry",
+    "version": 1,
+    "name": "Neutral geometry",
+    "description": "Opaque neutral shading for inspecting unbound surface geometry",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "geometry_material.hlsl",
+    "map_surface_lightmap": true,
+    "map_static_decals": true,
+    "ray_surface": true,
+    "ray_camera_only": true,
+    "param": [{"name":"inspection_mode","type":"u32","default":3,"editable":false}]
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.standard",
+    "version": 1,
+    "ray_surface": true,
+    "name": {
+      "text_id": "material.standard.name"
+    },
+    "description": {
+      "text_id": "material.standard.description"
+    },
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "standard.hlsl",
+    "param": [
+      {
+        "name": "base_color",
+        "label": {
+          "text_id": "material.standard.base_color"
+        },
+        "type": "vec3f",
+        "default": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "editable": true,
+        "ui": "color",
+        "min": 0.0,
+        "max": 1.0
+      },
+      {
+        "name": "metallic",
+        "label": {
+          "text_id": "material.standard.metallic"
+        },
+        "type": "f32",
+        "default": 0.0,
+        "editable": true,
+        "min": 0.0,
+        "max": 1.0
+      },
+      {
+        "name": "roughness",
+        "label": {
+          "text_id": "material.standard.roughness"
+        },
+        "type": "f32",
+        "default": 0.5,
+        "editable": true,
+        "min": 0.03,
+        "max": 1.0
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.standard.emission"
+        },
+        "type": "vec3f",
+        "default": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "editable": true,
+        "ui": "color",
+        "min": 0.0
+      }
+    ]
+  }
+}

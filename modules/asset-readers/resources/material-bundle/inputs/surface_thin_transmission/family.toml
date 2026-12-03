@@ -1,0 +1,151 @@
+# Provider-owned native inputs. Consumed by the referenced mother program.
+
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+
+geometry = "decoded_primary"
+colors = "native_alpha"
+color_scope = "replicated_coverage_scalar"
+main_technique = 18
+layer_capacity = 1
+uv_source = "primary"
+uv_transform = "animated_local"
+uv_clamp = true
+opacity_output = "optical_accumulation"
+scene_depth_response = false
+bindless_texture_mix = false
+diffusion_input = "encoded"
+
+[[data.globals]]
+
+slot = "brdf_energy"
+resource = 31
+view = "linear"
+required = true
+
+[[data.passes]]
+
+technique = 19
+
+[data.passes.shaders]
+
+ps = "ef4395fecf76b34dd3a94aed71dc26f24557913cb64267848a1701e42f3c69e2"
+
+[data.state]
+
+blend = "additive"
+two_sided = false
+depth_test = true
+depth_write = false
+shared_blend = true
+
+[data.layer_outputs]
+
+require = ["active", "color_sample", "normal_sample", "ready_response"]
+base_required = true
+color_transform = "multiply"
+tint_mask = false
+smoothness_remap = false
+weights = "all"
+height = "none"
+weight_mask = false
+emission = false
+mean_free_path = false
+side_response = false
+execution_presence = false
+side_mix = false
+side_extra = false
+side_film = false
+instance_overrides = false
+ready_response = true
+
+[[data.local_operands]]
+
+operand = "transmission_log"
+scope = "base"
+
+[data.words]
+
+
+[data.words.c8]
+
+resource = 8
+
+[data.words.r85]
+
+resource = 85
+
+[data.words.r86]
+
+resource = 86
+
+[data.words.r87]
+
+resource = 87
+
+[data.words.r88]
+
+resource = 88
+
+[data.words.r89]
+
+resource = 89
+
+[[data.floats]]
+
+resource = 48
+lanes = [0]
+domain = "nonnegative"
+
+[[data.local_images]]
+
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+
+slot = "transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+required = true
+
+[[data.local_images]]
+
+slot = "side"
+resource = 78
+layer = 0
+role = "ready_thickness"
+view = "native"
+required = true
+
+[[data.local_images]]
+
+slot = "gate"
+resource = 81
+layer = 0
+role = "gate"
+view = "native"
+required = true

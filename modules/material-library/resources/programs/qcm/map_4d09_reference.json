@@ -1,0 +1,108 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_4d09_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_surface"
+    },
+    "description": {
+      "text_id": "material.text.static_reference_preview_of_map_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "masked",
+    "coverage": "evaluate_coverage",
+    "source": "map_4d09_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_4d09_reference"
+    ],
+    "vertex_entry": "map_4d09_vertex",
+    "fragment_entry": "map_4d09_fragment",
+    "wire_fragment_entry": "map_4d09_wire",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "coverage_controls",
+        "type": "vec4f",
+        "default": [
+          1,
+          0,
+          1,
+          0.5019607843137255
+        ]
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          0.04
+        ],
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0.35,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "l0_coverage",
+        "view": "native",
+        "default": [
+          1,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "l0_tint",
+        "view": "native",
+        "default": [
+          1,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "l0_side",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "l0_gate",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    ]
+  }
+}

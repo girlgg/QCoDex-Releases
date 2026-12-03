@@ -1,0 +1,1053 @@
+{
+  "program": "packed_blend_d886_native",
+  "manifest": {
+    "shading_model": "packed_native_anisotropic",
+    "blend": "opaque",
+    "source": "packed_layered_d886_native.hlsl",
+    "libs": [
+      "mat_core",
+      "iw24_layered_primary",
+      "iw24_anisotropic_primary"
+    ],
+    "texture": [
+      {
+        "name": "color",
+        "label": {
+          "text_id": "material.text.color_and_a_reflectance"
+        },
+        "base_color": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "tint_mask",
+        "label": {
+          "text_id": "material.text.r_color_tint_mask"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "normal",
+        "label": {
+          "text_id": "material.text.g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "opacity",
+        "label": {
+          "text_id": "material.text.r_alpha_clipping"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface_mask",
+        "label": {
+          "text_id": "material.text.rgb_surface_layer_blend_mask"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface1_color",
+        "label": {
+          "text_id": "material.text.surface_layer_1_color_and_a_reflectance"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface1_normal",
+        "label": {
+          "text_id": "material.text.surface_layer_1_g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "surface2_color",
+        "label": {
+          "text_id": "material.text.surface_layer_2_color_and_a_reflectance"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface2_normal",
+        "label": {
+          "text_id": "material.text.surface_layer_2_g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "surface3_color",
+        "label": {
+          "text_id": "material.text.surface_layer_3_color_and_a_reflectance"
+        },
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface3_normal",
+        "label": {
+          "text_id": "material.text.surface_layer_3_g_a_normal_and_r_smoothness"
+        },
+        "view": "linear",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ]
+      },
+      {
+        "name": "surface1_opacity",
+        "label": {
+          "text_id": "material.text.surface_layer_1_r_blend_weight"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface2_opacity",
+        "label": {
+          "text_id": "material.text.surface_layer_2_r_blend_weight"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "surface3_opacity",
+        "label": {
+          "text_id": "material.text.surface_layer_3_r_blend_weight"
+        },
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "emission",
+        "label": {
+          "text_id": "material.text.base_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "surface1_emission",
+        "label": {
+          "text_id": "material.text.layer_1_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "surface2_emission",
+        "label": {
+          "text_id": "material.text.layer_2_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "surface3_emission",
+        "label": {
+          "text_id": "material.text.layer_3_rgb_emission"
+        },
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      {
+        "name": "ff24_brdf_energy",
+        "label": "FF24 codeImages[33] BRDF energy LUT",
+        "view": "linear",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "native_angular_mask",
+        "label": "Local angular-response mask",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_surface1_angular_mask",
+        "label": "Original surface1 angular preload",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_surface2_angular_mask",
+        "label": "Original surface2 angular preload",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_surface3_angular_mask",
+        "label": "Original surface3 angular preload",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_occlusion",
+        "label": "Native resource4 blue occlusion",
+        "view": "linear",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "native_anisotropy_map",
+        "label": "原生方向、强度和法线偏移图",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          0,
+          0
+        ]
+      }
+    ],
+    "param": [
+      {
+        "name": "tint_mask_enabled",
+        "label": {
+          "text_id": "material.text.native_tint_mask"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "tint",
+        "label": {
+          "text_id": "material.text.linear_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "normal_strength",
+        "label": {
+          "text_id": "material.text.normal_strength"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "face_oriented_normal",
+        "label": {
+          "text_id": "material.text.native_sh_front_back_normal"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "smoothness_scale",
+        "label": {
+          "text_id": "material.text.smoothness_scale"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "smoothness_bias",
+        "label": {
+          "text_id": "material.text.smoothness_bias"
+        },
+        "type": "f32",
+        "default": 0.35,
+        "editable": false
+      },
+      {
+        "name": "reflectance_scale",
+        "label": {
+          "text_id": "material.text.reflectance_scale"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "reflectance_bias",
+        "label": {
+          "text_id": "material.text.reflectance_bias"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "transmission_enabled",
+        "label": {
+          "text_id": "material.text.per_channel_transmission"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "absorption_tint",
+        "label": {
+          "text_id": "material.text.linear_transmission_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "absorption_factor",
+        "label": {
+          "text_id": "material.text.absorption_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "thickness",
+        "label": {
+          "text_id": "material.text.transmission_thickness"
+        },
+        "type": "f32",
+        "default": 0.003921568859368563,
+        "editable": false
+      },
+      {
+        "name": "thickness_map_enabled",
+        "label": {
+          "text_id": "material.text.native_thickness_texture"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "thickness_factor",
+        "label": {
+          "text_id": "material.text.thickness_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "coverage_map_enabled",
+        "label": {
+          "text_id": "material.text.native_coverage_mask"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "layer_enabled",
+        "label": {
+          "text_id": "material.text.native_second_transmission_layer"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "native_normal_projection",
+        "label": {
+          "text_id": "material.text.native_tangent_normal_reconstruction"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "premultiplied_coverage",
+        "label": {
+          "text_id": "material.text.native_premultiplied_coverage"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "layer_tint",
+        "label": {
+          "text_id": "material.text.second_layer_linear_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_normal_strength",
+        "label": {
+          "text_id": "material.text.second_layer_normal_strength"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "layer_smoothness_scale",
+        "label": {
+          "text_id": "material.text.second_layer_smoothness_scale"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "layer_smoothness_bias",
+        "label": {
+          "text_id": "material.text.second_layer_smoothness_bias"
+        },
+        "type": "f32",
+        "default": 0.35,
+        "editable": false
+      },
+      {
+        "name": "layer_reflectance_scale",
+        "label": {
+          "text_id": "material.text.second_layer_reflectance_scale"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "layer_reflectance_bias",
+        "label": {
+          "text_id": "material.text.second_layer_reflectance_bias"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "layer_absorption_tint",
+        "label": {
+          "text_id": "material.text.second_layer_linear_transmission_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "layer_absorption_factor",
+        "label": {
+          "text_id": "material.text.second_layer_absorption_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "layer_thickness_factor",
+        "label": {
+          "text_id": "material.text.second_layer_thickness_coefficient"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "surface_mask_enabled",
+        "label": {
+          "text_id": "material.text.native_rgb_layer_mask"
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "surface1_words",
+        "label": {
+          "text_id": "material.text.surface_layer_1_words"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface1_uv_control",
+        "label": {
+          "text_id": "material.text.surface_layer_1_uv_control"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          1006648320
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface1_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_1_coefficients"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0.35
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface1_normal_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_1_normal_and_sequence_parameters"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface1_tint",
+        "label": {
+          "text_id": "material.text.surface_layer_1_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_words",
+        "label": {
+          "text_id": "material.text.surface_layer_2_words"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_uv_control",
+        "label": {
+          "text_id": "material.text.surface_layer_2_uv_control"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          1006648320
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_2_coefficients"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0.35
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_normal_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_2_normal_and_sequence_parameters"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_tint",
+        "label": {
+          "text_id": "material.text.surface_layer_2_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_words",
+        "label": {
+          "text_id": "material.text.surface_layer_3_words"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_uv_control",
+        "label": {
+          "text_id": "material.text.surface_layer_3_uv_control"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          1006648320
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_3_coefficients"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0.35
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_normal_coefficients",
+        "label": {
+          "text_id": "material.text.surface_layer_3_normal_and_sequence_parameters"
+        },
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_tint",
+        "label": {
+          "text_id": "material.text.surface_layer_3_tint"
+        },
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface0_words",
+        "label": {
+          "text_id": "material.text.native_base_uv_record"
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          1967040,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "emission_coefficients",
+        "label": {
+          "text_id": "material.text.base_native_emission_coefficient"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "emission_exposed",
+        "label": {
+          "text_id": "material.text.base_emission_exposure_branch"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "surface1_emission_coefficients",
+        "label": {
+          "text_id": "material.text.layer_1_native_emission_coefficient"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface1_emission_exposed",
+        "label": {
+          "text_id": "material.text.layer_1_emission_exposure_branch"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "surface2_emission_coefficients",
+        "label": {
+          "text_id": "material.text.layer_2_native_emission_coefficient"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface2_emission_exposed",
+        "label": {
+          "text_id": "material.text.layer_2_emission_exposure_branch"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "surface3_emission_coefficients",
+        "label": {
+          "text_id": "material.text.layer_3_native_emission_coefficient"
+        },
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "surface3_emission_exposed",
+        "label": {
+          "text_id": "material.text.layer_3_emission_exposure_branch"
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "surface_emission_exposure",
+        "label": {
+          "text_id": "material.text.workbench_emission_exposure_input"
+        },
+        "type": "f32",
+        "default": 1,
+        "editable": false
+      },
+      {
+        "name": "native_angular_words",
+        "label": "Native angular-response coefficients",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "native_base_uv_control",
+        "label": "Original static base UV control words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface0_tint_words",
+        "label": "Original surface0 tint words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface1_tint_words",
+        "label": "Original surface1 tint words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface2_tint_words",
+        "label": "Original surface2 tint words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface3_tint_words",
+        "label": "Original surface3 tint words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface1_coefficients",
+        "label": "Original surface1 coefficient words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface2_coefficients",
+        "label": "Original surface2 coefficient words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_surface3_coefficients",
+        "label": "Original surface3 coefficient words",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      },
+      {
+        "name": "native_anisotropy_words",
+        "label": "原始 resource37 float 字",
+        "type": "vec4u",
+        "required": true,
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false
+      }
+    ],
+    "id": "material.layered",
+    "version": 2,
+    "name": {
+      "text_id": "material.text.iw_layered_surface"
+    },
+    "description": "Own PSd886/VS8d7 static colour2/normal4 source,33C/34T/700B and opaque own prepass. Original R52 RG direction/B strength/A normal bias and raw float2 C37 feed its independently recovered anisotropic primary denominator. Source-local authored reference; native frame/scene/SH and complete sampling remain partial.",
+    "ray_surface": true
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_composed_atlas_surface",
+    "version": 1,
+    "name": "Composed terrain atlas surface",
+    "description": "Preview complete local atlas footprints on the authored height mesh",
+    "shading_model": "terrain_ordinary_raster",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "source": "terrain_composed_atlas_surface.hlsl",
+    "libs": ["terrain_coverage", "terrain_raster_inputs", "terrain_atlas_inputs"],
+    "param": [
+      { "name": "mask_uv", "type": "vec4f", "default": [1, 1, 0, 0] },
+      { "name": "raster_uv", "type": "vec4f", "default": [0, 0, 0, 0] }
+    ],
+    "texture": [
+      { "name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1] },
+      {
+        "name": "hole_mask",
+        "required": false,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      { "name": "raster_coverage", "required": true, "view": "linear", "default": [0, 0, 0, 1] },
+      {
+        "name": "atlas_color",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "atlas_surface",
+        "required": true,
+        "view": "linear",
+        "default": [0, 0.5, 1, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "atlas_normal_xz",
+        "required": true,
+        "view": "linear",
+        "default": [0.5, 0.5, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "authored_normal",
+        "required": false,
+        "view": "linear",
+        "default": [0, 0, 0, 0],
+        "load_only": true
+      }
+    ]
+  }
+}

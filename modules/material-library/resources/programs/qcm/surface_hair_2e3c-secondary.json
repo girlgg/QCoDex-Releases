@@ -1,0 +1,1280 @@
+{
+  "program": "secondary",
+  "manifest": {
+    "description": {
+      "text_id": "material.text.retains_the_two_layer_local_preview_uses_its_own_formulas_instance_scene_sampling_and_geometry",
+      "args": [
+        "0",
+        "1",
+        "ambient/main/local/RT0",
+        "GPU",
+        "SSS"
+      ]
+    },
+    "shading_model": "surface_hair16c_reference",
+    "blend": "opaque",
+    "source": "surface_hair_secondary_preview.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_hair_16c_response",
+      "qcm_hair_16c_local",
+      "qcm_native_bank9"
+    ],
+    "texture_availability": true,
+    "program_variants": [
+      {
+        "key": "own_s_d",
+        "source": "surface_hair_secondary_full.hlsl",
+        "sample_frequency": "sample",
+        "when_u32": {
+          "full_profile": 1
+        },
+        "input_preparation": {
+          "grid_scale": [
+            1,
+            1
+          ],
+          "required_sample_count": 4,
+          "libs": [],
+          "params": [],
+          "resources": [
+            {
+              "id": "local_visibility",
+              "shape": {
+                "kind": "texture2d_array",
+                "format": "r32_float",
+                "layers": 1
+              }
+            }
+          ],
+          "main_bindings": [
+            {
+              "binding": 2,
+              "resource": "local_visibility",
+              "access": "sampled_texture2d_array"
+            }
+          ],
+          "compute": {
+            "source": "surface_hair16c_visibility.hlsl",
+            "entry": "cs_visibility",
+            "workgroup_size": [
+              8,
+              8,
+              1
+            ],
+            "bindings": [
+              {
+                "binding": 2,
+                "resource": "local_visibility",
+                "access": "write_storage_texture"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "source_inputs_origin",
+        "label": {
+          "text_id": "material.text.timeinstancecolor_source_missing_explicit_preview_not_original_values",
+          "args": [
+            "UV",
+            "/",
+            "/",
+            "0",
+            "1",
+            "native"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "secondary_inputs_origin",
+        "label": {
+          "text_id": "material.text.coordinatesource_missing_explicit_preview_not_original",
+          "args": [
+            "secondary",
+            "/basis",
+            "0",
+            "1",
+            "VS varying"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "runtime_layer_count",
+        "label": {
+          "text_id": "material.text.original_record_loop_count_this_preview_must_explicitly_select",
+          "args": [
+            "+36",
+            "2"
+          ]
+        },
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "secondary_uv_scale",
+        "label": {
+          "text_id": "material.text.primary_to_preview_scale_no_physical_units",
+          "args": [
+            "mesh UV",
+            "secondary UV"
+          ]
+        },
+        "type": "vec2f",
+        "default": [
+          1,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "secondary_uv_offset",
+        "label": {
+          "text_id": "material.text.primary_to_preview_offset_units",
+          "args": [
+            "mesh UV",
+            "secondary UV",
+            "UV"
+          ]
+        },
+        "type": "vec2f",
+        "default": [
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "secondary_normal_basis",
+        "label": {
+          "text_id": "material.text.independent_normaltwo_row_preview_input_not_a_angle",
+          "args": [
+            "secondary",
+            "basis",
+            "XY/ZW",
+            "UV"
+          ]
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          0,
+          0,
+          1
+        ],
+        "editable": true
+      },
+      {
+        "name": "uv_time",
+        "label": {
+          "text_id": "material.text.original_semantic_time_endpoint_units_unrecovered_preview_value",
+          "args": [
+            "scene504.w"
+          ]
+        },
+        "type": "f32",
+        "default": 0,
+        "editable": true
+      },
+      {
+        "name": "instance_scope_flags",
+        "label": {
+          "text_id": "material.text.same_two_layer_selector_words_offset_tint",
+          "args": [
+            "instance t8@192+4k",
+            "bit2",
+            "/bit3"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "instance_uv_offsets",
+        "label": {
+          "text_id": "material.text.same_original_offset_word_consumed_only_by",
+          "args": [
+            "instance t8@12+24k",
+            "half2",
+            "bit2"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "instance_tint_words",
+        "label": {
+          "text_id": "material.text.same_original_tint_word_consumed_only_by",
+          "args": [
+            "instance t8@8+24k",
+            "half11/11/10",
+            "bit3"
+          ]
+        },
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": true
+      },
+      {
+        "name": "color_factor",
+        "label": {
+          "text_id": "material.text.bridge_color_multiplier_not_a_captured_original_instance_value",
+          "args": [
+            "preview lighting",
+            "post-loop"
+          ]
+        },
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "editable": true,
+        "min": 0,
+        "max": 4
+      },
+      {
+        "name": "full_profile",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.material_path_preserves_the_two_layer_color_preview_its_own_lighting_reference",
+          "args": [
+            "0",
+            "1",
+            "S/D"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "own_origin",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.geometry_scene_and_instance_semantic_source_missing_explicit_authored_preview",
+          "args": [
+            "0",
+            "1"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "own_quad_origin",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.same_current_raster_derivative_semantic_eligibility_not_original_neighbors",
+          "args": [
+            "quad",
+            "coarse",
+            "native"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "own_sampler_origin",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.local_sampling_policy_explicit_authored_preview",
+          "args": [
+            "Linear/Repeat",
+            "Linear/Clamp LUT"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "instance_packet",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_instance_scale_words_real_carrier",
+          "args": [
+            "t24",
+            "E-half2/E-half",
+            "C-packed3/C-half",
+            "U32"
+          ]
+        }
+      },
+      {
+        "name": "instance_mask",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.instance_selector_mask_independent_of",
+          "args": [
+            "t24",
+            "bit index"
+          ]
+        }
+      },
+      {
+        "name": "instance_bit_index",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.instance_bit_selection_index_original",
+          "args": [
+            "&31"
+          ]
+        }
+      },
+      {
+        "name": "instance_prefix_flags",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.low_bit_word_original_conversion_and_criterion",
+          "args": [
+            "t24 prefix",
+            "8",
+            "&6"
+          ]
+        }
+      },
+      {
+        "name": "instance_height",
+        "type": "vec2f",
+        "default": [
+          0,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_scene_space_and_units_unrecovered",
+          "args": [
+            "t24 height offset/scale"
+          ]
+        }
+      },
+      {
+        "name": "scene20_flags",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_independent_color_blend_selector_word",
+          "args": [
+            "E bit4/C bit5"
+          ]
+        }
+      },
+      {
+        "name": "scene20_color_weight",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_scene_blend_and_weight_linear_weight_uncalibrated",
+          "args": [
+            "RGB",
+            "RGB"
+          ]
+        }
+      },
+      {
+        "name": "scene23_x",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_scene_baseline_units_unrecovered",
+          "args": [
+            "height"
+          ]
+        }
+      },
+      {
+        "name": "position_scale",
+        "type": "f32",
+        "default": 1,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.explicit_preview_unit_scale_from_world_camera_relative_position_to_original_scene_position"
+        }
+      },
+      {
+        "name": "camera9_z",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_control_coefficient_explicit_preview_input",
+          "args": [
+            "coarse-normal roughness"
+          ]
+        }
+      },
+      {
+        "name": "scene7",
+        "type": "vec3f",
+        "default": [
+          0.1,
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_independent_surface_response_input_does_not_cancel_other_computation",
+          "args": [
+            "scene7 x/y/z",
+            "y=z=1"
+          ]
+        }
+      },
+      {
+        "name": "entity_gain",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_four_independent_gains",
+          "args": [
+            "entity8/12/16/terminal scale"
+          ]
+        }
+      },
+      {
+        "name": "entity32",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_color_controls",
+          "args": [
+            "entity32 RGB/A S"
+          ]
+        }
+      },
+      {
+        "name": "entity48",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_color_controls",
+          "args": [
+            "entity48 RGB/A D"
+          ]
+        }
+      },
+      {
+        "name": "probe_position_radius",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          10
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_scene_positionradius_same_space_as_camera_relative_position",
+          "args": [
+            "probe",
+            "XYZ/",
+            "preview"
+          ]
+        }
+      },
+      {
+        "name": "probe_packed_position",
+        "type": "vec2u",
+        "default": [
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_two_words_original_half_precision_decoding",
+          "args": [
+            "probe packed position"
+          ]
+        }
+      },
+      {
+        "name": "scene196",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_independent_scene_position_input",
+          "args": [
+            "scene196"
+          ]
+        }
+      },
+      {
+        "name": "scene8",
+        "type": "vec4f",
+        "default": [
+          0,
+          1,
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_sphere_and_related_fields_original_order_preserved",
+          "args": [
+            "ambient",
+            "strength/height"
+          ]
+        }
+      },
+      {
+        "name": "self_visibility",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_and_independent_geometry_lighting_inputs_not_completed",
+          "args": [
+            "selfvis RGB",
+            "selfvis1",
+            "D/S"
+          ]
+        }
+      },
+      {
+        "name": "irradiance",
+        "type": "vec3f",
+        "default": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_semantic_scene_input_not_completed",
+          "args": [
+            "irradz",
+            "ambient S/D"
+          ]
+        }
+      },
+      {
+        "name": "highlight_direction",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_original_special_kernel_input",
+          "args": [
+            "highlight_dir_vis",
+            "front/back"
+          ]
+        }
+      },
+      {
+        "name": "scene42_y",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_mode_currently_supports_s_own_literal_branch",
+          "args": [
+            "screen",
+            "<1"
+          ]
+        }
+      },
+      {
+        "name": "scene30",
+        "type": "vec2f",
+        "default": [
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_independent_two_gains",
+          "args": [
+            "light/exposure"
+          ]
+        }
+      },
+      {
+        "name": "scene30_w",
+        "type": "i32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_scene_integer_not_transported_through",
+          "args": [
+            "exponent word",
+            "F32"
+          ]
+        }
+      },
+      {
+        "name": "scene724_x",
+        "type": "i32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_correction_selection_currently_supports_and_explicitly_rejects_other_values",
+          "args": [
+            "0"
+          ]
+        }
+      },
+      {
+        "name": "scene24_flags",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_lighting_only_recovered_branches_supported",
+          "args": [
+            "/weather runtime word"
+          ]
+        }
+      },
+      {
+        "name": "main_direction",
+        "type": "vec3f",
+        "default": [
+          0.4,
+          0.3,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_primary_light_unnormalized_direction_scene_space",
+          "args": [
+            "preview"
+          ]
+        }
+      },
+      {
+        "name": "main_radiance",
+        "type": "vec3f",
+        "default": [
+          1,
+          0.9,
+          0.8
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_primary_light_linear_not_completed",
+          "args": [
+            "RGB radiance",
+            "response"
+          ]
+        }
+      },
+      {
+        "name": "main_visibility",
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_primary_light_scene_endpoint_explicit_input",
+          "args": [
+            "visibility",
+            "preview shadow-free"
+          ]
+        }
+      },
+      {
+        "name": "main_control",
+        "type": "vec2f",
+        "default": [
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_independent_input",
+          "args": [
+            "control.w / smoothness multiplier"
+          ]
+        }
+      },
+      {
+        "name": "main_smoothness_mode",
+        "type": "i32",
+        "default": 2,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_primary_light_integer_semantics",
+          "args": [
+            "smoothness mode"
+          ]
+        }
+      },
+      {
+        "name": "scene84",
+        "type": "vec2f",
+        "default": [
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_two_lobe_independent_coefficients",
+          "args": [
+            "scene84 z/w"
+          ]
+        }
+      },
+      {
+        "name": "reflection_source",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.reflection_acquisition_current_environment_real_sampling_not_original",
+          "args": [
+            "1",
+            "latlong",
+            "cubemap descriptor"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "aux_controls",
+        "type": "vec4f",
+        "default": [
+          1,
+          1,
+          1,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_cannot_be_inferred_from",
+          "args": [
+            "camera8.z / scene133.z / scene273.x/y",
+            "MFP0"
+          ]
+        }
+      },
+      {
+        "name": "local_count",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.independent_authored_light_record_list_count_actual_empty_or_single_record_supported_not_a_captured",
+          "args": [
+            "0",
+            "1",
+            "native"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "local_record_origin",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.authored_preview_sources_for_original_record_fields",
+          "args": [
+            "tube-light"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "local_record_flags",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_light_record_selector_word_current_bounded_domain_with_disabled",
+          "args": [
+            "+48",
+            "0x10000",
+            "eligible bit16",
+            "distance-fade bit26"
+          ]
+        }
+      },
+      {
+        "name": "local_instance_visibility_word",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_instance_selector_word_current_bounded_domain_other_independent_instance_branches_unconnected",
+          "args": [
+            "t11",
+            "+24",
+            "0",
+            "visibility"
+          ]
+        }
+      },
+      {
+        "name": "local_axis",
+        "type": "vec3f",
+        "default": [
+          0.2,
+          0,
+          0
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_axis_camera_relative_scene_space",
+          "args": [
+            "local tube",
+            "XYZ",
+            "preview"
+          ]
+        }
+      },
+      {
+        "name": "local_position",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_position_same_space_as",
+          "args": [
+            "local tube",
+            "XYZ",
+            "position"
+          ]
+        }
+      },
+      {
+        "name": "local_rgb",
+        "type": "vec3f",
+        "default": [
+          1,
+          0.7,
+          0.4
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_linear",
+          "args": [
+            "local",
+            "radiance RGB"
+          ]
+        }
+      },
+      {
+        "name": "local_shape",
+        "type": "vec3f",
+        "default": [
+          0.1,
+          1,
+          1
+        ],
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_7",
+          "args": [
+            "radius / distance-add / smoothness multiplier"
+          ]
+        }
+      },
+      {
+        "name": "local_medium_word",
+        "type": "u32",
+        "default": 64504,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_other_unrecovered_branches_rejected",
+          "args": [
+            "medium low16 sentinel 64504"
+          ]
+        }
+      },
+      {
+        "name": "noise_phase",
+        "type": "f32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.original_noise_layer_phase_units_unrecovered_still_actually_executes_operations",
+          "args": [
+            "scene39.z",
+            "4",
+            "Load"
+          ]
+        }
+      },
+      {
+        "name": "noise_origin",
+        "type": "u32",
+        "default": 0,
+        "editable": true,
+        "label": {
+          "text_id": "material.text.explicit_preview_sources_for_original_and_sampling_contracts",
+          "args": [
+            "source35",
+            "raster/phase"
+          ]
+        },
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "l0_native_roles",
+        "label": {
+          "text_id": "material.text.current_file_roles_mapped_to_local_texture_slots"
+        },
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "l1_native_roles",
+        "label": {
+          "text_id": "material.text.current_file_roles_mapped_to_local_texture_slots"
+        },
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "prefix_native_roles",
+        "label": {
+          "text_id": "material.text.current_file_roles_mapped_to_local_texture_slots"
+        },
+        "type": "vec4u",
+        "default": [
+          4294967295,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "texture": [
+      {
+        "name": "bank0",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "0"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "base_color": true
+      },
+      {
+        "name": "bank1",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "1"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank2",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "2"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank3",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "3"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank4",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "4"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank5",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "5"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank6",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "6"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank7",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "7"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "bank8",
+        "label": {
+          "text_id": "material.text.current_material_local_texture_alias",
+          "args": [
+            "8"
+          ]
+        },
+        "view": "linear",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "brdf_energy",
+        "label": {
+          "text_id": "material.text.original_energy_actual",
+          "args": [
+            "global t31 B/A",
+            "LUT",
+            "RGBA16F Native"
+          ]
+        },
+        "view": "native",
+        "dimension": "d2",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "source_noise",
+        "label": {
+          "text_id": "material.text.original_four_real_noise_actual",
+          "args": [
+            "global t35",
+            "Load",
+            "R8 Native array"
+          ]
+        },
+        "view": "native",
+        "dimension": "d2_array",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      }
+    ],
+    "id": "material.surface_hair_2e3c",
+    "version": 3,
+    "name": {
+      "text_id": "material.text.hair_surface_master_material",
+      "args": [
+        "2E3C"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lz4/source.json" qcodex_lz4_manifest)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lz4/source.json")
+foreach(name lz4.c lz4.h LICENSE)
+    string(JSON expected GET "${qcodex_lz4_manifest}" sha256 "${name}")
+    file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lz4/${name}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Bundled LZ4 checksum mismatch: ${name}")
+    endif()
+endforeach()
+add_library(qcodex_lz4 STATIC thirdparty/lz4/lz4.c)
+target_include_directories(qcodex_lz4 PUBLIC thirdparty/lz4)
+add_library(qcodex_compression STATIC src/oodle.cpp src/lz4.cpp src/zlib.cpp)
+add_library(QCoDex::Compression ALIAS qcodex_compression)
+target_include_directories(qcodex_compression PUBLIC include)
+target_link_libraries(qcodex_compression PUBLIC QCoDex::DiagnosticContracts
+    PRIVATE QCoDex::Io QCoDex::LocalizationContracts qcodex_lz4)
+
+# The bundled Windows Qt kit exports its prefixed zlib C API from QtCore.
+find_package(Qt6ZlibPrivate 6.12.0 EXACT QUIET)
+if(TARGET Qt6::ZlibPrivate)
+    target_link_libraries(qcodex_compression PRIVATE Qt6::Core Qt6::ZlibPrivate)
+else()
+    find_package(ZLIB REQUIRED)
+    target_link_libraries(qcodex_compression PRIVATE ZLIB::ZLIB)
+endif()

@@ -1,0 +1,89 @@
+{
+  "program": "watch_rtt",
+  "manifest": {
+    "id": "material.standard",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.iw_standard_surface"
+    },
+    "description": {
+      "text_id": "material.text.color_ga_normal_masked_tint_encoded_reflectance_and_smoothness_iw_workflow"
+    },
+    "source": "ff24_watch_rtt.hlsl",
+    "shading_model": "packed_lit",
+    "ray_surface": true,
+    "blend": "opaque",
+    "libs": [
+      "mat_core"
+    ],
+    "param": [
+      {
+        "name": "watch_rtt_gain",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_apply_pre_exposure",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_pre_exposure",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_color",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_emission_color",
+        "type": "vec3f",
+        "default": [
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "watch_instance_emission_gain",
+        "type": "f32",
+        "default": 0,
+        "required": true,
+        "editable": false
+      }
+    ],
+    "texture": [
+      {
+        "name": "watch_lcd",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true
+      }
+    ]
+  }
+}

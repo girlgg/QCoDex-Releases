@@ -1,0 +1,110 @@
+# Actual PSda2f / VS5874 source-local material/transport contract.
+# Required native MAYHEM fourfloat vertex values remain unavailable from files.
+format = "ff25.material-inputs"
+version = 1
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+[data]
+geometry = "ordinary_da2f_mayhem"
+layer_capacity = 1
+layer_count_param = "layer_count"
+layer_activation = "execution_enabled"
+layer_execution_bit = 12
+surface_consumers = "local_six"
+[data.weight_consumers]
+base = "unconsumed"
+later = "unconsumed"
+[data.layer_outputs]
+base_required = true
+require = ["color_sample", "normal_sample"]
+weights = "none"
+tint_mask = false
+smoothness_remap = false
+emission = false
+height = "none"
+weight_mask = false
+mean_free_path = true
+side_response = false
+side_film = false
+side_extra = false
+ready_response = "unconsumed"
+execution_presence = "unconsumed"
+instance_overrides = "unconsumed"
+color_transform = "multiply"
+
+[data.words.prefix]
+resource = 8
+lanes = 4
+
+[data.words.words]
+resource = 85
+lanes = 4
+layer = 0
+
+[data.words.r86]
+resource = 86
+lanes = 4
+layer = 0
+
+[data.words.r87]
+resource = 87
+lanes = 4
+layer = 0
+
+[data.words.r88]
+resource = 88
+lanes = 4
+layer = 0
+
+[data.words.r89]
+resource = 89
+lanes = 4
+layer = 0
+
+[[data.local_images]]
+slot = "color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "mfp"
+resource = 78
+layer = 0
+role = "diffuse_transport"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "atlas_normal"
+resource = 12
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.globals]]
+slot = "native_brdf_energy"
+resource = 35
+source_profile = "code_images_35"
+shader_sha256 = ["da2f938bcbf4b00bfbc405d42c9d96a5f23b41eb37953565c813d3ca5d73c749"]
+view = "linear"
+required = true

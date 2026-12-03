@@ -1,0 +1,209 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "material.map_5c275_reference",
+    "version": 1,
+    "name": {
+      "text_id": "material.text.map_material"
+    },
+    "description": {
+      "text_id": "material.text.reference_preview_of_surfaces"
+    },
+    "shading_model": "surface_lit",
+    "blend": "opaque",
+    "two_sided": true,
+    "source": "map_5c275_reference.hlsl",
+    "libs": [
+      "mat_core",
+      "qcm_5c275_reference"
+    ],
+    "vertex_entry": "fivec_vertex",
+    "fragment_entry": "fivec_fragment",
+    "wire_fragment_entry": "fivec_wireframe",
+    "coverage": "fivec_coverage",
+    "material_vertex_channels": 1,
+    "deforms_vertices": false,
+    "param": [
+      {
+        "name": "constant_registers",
+        "type": {
+          "vec4u_array": 256
+        },
+        "default": 0
+      },
+      {
+        "name": "layer_count",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "clock",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_pose",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_frame",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      {
+        "name": "reference_distance",
+        "type": "f32",
+        "default": 1.0
+      },
+      {
+        "name": "reference_weather",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_profile",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_glint",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reference_screen",
+        "type": "vec4f",
+        "default": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "reference_cached_lod",
+        "type": "f32",
+        "default": 0.0
+      },
+      {
+        "name": "reference_sampler",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_coverage",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.501960813999176,
+          1e-06
+        ]
+      },
+      {
+        "name": "reference_lighting",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_composition",
+        "type": "u32",
+        "default": 1
+      },
+      {
+        "name": "reference_selfvis",
+        "type": "vec4f",
+        "default": [
+          1.0,
+          1.0,
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "name": "reference_lgv",
+        "type": "u32",
+        "default": 2097151
+      },
+      {
+        "name": "reference_normal_derivatives",
+        "type": "f32",
+        "default": 1.0
+      }
+    ],
+    "texture": [
+      {
+        "name": "l0_color",
+        "view": "native",
+        "default": [
+          1.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        "base_color": true
+      },
+      {
+        "name": "l0_normal",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_coverage",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_tint",
+        "view": "native",
+        "default": [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      {
+        "name": "l0_mfp",
+        "view": "native",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "name": "l0_gate",
+        "view": "native",
+        "default": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ]
+  }
+}

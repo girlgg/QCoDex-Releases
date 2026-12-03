@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.masked_hair_card_color",
+    "version": 1,
+    "name": "Masked hair card color",
+    "description": "Evaluate the authored card color and the original depth cutout",
+    "shading_model": "unlit",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "source": "hair_card_color.hlsl",
+    "param": [
+      {"name": "first_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "second_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "coverage_multiplier", "type": "f32", "default": 1}
+    ],
+    "texture": [
+      {
+        "name": "hair_card",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
+      }
+    ]
+  }
+}

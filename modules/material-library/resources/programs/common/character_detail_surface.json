@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_detail_surface",
+    "version": 1,
+    "name": "Character detail surface",
+    "description": "Evaluate original character color, tangent normals and smoothness with the selected detail array layer",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "character_detail_surface.hlsl",
+    "vertex_entry": "character_detail_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "detail_slices_low", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "detail_slices_high", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "detail_scale", "type": "f32", "required": true, "default": 1},
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "normal_ao", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler_share_with": "color"},
+      {"name": "detail_layers", "dimension": "d2_array", "required": true, "view": "native",
+        "default": [0.5, 0.5, 0, 0], "sampler_share_with": "color"},
+      {"name": "regions", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "color"}
+    ]
+  }
+}
