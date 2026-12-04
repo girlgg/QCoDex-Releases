@@ -164,6 +164,7 @@ namespace qcodex::asset_readers::ff25::native {
         if (group.empty() &&
             (program == "ff25.local_layers.mfp_screen_current" ||
                 program == "ff25.local_layers.mfp_screen_relocated" ||
+                program == "ff25.local_layers.model_local_mfp_reference" ||
                 program == "ff25.local_layers.side_mfp_screen_current")) {
             return &mfp_screen_parameters;
         }
@@ -2401,6 +2402,8 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_current", "", 0},
             {"ff25.local_layers.mfp_screen_four_tint_remap", "", 0},
             {"ff25.local_layers.mfp_screen_tint_remap", "", 0},
+            {"ff25.local_layers.model_local_mfp_reference", "", 0},
+            {"ff25.local_layers.model_local_side_reference", "", 0},
             {"ff25.local_layers.object_frame_local_side", "", 2},
             {"ff25.local_layers.opaque_local_visibility_dual", "", 7},
             {"ff25.local_layers.opaque_local_visibility_relocated_scene", "", 7},

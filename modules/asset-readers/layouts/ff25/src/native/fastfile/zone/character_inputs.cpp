@@ -125,31 +125,33 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 120, 14, 0x1dc1680, operation_failure)) {
+            // 0x20d3ef0 读取 0xd8 字节根，属性之后的图像引用从 +0x80 开始。
+            const std::size_t tail_shift = v.size == 216 ? 8 : 0;
+            if (!c.asset_pointer(v, 120 + tail_shift, 14, 0x1dc1680, operation_failure)) {
                 return false;
             }
 
-            if (!string_field(c, v, 128, 0x1e7e120, operation_failure)) {
+            if (!string_field(c, v, 128 + tail_shift, 0x1e7e120, operation_failure)) {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 136, 8, 0x1ddf480, operation_failure)) {
+            if (!c.asset_pointer(v, 136 + tail_shift, 8, 0x1ddf480, operation_failure)) {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 144, 8, 0x1ddf480, operation_failure)) {
+            if (!c.asset_pointer(v, 144 + tail_shift, 8, 0x1ddf480, operation_failure)) {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 152, 375, 0x1dfbb80, operation_failure)) {
+            if (!c.asset_pointer(v, 152 + tail_shift, 375, 0x1dfbb80, operation_failure)) {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 160, 58, 0x1df1a50, operation_failure)) {
+            if (!c.asset_pointer(v, 160 + tail_shift, 58, 0x1df1a50, operation_failure)) {
                 return false;
             }
 
-            return counted(c, v, 176, 168, 16, false, 0x1e7e120, operation_failure, pair325);
+            return counted(c, v, 176 + tail_shift, 168 + tail_shift, 16, false, 0x1e7e120, operation_failure, pair325);
         }
         bool suit(Context &ctx, View object, diagnostics::Failure &operation_failure) {
             if (!read_feature_data_array(ctx, object, operation_failure)) {
@@ -2052,9 +2054,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         const auto size = kind == 81 && c.alternative(WireLayout::suit_fields)
             ? (c.alternative(WireLayout::suit_compact_fields) ? 9600 : 9832)
-            : kind == 211 && c.alternative(WireLayout::operator_tail)     ? 232
-            : kind == 337 && c.alternative(WireLayout::objective_root360) ? 360
-                                                                          : it->size;
+            : kind == 211 && c.alternative(WireLayout::operator_tail)         ? 232
+            : kind == 212 && c.alternative(WireLayout::operator_skin_root216) ? 216
+            : kind == 337 && c.alternative(WireLayout::objective_root360)     ? 360
+                                                                              : it->size;
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
         if (!c.read(size, read_1, operation_failure)) {
             return false;

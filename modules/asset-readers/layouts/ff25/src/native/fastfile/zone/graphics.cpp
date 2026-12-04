@@ -2,6 +2,7 @@
 // Physical material bodies from vm.rs and shader bodies from registry/misc;
 // retain their serialized buffers, typed fields and source bindings.
 #include "zone.hpp"
+#include "../../material_layout.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     namespace {
@@ -322,31 +323,31 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             return loaded;
         }
-        bool material(Context &c, View v, diagnostics::Failure &operation_failure) {
+        bool material(Context &c, View v, MaterialLayout layout, diagnostics::Failure &operation_failure) {
             std::uint64_t discriminator;
-            if (!c.field<std::uint64_t>(v, 0x18, discriminator, operation_failure, 0x1e6b4d0)) {
+            if (!c.field<std::uint64_t>(v, layout.offset(0x18), discriminator, operation_failure, 0x1e6b4d0)) {
                 return false;
             }
             std::uint8_t read_1;
-            if (!c.field<std::uint8_t>(v, 0x68, read_1, operation_failure, 0x1e6b4d0)) {
+            if (!c.field<std::uint8_t>(v, layout.offset(0x68), read_1, operation_failure, 0x1e6b4d0)) {
                 return false;
             }
             std::uint8_t read_2;
-            if (!c.field<std::uint8_t>(v, 0x69, read_2, operation_failure, 0x1e6b4d0)) {
+            if (!c.field<std::uint8_t>(v, layout.offset(0x69), read_2, operation_failure, 0x1e6b4d0)) {
                 return false;
             }
             const auto a = read_1, b = read_2;
             std::uint8_t read_3;
-            if (!c.field<std::uint8_t>(v, 0x6d, read_3, operation_failure, 0x1e6b4d0)) {
+            if (!c.field<std::uint8_t>(v, layout.offset(0x6d), read_3, operation_failure, 0x1e6b4d0)) {
                 return false;
             }
             std::uint8_t read_4;
-            if (!c.field<std::uint8_t>(v, 0x6e, read_4, operation_failure, 0x1e6b4d0)) {
+            if (!c.field<std::uint8_t>(v, layout.offset(0x6e), read_4, operation_failure, 0x1e6b4d0)) {
                 return false;
             }
             const auto count = read_3, d = read_4;
             if (!c.asset_pointer(v,
-                    0x20,
+                    layout.offset(0x20),
                     discriminator == 0x1000000 ? 125 : 13,
                     discriminator == 0x1000000 ? 0x1e2ba70 : 0x1e6d300,
                     operation_failure)) {
@@ -354,12 +355,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
 
             if (std::optional<View> validated_view;
-                !array(c, v, 0x28, a, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
+                !array(c, v, layout.offset(0x28), a, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
                 return false;
             }
             if (std::optional<View> validated_view; !array(c,
                     v,
-                    0x30,
+                    layout.offset(0x30),
                     count,
                     8,
                     true,
@@ -372,21 +373,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             if (std::optional<View> validated_view;
-                !array(c, v, 0x38, b, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
+                !array(c, v, layout.offset(0x38), b, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
                 return false;
             }
             if (std::optional<View> validated_view;
-                !array(c, v, 0x40, d, 16, true, 0x1e6b4d0, validated_view, operation_failure)) {
+                !array(c, v, layout.offset(0x40), d, 16, true, 0x1e6b4d0, validated_view, operation_failure)) {
                 return false;
             }
             if (!c.with_stream(3, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
                 std::optional<View> operation_checked;
-                return array(ctx, v, 0x48, 1, 32, true, 0x1e6b4d0, operation_checked, operation_failure);
+                return array(ctx, v, layout.offset(0x48), 1, 32, true, 0x1e6b4d0, operation_checked, operation_failure);
             }, operation_failure)) {
                 return false;
             }
 
-            return c.asset_pointer(v, 0x50, 171, 0x1dfd150, operation_failure);
+            return c.asset_pointer(v, layout.offset(0x50), 171, 0x1dfd150, operation_failure);
         }
         bool movie_descriptor(Context &c, View v, diagnostics::Failure &operation_failure) {
             const bool alternate = v.size == 48;
@@ -493,8 +494,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     }
     bool walk_graphics(Context &ctx, diagnostics::Failure &operation_failure) {
         const auto kind = ctx.kind;
+        const auto material_root =
+            kind == 10 && ctx.alternative(WireLayout::material_root112) ? material_root112 : material_root120;
         std::pair<View, bool> read_1;
-        if (!ctx.read(kind == 10                         ? 120
+        if (!ctx.read(kind == 10                         ? material_root.root_size
                     : kind == 11                         ? 40
                     : kind == 12                         ? 64
                     : kind == 46                         ? 448
@@ -514,7 +517,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         return ctx.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
             switch (kind) {
             case 10: {
-                if (!material(c, header, operation_failure)) {
+                if (!material(c, header, material_root, operation_failure)) {
                     return false;
                 }
 

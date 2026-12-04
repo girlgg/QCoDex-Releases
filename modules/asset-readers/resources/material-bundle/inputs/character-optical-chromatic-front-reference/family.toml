@@ -25,7 +25,7 @@ shared_blend = true
 slot = "brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177"]
+shader_keys = ["28e17433e2649fc1"]
 view = "linear"
 required = true
 
@@ -33,7 +33,7 @@ required = true
 slot = "thin_film"
 resource = 36
 source_profile = "code_images_36"
-shader_sha256 = ["22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177"]
+shader_keys = ["28e17433e2649fc1"]
 view = "native"
 required = true
 when = { resource = 85, word = 0, bits_set = 32768 }
@@ -41,8 +41,8 @@ when = { resource = 85, word = 0, bits_set = 32768 }
 [[data.passes]]
 technique = 19
 [data.passes.shaders]
-ps = "9aac2676a8cd50f4160b3bb7646a9362688a1ed67e7e2990948b3f80fbb385cd"
-vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+ps = "7c4f2a6620f1b138"
+vs = "6685e1c666c46590"
 
 [data.words.c8]
 resource = 8

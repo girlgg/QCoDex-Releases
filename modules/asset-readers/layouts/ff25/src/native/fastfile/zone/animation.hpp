@@ -39,6 +39,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
         diagnostics::Failure &operation_failure);
     bool asset267(Context &, View, diagnostics::Failure &operation_failure);
     bool water_union(Context &, View, diagnostics::Failure &operation_failure);
+    /// @brief 读取现版 MP 选择项 8、10 的 32 字节事件载荷。
+    bool read_xanim_expanded_event_rows(Context &, View, diagnostics::Failure &);
+    /// @brief 读取现版 MP 选择项 16 的 96 字节事件载荷。
+    bool read_xanim_expanded_event_config(Context &, View, diagnostics::Failure &);
     bool water_1f9c4c0(Context &, View, diagnostics::Failure &operation_failure);
     bool water_1f1e6a0(Context &, View, diagnostics::Failure &operation_failure);
     std::uint32_t event_rva(std::uint32_t);

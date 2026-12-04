@@ -35,7 +35,10 @@ namespace qcodex::asset_readers::ff24::native::rules {
     };
     bool state(const MaterialTechnique &technique, State &operation_output, RuleFailure &operation_failure);
     /// @brief 只在指定 stage 唯一且原始 DXBC 摘要一致时匹配，不按 shader 名称选择。
-    bool stage_matches(const MaterialTechnique &, std::string_view stage, std::string_view sha);
+    /// @brief 读取私有 shader 描述符起始处的原生键，零表示未声明有效键。
+    std::uint64_t shader_native_key(const MaterialShader &);
+    /// @brief 核对材质键指定的阶段程序及当前原生 technique 中的阶段声明。
+    bool stage_matches(const MaterialTechnique &, std::string_view stage, std::string_view program);
     bool positive_half(std::uint32_t, float &operation_output, RuleFailure &operation_failure);
     bool finite_half(std::uint32_t, float &operation_output, RuleFailure &operation_failure);
     bool words(const Block &, std::array<std::uint32_t, 4> &operation_output, RuleFailure &operation_failure);

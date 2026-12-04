@@ -1125,15 +1125,15 @@ namespace qcodex::asset_readers::ff24::native::rules {
             }
             has_layers |= read_8 != 0;
         }
-        const bool weapon_height = profile.pixel == "dafc561c63e977ec44d695e75535c7b4d93474b624531321c1c7318b5766e0c2";
+        const bool weapon_height = profile.pixel == "0000000000000000";
         // PS77c 的 R1 / R0 是两份独立表面；后续 own reader 核验原字，不进入通用 layer fold。
         const bool weapon_two_surface =
-            profile.pixel == "77c3707a2d339e9df455a6fe7335f1e09f4729bdbe9c35db22918b7651135eb9";
+            profile.pixel == "2731eebc50ca3a8d";
         std::optional<MaterialLayers> layered;
         if (has_layers) {
             if (!weapon_height && !weapon_two_surface &&
-                profile.pixel != "c6299ad1356d88eff7cb9e6b6c326a80da7bdaaef595acda15c9aab60f3f215a" &&
-                profile.pixel != "ddbdac1e76fe0e4842389e0b66072d5a4fc818c916e16274f7fc537d1f32a01d") {
+                profile.pixel != "0000000000000000" &&
+                profile.pixel != "0000000000000000") {
                 operation_failure = Issue{"transparent_layers",
                     qcodex::localization::message(
                         "message.material-specialized.additional_absorption_thickness_layers_of_this_transparent_program_are_unrecovered")};

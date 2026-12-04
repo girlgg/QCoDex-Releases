@@ -26,7 +26,7 @@ namespace qcodex::asset_readers::ff25::native {
     };
     /// @brief World 主体中反射探针头的位移，调用方已核对 World 主体布局。
     constexpr std::uint32_t world_reflection_probe_table_offset(std::size_t world_size) {
-        return world_size == 0xb370 ? 0x5ab8u : world_size == 0xc528 ? 0x5cb8u : 0x5cc0u;
+        return world_size == 0xb370 ? 0x5ab8u : world_size == 0xc528 || world_size == 0xbeb0 ? 0x5cb8u : 0x5cc0u;
     }
     /// @brief 原候选号及其分区描述引用。首项是静态 World 选用的配对。
     struct WorldReflectionProbeRoute {
@@ -108,6 +108,7 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = WorldSourceLayout{0x57b0, 0x6ac8, 0x64d8};
             return true;
         }
+        case 0xbeb0:
         case 0xc530: {
             operation_output = WorldSourceLayout{0x59b8, 0x7c88, 0x7698};
             return true;

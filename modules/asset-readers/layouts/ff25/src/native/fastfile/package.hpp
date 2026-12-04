@@ -7,9 +7,6 @@
 #include <qcodex/catalog/contracts.hpp>
 #include <deque>
 
-namespace qcodex::asset_readers::ff25::native {
-    class ShaderReader;
-}
 namespace qcodex::asset_readers::ff25::native::fastfile {
     struct LoadedZone {
         asset::SourceReceipt source;
@@ -55,8 +52,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     /**
      * @brief 一次同步内容读取的冻结目录借用；只在本对象存活时解析新的外部资产引用。
      * @note 读取图只弱引用请求。已读取的来源和租约由图拥有，不把 IReferences 借用放进共享缓存。
-     * techset_shaders 仅借用于当前同步地图读取，必须先于请求构造且后于请求析构；缺席保持依赖歧义。
-     * 完整等值发生项的来源与实际程序租约由结果图拥有，不延长该借用。
+     * 材质和 TechSet 引用在原生可见范围内按类型和原生键选择。
      */
     class PackageRequest final {
     public:
@@ -72,19 +68,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             const catalog::IReferences *,
             std::stop_token,
             asset::GeometryReadProgressSink = {},
-            DependencySelection = DependencySelection::unique,
-            native::ShaderReader *techset_shaders = nullptr);
+            DependencySelection = DependencySelection::unique);
         /** @brief 在同一冻结目录内读取伴随资产，复用原世界来源已核验的可见范围。
          * @param[in] world_request 持有原世界范围的同步来源请求。
          * @param[in] world_zone 已读取的原世界来源，按物理修订和区域核对范围。
          * @param[in] dependency_selection 伴随资产自己的原生依赖选择策略。
-         * @param[in] techset_shaders 本次伴随读取借用的离线原程序读取器。
          * @note 图、依赖选择和已解析资产属于各自请求。
          */
         PackageRequest(const PackageRequest &world_request,
             const LoadedZone &world_zone,
-            DependencySelection dependency_selection,
-            native::ShaderReader *techset_shaders);
+            DependencySelection dependency_selection);
         /** @brief 在本会话固定的目录、来源及取消上下文中读取；dependencies 仅选择前置加载策略。 */
         bool open(const std::filesystem::path &,
             zone::Scope,
@@ -136,10 +129,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::size_t,
             std::optional<zone::View> &operation_output,
             diagnostics::Failure &operation_failure) const;
+        /// @brief 按原生类型和键读取注册资产，材质图像允许复用同键的真实发生项。
         bool assets_by_name(std::uint32_t,
             std::uint64_t,
             std::optional<zone::View> &operation_output,
-            diagnostics::Failure &operation_failure) const;
+            diagnostics::Failure &operation_failure,
+            bool material_image = false) const;
         /** @brief 返回本图已验证的完整外部引用；多个不同目录发生项不能任选其一。 */
         bool asset_reference(zone::View, std::optional<asset::AssetRef> &, diagnostics::Failure &) const;
         /** @brief 返回完整值等价组去重后的完整来源引用；普通拥有型值不借用 IReferences，供依赖发布与准备命中复核，不改变字段代表。 */
@@ -148,11 +143,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         void append_equivalent_dependencies(std::vector<asset::AssetRef> &) const;
         /** @brief 按文件字段声明的完整脚本哈希恢复文本；码域候选须通过原生 XXH3 身份核验。 */
         bool script_string(const LoadedZone &, std::uint64_t, std::string &, diagnostics::Failure &) const;
+        /** @brief 读取原生资产槽；材质图像可按原生键从加载链或冻结来源取得完整注册的图像。 */
         bool asset_field(zone::View,
             std::size_t,
             std::uint32_t,
             std::optional<zone::View> &operation_output,
-            diagnostics::Failure &operation_failure) const;
+            diagnostics::Failure &operation_failure,
+            bool material_image = false) const;
 
     private:
         friend class PackageLoader;
@@ -164,7 +161,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::uint64_t,
             std::optional<zone::View> &,
             diagnostics::Failure &,
-            const LoadedZone * = nullptr) const;
+            const LoadedZone * = nullptr,
+            bool material_image = false) const;
         bool append(const PackageGraph &, diagnostics::Failure &) const;
         bool registered_target(zone::View, zone::View &operation_output, diagnostics::Failure &operation_failure) const;
         std::deque<LoadedZone> native_zones;

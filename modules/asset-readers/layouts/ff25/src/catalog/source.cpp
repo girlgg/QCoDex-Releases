@@ -413,7 +413,7 @@ namespace qcodex::asset_readers::ff25 {
                     path, std::move(key), std::move(name), std::move(observation), std::move(components)};
                 if (!native::container_source(path) &&
                     !iw_fastfile::index_memory(*files.front(),
-                        files.size() > 1 ? files[1].get() : nullptr,
+                        ff::patch_payload(files),
                         result.index_memory_bytes,
                         operation_failure,
                         cancel)) {
@@ -1496,8 +1496,7 @@ namespace qcodex::asset_readers::ff25 {
                           references,
                           stop,
                           {},
-                          ff::PackageRequest::DependencySelection::equal_values,
-                          &shaders) {}
+                          ff::PackageRequest::DependencySelection::equal_values) {}
                 bool read(std::span<const asset::AssetRef> refs,
                     asset::ModelMaterialBatch &output,
                     diagnostics::Failure &failure,
@@ -1562,7 +1561,7 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 asset::ModelMaterialBatch result;
                 static_cast<asset::SourceReceipt &>(result) = primary.source;
-                native::MaterialReader reader(*graph, stop, *this->programs, &shaders);
+                native::MaterialReader reader(*graph, stop, *this->programs);
                 std::uint32_t slot = 0;
                 for (const auto &ref : refs) {
                     if (stop.stop_requested()) {
@@ -1754,6 +1753,8 @@ namespace qcodex::asset_readers::ff25 {
                     return true;
                 };
                 asset::ModelGeometry decoded_input_value;
+                const bool allow_unresolved_materials = options.allow_unresolved_preview_materials &&
+                    !options.native_fields && (options.materials || options.shaders || options.images);
                 if (!native::read_model(*graph,
                         *record.header,
                         options.lod,
@@ -1770,7 +1771,9 @@ namespace qcodex::asset_readers::ff25 {
                 },
                         decoded_input_value,
                         operation_failure,
-                        cancel)) {
+                        cancel,
+                        native::ModelAssemblyPurpose::model,
+                        allow_unresolved_materials)) {
                     return false;
                 }
                 auto decoded = std::move(decoded_input_value);
@@ -2210,8 +2213,7 @@ namespace qcodex::asset_readers::ff25 {
                     references,
                     cancel,
                     {},
-                    dependency_selection,
-                    read_shaders && options.preview_instance ? &shaders : nullptr);
+                    dependency_selection);
                 qcodex::asset_readers::ff25::catalog_detail::Occurrence target_input_value;
                 if (!occurrence(ref, target_input_value, operation_failure)) {
                     return false;

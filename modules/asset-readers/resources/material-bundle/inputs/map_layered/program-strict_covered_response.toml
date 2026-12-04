@@ -40,8 +40,8 @@ depth_write = false
 technique = 0
 
 [data.passes.shaders]
-ps = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
-vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -188,6 +188,6 @@ required = true
 coverage_only = true
 
 [[data.coverage]]
-shader = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
-vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+shader = ""
+vertex = ""
 kind = 2

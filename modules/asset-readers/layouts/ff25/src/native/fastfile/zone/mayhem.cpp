@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 // Literal Mayhem physical animation inputs from the frozen IW FF25 reader.
 #include "zone.hpp"
+#include "field_arrays.hpp"
 #include <limits>
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
@@ -434,10 +435,37 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return uncompressed_channels(c, data, v, operation_failure);
             });
         }
+        /// @brief 读取 MP 01D20066–01D2023E 的三组 Mayhem 尾表及其原生数据缓冲。
+        bool read_current_tables(Context &c, View root, diagnostics::Failure &failure) {
+            using field_arrays::Count;
+            using field_arrays::field_array;
+            constexpr auto root_rva = 0x1d1fe00;
+            return field_array(c, root, 0x58, Count::U32(0x50), 40, false, root_rva, failure,
+                       [](Context &c, View row, diagnostics::Failure &failure) {
+                constexpr auto row_rva = 0x1d208b0;
+                return field_array(c, row, 0x10, Count::U16(0x0c), 24, true, row_rva, failure) &&
+                    c.with_stream(3, [&](Context &buffer, diagnostics::Failure &issue) {
+                    return field_array(buffer, row, 0x18, Count::U32(8), 1, true, row_rva, issue);
+                }, failure);
+            }) &&
+                field_array(c, root, 0x68, Count::U32(0x60), 56, false, root_rva, failure,
+                    [](Context &c, View row, diagnostics::Failure &failure) {
+                return c.with_stream(3, [&](Context &buffer, diagnostics::Failure &issue) {
+                    return field_array(buffer, row, 0x28, Count::U32(0x24), 1, true, 0x1d206d0, issue);
+                }, failure);
+            }) &&
+                field_array(c, root, 0x78, Count::U32(0x70), 32, false, root_rva, failure,
+                    [](Context &c, View row, diagnostics::Failure &failure) {
+                return c.with_stream(3, [&](Context &buffer, diagnostics::Failure &issue) {
+                    return field_array(buffer, row, 0x10, Count::U32(0x0c), 1, true, 0x1d20c40, issue);
+                }, failure);
+            });
+        }
     } // namespace
     bool walk_mayhem(Context &c, diagnostics::Failure &operation_failure) {
+        const bool current_mp = c.alternative(WireLayout::mayhem_root128);
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!c.read(80, read_1, operation_failure)) {
+        if (!c.read(current_mp ? 128 : 80, read_1, operation_failure)) {
             return false;
         }
         const auto [v, recurse] = read_1;
@@ -534,7 +562,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            return raw(c,
+            if (!raw(c,
                 v,
                 0x40,
                 rva,
@@ -550,7 +578,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 operation_output = read_2;
                 return true;
             },
-                operation_failure);
+                operation_failure)) {
+                return false;
+            }
+            return !current_mp || read_current_tables(c, v, operation_failure);
         }, validation_failure)) {
             operation_failure = validation_failure;
             return false;

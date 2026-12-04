@@ -39,12 +39,12 @@ depth_write = false
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"
-vs = "bb54eef5ee5ff545cd238f475c34bbed7fda51cc6c758fc78bec24a52c989245"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "ddc0852fb845cea51d53909861ccaa1fb5a1eca2fbffebe814629821914e7957"
-vs = "0f413d542e5eb09f146a92d9f3c0c6818dbc9716b16eb75b8684c8596131ce18"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -165,11 +165,11 @@ required = true
 coverage_only = true
 
 [[data.coverage]]
-shader = "28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"
-vertex = "bb54eef5ee5ff545cd238f475c34bbed7fda51cc6c758fc78bec24a52c989245"
+shader = ""
+vertex = ""
 kind = 2
 
 [[data.coverage]]
-shader = "ddc0852fb845cea51d53909861ccaa1fb5a1eca2fbffebe814629821914e7957"
-vertex = "0f413d542e5eb09f146a92d9f3c0c6818dbc9716b16eb75b8684c8596131ce18"
+shader = ""
+vertex = ""
 kind = 2

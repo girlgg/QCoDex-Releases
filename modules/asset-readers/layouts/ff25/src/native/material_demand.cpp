@@ -925,7 +925,7 @@ namespace qcodex::asset_readers::ff25::native {
 
         const auto *depth = std::move(read_1);
         std::optional<std::string> pixel_input_value;
-        if (!material_shader_identity(depth, "ps", pixel_input_value, operation_failure)) {
+        if (!material_shader_key(depth, "ps", pixel_input_value, operation_failure)) {
             return false;
         }
         auto pixel = std::move(pixel_input_value);
@@ -949,7 +949,7 @@ namespace qcodex::asset_readers::ff25::native {
             if (shader_field->is_string() && shader_field->get_string() == *pixel) {
                 if (candidate.contains("vertex")) {
                     std::optional<std::string> vertex_input_value;
-                    if (!material_shader_identity(depth, "vs", vertex_input_value, operation_failure)) {
+                    if (!material_shader_key(depth, "vs", vertex_input_value, operation_failure)) {
                         return false;
                     }
                     auto vertex = std::move(vertex_input_value);

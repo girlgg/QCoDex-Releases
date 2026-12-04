@@ -20,10 +20,20 @@
       "qcm_layered",
       "qcm_f323_layer_ops",
       "qcm_f323_layered",
+      "qcm_model_local_uv",
       "qcm_character_values",
       "qcm_character_local"
     ],
     "param": [
+      {
+        "name": "model_layer_uv",
+        "type": {
+          "vec4f_array": 12
+        },
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
       {
         "name": "layer_count",
         "type": "u32",

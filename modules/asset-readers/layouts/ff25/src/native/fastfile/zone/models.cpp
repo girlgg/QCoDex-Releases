@@ -447,22 +447,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
         bool packed(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint8_t read_1;
-            if (!model_scalar(c, v, 48, read_1, operation_failure, 0x1e9b5e0)) {
+            const bool compact = v.size == 48;
+            const std::uint32_t reader = compact ? 0x1d4e7e0 : 0x1e9b5e0;
+            std::uint8_t count;
+            if (!model_scalar(c, v, compact ? 0x28 : 0x30, count, operation_failure, reader)) {
                 return false;
             }
-            std::uint8_t read_2;
-            if (!model_scalar(c, v, 49, read_2, operation_failure, 0x1e9b5e0)) {
+            std::uint8_t width = 0;
+            if (!compact && !model_scalar(c, v, 0x31, width, operation_failure, reader)) {
                 return false;
             }
-            const auto n = read_1, width = read_2;
-            for (std::size_t i = 0; i < 3; ++i) {
+
+            const std::size_t table_count = compact ? 2 : 3;
+            for (std::size_t i = 0; i < table_count; ++i) {
                 if (!c.with_stream(13, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
-                    const auto size = i == 0 ? static_cast<std::size_t>(n) * 32
-                        : i == 1             ? static_cast<std::size_t>(n) * 8
-                                             : (static_cast<std::size_t>(width) + 1) * n + 12;
+                    const auto size = i == 0 ? static_cast<std::size_t>(count) * 32
+                        : i == 1             ? static_cast<std::size_t>(count) * 8
+                                             : (static_cast<std::size_t>(width) + 1) * count + 12;
                     std::optional<View> operation_checked;
-                    return array(ctx, v, i * 8, size, 1, true, 0x1e9b5e0, operation_checked, operation_failure);
+                    return array(ctx, v, i * 8, size, 1, true, reader, operation_checked, operation_failure);
                 }, operation_failure)) {
                     return false;
                 }
@@ -717,8 +720,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (std::optional<View> validated_view;
-                !array(c, v, 128, 1, 56, true, 0x1f27260, validated_view, operation_failure, packed)) {
+            if (!auxiliary::deferred_array(c,
+                    v,
+                    0x80,
+                    true,
+                    0x1f27260,
+                    [](Context &source, auxiliary::ExtentValue &extent, diagnostics::Failure &) {
+                // 0x1de7130 / 0x216fb76 引用 48 字节子体，只有两个流 13 载荷入口。
+                const std::size_t size = source.alternative(WireLayout::model_packed48) ? 48 : 56;
+                extent = {1, size};
+                return true;
+            },
+                    packed,
+                    operation_failure)) {
                 return false;
             }
             if (std::optional<View> validated_view; !array(c,

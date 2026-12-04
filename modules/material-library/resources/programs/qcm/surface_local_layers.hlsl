@@ -1,19 +1,10 @@
 // Material-local layer outputs with an explicit authored instance context.
 // The provider qualifies primary UV, no atlas/parallax/film, and the native
 // execution layout. Global side/lighting outputs are outside this preview.
-qcm_F323Uv local_layer_uv(uint4 words, uint4 r89, float2 uv) {
-    if ((words.y & 0x01000000u) != 0u && (params.preview_instance_flags & 4u) != 0u) {
-        words.w = f32tof16(params.preview_instance_uv_offset.x)
-            | (f32tof16(params.preview_instance_uv_offset.y) << 16u);
-    }
-    // Only the shared file UV algebra is used; its other instance layout is disabled.
-    return qcm_f323_uv(words, r89, uv, 0u, 0u);
-}
-
 SurfaceLitAttributes evaluate_material(Surface s) {
     SurfaceLitAttributes a = surface_lit_defaults(s);
     a.material_valid = false;
-    if (!engine_source_record_validated() || params.layer_count < 2u || params.layer_count > 3u) { return a; }
+    if (!engine_source_record_validated() || params.layer_count == 0u || params.layer_count > 3u) { return a; }
     uint4 words[3] = {params.l0_words, params.l1_words, params.l2_words};
     uint4 r86[3] = {params.l0_r86, params.l1_r86, params.l2_r86};
     uint4 r87[3] = {params.l0_r87, params.l1_r87, params.l2_r87};
@@ -39,7 +30,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
             && (k == 0u || (flags & 0x0e000000u) != 0u);
         bool tint_mask_on = colour && (flags & 4096u) != 0u;
         bool mask_on = k > 0u && (flags & 1024u) != 0u;
-        qcm_F323Uv uv = local_layer_uv(w,r89[k],s.uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(w, r89[k], s, k, s.uv);
         valid = valid && uv.valid;
         float4 c = float4(1.0,1.0,1.0,1.0);
         float4 n = float4(0.0,0.5,1.0,0.5);

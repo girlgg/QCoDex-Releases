@@ -500,7 +500,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         {384, 40, 0x1E25950},
         {385, 24, 0x1E26680},
         {387, 16, 0x1E785D0},
-        {392, 152, 0x1E3FF90, 632}, // complete scalar root at 0x1F85C20
+        {392, 152, 0x1E3FF90, 632, 680}, // 完整定长根见旧版 0x1F85C20 和当前 MP 0x1DC8770
         {396, 5520, 0x1F23230},
         {397, 32, 0x1EC4920, 40}, // complete scalar root at 0x1F38D00
         {398, 24, 0x1EC4400},
@@ -515,7 +515,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         {vehicle_fall_behavior_kind, 88, 0x1F65A40},
         {game_mode_dictionary_kind, 32, 0x1E919E0},
         // MP 已从各自当前 dispatcher 核对无私有子读取的固定根。
-        {sound_hdr_envelope_kind, 16, 0x1D2BAF0},
         {edge_filter_kind, 352, 0x1C72D40},
         // 两侧各自的当前读取器具有空私有流，不把固定根尾命名为字段。
         {50, 264, 0x1C921F0},

@@ -76,8 +76,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool body_1e39930_row(Context &ctx, View o, diagnostics::Failure &operation_failure);
         bool body_1e39930(Context &ctx, View o, diagnostics::Failure &operation_failure);
         bool body_1e446d0(Context &ctx, View o, diagnostics::Failure &operation_failure);
-        bool collision_planes(Context &ctx, View o, diagnostics::Failure &operation_failure);
-        bool body_1e31440(Context &ctx, View o, diagnostics::Failure &operation_failure);
         bool body_1e2e160(Context &ctx, View o, diagnostics::Failure &operation_failure);
         bool body_1e2d910(Context &ctx, View o, diagnostics::Failure &operation_failure);
         bool body_1e383c0_row(Context &ctx, View o, diagnostics::Failure &operation_failure);
@@ -366,39 +364,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             return true;
         }
-        bool collision_planes(Context &ctx, View o, diagnostics::Failure &operation_failure) {
-            for (const auto at : {0, 16, 32}) {
-                if (!ctx.asset_pointer(o, at, 136, 0x1dd94d0, operation_failure)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-        bool body_1e31440(Context &ctx, View o, diagnostics::Failure &operation_failure) {
-            if (!field_array(ctx, o, 0, Count::Fixed(1), 72, false, 0x1e31440, operation_failure, {})) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(o, 8, 43, 0x1e2f6c0, operation_failure)) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(o, 16, 309, 0x1e2e6e0, operation_failure)) {
-                return false;
-            }
-
-            if (!field_array(ctx, o, 0x18, Count::Fixed(1), 64, false, 0x1e31440, operation_failure, {})) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(o, 0x20, 171, 0x1dfd150, operation_failure)) {
-                return false;
-            }
-
-            return field_array(
-                ctx, o, 0x108, Count::Fixed(1), 72, false, 0x1e31440, operation_failure, collision_planes);
-        }
         bool body_1e2e160(Context &ctx, View o, diagnostics::Failure &operation_failure) {
             for (const auto [slot, stride] :
                 {std::tuple{0x10, 4}, std::tuple{0x18, 4}, std::tuple{0x20, 2}, std::tuple{0x28, 2}}) {
@@ -517,6 +482,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             std::uint32_t read_1;
             // SP455 1DDED40 的 +0x60 计数属于 0xc538 World，不再另选旧的 +0x40 配方。
             const bool expanded =
+                ctx.wire_layout_choices.test(static_cast<std::size_t>(WireLayout::world_rootbeb0)) ||
                 ctx.alternative(WireLayout::world_rootc538) || ctx.alternative(WireLayout::world_draw);
             if (!ctx.field<std::uint32_t>(o, expanded ? 0x60 : 0x40, read_1, operation_failure, 0x1e44160)) {
                 return false;
@@ -669,6 +635,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
                 }
                 return true;
+            });
+        }
+        /** @brief MP 01ce4181–01ce41db 按 64 字节读取，图像引用在每行末四个槽。 */
+        bool world_image_rows64(Context &ctx, View o, diagnostics::Failure &operation_failure) {
+            return field_array(ctx,
+                o,
+                8,
+                Count::U32(0),
+                64,
+                false,
+                0x1ce4181,
+                operation_failure,
+                [](Context &ctx, View row, diagnostics::Failure &operation_failure) -> bool {
+                View images;
+                return ctx.subview(row, 32, 32, images, operation_failure, 0x1ce4181) &&
+                    image4(ctx, images, operation_failure);
             });
         }
         bool body_1e43880(Context &ctx, View o, diagnostics::Failure &operation_failure) {
@@ -842,34 +824,53 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!ctx.asset_pointer(o, 200, 129, 0x1e41040, operation_failure)) {
+            if (!ctx.asset_pointer(o, 0xc8, 129, 0x1e41040, operation_failure)) {
                 return false;
             }
 
-            if (!ctx.asset_pointer(o, 208, 140, 0x1e412a0, operation_failure)) {
+            // MP 01cede66–01cedf33 在同一个 +0xc8 引用之后读取额外列表。最后两槽随之后移。
+            const bool expanded_row = o.size == 240;
+            if (expanded_row &&
+                !field_array(ctx,
+                    o,
+                    0xd8,
+                    Count::U8(0xd0),
+                    8,
+                    false,
+                    0x1ceded9,
+                    operation_failure,
+                    [](Context &ctx, View row, diagnostics::Failure &operation_failure) -> bool {
+                return ctx.asset_pointer(row, 0, 129, 0x1cee330, operation_failure);
+            })) {
                 return false;
             }
-
-            return ctx.asset_pointer(o, 216, 140, 0x1e412a0, operation_failure);
+            const std::size_t tail = expanded_row ? 0x10 : 0;
+            return ctx.asset_pointer(o, 0xd0 + tail, 140, 0x1e412a0, operation_failure) &&
+                ctx.asset_pointer(o, 0xd8 + tail, 140, 0x1e412a0, operation_failure);
         }
         bool body_1e48cc0_light(Context &ctx, View o, diagnostics::Failure &operation_failure) {
             return ctx.asset_pointer(o, 0, 146, 0x1e5cde0, operation_failure);
         }
         bool body_1e48cc0(Context &ctx, View o, bool current, diagnostics::Failure &operation_failure) {
-            for (std::size_t at = 0x20; at < 0x680; at += 64) {
-                if (!embedded(ctx, o, at, 32, 0x1e48cc0, image4, operation_failure)) {
-                    return false;
+            const bool compact_header = o.size == 64;
+            if (!compact_header) {
+                for (std::size_t at = 0x20; at < 0x680; at += 64) {
+                    if (!embedded(ctx, o, at, 32, 0x1e48cc0, image4, operation_failure)) {
+                        return false;
+                    }
                 }
             }
-            if (!ctx.asset_pointer(o, 0x680, 258, 0x1e48f30, operation_failure)) {
+            // MP 01cf63c0 的 64 字节天气头从 WeatherMap 引用开始。
+            const std::size_t weather_map = compact_header ? 0 : 0x680;
+            if (!ctx.asset_pointer(o, weather_map, 258, 0x1e48f30, operation_failure)) {
                 return false;
             }
 
             if (!field_array(ctx,
                     o,
-                    0x690,
-                    Count::U32(0x688),
-                    224,
+                    weather_map + 16,
+                    Count::U32(weather_map + 8),
+                    compact_header ? 240 : 224,
                     false,
                     0x1e48cc0,
                     operation_failure,
@@ -879,14 +880,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!field_array(
-                    ctx, o, 0x6a0, Count::U8(0x698), 8, true, 0x1e48cc0, operation_failure, body_1e48cc0_light)) {
+            if (!field_array(ctx,
+                    o,
+                    weather_map + 32,
+                    Count::U8(weather_map + 24),
+                    8,
+                    true,
+                    0x1e48cc0,
+                    operation_failure,
+                    body_1e48cc0_light)) {
                 return false;
             }
 
             return embedded(ctx,
                 o,
-                0x6a8,
+                weather_map + 40,
                 16,
                 0x1e48cc0,
                 [current](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
@@ -1049,7 +1057,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (ctx.alternative(WireLayout::world_rootc538) || ctx.alternative(WireLayout::world_draw)) {
+            if (ctx.wire_layout_choices.test(static_cast<std::size_t>(WireLayout::world_rootbeb0)) ||
+                ctx.alternative(WireLayout::world_rootc538) || ctx.alternative(WireLayout::world_draw)) {
                 if (!field_array(
                         ctx, o, tail(0x1f9e0), Count::U32(tail(0x54c)), 4, false, 0x1ea3630, operation_failure, {})) {
                     return false;
@@ -1092,7 +1101,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
 
             if (!field_array(
-                    ctx, o, 0x5a10, Count::U32(0x5a08), 280, false, 0x1e42350, operation_failure, body_1e31440)) {
+                    ctx, o, 0x5a10, Count::U32(0x5a08), 280, false, 0x1e42350, operation_failure,
+                    [](Context &source, View row, diagnostics::Failure &failure) {
+                return read_map_light_record(source, row, false, failure);
+            })) {
                 return false;
             }
 
@@ -1215,7 +1227,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             // 扩展 World 声明按原生加载顺序读取；不从不透明内联存储推断依赖。
             const bool compact = o.size == 0xc528;
             const bool material_slot = o.size == 0xc538;
-            const std::uint32_t rva = material_slot ? 0x1ddce60 : compact ? 0x1cc1100 : 0x1eafee0;
+            const bool world_beb0 = o.size == 0xbeb0;
+            const std::uint32_t rva = world_beb0 ? 0x1cef740 : material_slot ? 0x1ddce60 : compact ? 0x1cc1100 : 0x1eafee0;
             // 原生 0x1cc1100 声明 0xc528 字节，0x5ca8 后的字段均前移八字节。
             const auto tail = [compact, material_slot](std::size_t at) {
                 return compact ? at - 8 : material_slot && at >= 0x7698 ? at + 8 : at;
@@ -1236,7 +1249,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!field_array(ctx, o, 0x5c18, Count::U32(0x5c10), 280, false, rva, operation_failure, body_1e31440)) {
+            // MP 01cef851–01cef8e9 用同一个灯记录读取器消费 0xbeb0 World 的原灯表。
+            const auto light_record = [world_beb0](Context &source, View row, diagnostics::Failure &failure) {
+                return read_map_light_record(source, row, world_beb0, failure);
+            };
+            if (!field_array(ctx, o, 0x5c18, Count::U32(0x5c10), 280, false, rva, operation_failure, light_record)) {
                 return false;
             }
 
@@ -1244,16 +1261,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
+            const std::size_t environment = world_beb0 ? 0x5cb0 : tail(0x5cb8);
             if (!field_array(
-                    ctx, o, tail(0x5cb8), Count::Fixed(1), 0x238, false, rva, operation_failure, body_1e43ab0)) {
+                    ctx, o, environment, Count::Fixed(1), 0x238, false, rva, operation_failure, body_1e43ab0)) {
                 return false;
             }
 
-            if (!embedded(ctx, o, tail(0x5cc0), 144, rva, body_1e44160, operation_failure)) {
+            if (!embedded(ctx, o, environment + 8, 144, rva, body_1e44160, operation_failure)) {
                 return false;
             }
 
-            if (!field_array(ctx, o, tail(0x5d58), Count::I32(tail(0x5d50)), 24, false, rva, operation_failure, {})) {
+            if (!field_array(
+                    ctx, o, environment + 0xa0, Count::I32(environment + 0x98), 24, false, rva, operation_failure)) {
                 return false;
             }
 
@@ -1310,7 +1329,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     tail(0x76e8),
                     16,
                     rva,
-                    compact ? compact_world_image_rows : body_1e377f0,
+                    world_beb0    ? world_image_rows64
+                        : compact ? compact_world_image_rows
+                                  : body_1e377f0,
                     operation_failure)) {
                 return false;
             }
@@ -1340,7 +1361,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (!embedded(ctx,
                     o,
                     tail(0xbbd0),
-                    0x6c0,
+                    world_beb0 ? 64 : 0x6c0,
                     rva,
                     [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
                 return body_1e48cc0(c, row, true, operation_failure);
@@ -1349,20 +1370,23 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!ctx.asset_pointer(o, tail(0xc290), 270, 0x1eb7490, operation_failure)) {
+            // MP 01cefc76–01cefd34 的天气头缩短，后面的变形和分区字段仍按原顺序读取。
+            const std::size_t deformation = world_beb0 ? 0xbc10 : tail(0xc290);
+            if (!ctx.asset_pointer(o, deformation, 270, 0x1eb7490, operation_failure)) {
                 return false;
             }
 
-            for (const auto at : {tail(0xc298), tail(0xc338), tail(0xc3d8), tail(0xc478)}) {
+            for (const auto relative_offset : {8u, 0xa8u, 0x148u, 0x1e8u}) {
+                const auto at = deformation + relative_offset;
                 if (!embedded(ctx, o, at, 160, rva, body_1e429f0, operation_failure)) {
                     return false;
                 }
             }
             return field_array(ctx,
                 o,
-                tail(0xc518),
+                deformation + 0x288,
                 Count::Fixed(1),
-                compact ? 0x1fb68 : 0x1fb58,
+                compact || world_beb0 ? 0x1fb68 : 0x1fb58,
                 true,
                 rva,
                 operation_failure,
@@ -1613,31 +1637,33 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         bool body_1f085c0(Context &ctx, View o, diagnostics::Failure &operation_failure) {
             return ctx.with_stream(15, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
-                if (!embedded(ctx, o, 0x58, 16, 0x1f085c0, weapon::body_1df25e0, operation_failure)) {
+                // 当前 MP 的 0x1dc4b70 和 0x2153e50 均将曲线描述移到 +0x48。
+                const auto shift = o.size == 168 ? 0x10u : 0u;
+                if (!embedded(ctx, o, 0x58 - shift, 16, 0x1f085c0, weapon::body_1df25e0, operation_failure)) {
                     return false;
                 }
 
-                if (!ctx.asset_pointer(o, 0x68, 319, 0x1f08790, operation_failure)) {
+                if (!ctx.asset_pointer(o, 0x68 - shift, 319, 0x1f08790, operation_failure)) {
                     return false;
                 }
 
-                if (!ctx.asset_pointer(o, 0x78, 58, 0x1df1a50, operation_failure)) {
+                if (!ctx.asset_pointer(o, 0x78 - shift, 58, 0x1df1a50, operation_failure)) {
                     return false;
                 }
 
-                if (!ctx.asset_pointer(o, 0x80, 58, 0x1df1a50, operation_failure)) {
+                if (!ctx.asset_pointer(o, 0x80 - shift, 58, 0x1df1a50, operation_failure)) {
                     return false;
                 }
 
-                if (!ctx.asset_pointer(o, 0x88, 129, 0x1e41040, operation_failure)) {
+                if (!ctx.asset_pointer(o, 0x88 - shift, 129, 0x1e41040, operation_failure)) {
                     return false;
                 }
 
-                if (!ctx.asset_pointer(o, 0x98, 327, 0x1f08a60, operation_failure)) {
+                if (!ctx.asset_pointer(o, 0x98 - shift, 327, 0x1f08a60, operation_failure)) {
                     return false;
                 }
 
-                return ctx.asset_pointer(o, 0xa8, 392, 0x1e3ff90, operation_failure);
+                return ctx.asset_pointer(o, 0xa8 - shift, 392, 0x1e3ff90, operation_failure);
             }, operation_failure);
         }
         bool body_1f09d20_weather(Context &ctx, View o, diagnostics::Failure &operation_failure) {
@@ -1756,6 +1782,28 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool body_1f097a0(Context &ctx, View o, diagnostics::Failure &operation_failure) {
             return field_array(ctx, o, 16, Count::U8(8), 16, true, 0x1f097a0, operation_failure, {});
         }
+        /** @brief 两种 440 字节布局优先使用名称池中已核验的曲线表定位。 */
+        bool weather_state440_mp(Context &ctx, View root, bool &current, diagnostics::Failure &operation_failure) {
+            constexpr auto rva = 0x1dc8af0;
+            const auto curve_source = [&](std::size_t slot, bool &bound) {
+                std::uint64_t key;
+                std::uint8_t count;
+                if (!ctx.field<std::uint64_t>(root, slot, key, operation_failure, rva) ||
+                    !ctx.field<std::uint8_t>(root, slot + 8, count, operation_failure, rva)) {
+                    return false;
+                }
+                const auto value = ctx.data.name_pool.find(key);
+                bound = key && !(key >> 60) && count && value != ctx.data.name_pool.end() &&
+                    value->second.size == std::size_t(count) * 24 && ctx.data.verified_names.contains(key);
+                return true;
+            };
+            bool moved_curve, original_curve;
+            if (!curve_source(0x40, moved_curve) || !curve_source(0x48, original_curve)) {
+                return false;
+            }
+            current = moved_curve != original_curve ? moved_curve : ctx.alternative(WireLayout::weather_state440_mp);
+            return true;
+        }
         bool body_1f0c2e0(Context &ctx, View o, diagnostics::Failure &operation_failure) {
             const std::size_t shift = o.size == 448 ? 16 : o.size == 440 ? 8 : 0;
             return ctx.with_stream(15, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
@@ -1766,13 +1814,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                if (!embedded(ctx, o, 72, 16, 0x1f0c2e0, weapon::body_1df25e0, operation_failure)) {
+                bool current_mp = false;
+                if (o.size == 440 && !weather_state440_mp(ctx, o, current_mp, operation_failure)) {
+                    return false;
+                }
+                if (current_mp) {
+                    ctx.edit(ctx.data.compact_mp_weather_states, o) = true;
+                }
+                if (!embedded(
+                        ctx, o, current_mp ? 0x40 : 0x48, 16, 0x1f0c2e0, weapon::body_1df25e0, operation_failure)) {
                     return false;
                 }
 
                 View expanded;
-                if (!ctx.subview(
-                        o, shift ? 104 : 96, o.size == 448 ? 192 : 184, expanded, operation_failure, 0x1f0c2e0)) {
+                const auto descriptor_offset = shift && !current_mp ? 0x68 : 0x60;
+                const auto descriptor_size = o.size == 448 || current_mp ? 192 : 184;
+                if (!ctx.subview(o, descriptor_offset, descriptor_size, expanded, operation_failure, 0x1f0c2e0)) {
                     return false;
                 }
                 ctx.observe_embedded(o, expanded, "weather_descriptor");
@@ -1797,10 +1854,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         return false;
                     }
                 }
-                if (!field_array(ctx, o, 344 + shift, Count::U8(45), 8, true, 0x1f0c2e0, operation_failure, {})) {
+                const auto tail_count = Count::U8(current_mp ? 0x2b : 0x2d);
+                if (!field_array(ctx, o, 344 + shift, tail_count, 8, true, 0x1f0c2e0, operation_failure, {})) {
                     return false;
                 }
-                return field_array(ctx, o, 352 + shift, Count::U8(45), 1, true, 0x1f0c2e0, operation_failure, {});
+                return field_array(ctx, o, 352 + shift, tail_count, 1, true, 0x1f0c2e0, operation_failure, {});
             }, operation_failure);
         }
         bool body_1e13e10(Context &ctx, View o, diagnostics::Failure &operation_failure) {
@@ -1881,9 +1939,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     }
     bool walk_world_inputs(Context &c, diagnostics::Failure &operation_failure) {
         if (c.kind == 41) {
-            const auto rootc538 = c.alternative(WireLayout::world_rootc538);
-            const auto expanded = rootc538 || c.alternative(WireLayout::world_draw);
-            const auto compact = !rootc538 && expanded && c.alternative(WireLayout::world_compact_root);
+            const auto world_beb0 = c.alternative(WireLayout::world_rootbeb0);
+            const auto rootc538 = !world_beb0 && c.alternative(WireLayout::world_rootc538);
+            const auto expanded = world_beb0 || rootc538 || c.alternative(WireLayout::world_draw);
+            const auto compact = !world_beb0 && !rootc538 && expanded && c.alternative(WireLayout::world_compact_root);
             std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
             if (!c.read(16, read_1, operation_failure)) {
                 return false;
@@ -1895,7 +1954,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                             v,
                             8,
                             Count::Fixed(1),
-                            rootc538       ? 0xc538
+                            world_beb0     ? 0xbeb0
+                                : rootc538 ? 0xc538
                                 : expanded ? (compact ? 0xc528 : 0xc530)
                                            : 0xb370,
                             false,
@@ -1923,6 +1983,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         const auto size = c.kind == 142 && c.alternative(WireLayout::water_root256) ? 256u
             : c.kind == 142 && c.alternative(WireLayout::water_root264)             ? 264u
             : c.kind == 142 && c.alternative(WireLayout::water_system)              ? 248u
+            : c.kind == 256 && c.alternative(WireLayout::weather_root168)           ? 168u
             : c.kind == 256 && c.alternative(WireLayout::weather_root)              ? 184u
             : c.kind == 257 && c.alternative(WireLayout::weather_state440)          ? 440u
             : c.kind == 257 && c.alternative(WireLayout::weather_state)             ? 448u

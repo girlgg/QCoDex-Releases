@@ -372,6 +372,35 @@ namespace qcodex::materials {
         output = candidate;
         return true;
     }
+    bool ProgramInputsIndex::validate_required_inputs(
+        const material::InstanceDesc &desc, diagnostics::Failure &failure) const {
+        ProgramKey key;
+        if (!select(desc.algorithm, desc.program, desc.params, key, failure)) {
+            return false;
+        }
+        const auto &entry = impl->entries.at({key.algorithm, key.program, {}});
+        Declaration variant;
+        const Declaration *manifest = entry.manifest;
+        if (!key.variant.empty()) {
+            if (!effective_program_manifest(*manifest, key.variant, variant, failure)) {
+                return false;
+            }
+            manifest = &variant;
+        }
+        const auto check = [&](const char *field, const auto &supplied) {
+            for (const auto &member : declaration_array(*manifest, field)) {
+                const auto name = member.at("name").get_string();
+                if (declarations::builtin_optional(member, "required", false) && !supplied.contains(name)) {
+                    const auto label = desc.label.empty() ? desc.algorithm : desc.label + " (" + desc.algorithm + ")";
+                    failure = {"required_input_missing",
+                        localization::message("message.instance.required_input_is_missing", {label, name})};
+                    return false;
+                }
+            }
+            return true;
+        };
+        return check("param", desc.params) && check("texture", desc.textures);
+    }
     bool ProgramInputsIndex::selector_parameters(const material::InstanceDesc &desc,
         std::vector<std::string> &operation_output,
         diagnostics::Failure &operation_failure) const {

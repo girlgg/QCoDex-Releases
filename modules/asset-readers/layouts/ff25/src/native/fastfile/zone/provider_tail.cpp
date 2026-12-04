@@ -504,6 +504,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         const auto size = kind == 309 && c.alternative(WireLayout::gobo_root48) ? 48
             : kind == 159 && c.alternative(WireLayout::moving_platform_root296) ? 296
             : kind == 159 && c.alternative(WireLayout::moving_platform)         ? 272
+            : kind == 151 && c.alternative(WireLayout::ai_interaction_root176)  ? 176
             : kind == 405 && c.alternative(WireLayout::sound_project_settings)
             ? (c.alternative(WireLayout::sound_project_compact) ? 280 : 288)
             : it->size;
@@ -614,7 +615,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                if (!data(c, v, 152, 0x1dd11c0, operation_failure)) {
+                // MP 01C76CA1 将同一 32 字节表内嵌在 176 字节根的 +0x90。
+                const bool current_mp = v.size == 176;
+                if (!data(c, v, current_mp ? 144 : 152, current_mp ? 0x1c76760 : 0x1dd11c0, operation_failure)) {
                     return false;
                 }
 

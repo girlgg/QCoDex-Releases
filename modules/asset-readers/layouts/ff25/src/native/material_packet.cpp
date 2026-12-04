@@ -98,12 +98,57 @@ namespace qcodex::asset_readers::ff25::native {
         output = &raw.gpu_layout->binding_offsets;
         return true;
     }
+    MaterialPacket MaterialPacket::program_inputs(
+        const material_evidence::MaterialSnapshot &raw, std::size_t image_count) {
+        MaterialPacket packet(raw, image_count);
+        const auto &layout = raw.gpu_layout;
+        if (!layout || layout->matches_header != true || layout->prefix_constants_offset != 40u ||
+            !raw.preview_request || !is_ordinary_model_draw_request(*raw.preview_request)) {
+            return packet;
+        }
+        const auto textures = layout->prefix_textures_offset;
+        const auto first_layer = layout->first_layer_offset;
+        const auto has_constant = [&](std::uint8_t resource, std::uint64_t offset) {
+            return std::ranges::count_if(layout->binding_offsets, [&](const auto &field) {
+                return field.kind == "constant" && field.resource == resource && field.offset == offset;
+            }) == 1;
+        };
+        // 眼部的原生短层只保留两个常量。封包在 +0xac 和 +0xbc 分别登记 R86 与 R88。
+        if (textures == 136u && first_layer == 172u && layout->layer_stride == 76u && layout->layer_count == 1u) {
+            packet.relocated_eye_constants = has_constant(43u, 72u) && has_constant(44u, 88u) &&
+                has_constant(45u, 104u) && has_constant(78u, 120u) && has_constant(86u, 172u) && has_constant(88u, 188u);
+            return packet;
+        }
+        const bool layered = layout->layer_stride == 204u ||
+            (first_layer == 172u && layout->layer_stride == 208u);
+        if (layered && (textures == 104u || textures == 136u || textures == 168u || textures == 200u) &&
+            first_layer == textures + 36u) {
+            // 当前模型在贴图表前登记 R78/R84，首层控制字登记 R86，编号与原程序合同相差一位。
+            packet.relocated_model_constants = has_constant(78u, textures - 32u) &&
+                has_constant(84u, textures - 16u) && has_constant(86u, first_layer);
+        }
+        return packet;
+    }
+
+    std::uint8_t MaterialPacket::native_constant(std::uint8_t resource) const {
+        const bool model = relocated_model_constants &&
+            (resource == 77u || resource == 83u || (resource >= 85u && resource <= 117u));
+        const bool eye = relocated_eye_constants && (resource == 77u || resource == 85u || resource == 87u);
+        if (model || eye) {
+            return static_cast<std::uint8_t>(resource + 1u);
+        }
+        return resource;
+    }
+
     bool MaterialPacket::binding(const char *kind,
         std::uint8_t resource,
         std::optional<std::uint32_t> offset,
         std::size_t &output,
         MaterialError &failure) const {
         const bool is_constant = std::string_view(kind) == "constant";
+        if (is_constant) {
+            resource = native_constant(resource);
+        }
         const auto subject = is_constant ? "constant_lookup" : "texture_lookup";
         const auto count = is_constant ? raw.constant_bindings.size() : raw.texture_bindings.size();
         const auto declared = is_constant ? raw.gpu.constant_binding_count : raw.gpu.texture_binding_count;
@@ -269,7 +314,11 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<std::uint32_t> layer,
         std::uint32_t &output,
         MaterialError &failure) const {
-        const auto subject = std::string_view(kind) == "constant" ? "constant_lookup" : "texture_lookup";
+        const bool is_constant = std::string_view(kind) == "constant";
+        const auto subject = is_constant ? "constant_lookup" : "texture_lookup";
+        if (is_constant) {
+            resource = native_constant(resource);
+        }
         const std::vector<material_evidence::BindingOffset> *fields;
         if (!offsets(subject, fields, failure)) {
             return false;
@@ -332,6 +381,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<ByteSpan> &output,
         MaterialError &failure,
         std::optional<std::uint32_t> offset) const {
+        resource = native_constant(resource);
         const auto &bindings = raw.constant_bindings;
         std::optional<std::size_t> index;
         if (offset) {
@@ -675,20 +725,20 @@ namespace qcodex::asset_readers::ff25::native {
             }
             return &*snapshot.techniques[*index];
         }
-        std::optional<std::string> unique_shader(const Technique *selected, const char *stage) {
-            std::optional<std::string> hash;
+        std::optional<std::string> shader_native_key(const Technique *selected, const char *stage) {
+            std::optional<std::string> key;
             if (!selected) {
                 return {};
             }
             for (const auto &shader : selected->shaders) {
-                if (shader && shader->stage == stage && shader->dxbc_sha256) {
-                    if (hash) {
+                if (shader && shader->stage == stage && !shader->key.empty() && shader->key != "0000000000000000") {
+                    if (key) {
                         return {};
                     }
-                    hash = shader->dxbc_sha256;
+                    key = shader->key;
                 }
             }
-            return hash;
+            return key;
         }
         bool pass_state(const Technique &technique, NativePassState &output, MaterialError &failure) {
             constexpr std::array<std::uint32_t, 16> src{2, 1, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18, 19, 0, 0},
@@ -833,7 +883,7 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             const auto *selected = technique(snapshot, index);
             ColourCandidate candidate{
-                bit, index, selected != nullptr, unique_shader(selected, "vs"), unique_shader(selected, "ps"), {}, {}};
+                bit, index, selected != nullptr, shader_native_key(selected, "vs"), shader_native_key(selected, "ps"), {}, {}};
             if (selected) {
                 NativePassState state;
                 MaterialError state_failure;
@@ -866,7 +916,7 @@ namespace qcodex::asset_readers::ff25::native {
         const auto *snapshot = verified_snapshot(material);
         if (snapshot) {
             result.prepass_compact_index = technique_index(*snapshot, 0);
-            result.prepass_ps = unique_shader(technique(*snapshot, result.prepass_compact_index), "ps");
+            result.prepass_ps = shader_native_key(technique(*snapshot, result.prepass_compact_index), "ps");
             // 离线快照没有运行时 bank / request，不能从其他来源的步长推导它们。
             // 按本 techset 完整 mask 的实际位序检查；本机程序仍须独立核验精确 PS/VS 与输入。
             for (std::size_t word = 0; word < snapshot->masks.size(); ++word) {
@@ -1122,9 +1172,9 @@ namespace qcodex::asset_readers::ff25::native {
         output = snapshot ? technique(*snapshot, technique_index(*snapshot, 0)) : nullptr;
         return true;
     }
-    bool material_shader_identity(
+    bool material_shader_key(
         const Technique *selected, const char *stage, std::optional<std::string> &output, MaterialError &) {
-        output = unique_shader(selected, stage);
+        output = shader_native_key(selected, stage);
         return true;
     }
     bool require_material_code_image(const Technique &selected, std::uint32_t resource, MaterialError &failure) {

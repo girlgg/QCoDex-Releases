@@ -26,6 +26,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::uint32_t local_lighting_profile = 0;
         /// @brief 当底层门控图未启用时，是否仍核对其预读取的原生来源。实际启用的图像始终必需。
         bool validate_unconsumed_base_gate = true;
+        /// @brief 原生程序准入已核验独立预通道及其遮罩来源，可直接准备已声明的覆盖输入。
+        bool coverage_from_native_pass_contract = false;
     };
     /** @brief 被具体程序显式引用的共享输入组及其证据。 */
     struct CodInputGroupDefinition {
@@ -124,7 +126,7 @@ namespace qcodex::asset_readers::ff25::native {
     struct MaterialFamilyReport {
         std::optional<std::string> techset;
         bool recognized = false;
-        std::string method = "verified_program_identity";
+        std::string method = "native_material_key";
         bool instance_parameters_checked = false;
         std::vector<MaterialFamilyCandidate> candidates;
     };
@@ -216,8 +218,7 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const std::uint32_t> image_formats,
             const material::IProgramInputsResolver &,
             MaterialProgramEvaluation &operation_output,
-            MaterialError &operation_failure,
-            const MaterialProgramRecognition *family = nullptr) const;
+            MaterialError &operation_failure) const;
         bool prepare_instance(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &,
             std::optional<std::uint32_t> technique,
@@ -234,8 +235,8 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &operation_failure);
         std::string name;
         std::vector<CodPreparedProgram> prepared_programs;
-        /// @brief 由真实原生 PS 身份索引具体程序分支；无身份的记录不按名称或槽布局猜程序。
-        std::map<std::string, std::vector<std::size_t>, std::less<>> program_sources;
+        /// @brief 用材质根记录的原生键索引提供方已核验的具体程序分支。
+        std::map<std::uint64_t, std::vector<std::size_t>> program_sources;
         std::map<std::string, CodInputGroupDefinition, std::less<>> groups;
         std::map<materials::ProgramKey, materials::Declaration> program_definitions;
     };

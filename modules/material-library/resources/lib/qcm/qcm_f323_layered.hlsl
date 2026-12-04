@@ -222,16 +222,9 @@ bool qcm_f323_finite2(float2 v) { return qcm_f323_finite(v.x) && qcm_f323_finite
 bool qcm_f323_finite3(float3 v) { return qcm_f323_finite(v.x) && qcm_f323_finite(v.y) && qcm_f323_finite(v.z); }
 bool qcm_f323_finite4(float4 v) { return qcm_f323_finite3(v.xyz) && qcm_f323_finite(v.w); }
 
-// Own PS SSA856/858 -> 963/964; t8.space1 flags@192+4*k and
-// UV offset half-word@12+24*k are explicitly authored, never inferred from key.
-qcm_F323Uv qcm_f323_uv(uint4 words, uint4 r89, float2 uv, uint scope, uint instance_offset) {
-    precise float2 offset = float2(f16tof32((words.w) & 65535u), f16tof32((words.w) >> 16u));
-    if (qcm_lay_bit(words.y, 26u) && (scope & 4u) != 0u) { offset = float2(f16tof32((instance_offset) & 65535u), f16tof32((instance_offset) >> 16u)); }
-    precise float2 scale = float2(qcm_f323_half_lo((words.z << 4u) & 32752u), qcm_f323_half_lo((words.z >> 7u) & 32752u));
-    precise float angle0 = qcm_f323_half_lo((words.z >> 22u) << 5u);
-    precise float2 centring = float2(f16tof32((r89.w) & 65535u), f16tof32((r89.w) >> 16u));
-    precise float2 scroll = float2(f16tof32((r89.z) & 65535u), f16tof32((r89.z) >> 16u));
-    precise float spin = qcm_f323_half_hi(r89.y);
+/** @brief 对解码后的分层 UV 应用原生中心伸缩、缩放、旋转和偏移。 */
+qcm_F323Uv qcm_f323_uv_values(float2 uv, float2 offset, float2 scale, float angle0,
+    float2 centring, float2 scroll, float spin) {
     precise float time = params.uv_time;
     // Preserve time*0/frac/trig even in this selected static domain.
     precise float sx = time * scroll.x; precise float sy = time * scroll.y; precise float sa = time * spin;
@@ -255,6 +248,19 @@ qcm_F323Uv qcm_f323_uv(uint4 words, uint4 r89, float2 uv, uint scope, uint insta
         && qcm_f323_finite(rx) && qcm_f323_finite(ry) && qcm_f323_finite(vx) && qcm_f323_finite(vy) && qcm_f323_finite2(result);
     // Address safety only. A failed plan never becomes a valid source input.
     return qcm_F323Uv_make(select(valid, result, ((float2)(0.0))), valid);
+}
+
+// Own PS SSA856/858 -> 963/964; t8.space1 flags@192+4*k and
+// UV offset half-word@12+24*k are explicitly authored, never inferred from key.
+qcm_F323Uv qcm_f323_uv(uint4 words, uint4 r89, float2 uv, uint scope, uint instance_offset) {
+    precise float2 offset = float2(f16tof32((words.w) & 65535u), f16tof32((words.w) >> 16u));
+    if (qcm_lay_bit(words.y, 26u) && (scope & 4u) != 0u) { offset = float2(f16tof32((instance_offset) & 65535u), f16tof32((instance_offset) >> 16u)); }
+    precise float2 scale = float2(qcm_f323_half_lo((words.z << 4u) & 32752u), qcm_f323_half_lo((words.z >> 7u) & 32752u));
+    precise float angle0 = qcm_f323_half_lo((words.z >> 22u) << 5u);
+    precise float2 centring = float2(f16tof32((r89.w) & 65535u), f16tof32((r89.w) >> 16u));
+    precise float2 scroll = float2(f16tof32((r89.z) & 65535u), f16tof32((r89.z) >> 16u));
+    precise float spin = qcm_f323_half_hi(r89.y);
+    return qcm_f323_uv_values(uv, offset, scale, angle0, centring, scroll, spin);
 }
 
 // Own SSA945..947: EXEC bit25 chooses instance packed tint only for scope bit3.

@@ -361,18 +361,11 @@ array_layers = 1
 required = true
 when = {resource=108,word=2,bits_any=0xFFFF0000}
 
-[[data.passes]]
-technique = 0
-
-[data.passes.shaders]
-ps = "cf76777dd3e6f670e35aa020374fcec31cd3484d4193e09a9bc25a47988ee0ba"
-vs = "a07ccde76551a92e3a6f893cb11a9c09da2074ee7f88f1bbdf8c640ec0d85ef9"
-
+# The provider checks the complete native colour and coverage pass declarations for this variant.
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c", "4f3a354c4a7991698fa863c9695928e0e40264b99092c821e71109f9c4bb5d65"]
 view = "linear"
 required = true
 
@@ -392,7 +385,6 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
-shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+owner = "resolve"
 view = "linear"
 required = true

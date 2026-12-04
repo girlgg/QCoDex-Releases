@@ -5,7 +5,6 @@
 #include "material_model_source.hpp"
 #include "material_world_source.hpp"
 #include "geometry.hpp"
-#include <qcodex/crypto/sha256.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <algorithm>
 #include <bit>
@@ -108,16 +107,9 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const fastfile::ByteSpan header = source->surface_header.bytes;
-            std::string hash;
-            if (header.size() == 240) {
-                if (diagnostics::Failure hash_failure; !crypto::sha256(std::as_bytes(header), hash, hash_failure)) {
-                    failure = hash_failure;
-                    return false;
-                }
-            }
-            if (header.size() != 240 || hash != source->hashes.surface_header) {
+            if (header.size() != 240) {
                 failure = unknown(
-                    localization::message("message.material-vertex.native_color_source_header_length_or_hash_differs"));
+                    localization::message("message.material-vertex.native_color_source_header_length_differs"));
                 return false;
             }
             std::uint16_t vertices;
@@ -1297,7 +1289,7 @@ namespace qcodex::asset_readers::ff25::native {
         /** @brief 为普通模型或已资格的场景静态模型准备原 UV、次级法线基及 COLOR。
          * @note 场景路径要求已检查的静态网格及正的均匀缩放摆放，仍核验原索引与实际通道。
          */
-        if (mode == "ordinary_layered") {
+        if (mode == "ordinary_layered" || mode == "ordinary_camo_static") {
             const bool placed_static_model = scene && rule_id == "ff25.map.model_6e91.secondary_reference" &&
                 snapshot.static_reference_geometry && !mesh.skin;
             if ((scene && !placed_static_model) || channels != 0u || mesh.payload.format != "ff25.mesh" ||
@@ -1417,7 +1409,8 @@ namespace qcodex::asset_readers::ff25::native {
             const bool source_model_7d52 =
                 rule_id == "ff25.map.model_3395.static_local" || rule_id == "ff25.map.model_acdd.static_local";
             const bool source_model_6e91 =
-                rule_id == "ff25.map.model_6e91.static_local" || rule_id == "ff25.map.model_6e91.screen_diffusion";
+                rule_id == "ff25.map.model_6e91.static_local" || rule_id == "ff25.map.model_6e91.screen_diffusion" ||
+                rule_id == "ff25.map.model_9a8b.unit_uv" || rule_id == "ff25.map.model_14118.unit_uv";
             const bool source_model_6d07 = rule_id == "ff25.map.model_6d07.static_local";
             const bool source_model_unit_pre = unit_pre_coverage &&
                 rule_id == "ff25.map.model_6e91.unit_pre_reference";

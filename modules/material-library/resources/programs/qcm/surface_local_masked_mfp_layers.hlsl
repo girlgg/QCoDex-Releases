@@ -5,7 +5,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     a.material_valid=false;
     if (!engine_source_record_validated() || params.layer_count < 1u || params.layer_count > 3u
         || (params.l0_words.y & 0x1000u) == 0u) { return a; }
-    qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words,params.l0_r89,s.uv);
+    qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
     if (!uv.valid) { return a; }
     qcm_LocalUnitEmission emission={float3(0.0,0.0,0.0),uv.valid};
     if ((params.l0_words.x & 512u) != 0u) {
@@ -22,7 +22,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     for (uint k=0u;k<params.layer_count;++k) {
         if ((words[k].y & 0x1000u)==0u || (words[k].x & 0x10000u)==0u
             || (coefficients[k].z & 0x00ff0000u)==0u) { continue; }
-        qcm_F323Uv layer_uv=qcm_local_layer_uv(words[k],centres[k],s.uv);
+        qcm_F323Uv layer_uv=qcm_local_layer_uv(words[k], centres[k], s, k, s.uv);
         if (k==0u) { mfp[k]=sample_l0_mfp(layer_uv.value); resident[k]=engine_l0_mfp_is_resident(); }
         else if (k==1u) { mfp[k]=sample_l1_mfp(layer_uv.value); resident[k]=engine_l1_mfp_is_resident(); }
         else { mfp[k]=sample_l2_mfp(layer_uv.value); resident[k]=engine_l2_mfp_is_resident(); }

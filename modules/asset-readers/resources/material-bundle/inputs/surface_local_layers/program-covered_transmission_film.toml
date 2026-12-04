@@ -375,7 +375,7 @@ back = "ready"
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed"]
+shader_keys = ["499d04825f1e27ea"]
 view = "linear"
 required = true
 
@@ -383,6 +383,6 @@ required = true
 slot = "native_thin_film"
 resource = 36
 source_profile = "code_images_36"
-shader_sha256 = ["f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed"]
+shader_keys = ["499d04825f1e27ea"]
 view = "native"
 required = true

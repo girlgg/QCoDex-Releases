@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <type_traits>
 #include <format>
@@ -24,9 +25,9 @@
 namespace qcodex::asset_readers::ff25::native {
     namespace {
         constexpr std::string_view slope_filtered_weather_pixel =
-            "6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c";
+            "26a31d7b78e7309d";
         constexpr std::string_view uniform_filtered_weather_pixel =
-            "010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d";
+            "43e9d27f9d551cf1";
 
         diagnostics::Failure config(std::string_view subject, localization::Text detail) {
             return diagnostics::Failure{"material_config_invalid", std::string(subject) + ": " + detail};
@@ -193,14 +194,31 @@ namespace qcodex::asset_readers::ff25::native {
                 native_program,
                 images});
         }
-        for (std::size_t index = 0; index < this->prepared_programs.size(); ++index) {
-            const auto &rule = this->prepared_programs[index];
-            for (const auto &source : rule.native_program->sources) {
-                if (source.prepass || std::string_view(source.stage) != "ps") {
-                    continue;
+        constexpr auto declaration_path = "ff25-material-programs.json";
+        const auto declaration = files.find(declaration_path);
+        std::map<std::string, std::vector<std::string>> program_keys;
+        if (declaration == files.end() || glz::read_json(program_keys, declaration->second)) {
+            operation_failure = config(declaration_path, "Invalid native material program declarations");
+            return false;
+        }
+        for (const auto &[rule, material_keys] : program_keys) {
+            const auto program = std::ranges::find(this->prepared_programs, rule, &CodPreparedProgram::id);
+            if (program == this->prepared_programs.end()) {
+                operation_failure = config(rule, "Unknown program in native material declarations");
+                return false;
+            }
+            const auto index = static_cast<std::size_t>(program - this->prepared_programs.begin());
+            for (const auto &key : material_keys) {
+                std::uint64_t native_key = 0;
+                const auto end = key.data() + key.size();
+                const auto parsed = std::from_chars(key.data(), end, native_key, 16);
+                if (key.size() != 16 || parsed.ec != std::errc{} || parsed.ptr != end || !native_key) {
+                    operation_failure = config(rule, "Invalid native material key");
+                    return false;
                 }
-                for (const auto hash : source.hashes) {
-                    this->program_sources[std::string(hash)].push_back(index);
+                auto &candidates = this->program_sources[native_key];
+                if (!std::ranges::contains(candidates, index)) {
+                    candidates.push_back(index);
                 }
             }
         }
@@ -208,34 +226,18 @@ namespace qcodex::asset_readers::ff25::native {
     }
 
     namespace {
-        bool program_identity(const CodNativeProgram &program,
-            const material_evidence::MaterialSnapshot &raw,
-            std::optional<std::uint32_t> candidate,
-            std::optional<CodInputMismatch> &output,
-            MaterialError &failure) {
-            output.reset();
-            for (const auto &source : program.sources) {
-                const material_evidence::Technique *selected = nullptr;
-                if (source.prepass) {
-                    if (!material_prepass(raw, selected, failure)) {
-                        return false;
-                    }
-                } else if (!material_technique(raw, candidate, selected, failure)) {
-                    return false;
-                }
-                std::optional<std::string> hash;
-                if (!material_shader_identity(selected, source.stage, hash, failure)) {
-                    return false;
-                }
-                if (!hash || std::ranges::find(source.hashes, *hash) == source.hashes.end()) {
-                    output = CodInputMismatch{std::string(source.prepass ? "prepass." : "shader.") + source.stage,
-                        localization::message("message.material-rules.unique_shader_identity_does_not_match"),
-                        {}};
-                    return true;
+        /// @brief 读取当前材质根的原生键。两种头布局都把这个字段保存在起始处。
+        std::uint64_t native_material_key(const material_evidence::MaterialSnapshot &raw) {
+            const auto &header = raw.header.bytes;
+            std::uint64_t key = 0;
+            if (header.size() >= sizeof(key)) {
+                for (std::size_t i = 0; i < sizeof(key); ++i) {
+                    key |= static_cast<std::uint64_t>(header[i]) << (8 * i);
                 }
             }
-            return true;
+            return key;
         }
+
         MaterialGateMiss miss_report(const CodInputMismatch &miss) {
             return {miss.gate,
                 localization::render(miss.detail, "en"),
@@ -252,6 +254,24 @@ namespace qcodex::asset_readers::ff25::native {
             return gate == "native_mapacdd.height_weather" || gate == "native_mapf835.height_weather" ||
                 gate == "native_map00245.height_weather";
         }
+        /** @brief 取得原生材质规则实际核验过的预通道覆盖输入。 */
+        bool native_coverage(const material_evidence::MaterialSnapshot &raw,
+            const CodProgramDefinition &definition,
+            bool &output,
+            MaterialError &failure) {
+            if (definition.coverage_from_native_pass_contract) {
+                output = true;
+                return true;
+            }
+            const material_evidence::Technique *prepass;
+            std::optional<std::string> key;
+            if (!material_prepass(raw, prepass, failure) || !material_shader_key(prepass, "ps", key, failure)) {
+                return false;
+            }
+            output = key && std::ranges::contains(definition.coverage_prepass, *key);
+            return true;
+        }
+
         bool bootstrap_coverage(const materials::Declaration &contract,
             const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
@@ -297,7 +317,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<std::string> pixel;
-            if (!material_shader_identity(depth, "ps", pixel, operation_failure)) {
+            if (!material_shader_key(depth, "ps", pixel, operation_failure)) {
                 return false;
             }
             if (!pixel) {
@@ -327,7 +347,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (found->contains("vertex")) {
                 std::optional<std::string> vertex;
-                if (!material_shader_identity(depth, "vs", vertex, operation_failure)) {
+                if (!material_shader_key(depth, "vs", vertex, operation_failure)) {
                     return false;
                 }
                 if (!vertex) {
@@ -445,7 +465,7 @@ namespace qcodex::asset_readers::ff25::native {
                 const material_evidence::Technique *native_technique;
                 std::optional<std::string> pixel_source;
                 if (!material_technique(raw, technique, native_technique, operation_failure) ||
-                    !material_shader_identity(native_technique, "ps", pixel_source, operation_failure)) {
+                    !material_shader_key(native_technique, "ps", pixel_source, operation_failure)) {
                     return false;
                 }
                 // MP PS6E9112 和 SP PS010AC7 使用同一套天空 SVD 与静态烘焙体权重。
@@ -826,7 +846,7 @@ namespace qcodex::asset_readers::ff25::native {
                 const material_evidence::Technique *native_technique;
                 std::optional<std::string> pixel_source;
                 if (!material_technique(raw, technique, native_technique, operation_failure) ||
-                    !material_shader_identity(native_technique, "ps", pixel_source, operation_failure)) {
+                    !material_shader_key(native_technique, "ps", pixel_source, operation_failure)) {
                     return false;
                 }
                 // PS6E91 按几何法线混合深度比较，PS010AC7 直接使用滤波结果。
@@ -1113,53 +1133,27 @@ namespace qcodex::asset_readers::ff25::native {
         MaterialError &operation_failure) const {
 
         MaterialProgramRecognition result;
-        std::vector<MaterialFamilyCandidate> candidates;
-        std::vector<std::optional<std::uint32_t>> techniques;
-        if (raw.techset_snapshot) {
-            for (std::uint32_t n = 0; n < raw.techset_snapshot->techniques.size(); ++n) {
-                techniques.push_back(n);
-            }
-        }
-        techniques.push_back({});
-        bool recognized = false;
-        for (const auto technique : techniques) {
-            auto &rules = result.rules[technique];
-            std::vector<MaterialFamilyProgram> programs;
-            const material_evidence::Technique *native_technique;
-            if (!material_technique(raw, technique, native_technique, operation_failure)) {
+        const auto declarations = this->program_sources.find(native_material_key(raw));
+        result.inspection = {raw.techset, declarations != this->program_sources.end(), "native_material_key", false, {}};
+        if (declarations != this->program_sources.end()) {
+            ColourTechniques colour;
+            if (!inspect_material_techniques(raw, colour, operation_failure)) {
                 return false;
             }
-            std::optional<std::string> pixel_source;
-            if (!material_shader_identity(native_technique, "ps", pixel_source, operation_failure)) {
-                return false;
-            }
-            if (!pixel_source) {
-                continue;
-            }
-            const auto native_program = program_sources.find(*pixel_source);
-            if (native_program == program_sources.end()) {
-                continue;
-            }
-            for (const auto index : native_program->second) {
-                const auto &rule = this->prepared_programs[index];
-
-                std::optional<CodInputMismatch> program_identity_miss;
-                if (!program_identity(*rule.native_program, raw, technique, program_identity_miss, operation_failure)) {
-                    return false;
-                }
-                if (std::move(program_identity_miss)) {
+            for (const auto &technique : colour.candidates) {
+                if (!technique.technique_present || (technique.mask_bit != 9 && technique.mask_bit != 18)) {
                     continue;
                 }
-
-                rules.push_back(rule.id);
-                recognized = true;
-                programs.push_back({rule.id, rule.algorithm, rule.program});
-            }
-            if (!programs.empty()) {
-                candidates.push_back({technique, std::move(programs)});
+                std::vector<MaterialFamilyProgram> programs;
+                auto &rules = result.rules[technique.compact_index];
+                for (const auto index : declarations->second) {
+                    const auto &rule = this->prepared_programs[index];
+                    rules.push_back(rule.id);
+                    programs.push_back({rule.id, rule.algorithm, rule.program});
+                }
+                result.inspection.candidates.push_back({technique.compact_index, std::move(programs)});
             }
         }
-        result.inspection = {raw.techset, recognized, "verified_program_identity", false, std::move(candidates)};
         operation_output = std::move(result);
         return true;
     }
@@ -1169,18 +1163,12 @@ namespace qcodex::asset_readers::ff25::native {
         std::span<const std::uint32_t> formats,
         const material::IProgramInputsResolver &programs,
         MaterialProgramEvaluation &operation_output,
-        MaterialError &operation_failure,
-        const MaterialProgramRecognition *shared_family) const {
+        MaterialError &operation_failure) const {
 
-        MaterialProgramRecognition local_family;
-        if (!shared_family) {
-            MaterialProgramRecognition recognized;
-            if (!resolve_program_sources(raw, recognized, operation_failure)) {
-                return false;
-            }
-            local_family = std::move(recognized);
+        MaterialProgramRecognition family;
+        if (!resolve_program_sources(raw, family, operation_failure)) {
+            return false;
         }
-        const auto &family = shared_family ? *shared_family : local_family;
         MaterialProgramEvaluation evaluation;
         if (colour.request_failure || colour.native_selection != "reconstructed_native_default_policy" ||
             colour.candidates.size() != 1) {
@@ -1246,7 +1234,14 @@ namespace qcodex::asset_readers::ff25::native {
                 }
 
                 std::optional<CodInputMismatch> match_gate_miss;
-                if (!rule.native_program->qualify(raw, packet, formats, match_gate_miss, operation_failure)) {
+                MaterialError qualification_failure;
+                if (!rule.native_program->qualify(raw, packet, formats, match_gate_miss, qualification_failure)) {
+                    if (const auto *issue = std::get_if<MaterialInputError>(&qualification_failure)) {
+                        // 同一原生材质键可声明多个程序；包字段失败只属于当前候选。
+                        failure(rule, *issue, failures);
+                        continue;
+                    }
+                    operation_failure = std::get<diagnostics::Failure>(std::move(qualification_failure));
                     return false;
                 }
                 if (const auto miss = std::move(match_gate_miss)) {
@@ -1342,21 +1337,19 @@ namespace qcodex::asset_readers::ff25::native {
                         failure(rule, *issue, program_failures);
                         continue;
                     }
-                    operation_failure = std::get<diagnostics::Failure>(validated_failure);
+                    auto validation_error = std::get<diagnostics::Failure>(std::move(validated_failure));
+                    if (validation_error.code == "material_config_invalid") {
+                        validation_error.message =
+                            localization::Text(std::format("{} ({:016x}): ", rule.id, native_material_key(raw))) +
+                            validation_error.message;
+                    }
+                    operation_failure = std::move(validation_error);
                     return false;
                 }
-                const material_evidence::Technique *read_6;
-                if (!material_prepass(raw, read_6, operation_failure)) {
+                bool coverage;
+                if (!native_coverage(raw, *rule.definition, coverage, operation_failure)) {
                     return false;
                 }
-                std::optional<std::string> depth;
-                if (!material_shader_identity(read_6, "ps", depth, operation_failure)) {
-                    return false;
-                }
-                const auto &coverage_shaders = rule.definition->coverage_prepass;
-                const bool coverage = depth && std::ranges::any_of(coverage_shaders, [&](const auto &value) {
-                    return value == *depth;
-                });
                 std::vector<MaterialGroupReport> groups;
                 std::variant<MaterialBindingsReport, UnavailableOperand> binding;
                 bool hit = false;
@@ -1670,15 +1663,12 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        std::optional<CodInputMismatch> selected_identity_miss;
-        if (!program_identity(*rule.native_program, raw, technique, selected_identity_miss, operation_failure)) {
-            return false;
-        }
-        if (std::move(selected_identity_miss)) {
+        const auto candidates = this->program_sources.find(native_material_key(raw));
+        const auto index = static_cast<std::size_t>(found - this->prepared_programs.begin());
+        if (candidates == this->program_sources.end() || !std::ranges::contains(candidates->second, index)) {
             operation_failure = MaterialInputError(MaterialFailure::interface_mismatch,
                 "selected_material_source",
-                qcodex::localization::message(
-                    "message.material-rules.source_no_longer_matches_the_selected_rule_identity"));
+                "The native material key does not declare the selected program");
             return false;
         }
 
@@ -1726,18 +1716,10 @@ namespace qcodex::asset_readers::ff25::native {
         if (!validate_material_image_sources(packet, demand, operation_failure)) {
             return false;
         }
-        const material_evidence::Technique *read_5;
-        if (!material_prepass(raw, read_5, operation_failure)) {
+        bool coverage;
+        if (!native_coverage(raw, *rule.definition, coverage, operation_failure)) {
             return false;
         }
-        std::optional<std::string> depth;
-        if (!material_shader_identity(read_5, "ps", depth, operation_failure)) {
-            return false;
-        }
-        const auto &shaders = rule.definition->coverage_prepass;
-        const bool coverage = depth && std::ranges::any_of(shaders, [&](const auto &value) {
-            return value == *depth;
-        });
         std::optional<RecordAssembly> prepared;
         if (!assemble_record(rule,
                 this->groups,

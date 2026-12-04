@@ -363,21 +363,26 @@ when = {resource=108,word=2,bits_any=0xFFFF0000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "41b2fdef6dfd4956aa2036ee469ef2ccbad65fb9a5189912ef7a73e8ee405896"
-vs = "1bf295b34a278803962536f91032da736fad68beccd513ea493d225cbe037294"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "e1c3fa10d845c054c1feab6b4098caea44cb69c056f6becac70fdb4b43882f5c"
-vs = "b42126119beb4394344e264f99187bd5d099ebc63d70dbdbc121dad43a873c48"
+ps = "7267af448253167e"
+vs = "2d769a0d9ef5713f"
 
 [[data.passes.alternatives]]
-ps = "3759c5e4ca8327722d5d4203bf572bc0561696e777073bc8a8fbdf70e8c760a2"
-vs = "6e9345a03d184fbadb541fa8894d5537109e25f8ba61c4b33ed20e570aaaa703"
+ps = "0ce986f0c5ea2ff4"
+vs = "1ed240a7f7249006"
+
+# 以当前普通模型顶点布局提供主 UV 和覆盖用顶点颜色，PS 保留独立 R74 覆盖。
+[[data.passes.alternatives]]
+ps = "6819dbb7689a82ae"
+vs = "723e2118080080f4"
 
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["a86a1c1095543137dc72d07eb5bd5e79483c8c39c516b4ee815e84cc0212c814", "6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"]
+shader_keys = ["31dce2e3cab2fbce", "65b9e4c377054042"]
 view = "linear"
 required = true

@@ -25,6 +25,8 @@ namespace qcodex::asset_readers::ff24::native {
         std::uint32_t kind = 0;
         MaterialByteArray header, table_18, table_40, table_78, table_98;
         std::vector<std::optional<MaterialShader>> shaders;
+        /// @brief 从材质键选择的重建程序阶段，借用已嵌入的提供方声明。
+        std::string_view program_vertex, program_pixel;
     };
     struct MaterialAppearanceProjection {
         std::uint32_t version = 1;
@@ -70,6 +72,19 @@ namespace qcodex::asset_readers::ff24::native {
         };
     }
 }
+
+template<>
+struct glz::meta<qcodex::asset_readers::ff24::native::MaterialTechnique>
+    : qcodex::asset_readers::ff24::native::material_admission_wire::RequiredFields {
+    using T = qcodex::asset_readers::ff24::native::MaterialTechnique;
+    static constexpr auto value = glz::object("kind", &T::kind,
+        "header", &T::header,
+        "table_18", &T::table_18,
+        "table_40", &T::table_40,
+        "table_78", &T::table_78,
+        "table_98", &T::table_98,
+        "shaders", &T::shaders);
+};
 
 template<>
 struct glz::meta<qcodex::asset_readers::ff24::native::MaterialSnapshot>

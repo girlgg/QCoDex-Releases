@@ -36,12 +36,12 @@ depth_write = false
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"
-vs = "aa6e68c422328437aa954e17886249c1c1f94a6cb934e7e157397fd3cdb92c50"
+ps = "1525eff647ff464f"
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"
-vs = "3bbb2810bd4e468651bf94716d31535ee3126fc20a6b23ec4772cd67a0655a0b"
+ps = "4a390008fb1ffa39"
+vs = ""
 
 [data.passes.state]
 blend = "opaque"

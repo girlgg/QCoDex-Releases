@@ -71,8 +71,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return block(c, v, 8, count, 8, true, 0x1f04c50, operation_failure);
         }
         bool sfx_body(Context &c, View v, diagnostics::Failure &operation_failure) {
-            const bool expanded = v.size == 0x880;
-            const std::size_t shift = expanded ? 0x28 : v.size == 0x870 ? 0x20 : 0;
+            const bool expanded = v.size >= 0x880;
+            const std::size_t shift = v.size == 0x890 ? 0x38 : expanded ? 0x28 : v.size == 0x870 ? 0x20 : 0;
             if (!string_field(c, v, 0, 0x1f03190, operation_failure)) {
                 return false;
             }
@@ -101,7 +101,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
             }
-            if (expanded && !block(c, v, 0x868, 1, 0x200, false, 0x211ce10, operation_failure)) {
+            if (expanded && !block(c, v, 0x840 + shift, 1, 0x200, false, 0x211ce10, operation_failure)) {
                 return false;
             }
             const std::size_t table_shift = shift + (expanded ? 8 : 0);
@@ -117,7 +117,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (!c.field<std::uint64_t>(v, 0x70, body_reference, operation_failure, rva)) {
                 return false;
             }
-            if (body_reference && c.alternative(WireLayout::sfx_body880)) {
+            if (body_reference && c.alternative(WireLayout::sfx_body890)) {
+                // MP 01DBFA80 读入 0x890 字节，扩展块和两组行表随声效引用一起后移。
+                if (!block(c, v, 0x70, 1, 0x890, false, 0x1dbfa80, operation_failure, sfx_body)) {
+                    return false;
+                }
+            } else if (body_reference && c.alternative(WireLayout::sfx_body880)) {
                 if (!block(c, v, 0x70, 1, 0x880, false, 0x211c5d0, operation_failure, sfx_body)) {
                     return false;
                 }

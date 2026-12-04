@@ -355,7 +355,7 @@ when = {resource=107,word=0,bits_any=2048}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["f835d7e8cd6fb47fbb7f50a717addc71a681ea6b087092f2ae87da11c965ef88"]
+shader_keys = ["6123ead3399c8402"]
 view = "linear"
 required = true
 

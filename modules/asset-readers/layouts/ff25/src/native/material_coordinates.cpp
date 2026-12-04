@@ -49,6 +49,31 @@ namespace qcodex::asset_readers::ff25::native {
         std::array<float, 3> packed(std::uint32_t word) {
             return {half((word << 4) & 32752u), half((word >> 7) & 32752u), half((word >> 22) << 5)};
         }
+        /** @brief 当前模型把静态 UV 角度移到每层 +144 的首字高 half，旧布局仍与缩放同字。 */
+        bool layer_uv_angle(const MaterialPacket &packet,
+            std::uint32_t layer,
+            std::uint32_t scale_word,
+            float &output,
+            MaterialError &failure) {
+            if (!packet.uses_model_half_uv_scale()) {
+                output = packed(scale_word)[2];
+                return true;
+            }
+            std::uint8_t angle_resource;
+            fastfile::ByteSpan bytes;
+            if (!resource(layer, 10u, "decode_uv_angle", angle_resource, failure) ||
+                !packet.scoped_constant(angle_resource, layer, bytes, failure)) {
+                return false;
+            }
+            std::uint32_t angle_word;
+            diagnostics::Failure read_failure;
+            if (!fastfile::u32(bytes, 0u, angle_word, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            output = half(angle_word >> 16u);
+            return true;
+        }
         template<class T> bool finite(const T &values) {
             return std::ranges::all_of(values, [](float value) {
                 return std::isfinite(value);
@@ -251,6 +276,17 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
     } // namespace
+    std::array<float, 2> material_layer_uv_scale(const MaterialPacket &packet, std::uint32_t word) {
+        if (packet.uses_model_half_uv_scale()) {
+            return pair(word);
+        }
+        const auto transform = packed(word);
+        return {transform[0], transform[1]};
+    }
+    bool material_unit_layer_uv_scale(const MaterialPacket &packet, std::uint32_t word) {
+        return material_layer_uv_scale(packet, word) == std::array{1.0f, 1.0f} &&
+            (packet.uses_model_half_uv_scale() || packed(word)[2] == 0.0f);
+    }
     bool material_local_uv(const MaterialPacket &packet,
         const MaterialDemand &demand,
         std::uint32_t layer,
@@ -299,7 +335,13 @@ namespace qcodex::asset_readers::ff25::native {
             operation_failure = read_4_failure;
             return false;
         }
-        const auto transform = packed(read_4);
+        float angle;
+        if (!layer_uv_angle(packet, layer, read_4, angle, operation_failure)) {
+            return false;
+        }
+        const auto scale = material_layer_uv_scale(packet, read_4);
+        // 现装 4AFAA 的 %1226/%1227 以执行字 bit20 控制单位缩放。
+        const auto unit_scale = 1u << (packet.uses_model_half_uv_scale() ? 20u : 22u);
         bool read_5;
         if (!demand.layer_active(layer, read_5, operation_failure)) {
             return false;
@@ -335,13 +377,13 @@ namespace qcodex::asset_readers::ff25::native {
             bool(e & (1u << 8)),
             bool(e & (1u << 30)),
             bool(e & (1u << 6)),
-            bool(e & (1u << 22)),
+            bool(e & unit_scale),
             tile[2] > 1 || tile[3] > 1,
             {tile[2], tile[3]},
-            e & (1u << 22) ? std::array<float, 2>{1, 1} : std::array<float, 2>{transform[0], transform[1]},
+            e & unit_scale ? std::array<float, 2>{1, 1} : scale,
             pair(read_6),
             pair(read_7),
-            transform[2],
+            angle,
             {half(read_8 >> 16), half(read_9), half(read_10 >> 16)}};
         // Preview-time-zero paths do not consume the spin/scroll rates.
         if (!finite(result.scale) || !std::isfinite(result.angle) || !finite(result.offset) ||
@@ -458,7 +500,8 @@ namespace qcodex::asset_readers::ff25::native {
                     if (!word(4, read_4, operation_failure)) {
                         return false;
                     }
-                    selected = !(read_4 & (1u << 22));
+                    const auto unit_scale = 1u << (packet.uses_model_half_uv_scale() ? 20u : 22u);
+                    selected = !(read_4 & unit_scale);
                 } else {
                     std::uint32_t read_5;
                     if (!word(0, read_5, operation_failure)) {
@@ -475,8 +518,8 @@ namespace qcodex::asset_readers::ff25::native {
             if (!word(8, packed_word, operation_failure)) {
                 return false;
             }
-            operation_output =
-                half(operand == MaterialUvOperand::scale_x ? (packed_word << 4) & 32752u : (packed_word >> 7) & 32752u);
+            const auto transform = material_layer_uv_scale(packet, packed_word);
+            operation_output = transform[operand == MaterialUvOperand::scale_x ? 0 : 1];
             return true;
         }
         case MaterialUvOperand::angle: {
@@ -484,8 +527,7 @@ namespace qcodex::asset_readers::ff25::native {
             if (!word(8, read_7, operation_failure)) {
                 return false;
             }
-            operation_output = half((read_7 >> 22) << 5);
-            return true;
+            return layer_uv_angle(packet, layer, read_7, operation_output, operation_failure);
         }
         case MaterialUvOperand::offset_x: {
         }

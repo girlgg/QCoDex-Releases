@@ -10,7 +10,6 @@
 #include "zone/source_requests.hpp"
 #include "input_stamp.hpp"
 #include "source_visibility.hpp"
-#include "../shaders.hpp"
 #include "../images.hpp"
 #include <tuple>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -367,6 +366,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return io::path_scope(path) + ":" + std::string(revision) + ":" +
                 (region ? std::format("{}:{}:{}:{}", region->ordinal, region->key, region->offset, region->size) : "");
         }
+        bool material_dependency(std::uint32_t kind, bool material_image) {
+            return kind == 10u || kind == 13u || (kind == zone::image_kind && material_image);
+        }
     }
     /** @brief 同步请求内的按类型引用决议；不把共享池 token 或外部流键作为资产身份。 */
     struct PackageRequestState {
@@ -377,8 +379,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         PackageRequest *owner;
         asset::GeometryReadProgressSink read_progress;
         PackageRequest::DependencySelection dependency_selection;
-        /// @brief 仅实际同步地图 caller 借用；不存入图、准备缓存或发布后的租约。
-        native::ShaderReader *shaders = nullptr;
         bool capture = false;
         bool visibility_upgraded = false;
         /// @brief 本次同步请求保留已读图，避免导入会话后辅助图销毁而重复解析同一来源。
@@ -655,272 +655,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             return true;
         }
-        /** @brief 比较 kind13 的完整已核文件值与实际程序；未知边或缺失输入不授予等价。
-         * @note 不依赖 capture，不屏蔽未知字段，不恢复原生帧；两端物理来源和租约分别保留。
-         */
-        bool equal_techsets(const PackageGraph &left_graph,
-            zone::View left,
-            const PackageGraph &right_graph,
-            zone::View right,
-            diagnostics::Failure &failure) {
-            const auto reject = [&](std::string detail) {
-                failure = {"ambiguous_dependency", "Techset occurrence values are not proven equal: " + detail};
-                return false;
-            };
-            const auto read = [&](const PackageGraph &graph, zone::View &view, ByteSpan &bytes) {
-                const LoadedZone *original;
-                if (!graph.origin(view, original, failure)) {
-                    return false;
-                }
-                if (original->session->storage().default_clones.contains(view)) {
-                    return reject("original candidate is an unresolved default clone");
-                }
-                zone::View registered;
-                if (!graph.registered_target(view, registered, failure)) {
-                    return false;
-                }
-                view = registered;
-                const LoadedZone *source;
-                if (!graph.origin(view, source, failure)) {
-                    return false;
-                }
-                const auto &storage = source->session->storage();
-                if (storage.default_clones.contains(view)) {
-                    return reject("unresolved default clone");
-                }
-                return graph.bytes(view, bytes, failure);
-            };
-            std::map<zone::View, zone::View> forward, reverse;
-            const auto read_pair = [&](zone::View &a, zone::View &b, ByteSpan &ab, ByteSpan &bb) {
-                if (!read(left_graph, a, ab) || !read(right_graph, b, bb)) {
-                    return false;
-                }
-                const auto [left_at, left_added] = forward.emplace(a, b);
-                const auto [right_at, right_added] = reverse.emplace(b, a);
-                if ((!left_added && left_at->second != b) || (!right_added && right_at->second != a)) {
-                    return reject("different actual target alias structure");
-                }
-                return true;
-            };
-            const auto closed = [&](const PackageGraph &graph, zone::View view, std::span<const std::size_t> slots) {
-                const LoadedZone *source;
-                if (!graph.origin(view, source, failure)) {
-                    return false;
-                }
-                const auto &storage = source->session->storage();
-                const zone::BindingKey low{view.allocation, view.offset},
-                    high{view.allocation, view.offset + view.size};
-                for (auto at = storage.bindings.lower_bound(low); at != storage.bindings.end() && at->first < high;
-                    ++at) {
-                    const auto slot = at->first.second - view.offset;
-                    if (slot + 8 > view.size || std::ranges::find(slots, slot) == slots.end()) {
-                        return reject("unknown pointer-binding slot " + std::to_string(slot));
-                    }
-                }
-                if (const auto at = storage.asset_references.lower_bound(low);
-                    at != storage.asset_references.end() && at->first < high) {
-                    return reject("unclosed external asset reference inside techset value");
-                }
-                if (const auto at = storage.unresolved_bindings.lower_bound(low);
-                    at != storage.unresolved_bindings.end() && at->first < high) {
-                    return reject("unresolved native binding inside techset value");
-                }
-                return true;
-            };
-            const auto numeric = [&](ByteSpan a, ByteSpan b, std::span<const std::size_t> actual_pointers) {
-                if (a.size() != b.size()) {
-                    return reject("different numeric extents");
-                }
-                for (std::size_t at = 0; at < a.size(); ++at) {
-                    const bool pointer = std::ranges::any_of(actual_pointers, [at](std::size_t slot) {
-                        return at >= slot && at - slot < 8;
-                    });
-                    if (!pointer && a[at] != b[at]) {
-                        return reject(std::format(
-                            "different original numeric byte {} ({:#04x}, {:#04x})", at, a[at], b[at]));
-                    }
-                }
-                return true;
-            };
-            const auto child = [&](zone::View a,
-                                   zone::View b,
-                                   std::size_t slot,
-                                   std::optional<zone::View> &av,
-                                   std::optional<zone::View> &bv,
-                                   std::vector<std::size_t> &pointers) {
-                if (!left_graph.resolve(a, slot, av, failure) || !right_graph.resolve(b, slot, bv, failure)) {
-                    return false;
-                }
-                if (av.has_value() != bv.has_value()) {
-                    return reject("different pointer presence at " + std::to_string(slot));
-                }
-                if (av) {
-                    pointers.push_back(slot);
-                }
-                return true;
-            };
-            const auto array = [&](std::optional<zone::View> a, std::optional<zone::View> b, std::size_t size) {
-                if (!a) {
-                    return size == 0 || reject("required argument array is absent");
-                }
-                ByteSpan ab, bb;
-                if (!read_pair(*a, *b, ab, bb)) {
-                    return false;
-                }
-                if (ab.size() != size || bb.size() != size) {
-                    return reject("argument array extent differs from its original count/stride");
-                }
-                return closed(left_graph, *a, {}) && closed(right_graph, *b, {}) && numeric(ab, bb, {});
-            };
-            ByteSpan lh, rh;
-            if (!read_pair(left, right, lh, rh)) {
-                return false;
-            }
-            native::TechniqueSetLayout ll, rl;
-            if (!native::technique_set_layout(lh, ll, failure) || !native::technique_set_layout(rh, rl, failure)) {
-                return false;
-            }
-            if (lh.size() != rh.size() || ll.masks != rl.masks || ll.references_offset != rl.references_offset ||
-                ll.technique_count != rl.technique_count) {
-                return reject("different complete technique masks/layout");
-            }
-            const std::array root_slots{ll.references_offset};
-            if (!closed(left_graph, left, root_slots) || !closed(right_graph, right, root_slots)) {
-                return false;
-            }
-            std::optional<zone::View> lrefs, rrefs;
-            std::vector<std::size_t> root_pointers;
-            if (!child(left, right, ll.references_offset, lrefs, rrefs, root_pointers) ||
-                !numeric(lh, rh, root_pointers)) {
-                return false;
-            }
-            if (!lrefs) {
-                return ll.technique_count == 0 || reject("technique reference table is absent");
-            }
-            ByteSpan lr, rr;
-            if (!read_pair(*lrefs, *rrefs, lr, rr)) {
-                return false;
-            }
-            if (lr.size() != ll.technique_count * 8 || rr.size() != lr.size()) {
-                return reject("technique reference-table length differs");
-            }
-            std::vector<std::size_t> reference_slots;
-            for (std::size_t at = 0; at < ll.technique_count; ++at) {
-                reference_slots.push_back(at * 8);
-            }
-            if (!closed(left_graph, *lrefs, reference_slots) || !closed(right_graph, *rrefs, reference_slots)) {
-                return false;
-            }
-            std::vector<std::size_t> reference_pointers;
-            for (std::size_t index = 0; index < ll.technique_count; ++index) {
-                if (cancel.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                std::optional<zone::View> lt, rt;
-                if (!child(*lrefs, *rrefs, index * 8, lt, rt, reference_pointers)) {
-                    return false;
-                }
-                if (!lt) {
-                    return reject("declared technique header is absent");
-                }
-                ByteSpan a, b;
-                if (!read_pair(*lt, *rt, a, b)) {
-                    return false;
-                }
-                if (a.size() != 168 || b.size() != 168) {
-                    return reject("unverified technique header extent");
-                }
-                constexpr std::array<std::size_t, 8> technique_slots{8, 56, 64, 72, 80, 88, 96, 128};
-                if (!closed(left_graph, *lt, technique_slots) || !closed(right_graph, *rt, technique_slots)) {
-                    return false;
-                }
-                std::vector<std::size_t> technique_pointers;
-                for (const auto &[slot, stride, count_at] :
-                    {std::tuple<std::size_t, std::size_t, std::size_t>{8, 16, 160},
-                        std::tuple<std::size_t, std::size_t, std::size_t>{96, 8, 160},
-                        std::tuple<std::size_t, std::size_t, std::size_t>{128, 8, 158}}) {
-                    if (a[count_at] != b[count_at]) {
-                        return reject("different original argument counts");
-                    }
-                    std::optional<zone::View> aa, ba;
-                    if (!child(*lt, *rt, slot, aa, ba, technique_pointers) || !array(aa, ba, a[count_at] * stride)) {
-                        return false;
-                    }
-                }
-                for (std::size_t slot = 56; slot < 96; slot += 8) {
-                    std::optional<zone::View> ls, rs;
-                    if (!child(*lt, *rt, slot, ls, rs, technique_pointers)) {
-                        return false;
-                    }
-                    if (!ls) {
-                        continue;
-                    }
-                    ByteSpan ah, bh;
-                    if (!read_pair(*ls, *rs, ah, bh)) {
-                        return false;
-                    }
-                    if (ah.size() != bh.size() || (ah.size() != 104 && ah.size() != 112)) {
-                        return reject("unverified shader descriptor extent");
-                    }
-                    std::uint64_t astorage, bstorage;
-                    std::uint32_t asize, bsize;
-                    if (!u64(ah, 32, astorage, failure) || !u64(bh, 32, bstorage, failure) ||
-                        !u32(ah, 44, asize, failure) || !u32(bh, 44, bsize, failure)) {
-                        return false;
-                    }
-                    if (astorage != bstorage || asize != bsize) {
-                        return reject("different actual shader input identity/size");
-                    }
-                    const bool resident = (astorage & (1ull << 63)) != 0;
-                    const std::array<std::size_t, 1> resident_slot{24};
-                    const std::span<const std::size_t> shader_slots =
-                        resident ? resident_slot : std::span<const std::size_t>{};
-                    if (!closed(left_graph, *ls, shader_slots) || !closed(right_graph, *rs, shader_slots)) {
-                        return false;
-                    }
-                    std::vector<std::size_t> shader_pointers;
-                    if (resident) {
-                        std::optional<zone::View> lp, rp;
-                        if (!child(*ls, *rs, 24, lp, rp, shader_pointers)) {
-                            return false;
-                        }
-                        if (!lp) {
-                            return reject("resident programme binding is absent");
-                        }
-                        ByteSpan lbody, rbody;
-                        if (!read_pair(*lp, *rp, lbody, rbody) || !closed(left_graph, *lp, {}) ||
-                            !closed(right_graph, *rp, {}) || !numeric(lbody, rbody, {})) {
-                            return false;
-                        }
-                    }
-                    if (!numeric(ah, bh, shader_pointers)) {
-                        failure.message =
-                            localization::Text(std::format(
-                                "Compact technique {} shader slot {:#x} ({} bytes): ", index, slot, ah.size())) +
-                            failure.message;
-                        return false;
-                    }
-                    if (!astorage && !asize) {
-                        continue;
-                    }
-                    const std::array lsource{*ls}, rsource{*rs};
-                    native::ShaderProgram ap, bp;
-                    if (!shaders->program(left_graph, ah, lsource, ap, failure) ||
-                        !shaders->program(right_graph, bh, rsource, bp, failure)) {
-                        return false;
-                    }
-                    if (ap.bytes != bp.bytes) {
-                        return reject("different complete original programme bytes");
-                    }
-                }
-                if (!numeric(a, b, technique_pointers)) {
-                    return false;
-                }
-            }
-            return numeric(lr, rr, reference_pointers);
-        }
-
         /** @brief 核验被选来源；选择约束随引用交给消费者，不附到独立依赖源。
          * @param[out] selection_inputs 成功引用的拥有型选择租约；无目标或未建立来源策略时为空。
          * @note 消费者必须在绑定或其准备缓存发布前纳入该租约；本函数仍核验依赖源本身。
@@ -932,7 +666,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<zone::View> &output,
             asset::AssetRef &reference,
             std::shared_ptr<const asset::ISourceLease> &selection_inputs,
-            diagnostics::Failure &failure) {
+            diagnostics::Failure &failure,
+            bool material_image = false) {
             QCODEX_MEASURE_SCOPE(Ff25::ResolvePackageDependency);
             if (cancel.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
@@ -980,13 +715,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 dependency_selection == PackageRequest::DependencySelection::first_visible_image;
             std::optional<asset::AssetRef> selected;
             std::vector<asset::AssetRef> candidates;
-            const bool compare_techsets = kind == 13 && shaders && source_scope->established;
+            const bool first_material = material_dependency(kind, material_image);
             const bool compare_color_grades = kind == 44 && source_scope->established;
             const bool compare_preview_inputs =
                 source_scope->established && dependency_selection == PackageRequest::DependencySelection::equal_values;
-            const bool compare_images = compare_preview_inputs && kind == zone::image_kind;
+            const bool compare_images = compare_preview_inputs && kind == zone::image_kind && !material_image;
             const bool compare_surfaces = compare_preview_inputs && kind == 7u;
-            const bool compare_values = compare_techsets || compare_color_grades || compare_images || compare_surfaces;
+            const bool compare_values = compare_color_grades || compare_images || compare_surfaces;
             std::set<std::pair<std::filesystem::path, std::uint64_t>> declared, indexed;
             for (const auto &match : source_scope->declared(type->hash, key)) {
                 declared.emplace(source_scope->directory_paths[match.source], match.ordinal);
@@ -1022,7 +757,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         }
                         indexed.insert(identity);
                     }
-                    if (selected && *selected != entry.ref && !first_image && !compare_values) {
+                    if (selected && *selected != entry.ref && !first_image && !first_material && !compare_values) {
                         const auto describe = [](const asset::AssetRef &ref) {
                             return std::format("{} (source={}, path={}, object={}, ordinal={})",
                                 ref.asset_id,
@@ -1055,7 +790,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     return false;
                 }
             } while (query.cursor);
-            if (source_scope->established) {
+            if (source_scope->established && (!first_material || !selected)) {
                 for (const auto &identity : declared) {
                     if (identity.first == origin_path) {
                         continue;
@@ -1174,7 +909,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     source.source.reader_revision != candidate.reader_revision ||
                     source.source.input_sha256 != candidate.source_revision ||
                     (candidate.source_observation && source.source.observation_key != candidate.source_observation)) {
-                    failure = {"source_changed", "FastFile dependency source differs from its frozen reference"};
+                    failure = {"source_changed",
+                        std::format(
+                            "FastFile dependency source {} differs from its frozen reference (type {:08x}, ordinal {})",
+                            io::path_scope(candidate.source_path),
+                            occurrence.type,
+                            occurrence.ordinal)};
                     return false;
                 }
                 const auto &records = source.session->records();
@@ -1194,6 +934,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     return false;
                 }
                 target = *record.header;
+                if (first_material) {
+                    bool visible;
+                    localization::Text reason;
+                    if (!source.session->registry_visible(target, visible, reason, failure)) {
+                        return false;
+                    }
+                    if (!visible || source.session->storage().default_clones.contains(target)) {
+                        failure = {"dependency_unresolved", visible ? "FastFile material definition is a default clone"
+                                                                     : std::move(reason)};
+                        return false;
+                    }
+                }
                 if (compare_values && candidates.size() > 1) {
                     if (source.session->storage().default_clones.contains(target)) {
                         failure = {"ambiguous_dependency", "FastFile occurrence is an unresolved default clone"};
@@ -1237,9 +989,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         return false;
                     }
                     bool equal;
-                    if (compare_techsets) {
-                        equal = equal_techsets(*selected_graph, selected_header, *other, other_header, failure);
-                    } else if (compare_images) {
+                    if (compare_images) {
                         equal = equal_images(*selected_graph, selected_header, *other, other_header, failure);
                     } else if (compare_surfaces) {
                         equal = equal_surface_sets(*selected_graph, selected_header, *other, other_header, failure);
@@ -1249,20 +999,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     }
                     if (!equal) {
                         if (failure.code != "cancelled" && failure.code != "source_changed") {
-                            const auto compared_sources = compare_techsets
-                                ? std::format(" ({} ordinal {}, {} ordinal {})",
-                                      io::path_scope(selected->source_path),
-                                      selected->ordinal,
-                                      io::path_scope(candidates[index].source_path),
-                                      candidates[index].ordinal)
-                                : std::string{};
                             failure = {"ambiguous_dependency",
                                 localization::Text(std::format(
-                                    "FastFile kind{} key {:016x} has {} admitted frozen occurrences{} whose complete values cannot be equated: {}: ",
+                                    "FastFile kind{} key {:016x} has {} admitted frozen occurrences whose complete values cannot be equated: {}: ",
                                     kind,
                                     key,
                                     candidates.size(),
-                                    compared_sources,
                                     failure.code)) +
                                     failure.message};
                         }
@@ -1283,10 +1025,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         return false;
                     }
                     group->append(snapshot);
-                }
-                // 所有候选快照已由组直接拥有；另保实际参加比较的 shader 输入。
-                if (compare_techsets) {
-                    group->append(shaders->input_lease());
                 }
                 if (cancel.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -1365,27 +1103,23 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const catalog::IReferences *references,
         std::stop_token cancel,
         asset::GeometryReadProgressSink read_progress,
-        DependencySelection dependency_selection,
-        native::ShaderReader *techset_shaders)
+        DependencySelection dependency_selection)
         : state(std::make_shared<PackageRequestState>(loader,
               game,
               references,
               cancel,
               this,
               std::move(read_progress),
-              dependency_selection,
-              techset_shaders)) {}
+              dependency_selection)) {}
     PackageRequest::PackageRequest(const PackageRequest &world_request,
         const LoadedZone &world_zone,
-        DependencySelection dependency_selection,
-        native::ShaderReader *techset_shaders)
+        DependencySelection dependency_selection)
         : PackageRequest(world_request.state->loader,
               world_request.state->game,
               world_request.state->references,
               world_request.state->cancel,
               {},
-              dependency_selection,
-              techset_shaders) {
+              dependency_selection) {
         const auto &origin = world_zone.source;
         auto identity = source_key(origin.path, origin.input_sha256, world_zone.region);
         const auto visible = world_request.state->visibility.find(identity);
@@ -1636,7 +1370,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::uint64_t key,
         std::optional<zone::View> &output,
         diagnostics::Failure &failure,
-        const LoadedZone *origin) const {
+        const LoadedZone *origin,
+        bool material_image) const {
         key &= zone::name_mask;
         const auto identity =
             std::tuple{(origin ? origin->session : native_zones.front().session)->storage().owner, kind, key};
@@ -1659,7 +1394,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 output,
                 reference,
                 selection_inputs,
-                failure)) {
+                failure,
+                material_image)) {
             return false;
         }
         if (output) {
@@ -1780,7 +1516,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     bool PackageGraph::assets_by_name(std::uint32_t kind,
         std::uint64_t key,
         std::optional<zone::View> &operation_output,
-        diagnostics::Failure &operation_failure) const {
+        diagnostics::Failure &operation_failure,
+        bool material_image) const {
         const auto &chain = native_zones;
         std::vector<const LoadedZone *> newer;
         const auto unresolved = [&](localization::Text reason) {
@@ -1820,11 +1557,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             return true;
         };
+        const bool require_unique = !material_dependency(kind, material_image);
         const auto lookup = [&](const LoadedZone &loaded,
                                 std::optional<zone::View> &operation_output,
                                 diagnostics::Failure &operation_failure) -> bool {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
-            if (!loaded.session->assets_by_identity(kind, key, target, operation_failure, {}, true)) {
+            if (!loaded.session->assets_by_identity(kind, key, target, operation_failure, {}, require_unique)) {
                 return false;
             }
             if (!target) {
@@ -1838,7 +1576,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             if (clone && !request.expired()) {
                 std::optional<zone::View> real;
-                if (!external_asset(kind, key, real, operation_failure, &loaded)) {
+                if (!external_asset(kind, key, real, operation_failure, &loaded, material_image)) {
                     return false;
                 }
                 if (real) {
@@ -1869,7 +1607,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
         }
         std::optional<zone::View> external;
-        if (!external_asset(kind, key, external, operation_failure)) {
+        if (!external_asset(kind, key, external, operation_failure, nullptr, material_image)) {
             return false;
         }
         if (external) {
@@ -1877,14 +1615,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!origin(*external, owner, operation_failure)) {
                 return false;
             }
-            std::optional<zone::View> registered;
-            if (!owner->session->assets_by_identity(kind, key, registered, operation_failure, {}, true)) {
-                return false;
-            }
-            if (registered != external) {
-                operation_failure = {"invalid_view",
-                    "Frozen FastFile definition is not the unique registered header of its owning session"};
-                return false;
+            if (require_unique) {
+                std::optional<zone::View> registered;
+                if (!owner->session->assets_by_identity(kind, key, registered, operation_failure, {}, true)) {
+                    return false;
+                }
+                if (registered != external) {
+                    operation_failure = {"invalid_view",
+                        "Frozen FastFile definition is not the unique registered header of its owning session"};
+                    return false;
+                }
             }
             bool clone;
             if (!qualify(*owner, *external, clone, operation_failure)) {
@@ -1968,7 +1708,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::size_t at,
         std::uint32_t kind,
         std::optional<zone::View> &operation_output,
-        diagnostics::Failure &operation_failure) const {
+        diagnostics::Failure &operation_failure,
+        bool material_image) const {
         const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *owner_ptr;
         if (!origin(parent, owner_ptr, operation_failure)) {
             return false;
@@ -1988,10 +1729,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const auto &refs = s.storage().asset_references;
         const auto found = refs.find({parent.allocation, parent.offset + at});
         const auto *ref = found == refs.end() ? nullptr : &found->second;
-        if (ref && ref->unresolved) {
-            operation_failure = diagnostics::Failure{ref->unresolved->code, ref->unresolved->message};
-            return false;
-        }
         if (ref && ref->address_query) {
             operation_failure = diagnostics::Failure{"semantic_unknown",
                 qcodex::localization::message(
@@ -2009,6 +1746,44 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return false;
         }
         const auto masked = raw & zone::name_mask;
+        if (ref && ref->unresolved) {
+            // 字面量材质引用保留原生类型与键，冻结目录可以独立核验真正的注册头。
+            // 内嵌、名称及原生地址查找仍需要原加载状态。
+            const bool literal = !ref->name && ref->key == raw && masked && masked != zone::name_mask &&
+                masked != 0x3fffffffffffffffull;
+            if (literal && material_dependency(kind, material_image)) {
+                for (const auto &loaded : chain) {
+                    std::optional<zone::View> target;
+                    if (!loaded.session->assets_by_identity(kind, masked, target, operation_failure, {}, false)) {
+                        return false;
+                    }
+                    if (!target || loaded.session->storage().default_clones.contains(*target)) {
+                        continue;
+                    }
+                    bool visible;
+                    localization::Text reason;
+                    if (!loaded.session->registry_visible(*target, visible, reason, operation_failure)) {
+                        return false;
+                    }
+                    if (visible) {
+                        operation_output = target;
+                        return true;
+                    }
+                }
+            }
+            if (literal && material_dependency(kind, material_image) && !request.expired()) {
+                std::optional<zone::View> target;
+                if (!external_asset(kind, raw, target, operation_failure, &owner, material_image)) {
+                    return false;
+                }
+                if (target) {
+                    operation_output = target;
+                    return true;
+                }
+            }
+            operation_failure = diagnostics::Failure{ref->unresolved->code, ref->unresolved->message};
+            return false;
+        }
         if ((!ref || !ref->name) && (masked == zone::name_mask || masked == 0x3fffffffffffffff)) {
             std::optional<zone::View> target;
             if (!resolve(parent, at, target, operation_failure)) {
@@ -2036,7 +1811,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         });
         if (assigned_clone && !request.expired()) {
             std::optional<zone::View> real;
-            if (!external_asset(kind, ref->key, real, operation_failure, &owner)) {
+            if (!external_asset(kind, ref->key, real, operation_failure, &owner, material_image)) {
                 return false;
             }
             if (real) {
@@ -2631,7 +2406,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 state.reference_revision = std::move(revision);
             }
             io::FieldWriter identity;
-            identity.text("ff25.native-preparation/3");
+            identity.text("ff25.native-preparation/4");
             if (!append_reader_context(identity, installation, operation_failure)) {
                 return false;
             }
@@ -2642,8 +2417,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             identity.number(static_cast<unsigned>(native_mode));
             identity.number(requested.type_hash);
             identity.flag(dependencies);
-            // 有序解析可读取外部结构头。准备值随本次冻结的依赖选择策略和离线着色器读取能力区分。
-            identity.flag(state.shaders != nullptr);
+            // 有序解析可读取外部结构头。准备值随本次冻结的依赖选择策略区分。
             identity.number(static_cast<unsigned>(state.dependency_selection));
             identity.flag(requested.isolate_failures || requested.mode == zone::Scope::Mode::available);
             identity.flag(requested.previous_unprepared);

@@ -352,13 +352,19 @@ when = {resource=108,word=2,bits_any=0xFFFF0000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30"
-vs = "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322"
+ps = "10bbbeb270156457"
+vs = "728da2d817c8f92b"
+
+# 当前阶段无材质覆盖贴图，裁剪来自逐绘制的脚本淡入淡出条件。
+[[data.passes.alternatives]]
+ps = "594b1e5773b8c32b"
+vs = "2e3f807ae8bc2ff8"
 
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c", "fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72", "67055af82222eb02c80bfd577bc46630056aecf00a4a3c7c964b0c3d70e0530e", "e95505e1dbf2bb822f35e2fa66181861d2fda4abd9a14042818cf03783d2cd68"]
+# 双光泽前向程序 65cf 保留同一 Source35 的 RG 能量查表。
+shader_keys = ["65b9e4c377054042", "35d9aba894a11211", "7be8f387eed7c9aa", "4592a00fafc5bd45", "3ec188f5e9ad4024", "65cf4bdff0683dac"]
 view = "linear"
 required = true

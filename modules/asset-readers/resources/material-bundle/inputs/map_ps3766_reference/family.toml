@@ -88,8 +88,8 @@ depth_write = false
 technique = 0
 
 [data.passes.shaders]
-ps = "f84fb631834c060451c9a8b8a565f25993341664da8c8fa54561a0c0734f56df"
-vs = "cf20fff3a88663dd89b839b9ad0d182e4e0cdbebbf08d17669608b0baf6eab86"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"

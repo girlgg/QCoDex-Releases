@@ -358,6 +358,6 @@ scope = "base"
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["1fbb0947d12a925a4fa8037e501c8848c5d088646d949bdc325163a7de3af6cc"]
+shader_keys = []
 view = "linear"
 required = true

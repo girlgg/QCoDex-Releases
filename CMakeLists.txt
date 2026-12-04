@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(QCoDex VERSION 0.5.3 LANGUAGES C CXX)
+project(QCoDex VERSION 0.5.4 LANGUAGES C CXX)
 
 
 set(QT_QML_GENERATE_AOTSTATS OFF)

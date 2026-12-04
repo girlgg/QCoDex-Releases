@@ -396,7 +396,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 qcodex::localization::message("message.material-inputs.material_input_reader_has_not_been_migrated"));
             return false;
         }
-        const auto size = kind == 172 && c.alternative(WireLayout::mapinfo_root256) ? 256
+        const auto size = kind == 172 && c.alternative(WireLayout::mapinfo_root264) ? 264
+            : kind == 172 && c.alternative(WireLayout::mapinfo_root256)            ? 256
             : kind == 277 && c.alternative(WireLayout::compass_root1232)            ? 1232
             : kind == 277 && c.alternative(WireLayout::compass)                     ? 1216
             : kind == 269 && c.alternative(WireLayout::xanimset_parameters)         ? 72
@@ -503,6 +504,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
 
                 if (!data(c, v, 200, 0x1e65fd0, operation_failure)) {
+                    return false;
+                }
+
+                if (v.size == 264 && !string_field(c, v, 0x100, 0x20bfe90, operation_failure)) {
                     return false;
                 }
 

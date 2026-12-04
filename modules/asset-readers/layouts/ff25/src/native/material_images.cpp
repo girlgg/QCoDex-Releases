@@ -1,7 +1,9 @@
+#include "fastfile/source_input.hpp"
 #include <qcodex/materials/declaration_values.hpp>
 #include <qcodex/localization/message.hpp>
 // Source references, image metadata and native payloads have separate duties.
 #include "material_images.hpp"
+#include "fastfile/source_input.hpp"
 #include "material_layers.hpp"
 #include <qcodex/image/pixels.hpp>
 #include <qcodex/material/bundle.hpp>
@@ -49,8 +51,8 @@ namespace qcodex::asset_readers::ff25::native {
             return materials::declarations::items(j, key);
         }
 
-        bool hash(std::string_view text, std::size_t count = 64) {
-            return text.size() == count && std::ranges::all_of(text, [](unsigned char c) {
+        bool native_key_text(std::string_view text) {
+            return text.size() == 16 && std::ranges::all_of(text, [](unsigned char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
             });
         }
@@ -147,7 +149,7 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     for (auto &input : document.source) {
-                        if (!hash(input.key, 16) || input.dimension == "cube" || input.formats.empty()) {
+                        if (!native_key_text(input.key) || input.dimension == "cube" || input.formats.empty()) {
                             parsed.failure = config(
                                 localization::message("message.material-images.invalid_global_source_declaration"));
                             return false;
@@ -750,7 +752,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         if (image.dimension != image_dimension ||
             std::ranges::find(input->formats, image.dxgi_format) == input->formats.end() ||
-            !hash(image.logical_key, 16) ||
+            !native_key_text(image.logical_key) ||
             (input->load_shape &&
                 *input->load_shape != std::array{image.width, image.height, image.depth, image.array_layers})) {
             output = false;
@@ -798,55 +800,18 @@ namespace qcodex::asset_readers::ff25::native {
                 operation_failure = slot_failure;
                 return false;
             }
-            materials::Declaration owner;
-            if (diagnostics::Failure owner_failure; !materials::declarations::optional(
-                    input, "owner", materials::Declaration("main"), owner, owner_failure)) {
+            std::string owner;
+            if (diagnostics::Failure owner_failure;
+                !materials::declarations::optional(input, "owner", std::string{"main"}, owner, owner_failure)) {
                 operation_failure = owner_failure;
                 return false;
             }
-            bool read_2;
-            if (!texture(slot, read_2, operation_failure)) {
+            bool known_slot;
+            if (!texture(slot, known_slot, operation_failure)) {
                 return false;
             }
-            bool condition_read_10 = static_cast<bool>(!read_2);
-            if (!condition_read_10) {
-                bool condition_read_9 = static_cast<bool>(!slots.insert(slot).second);
-                if (!condition_read_9) {
-                    bool condition_read_7 = static_cast<bool>(owner.is_object());
-                    if (condition_read_7) {
-                        bool condition_read_6 = static_cast<bool>(owner.size() != 1);
-                        if (!condition_read_6) {
-                            bool condition_read_5 = static_cast<bool>(!owner.contains("program"));
-                            if (!condition_read_5) {
-                                const materials::Declaration *program_field;
-                                if (diagnostics::Failure program_field_failure; !materials::declarations::field(
-                                        owner, "program", program_field, program_field_failure)) {
-                                    operation_failure = program_field_failure;
-                                    return false;
-                                }
-                                std::string read_4;
-                                if (diagnostics::Failure read_4_failure;
-                                    !materials::declarations::scalar((*program_field), read_4, read_4_failure)) {
-                                    operation_failure = read_4_failure;
-                                    return false;
-                                }
-                                condition_read_5 = static_cast<bool>(!hash(std::move(read_4)));
-                            }
-                            condition_read_6 = static_cast<bool>(condition_read_5);
-                        }
-                        condition_read_7 = static_cast<bool>(condition_read_6);
-                    }
-                    bool condition_read_8 = static_cast<bool>(condition_read_7);
-                    if (!condition_read_8) {
-                        condition_read_8 = static_cast<bool>(
-                            (!owner.is_object() && !(owner.is_string() && owner.get_string() == "main") &&
-                                !(owner.is_string() && owner.get_string() == "depth")));
-                    }
-                    condition_read_9 = static_cast<bool>(condition_read_8);
-                }
-                condition_read_10 = static_cast<bool>(condition_read_9);
-            }
-            if (condition_read_10) {
+            if (!known_slot || !slots.insert(slot).second ||
+                (owner != "main" && owner != "depth" && owner != "resolve")) {
                 operation_failure = config(qcodex::localization::message(
                     "message.material-images.invalid_owning_program_image_declaration", {slot}));
                 return false;
@@ -869,6 +834,11 @@ namespace qcodex::asset_readers::ff25::native {
             if (diagnostics::Failure profile_failure; !materials::declarations::optional(
                     input, "source_profile", std::string{}, source_profile, profile_failure)) {
                 operation_failure = profile_failure;
+                return false;
+            }
+            if (owner == "resolve" && (source_profile.empty() || input.contains("shader_keys"))) {
+                operation_failure = config(qcodex::localization::message(
+                    "message.material-images.invalid_owning_program_image_declaration", {slot}));
                 return false;
             }
             if (!material_global_image_key(read_12, source_profile, read_13, operation_failure)) {
@@ -1273,72 +1243,54 @@ namespace qcodex::asset_readers::ff25::native {
                 continue;
             }
 
-            materials::Declaration owner;
-            if (diagnostics::Failure owner_failure; !materials::declarations::optional(
-                    input, "owner", materials::Declaration("main"), owner, owner_failure)) {
-                operation_failure = owner_failure;
+            std::string owner;
+            std::uint32_t resource;
+            std::string source_profile;
+            if (diagnostics::Failure field_failure;
+                !materials::declarations::optional(input, "owner", std::string{"main"}, owner, field_failure) ||
+                !materials::declarations::named(input, "resource", resource, field_failure) ||
+                !materials::declarations::optional(input, "source_profile", std::string{}, source_profile, field_failure)) {
+                operation_failure = field_failure;
                 return false;
             }
-            std::optional<std::string> shader;
-            if (owner.is_object()) {
-                const materials::Declaration *program_field;
-                if (diagnostics::Failure program_field_failure;
-                    !materials::declarations::field(owner, "program", program_field, program_field_failure)) {
-                    operation_failure = program_field_failure;
+
+            std::string owner_key;
+            if (owner == "resolve") {
+                // 独立 resolve 的代码图像来自已核验的 native source profile，按真实图像键绑定。
+                const global_images::Source *source;
+                if (!global(resource, source_profile, source, operation_failure)) {
                     return false;
                 }
-                std::string read_5;
-                if (diagnostics::Failure read_5_failure;
-                    !materials::declarations::scalar((*program_field), read_5, read_5_failure)) {
-                    operation_failure = read_5_failure;
-                    return false;
-                }
-                shader = std::move(read_5);
+                owner_key = "image:" + std::string(source->key);
             } else {
-                const material_evidence::Technique *selected = nullptr;
-                if ((owner.is_string() && owner.get_string() == "depth")) {
-                    const material_evidence::Technique *read_6;
-                    if (!material_prepass(raw, read_6, operation_failure)) {
+                const material_evidence::Technique *selected;
+                if (owner == "depth") {
+                    if (!material_prepass(raw, selected, operation_failure)) {
                         return false;
                     }
-
-                    selected = std::move(read_6);
-                } else {
-                    const material_evidence::Technique *read_7;
-                    if (!material_technique(raw, technique, read_7, operation_failure)) {
-                        return false;
-                    }
-
-                    selected = std::move(read_7);
+                } else if (!material_technique(raw, technique, selected, operation_failure)) {
+                    return false;
                 }
                 if (!selected) {
                     continue;
                 }
-                std::uint32_t resource;
-                if (diagnostics::Failure resource_failure;
-                    !materials::declarations::named(input, "resource", resource, resource_failure)) {
-                    operation_failure = resource_failure;
-                    return false;
-                }
-                if (qcodex::asset_readers::ff25::native::MaterialError checked_failure;
-                    !require_material_code_image(*selected, resource, checked_failure)) {
+                if (MaterialError checked_failure; !require_material_code_image(*selected, resource, checked_failure)) {
                     if (std::holds_alternative<MaterialInputError>(checked_failure)) {
                         continue;
                     }
                     operation_failure = std::get<diagnostics::Failure>(checked_failure);
                     return false;
                 }
-                std::optional<std::string> read_8_input_value;
-                if (!material_shader_identity(selected, "ps", read_8_input_value, operation_failure)) {
+                std::optional<std::string> shader;
+                if (!material_shader_key(selected, "ps", shader, operation_failure)) {
                     return false;
                 }
-                auto read_8 = std::move(read_8_input_value);
-                shader = std::move(read_8);
-            }
-            if (shader) {
-                if (input.contains("shader_sha256")) {
+                if (!shader) {
+                    continue;
+                }
+                if (input.contains("shader_keys")) {
                     bool admitted = false;
-                    for (const auto &identity : table_rows(input, "shader_sha256")) {
+                    for (const auto &identity : table_rows(input, "shader_keys")) {
                         std::string expected;
                         if (diagnostics::Failure identity_failure;
                             !materials::declarations::scalar(identity, expected, identity_failure)) {
@@ -1351,38 +1303,16 @@ namespace qcodex::asset_readers::ff25::native {
                         continue;
                     }
                 }
-                const materials::Declaration *slot_field;
-                if (diagnostics::Failure slot_field_failure;
-                    !materials::declarations::field(input, "slot", slot_field, slot_field_failure)) {
-                    operation_failure = slot_field_failure;
-                    return false;
-                }
-                std::string read_10;
-                if (diagnostics::Failure read_10_failure;
-                    !materials::declarations::scalar((*slot_field), read_10, read_10_failure)) {
-                    operation_failure = read_10_failure;
-                    return false;
-                }
-                const materials::Declaration *resource_field;
-                if (diagnostics::Failure resource_field_failure;
-                    !materials::declarations::field(input, "resource", resource_field, resource_field_failure)) {
-                    operation_failure = resource_field_failure;
-                    return false;
-                }
-                std::uint32_t read_12;
-                if (diagnostics::Failure read_12_failure;
-                    !materials::declarations::scalar((*resource_field), read_12, read_12_failure)) {
-                    operation_failure = read_12_failure;
-                    return false;
-                }
-                std::string source_profile;
-                if (diagnostics::Failure profile_failure; !materials::declarations::optional(
-                        input, "source_profile", std::string{}, source_profile, profile_failure)) {
-                    operation_failure = profile_failure;
-                    return false;
-                }
-                out.push_back({std::move(read_10), *shader, read_12, std::move(source_profile)});
+                owner_key = std::move(*shader);
             }
+
+            std::string slot;
+            if (diagnostics::Failure slot_failure;
+                !materials::declarations::named(input, "slot", slot, slot_failure)) {
+                operation_failure = slot_failure;
+                return false;
+            }
+            out.push_back({std::move(slot), std::move(owner_key), resource, std::move(source_profile)});
         }
         operation_output = std::move(out);
         return true;
@@ -1524,15 +1454,15 @@ namespace qcodex::asset_readers::ff25::native {
                 return r.slot == slot;
             });
             if (request == requests.end()) {
-                if (input.contains("shader_sha256")) {
+                if (input.contains("shader_keys")) {
                     const material_evidence::Technique *selected;
                     std::optional<std::string> identity;
                     if (!material_technique(raw, technique, selected, operation_failure) ||
-                        !material_shader_identity(selected, "ps", identity, operation_failure)) {
+                        !material_shader_key(selected, "ps", identity, operation_failure)) {
                         return false;
                     }
                     bool admitted = false;
-                    for (const auto &expected : table_rows(input, "shader_sha256")) {
+                    for (const auto &expected : table_rows(input, "shader_keys")) {
                         std::string value;
                         if (diagnostics::Failure identity_failure;
                             !materials::declarations::scalar(expected, value, identity_failure)) {
@@ -1578,21 +1508,13 @@ namespace qcodex::asset_readers::ff25::native {
 
                 continue;
             }
-            const material_evidence::GlobalTexture *binding = nullptr;
-            bool duplicate = false;
-            for (const auto &candidate : raw.global_textures) {
-                if (candidate.shader_sha256 == request->shader && candidate.resource == request->resource) {
-                    if (binding) {
-                        duplicate = true;
-                    } else {
-                        binding = &candidate;
-                    }
-                }
-            }
-            bool good = binding && !duplicate && !binding->diagnostic && binding->source_path &&
-                !binding->source_path->empty() && binding->source_input_sha256 && hash(*binding->source_input_sha256) &&
-                binding->source_revision && !binding->source_revision->empty() && binding->source_patched.has_value() &&
-                binding->image.has_value();
+            const auto binding = std::ranges::find_if(raw.global_textures, [&](const auto &candidate) {
+                return candidate.owner_key == request->owner_key && candidate.resource == request->resource;
+            });
+            bool good = binding != raw.global_textures.end() && !binding->diagnostic && binding->source_path &&
+                binding->source_revision &&
+                fastfile::input_observation_matches(*binding->source_revision, *binding->source_path) &&
+                binding->source_patched.has_value() && binding->image.has_value();
             const std::uint32_t index = good ? *binding->image : 0;
             if (good) {
                 bool condition_read_35 = static_cast<bool>(index < images.size());
@@ -1880,7 +1802,7 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint64_t(image.pixel_width) * image.pixel_height * 4 == image.rgba.size();
             if (record.diagnostic || image.dimension != dim ||
                 std::find(formats.begin(), formats.end(), image.dxgi_format) == formats.end() || image.source.empty() ||
-                !hash(image.source_sha256) || (zero && image.selected_mip != 0) ||
+                (zero && image.selected_mip != 0) ||
                 (!bytes_complete(image, chain) && !preview_pixels)) {
                 operation_failure = diagnostics::Failure{"required_input_missing",
                     qcodex::localization::message(
@@ -1971,7 +1893,7 @@ namespace qcodex::asset_readers::ff25::native {
                         "message.material-images.complete_original_mip0_data_unavailable", {slot})};
                 return false;
             }
-            if (image.source.empty() || !hash(image.source_sha256)) {
+            if (image.source.empty()) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message(
                         "message.material-images.original_data_table_source_unavailable", {slot})};

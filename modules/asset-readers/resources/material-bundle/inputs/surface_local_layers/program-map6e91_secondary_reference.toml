@@ -413,10 +413,10 @@ when = {resource=107,word=0,bits_any=2048}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = [
-  "6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c",
-  "9d9097fff315af58336e55186421d0906bc80a25159b1a17d0386729d1003c6f",
-  "00245ca03d6af1aab5147b9c7eadd7ccceba8fe956d85686f13cb41b99071e5b",
+shader_keys = [
+  "26a31d7b78e7309d",
+  "49d5c101dd07b69a",
+  "24f3531afd2a5d75",
 ]
 view = "linear"
 required = true

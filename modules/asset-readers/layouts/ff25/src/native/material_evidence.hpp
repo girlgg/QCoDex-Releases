@@ -108,7 +108,8 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         Diagnostic diagnostic;
     };
     struct GlobalTexture {
-        std::string shader_sha256;
+        /// @brief 用于归属代码图像绑定的原生阶段键，或独立 resolve 的原生图像键。
+        std::string owner_key;
         std::uint32_t resource = 0;
         std::optional<std::uint32_t> image;
         std::optional<std::string> source_path, source_input_sha256, source_revision;
@@ -313,6 +314,30 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_eviden
         &T::reference_emission,
         "optical_reference",
         &T::optical_reference);
+};
+
+template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::GlobalTexture> {
+    using T = qcodex::asset_readers::ff25::native::material_evidence::GlobalTexture;
+    /// @brief 保持旧载荷的字段名；可在重准备时重新取得原生拥有者键。
+    static constexpr bool requires_key(std::string_view key, bool) {
+        return key != "shader_key";
+    }
+    static constexpr auto value = glz::object("shader_key",
+        &T::owner_key,
+        "resource",
+        &T::resource,
+        "image",
+        &T::image,
+        "source_path",
+        &T::source_path,
+        "source_input_sha256",
+        &T::source_input_sha256,
+        "source_revision",
+        &T::source_revision,
+        "source_patched",
+        &T::source_patched,
+        "diagnostic",
+        &T::diagnostic);
 };
 
 template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::MaterialSnapshot> {

@@ -112,7 +112,7 @@ namespace qcodex::asset_readers::ff25::native {
         if (!verify_material_draw_request(raw, technique, operation_failure)) {
             return false;
         }
-        MaterialPacket packet(raw, images.size());
+        const auto packet = MaterialPacket::program_inputs(raw, images.size());
         if (raw.logical_key != source.logical_key) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message(

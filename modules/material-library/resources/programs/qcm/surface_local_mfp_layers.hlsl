@@ -10,7 +10,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     for (uint k = 0u; k < min(params.layer_count,3u); ++k) {
         if ((words[k].y & 0x1000u) == 0u || (words[k].x & 0x10000u) == 0u
             || (r86[k].z & 0x00ff0000u) == 0u) { continue; }
-        qcm_F323Uv uv = qcm_local_layer_uv(words[k],r89[k],qcm_map_layer_source_uv(s,words[k],k,0u));
+        qcm_F323Uv uv = qcm_local_layer_uv(words[k], r89[k], s, k, qcm_map_layer_source_uv(s,words[k],k,0u));
         if (k == 0u) { samples[k] = sample_l0_mfp(uv.value); resident[k] = engine_l0_mfp_is_resident(); }
         else if (k == 1u) { samples[k] = sample_l1_mfp(uv.value); resident[k] = engine_l1_mfp_is_resident(); }
         else { samples[k] = sample_l2_mfp(uv.value); resident[k] = engine_l2_mfp_is_resident(); }

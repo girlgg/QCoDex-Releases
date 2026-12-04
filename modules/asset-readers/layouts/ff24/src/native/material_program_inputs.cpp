@@ -1,6 +1,8 @@
 #include <qcodex/localization/message.hpp>
 #include "material_program_inputs.hpp"
+#include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <format>
 namespace qcodex::asset_readers::ff24::native::rules {
@@ -107,17 +109,22 @@ namespace qcodex::asset_readers::ff24::native::rules {
         }
         return nullptr;
     }
-    bool stage_matches(const MaterialTechnique &technique, std::string_view name, std::string_view sha) {
-        const MaterialShader *selected = nullptr;
-        for (const auto &shader : technique.shaders) {
-            if (shader && shader->stage == name) {
-                if (selected) {
-                    return false;
-                }
-                selected = &*shader;
-            }
+    std::uint64_t shader_native_key(const MaterialShader &shader) {
+        if (shader.header.size() != 88) {
+            return 0;
         }
-        return selected && selected->program.program && selected->program.program->dxbc_sha256 == sha;
+        std::uint64_t key = 0;
+        for (std::size_t i = 0; i < sizeof(key); ++i) {
+            key |= std::uint64_t(shader.header[i]) << (i * 8);
+        }
+        return key;
+    }
+    bool stage_matches(const MaterialTechnique &technique, std::string_view name, std::string_view program) {
+        const auto &declared = name == "vs" ? technique.program_vertex : technique.program_pixel;
+        return !declared.empty() && declared == program &&
+            std::ranges::any_of(technique.shaders, [&](const auto &shader) {
+                return shader && shader->stage == name;
+            });
     }
     bool state(const MaterialTechnique &technique, State &operation_output, RuleFailure &operation_failure) {
         const auto &header = technique.header;

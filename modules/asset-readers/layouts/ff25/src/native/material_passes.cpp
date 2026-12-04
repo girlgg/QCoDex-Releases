@@ -28,7 +28,7 @@ namespace qcodex::asset_readers::ff25::native {
             return j.contains(key) ? j.at(key) : empty;
         }
 
-        /** @brief 以实际原 VS 字节身份核验已知完整顶点来源序列。 */
+        /** @brief 以原生 VS 键核验已知完整顶点来源序列。 */
         bool vertex_sources_match(const materials::Declaration &contract,
             const material_evidence::Technique &pass,
             const char *default_key,
@@ -41,7 +41,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (!profiles.empty()) {
                 std::optional<std::string> shader;
-                if (!material_shader_identity(&pass, "vs", shader, failure)) {
+                if (!material_shader_key(&pass, "vs", shader, failure)) {
                     return false;
                 }
                 if (shader && profiles.contains(*shader)) {
@@ -93,21 +93,19 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = std::move(condition_read_2);
             return true;
         }
-        bool hash(const materials::Declaration &value, bool &operation_output, MaterialError &operation_failure) {
+        /** @brief 核验深度程序声明使用的 64 位原生程序键。 */
+        bool is_native_shader_key(const materials::Declaration &value) {
             if (!value.is_string()) {
-                operation_output = bool(false);
-                return true;
-            }
-            std::string read_1;
-            if (diagnostics::Failure read_1_failure; !materials::declarations::scalar(value, read_1, read_1_failure)) {
-                operation_failure = read_1_failure;
                 return false;
             }
-            const auto &text = std::move(read_1);
-            operation_output = text.size() == 64 && std::ranges::all_of(text, [](unsigned char c) {
+            const auto &key = value.get_string();
+            return key.size() == 16 && std::ranges::all_of(key, [](unsigned char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
             });
-            return true;
+        }
+        /** @brief 原生键迁移后尚未取得来源的着色程序声明。 */
+        bool pending_native_shader_key(const materials::Declaration &value) {
+            return value.is_string() && value.get_string().empty();
         }
         bool unavailable(const materials::Declaration &contract,
             const char *key,
@@ -231,15 +229,8 @@ namespace qcodex::asset_readers::ff25::native {
 
             const auto pair = [](const materials::Declaration &stages, MaterialError &operation_failure) -> bool {
                 for (const auto &[stage, shader] : stages.get_object()) {
-                    bool condition_read_2 = static_cast<bool>((stage != "ps" && stage != "vs"));
-                    if (!condition_read_2) {
-                        bool read_1;
-                        if (!hash(shader, read_1, operation_failure)) {
-                            return false;
-                        }
-                        condition_read_2 = static_cast<bool>(!read_1);
-                    }
-                    if (condition_read_2) {
+                    if ((stage != "ps" && stage != "vs") ||
+                        (!is_native_shader_key(shader) && !pending_native_shader_key(shader))) {
                         operation_failure = config(qcodex::localization::message(
                             "message.material-passes.invalid_companion_shader_declaration"));
                         return false;
@@ -269,11 +260,9 @@ namespace qcodex::asset_readers::ff25::native {
                 operation_failure = shader_field_failure;
                 return false;
             }
-            bool read_5;
-            if (!hash((*shader_field), read_5, operation_failure)) {
-                return false;
-            }
-            bool condition_read_16 = static_cast<bool>(!read_5);
+            const bool pending_pixel = pending_native_shader_key(*shader_field);
+            bool pending_vertex = false;
+            bool condition_read_16 = !is_native_shader_key(*shader_field) && !pending_pixel;
             if (!condition_read_16) {
                 bool read_6;
                 if (!has(coverage, "vertex", read_6, operation_failure)) {
@@ -287,11 +276,8 @@ namespace qcodex::asset_readers::ff25::native {
                         operation_failure = vertex_field_failure;
                         return false;
                     }
-                    bool read_8;
-                    if (!hash((*vertex_field), read_8, operation_failure)) {
-                        return false;
-                    }
-                    condition_read_9 = static_cast<bool>(!read_8);
+                    pending_vertex = pending_native_shader_key(*vertex_field);
+                    condition_read_9 = !is_native_shader_key(*vertex_field) && !pending_vertex;
                 }
                 bool condition_read_15 = static_cast<bool>(condition_read_9);
                 if (!condition_read_15) {
@@ -321,7 +307,8 @@ namespace qcodex::asset_readers::ff25::native {
                             operation_failure = read_13_failure;
                             return false;
                         }
-                        condition_read_14 = static_cast<bool>(!shaders.insert(std::move(read_13)).second);
+                        condition_read_14 =
+                            !pending_pixel && !pending_vertex && !shaders.insert(std::move(read_13)).second;
                     }
                     condition_read_15 = static_cast<bool>(condition_read_14);
                 }
@@ -448,8 +435,12 @@ namespace qcodex::asset_readers::ff25::native {
 
             const auto &technique = *std::move(read_6);
             for (const auto &[stage, shader] : table_object(pass, "shaders").get_object()) {
+                if (pending_native_shader_key(shader)) {
+                    operation_failure = unresolved("companion_shader", "The native companion shader key is unavailable");
+                    return false;
+                }
                 std::optional<std::string> actual_input_value;
-                if (!material_shader_identity(&technique, stage.c_str(), actual_input_value, operation_failure)) {
+                if (!material_shader_key(&technique, stage.c_str(), actual_input_value, operation_failure)) {
                     return false;
                 }
                 auto actual = std::move(actual_input_value);
@@ -468,59 +459,45 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto &alternatives = table_rows(pass, "alternatives");
             if (!alternatives.empty()) {
-                for (const auto &alternative : alternatives) {
-                    for (const auto &[stage, shader] : alternative.get_object()) {
-                        std::optional<std::string> read_7_input_value;
-                        if (!material_shader_identity(
-                                &technique, stage.c_str(), read_7_input_value, operation_failure)) {
-                            return false;
-                        }
-                        auto read_7 = std::move(read_7_input_value);
-                        if (!std::move(read_7)) {
-                            operation_failure = unresolved("companion_shader",
-                                qcodex::localization::message(
-                                    "message.material-passes.unique_original_shader_hash_was_not_resolved"));
-                            return false;
-                        }
-                    }
-                }
-                const auto match =
-                    [&](const auto &alternative, bool &operation_output, MaterialError &operation_failure) -> bool {
-                    for (const auto &[stage, shader] : alternative.get_object()) {
-                        std::optional<std::string> actual_input_value;
-                        if (!material_shader_identity(
-                                &technique, stage.c_str(), actual_input_value, operation_failure)) {
-                            return false;
-                        }
-                        auto actual = std::move(actual_input_value);
-                        if (!actual || !shader.is_string() || shader.get_string() != *actual) {
-                            operation_output = bool(false);
-                            return true;
-                        }
-                    }
-                    operation_output = bool(true);
-                    return true;
-                };
                 bool matched = false;
+                bool incomplete = false;
+                bool missing_source = false;
                 for (const auto &alternative : alternatives) {
-                    bool read_8;
-                    if (!match(alternative, read_8, operation_failure)) {
-                        return false;
+                    const auto &stages = alternative.get_object();
+                    if (std::ranges::any_of(stages, [](const auto &stage) {
+                            return pending_native_shader_key(stage.second);
+                        })) {
+                        incomplete = true;
+                        continue;
                     }
-                    if (read_8) {
-                        matched = true;
+                    matched = true;
+                    for (const auto &[stage, shader] : stages) {
+                        std::optional<std::string> actual;
+                        if (!material_shader_key(&technique, stage.c_str(), actual, operation_failure)) {
+                            return false;
+                        }
+                        missing_source |= !actual;
+                        matched &= actual && shader.is_string() && shader.get_string() == *actual;
+                    }
+                    if (matched) {
                         break;
                     }
                 }
                 if (!matched) {
+                    if (missing_source) {
+                        operation_failure = unresolved("companion_shader",
+                            qcodex::localization::message(
+                                "message.material-passes.unique_original_shader_hash_was_not_resolved"));
+                        return false;
+                    }
                     // 仅补充已拒绝原生 pair 的已证必要原因，不把 visibility
                     // ID/normal MRT 或未知实例 screen dither 当成 R74 coverage。
                     std::optional<std::string> pixel, vertex;
                     MaterialError context_failure;
-                    if (material_shader_identity(&technique, "ps", pixel, context_failure) &&
-                        material_shader_identity(&technique, "vs", vertex, context_failure) && pixel && vertex &&
-                        *pixel == "bfec86daf33f9fc166a1b038f76b6b0d244e74a483ba313d15d13d3fe43d2266" &&
-                        *vertex == "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322") {
+                    if (material_shader_key(&technique, "ps", pixel, context_failure) &&
+                        material_shader_key(&technique, "vs", vertex, context_failure) && pixel && vertex &&
+                        *pixel == "30cbcc20b71aa774" &&
+                        *vertex == "728da2d817c8f92b") {
                         operation_failure = MaterialInputError(MaterialFailure::unsupported_output_scope,
                             "companion_visibility_screen_dither",
                             "Original bfec/106d companion has no texture sample, UV or COLOR consumer. It writes "
@@ -531,9 +508,11 @@ namespace qcodex::asset_readers::ff25::native {
                             "neither an R74 mask/COLOR cutoff nor disabled native dither is inferred.");
                         return false;
                     }
-                    operation_failure = mismatch("companion_shader",
-                        qcodex::localization::message(
-                            "message.material-passes.inspected_companion_stage_pair_differs"));
+                    operation_failure = incomplete
+                        ? unresolved("companion_shader", "No complete native companion shader declaration matches")
+                        : mismatch("companion_shader",
+                              qcodex::localization::message(
+                                  "message.material-passes.inspected_companion_stage_pair_differs"));
                     return false;
                 }
             }

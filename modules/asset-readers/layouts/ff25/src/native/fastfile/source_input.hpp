@@ -5,6 +5,7 @@
 #include <qcodex/asset/source.hpp>
 #include "../containers.hpp"
 #include <mutex>
+#include <string_view>
 #include "../../read_builds.hpp"
 #include <qcodex/cache/contracts.hpp>
 
@@ -23,6 +24,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     bool input_observation(const std::vector<asset::SourceComponent> &,
         std::optional<std::string> &operation_output,
         diagnostics::Failure &operation_failure);
+    /// @brief 借用有内容的 FP 供解析；空伴随文件仍属于物理来源和租约。
+    const io::ReadOnlyFile *patch_payload(std::span<const std::shared_ptr<const io::ReadOnlyFile>>);
+    /// @brief 核对 FF25 文件观察标识的编码和所属来源路径，可用于离线读取已保存的来源凭据。
+    bool input_observation_matches(std::string_view token, std::string_view source_path);
     /// @brief 仅在目录成员和实际文件观察全匹配时保留已提交修订。
     bool indexed_input_revision(const source::SourceContext &,
         const asset::SourceAdapterDescription &,

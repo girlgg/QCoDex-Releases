@@ -105,6 +105,6 @@ required = true
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["da2f938bcbf4b00bfbc405d42c9d96a5f23b41eb37953565c813d3ca5d73c749"]
+shader_keys = ["674ddfddc7c1fd88"]
 view = "linear"
 required = true

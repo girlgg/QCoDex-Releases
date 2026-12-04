@@ -1168,6 +1168,6 @@ namespace qcodex::asset_readers::ff25::native {
                 target.params[name] = std::move(*values);
             }
         }
-        return project_material_uv_fields(packet, demand, target, operation_failure);
+        return project_material_uv_fields(schema, packet, demand, target, operation_failure);
     }
 } // namespace qcodex::asset_readers::ff25::native

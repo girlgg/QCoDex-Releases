@@ -13,13 +13,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         public:
             std::vector<std::shared_ptr<const io::ReadOnlyFile>> files;
             std::filesystem::path patch;
-            bool patched = false;
+            bool patch_present = false;
             bool verify(diagnostics::Failure &operation_failure) const override {
                 std::filesystem::file_status status;
                 if (!io::query_status(patch, status, operation_failure)) {
                     return false;
                 }
-                if (std::filesystem::exists(status) != patched) {
+                if (std::filesystem::exists(status) != patch_present) {
                     operation_failure = diagnostics::Failure{"source_changed",
                         localization::message(
                             "message.map-names.map_patch_membership_changed_before_name_publication")};
@@ -95,13 +95,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!io::query_status(stamp->patch, patch_status, operation_failure)) {
                 return false;
             }
-            stamp->patched = std::filesystem::exists(patch_status);
+            stamp->patch_present = std::filesystem::exists(patch_status);
             io::ReadOnlyFile read_3;
             if (!io::ReadOnlyFile::open(path, read_3, operation_failure)) {
                 return false;
             }
             stamp->files.push_back(std::make_shared<io::ReadOnlyFile>(std::move(read_3)));
-            if (stamp->patched) {
+            if (stamp->patch_present) {
                 io::ReadOnlyFile read_4;
                 if (!io::ReadOnlyFile::open(stamp->patch, read_4, operation_failure)) {
                     return false;
@@ -135,7 +135,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             receipt.components = std::move(components);
             receipt.observation_key = ref.source_observation;
             receipt.lease = stamp;
-            receipt.patched = stamp->patched;
+            receipt.patched = ff::patch_payload(stamp->files) != nullptr;
             if (!ref.source_observation) {
                 // Volumes without reusable file observations still use the existing
                 // complete FF/FP verification instead of rejecting a valid map.
@@ -150,7 +150,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 receipt = std::move(input.receipt);
             }
-            receipt.membership.push_back({stamp->patch, stamp->patched});
+            receipt.membership.push_back({stamp->patch, stamp->patch_present});
             result.sources.push_back(std::move(receipt));
             asset::OccurrenceDisplayNames entry;
             entry.asset = ref;

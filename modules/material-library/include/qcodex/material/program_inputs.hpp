@@ -39,6 +39,8 @@ namespace qcodex::material {
         /** @brief 从选定的具体程序读取几何要求；失败不发布部分要求。 */
         virtual bool geometry_requirements(
             const InstanceDesc &, GeometryRequirements &, diagnostics::Failure &) const = 0;
+        /** @brief 检查当前程序变体要求的显式参数和贴图绑定；不编译程序或读取图像。 */
+        virtual bool validate_required_inputs(const InstanceDesc &, diagnostics::Failure &) const = 0;
         virtual bool selector_parameters(const InstanceDesc &,
             std::vector<std::string> &operation_output,
             diagnostics::Failure &operation_failure) const = 0;

@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 // Literal scriptable and value/union closures from simple.rs and script.rs.
 #include "zone.hpp"
+#include "field_arrays.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     namespace {
@@ -808,6 +809,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 const auto body = it->body;
                 const auto size = tag == 0x2f && c.alternative(WireLayout::scriptable_hud192)              ? 192
                     : (tag == 0x39 || tag == 0x3b) && c.alternative(WireLayout::scriptable_material_pairs) ? 32
+                    : tag == 0x5b && c.alternative(WireLayout::scriptable_event91_body32)                ? 32
                                                                                                            : it->size;
                 if (std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validated_view; !array(c,
                         row,
@@ -1011,9 +1013,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
     } // namespace
     bool walk_scriptable(Context &ctx, diagnostics::Failure &operation_failure) {
-        const bool expanded = ctx.alternative(WireLayout::scriptable_root);
+        const bool indirect_table = ctx.alternative(WireLayout::scriptable_root224);
+        const bool expanded = !indirect_table && ctx.alternative(WireLayout::scriptable_root);
+        const std::size_t root_size = indirect_table ? 224 : (expanded ? 232 : 216);
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!ctx.read(expanded ? 232 : 216, read_1, operation_failure)) {
+        if (!ctx.read(root_size, read_1, operation_failure)) {
             return false;
         }
         const auto [v, recurse] = read_1;
@@ -1082,9 +1086,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 !array(c, v, 104, a == b ? 0 : a, 1, true, 0x1ea5990, validated_view, operation_failure)) {
                 return false;
             }
-            // The expanded root inserts a raw byte table before the original
-            // property list. Its byte length is three times the native u16 count.
-            if (expanded) {
+            if (indirect_table) {
+                // 224B 根的 +0x80 可以为空；非空时沿 MP 0x1d58fb0 / 0x20f2310 读原 16B 子表头。
+                std::optional<View> table;
+                if (!array(c,
+                        v,
+                        0x80,
+                        1,
+                        16,
+                        false,
+                        0x1d59381,
+                        table,
+                        operation_failure,
+                        [](Context &source, View header, diagnostics::Failure &failure) {
+                    return field_arrays::field_array(
+                        source, header, 0, field_arrays::Count::U16(8), 3, false, 0x1d59775, failure);
+                })) {
+                    return false;
+                }
+            } else if (expanded) {
                 std::uint64_t present;
                 if (!c.field<std::uint64_t>(v, 128, present, operation_failure, 0x1f18010)) {
                     return false;
@@ -1100,8 +1120,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
                 }
             }
-            const std::size_t shift = expanded ? 16 : 0;
-            if (!present32(c, v, 136 + shift, expanded ? 144 : 132, 8, true, 0x1ea5990, operation_failure)) {
+            const std::size_t shift = indirect_table ? 8 : (expanded ? 16 : 0);
+            const std::size_t property_count_offset = expanded ? 144 : 132 + shift;
+            if (!present32(c, v, 136 + shift, property_count_offset, 8, true, 0x1ea5990, operation_failure)) {
                 return false;
             }
 

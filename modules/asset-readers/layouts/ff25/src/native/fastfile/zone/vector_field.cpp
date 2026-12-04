@@ -136,61 +136,60 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
         return c.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
-            std::uint8_t v_field_8_value;
-            if (!c.field<std::uint8_t>(v, 8, v_field_8_value, operation_failure, 0x1ee7cc0)) {
+            std::uint8_t branch;
+            if (!c.field<std::uint8_t>(v, 8, branch, operation_failure, 0x1ee7cc0)) {
                 return false;
             }
-            switch (v_field_8_value) {
-            case 1: {
-                if (!reference(c,
-                        v,
-                        136,
-                        false,
-                        0x1ee7cc0,
-                        [](const Context &,
-                            auxiliary::ExtentValue &operation_output,
-                            diagnostics::Failure &operation_failure) -> bool {
-                    operation_output = std::pair{std::size_t{1}, std::size_t{32}};
-                    return true;
-                },
-                        operation_failure,
-                        image_field)) {
-                    return false;
-                }
-                break;
-            }
-            case 0: {
-                qcodex::asset_readers::ff25::native::fastfile::zone::View field;
-                if (!c.subview(v, 48, 16, field, operation_failure, 0x1ee7cc0)) {
-                    return false;
-                }
-                if (!reference(c,
-                        field,
-                        0,
-                        true,
-                        0x1ee7990,
-                        [field](const Context &c,
-                            auxiliary::ExtentValue &operation_output,
-                            diagnostics::Failure &operation_failure) -> bool {
-                    std::uint32_t v_field_8_value;
-                    if (!c.field<std::uint32_t>(field, 8, v_field_8_value, operation_failure, 0x1ee7990)) {
-                        return false;
-                    }
-                    operation_output = std::pair{static_cast<std::size_t>(v_field_8_value), std::size_t{64}};
-                    return true;
-                },
-                        operation_failure,
-                        voxels)) {
-                    return false;
-                }
-                break;
-            }
-            default: {
-                break;
-            }
+            if (branch > 1) {
+                return true;
             }
 
-            return true;
+            // 当前 MP 0x1da1180 和 0x2131690 将两个联合分支的入口都前移了 8 字节。
+            const std::size_t compact_offset = branch == 0 ? 0x28 : 0x80;
+            const std::size_t legacy_offset = compact_offset + 8;
+            std::uint64_t compact_slot, legacy_slot;
+            if (!c.field<std::uint64_t>(v, compact_offset, compact_slot, operation_failure, 0x1da1180) ||
+                !c.field<std::uint64_t>(v, legacy_offset, legacy_slot, operation_failure, 0x1ee7cc0)) {
+                return false;
+            }
+            if (!compact_slot && !legacy_slot) {
+                return true;
+            }
+
+            const auto offset = c.alternative(WireLayout::vector_field_payload_offsets) ? compact_offset : legacy_offset;
+            if (branch == 1) {
+                return reference(c,
+                    v,
+                    offset,
+                    false,
+                    0x1ee7cc0,
+                    [](const Context &, auxiliary::ExtentValue &extent, diagnostics::Failure &) {
+                    extent = std::pair{std::size_t{1}, std::size_t{32}};
+                    return true;
+                },
+                    operation_failure,
+                    image_field);
+            }
+
+            View field;
+            if (!c.subview(v, offset, 16, field, operation_failure, 0x1ee7cc0)) {
+                return false;
+            }
+            return reference(c,
+                field,
+                0,
+                true,
+                0x1ee7990,
+                [field](const Context &source, auxiliary::ExtentValue &extent, diagnostics::Failure &failure) {
+                std::uint32_t count;
+                if (!source.field<std::uint32_t>(field, 8, count, failure, 0x1ee7990)) {
+                    return false;
+                }
+                extent = std::pair{static_cast<std::size_t>(count), std::size_t{64}};
+                return true;
+            },
+                operation_failure,
+                voxels);
         }, operation_failure);
     }
 } // namespace qcodex::asset_readers::ff25::native::fastfile::zone

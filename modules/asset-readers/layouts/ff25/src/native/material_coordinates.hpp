@@ -27,6 +27,11 @@ namespace qcodex::asset_readers::ff25::native {
         float angle;
         std::array<float, 3> rates;
     };
+    /// @brief 解码层描述 +8 的两个 UV 缩放分量。
+    /// @note 原生 4AFAA、5CE1、78B3 和 6696 的层取样路径均核实了现装双轴读法。
+    std::array<float, 2> material_layer_uv_scale(const MaterialPacket &, std::uint32_t word);
+    /// @brief 核对原生布局所编码的单位主 UV 缩放，以及旧字中同时打包的零角度。
+    bool material_unit_layer_uv_scale(const MaterialPacket &, std::uint32_t word);
     bool material_local_uv(const MaterialPacket &,
         const MaterialDemand &,
         std::uint32_t layer,

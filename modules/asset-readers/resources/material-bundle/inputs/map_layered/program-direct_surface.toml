@@ -452,12 +452,12 @@ bits_set = 131072
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
-vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "9e36fd0cfe10c43ce8178637e9cbdb81bbf51f8ca7515e796ccd98a45f92622a"
-vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -466,11 +466,11 @@ depth_test = true
 depth_write = true
 
 [[data.coverage]]
-shader = "dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"
-vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+shader = ""
+vertex = ""
 kind = 3
 
 [[data.coverage]]
-shader = "9e36fd0cfe10c43ce8178637e9cbdb81bbf51f8ca7515e796ccd98a45f92622a"
-vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+shader = ""
+vertex = ""
 kind = 3

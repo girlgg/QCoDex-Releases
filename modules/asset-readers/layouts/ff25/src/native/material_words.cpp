@@ -1276,7 +1276,8 @@ namespace qcodex::asset_readers::ff25::native {
 
         return true;
     }
-    bool project_material_uv_fields(const MaterialPacket &packet,
+    bool project_material_uv_fields(const materials::Declaration &schema,
+        const MaterialPacket &packet,
         const MaterialDemand &demand,
         NativeMaterialBindings &target,
         MaterialError &operation_failure) {
@@ -1307,6 +1308,36 @@ namespace qcodex::asset_readers::ff25::native {
                 target.params[name] = std::move(read_2);
             }
         }
+        constexpr std::string_view model_uv_field = "model_layer_uv";
+        if (packet.uses_model_half_uv_scale() &&
+            std::ranges::any_of(materials::declarations::items(schema, "param"), [](const auto &parameter) {
+                return parameter.contains("name") && parameter.at("name").is_string() &&
+                    parameter.at("name").get_string() == model_uv_field;
+            })) {
+            // 着色器最多采样四层本地 UV。每层三行依次为比例和角度、偏移和中心伸缩、速率和来源有效位。
+            constexpr std::uint32_t max_layers = 4;
+            constexpr std::size_t values_per_layer = 12;
+            std::vector<float> values(max_layers * values_per_layer);
+            for (std::uint32_t layer = 0; layer < (std::min)(max_layers, demand.layer_count()); ++layer) {
+                bool used;
+                if (!uv_active(layer, demand, used, operation_failure)) {
+                    return false;
+                }
+                if (!used) {
+                    continue;
+                }
+                MaterialLocalUv uv;
+                if (!material_local_uv(packet, demand, layer, uv, operation_failure)) {
+                    return false;
+                }
+                const std::array row{uv.scale[0], uv.scale[1], uv.angle, uv.alternate ? 1.0f : 0.0f,
+                    uv.offset[0], uv.offset[1], uv.stretch[0], uv.stretch[1], uv.rates[1], uv.rates[2], uv.rates[0],
+                    1.0f};
+                std::ranges::copy(row, values.begin() + layer * values_per_layer);
+            }
+            target.params[std::string(model_uv_field)] = std::move(values);
+        }
+
         bool read_8;
         if (!has(contract, "coverage_param", read_8, operation_failure)) {
             return false;

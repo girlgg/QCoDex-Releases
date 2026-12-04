@@ -246,14 +246,14 @@ when = {resource=97,word=2,bits_any=0xFFFF0000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "bfec86daf33f9fc166a1b038f76b6b0d244e74a483ba313d15d13d3fe43d2266"
-vs = "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322"
+ps = "30cbcc20b71aa774"
+vs = "728da2d817c8f92b"
 
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e"]
+shader_keys = ["0f3276bc4ecdd12a"]
 view = "linear"
 required = true
 
@@ -284,7 +284,6 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"}
-shader_sha256 = ["3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"]
+owner = "resolve"
 view = "linear"
 required = true

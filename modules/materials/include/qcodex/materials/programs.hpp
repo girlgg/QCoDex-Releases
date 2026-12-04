@@ -54,6 +54,7 @@ namespace qcodex::materials {
             const material::InstanceDesc &, material::GeometryRequirements &, diagnostics::Failure &) const override;
         ProgramInputsIndex(ProgramInputsIndex &&) noexcept;
         ProgramInputsIndex &operator=(ProgramInputsIndex &&) noexcept;
+        bool validate_required_inputs(const material::InstanceDesc &, diagnostics::Failure &) const override;
         bool selector_parameters(const material::InstanceDesc &,
             std::vector<std::string> &operation_output,
             diagnostics::Failure &operation_failure) const override;

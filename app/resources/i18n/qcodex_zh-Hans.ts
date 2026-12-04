@@ -1597,28 +1597,6 @@ Offline rendering:
         <source>Remove installation registration (archive)</source>
         <translation>移除安装登记（归档）</translation>
     </message>
-    <message id="ui.GameLibraryPane.collapse">
-        <source>Collapse</source>
-        <translation>收起</translation>
-    </message>
-    <message id="ui.GameLibraryPane.view">
-        <source>View</source>
-        <translation>查看</translation>
-    </message>
-    <message id="ui.GameLibraryPane.scan_diagnostics">
-        <source>%1Scan diagnostics (%2)</source>
-        <translation>%1扫描诊断（%2）</translation>
-    </message>
-    <message id="ui.GameLibraryPane.showing_the_first_20_items_only_full_diagnostics_are_stored_in_the_installation">
-        <source>
-Showing the first 20 items only. Full diagnostics are stored in the installation registration.</source>
-        <translation>
-仅显示前 20 项；完整诊断保存在安装登记中。</translation>
-    </message>
-    <message id="ui.GameLibraryPane.asset_scan_diagnostics">
-        <source>Asset scan diagnostics</source>
-        <translation>资源扫描诊断</translation>
-    </message>
     <message id="ui.GameProbePane.open_temporary_asset_source">
         <source>Open temporary asset source</source>
         <translation>临时打开资源来源</translation>
@@ -9598,8 +9576,8 @@ commit: %5</translation>
         <translation>绑定数量与层数不允许构造 GPU 记录布局。</translation>
     </message>
     <message id="message.materials.formula_layout_differs_from_0x60_the_field_may_have_been_overwritten_with_a">
-        <source>Formula layout differs from +0x60; the field may have been overwritten with a runtime index. Diagnostic preserved.</source>
-        <translation>公式布局与 +0x60 不符；该字段可能已被改写为运行时索引，保留诊断。</translation>
+        <source>Computed layout differs from the declared GPU record size. The field may contain a runtime index.</source>
+        <translation>计算出的布局与声明的 GPU 记录大小不符。该字段可能包含运行时索引。</translation>
     </message>
     <message id="message.materials.the_zero_value_branch_does_not_construct_a_gpu_record">
         <source>The zero-value branch does not construct a GPU record.</source>

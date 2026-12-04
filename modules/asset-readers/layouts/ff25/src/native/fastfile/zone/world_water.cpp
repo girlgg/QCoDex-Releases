@@ -115,13 +115,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return inline_data(c, v, 0x28, 24, 0x1e67aa0, operation_failure);
         }
         bool water_visibility(Context &c, View v, diagnostics::Failure &operation_failure) {
+            const auto shift = v.size == 528 ? 8u : 0u;
             for (std::size_t slot = 0x1a0; slot <= 0x1d8; slot += 8) {
-                if (!c.asset_pointer(v, slot, 14, 0x1dc1680, operation_failure)) {
+                if (!c.asset_pointer(v, slot + shift, 14, 0x1dc1680, operation_failure)) {
                     return false;
                 }
             }
             for (const auto slot : {0x1e0, 0x1e8, 0x1f0}) {
-                if (!c.asset_pointer(v, slot, 58, 0x1df1a50, operation_failure)) {
+                if (!c.asset_pointer(v, slot + shift, 58, 0x1df1a50, operation_failure)) {
                     return false;
                 }
             }
@@ -133,7 +134,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     }
     bool walk_world_water(Context &c, diagnostics::Failure &operation_failure) {
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!c.read(c.kind == 152 ? 48 : 520, read_1, operation_failure)) {
+        const auto size = c.kind == 152 ? 48u : c.alternative(WireLayout::water_vis_root528) ? 528u : 520u;
+        if (!c.read(size, read_1, operation_failure)) {
             return false;
         }
         const auto [v, recurse] = read_1;

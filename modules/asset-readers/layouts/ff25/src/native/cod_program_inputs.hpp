@@ -14,17 +14,10 @@ namespace qcodex::asset_readers::ff25::native {
         std::span<const std::uint32_t>,
         std::optional<CodInputMismatch> &,
         MaterialError &);
-    /** @brief 原生程序的一个着色阶段，哈希属于已核验的同一来源程序。 */
-    struct CodShaderSource {
-        const char *stage;
-        bool prepass = false;
-        std::vector<std::string_view> hashes;
-    };
-    /** @brief 精确程序身份与该程序读取的原生记录检查。 */
+    /// @brief 对原生材质程序实际消费的字段和资源执行核验。
     struct CodNativeProgram {
         std::string_view id;
         CodInputQualifier qualify;
-        std::vector<CodShaderSource> sources;
     };
     /** @brief 细化自身 CE8A World 来源的已识别阻断，不声明算法或可执行程序。
      * @param[in] technique 唯一已重建的原生技术；其它来源或原字不匹配时不产生诊断。

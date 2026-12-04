@@ -70,14 +70,12 @@ Pane {
                 id: gameCard
                 required property var modelData
                 required property int index
-                property bool showDiagnostics: false
                 objectName: "gameVersionCard" + index
                 width: gameList.width - 10
                 implicitHeight: details.implicitHeight + 32
                 color: Theme.raised
                 border.color: modelData.selected ? Theme.accent : Theme.border
                 radius: 8
-                ListView.onReused: showDiagnostics = false
                 ColumnLayout {
                     id: details
                     x: 16; y: 16; width: parent.width - 32
@@ -118,8 +116,6 @@ Pane {
                             }
                         }
                     }
-                    UiButton { visible: gameCard.modelData.diagnosticCount > 0; text: L10n.text(L10n.format("ui.GameLibraryPane.scan_diagnostics", [(gameCard.showDiagnostics ? qsTrId("ui.GameLibraryPane.collapse") : qsTrId("ui.GameLibraryPane.view")), gameCard.modelData.diagnosticCount])); flat: true; onClicked: gameCard.showDiagnostics = !gameCard.showDiagnostics }
-                    TextEdit { visible: gameCard.showDiagnostics; text: L10n.text(gameCard.modelData.diagnostics + (gameCard.modelData.diagnosticCount > 20 ? qsTrId("ui.GameLibraryPane.showing_the_first_20_items_only_full_diagnostics_are_stored_in_the_installation") : "")); textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true; color: Theme.secondary; wrapMode: TextEdit.WrapAnywhere; font: root.font; Layout.fillWidth: true; Accessible.name: L10n.text(qsTrId("ui.GameLibraryPane.asset_scan_diagnostics")) }
                 }
             }
         }

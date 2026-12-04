@@ -3,6 +3,7 @@
 #include "source_types.hpp"
 #include "bounded.hpp"
 #include "animation_data.hpp"
+#include "../native/material_layout.hpp"
 #include "../native/physics_asset.hpp"
 #include "../native/physics_library.hpp"
 #include "../native/fastfile/zone/tables.hpp"
@@ -1213,7 +1214,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
     }
 
     namespace {
-        constexpr iw_fastfile::SourceWord material_layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
+        constexpr iw_fastfile::SourceWord material_words120[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
             {"technique_discriminator", 24, 8, "u64 LE", true},
             {"technique", 32, 8, "asset token", true},
             {"table_28", 40, 8, "u16[] token", true},
@@ -1226,18 +1227,31 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             {"table_38_count", 105, 1, "u8"},
             {"image_count", 109, 1, "u8"},
             {"value_count", 110, 1, "u8"}};
+        constexpr auto material_words112 = [] {
+            auto words = std::to_array(material_words120);
+            for (auto &word : words) {
+                word.offset = native::material_root112.offset(word.offset);
+            }
+            return words;
+        }();
 
         /// @brief FF25 material 原始字段直接消费 1E6B4D0 所物化的槽和目标。
         bool material_data(const EventAccess &access,
             View header,
             ff::ByteSpan root,
+            native::MaterialLayout material_root,
             DataValue &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using namespace iw_fastfile;
             const NativeData reader{access, header};
-            auto fields = reader.fields(root, material_layout);
-            const auto decal = data_word(root.subspan(24, 8)) == 0x1000000;
+            auto fields = reader.fields(root,
+                material_root.root_size == native::material_root112.root_size
+                    ? std::span<const SourceWord>{material_words112}
+                    : std::span<const SourceWord>{material_words120});
+            const auto discriminator_field = material_root.offset(0x18);
+            const auto technique_field = material_root.offset(0x20);
+            const auto decal = data_word(root.subspan(discriminator_field, 8)) == 0x1000000;
             const auto bind = [&](std::size_t offset, std::uint32_t kind, std::uint32_t type, const char *encoding) {
                 auto &slot = native_slot(fields, offset);
                 const auto row = access.at(header, offset, 8);
@@ -1249,15 +1263,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 slot = located(with_encoding(std::move(value), offset, encoding, wire), access.position(row));
                 return true;
             };
-            if (!bind(32,
+            if (!bind(technique_field,
                     decal ? 125 : 13,
                     decal ? 0x92fcdf29 : 0x6bbae577,
                     decal ? "decalvolumematerial token" : "techset token") ||
-                !bind(80, 171, 0xaef39ccf, "movie token")) {
+                !bind(material_root.offset(0x50), 171, 0xaef39ccf, "movie token")) {
                 return false;
             }
-            native_slot(fields, 32).read_rule = std::make_shared<const asset::DataReadRule>(asset::DataReadRule{
-                .condition = "u64 at +0x18 equals 0x01000000", .branch = decal ? "decalvolumematerial" : "techset"});
+            native_slot(fields, technique_field).read_rule = std::make_shared<const asset::DataReadRule>(
+                asset::DataReadRule{.condition = std::format("u64 at +{:#x} equals 0x01000000", discriminator_field),
+                    .branch = decal ? "decalvolumematerial" : "techset"});
             const auto word = [](const auto &, ff::ByteSpan wire, DataValue &value, diagnostics::Failure &) {
                 value = with_encoding({data_word(wire)}, 0, "u16 LE", wire);
                 value.state = asset::DataFieldState::unknown_use;
@@ -1271,35 +1286,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 value.value = asset::DataRawRange{wire.size()};
                 return true;
             };
-            if (!reader.array(native_slot(fields, 40),
-                    root[104],
+            const auto texture_count = material_root.offset(0x68);
+            const auto image_count = material_root.offset(0x6d);
+            const auto constant_count = material_root.offset(0x69);
+            const auto value_count = material_root.offset(0x6e);
+            if (!reader.array(native_slot(fields, material_root.offset(0x28)),
+                    root[texture_count],
                     2,
                     stop,
                     failure,
                     word,
-                    asset::DataReadRule{.count_offset = 104, .count_width = 1}) ||
-                !reader.array(native_slot(fields, 48),
-                    root[109],
+                    asset::DataReadRule{.count_offset = texture_count, .count_width = 1}) ||
+                !reader.array(native_slot(fields, material_root.offset(0x30)),
+                    root[image_count],
                     8,
                     stop,
                     failure,
                     image,
-                    asset::DataReadRule{.count_offset = 109, .count_width = 1}) ||
-                !reader.array(native_slot(fields, 56),
-                    root[105],
+                    asset::DataReadRule{.count_offset = image_count, .count_width = 1}) ||
+                !reader.array(native_slot(fields, material_root.offset(0x38)),
+                    root[constant_count],
                     2,
                     stop,
                     failure,
                     word,
-                    asset::DataReadRule{.count_offset = 105, .count_width = 1}) ||
-                !reader.array(native_slot(fields, 64),
-                    root[110],
+                    asset::DataReadRule{.count_offset = constant_count, .count_width = 1}) ||
+                !reader.array(native_slot(fields, material_root.offset(0x40)),
+                    root[value_count],
                     16,
                     stop,
                     failure,
                     raw,
-                    asset::DataReadRule{.count_offset = 110, .count_width = 1}) ||
-                !reader.array(native_slot(fields, 72), 1, 32, stop, failure, raw, asset::DataReadRule{.stream = 3})) {
+                    asset::DataReadRule{.count_offset = value_count, .count_width = 1}) ||
+                !reader.array(native_slot(fields, material_root.offset(0x48)),
+                    1,
+                    32,
+                    stop,
+                    failure,
+                    raw,
+                    asset::DataReadRule{.stream = 3})) {
                 return false;
             }
             output.value = std::move(fields);
@@ -1430,12 +1455,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             result.record.bytes.assign(root.begin(), root.end());
             result.data_partial = true;
         } else if (type == 0xd2e4d060) {
-            ff::ByteSpan root;
-            if (!reader.bytes(header, 0, 120, root, failure) ||
-                !material_data(EventAccess{{graph}, references, result}, header, root, *data, failure, stop)) {
+            const auto *material_root = native::material_layout(header.size);
+            if (!material_root) {
+                failure = {"unsupported_layout", "Unrecognized FF25 material header size"};
                 return false;
             }
-            result.record.record_size = 120;
+            ff::ByteSpan root;
+            if (!reader.bytes(header, 0, material_root->root_size, root, failure) ||
+                !material_data(
+                    EventAccess{{graph}, references, result}, header, root, *material_root, *data, failure, stop)) {
+                return false;
+            }
+            result.record.record_size = material_root->root_size;
             result.record.bytes.assign(root.begin(), root.end());
             result.data_partial = true;
         } else if (type == 0x622d3ebe) {

@@ -8,14 +8,26 @@
 namespace qcodex::asset_readers::ff24::native {
     namespace {
         using namespace rules;
+        /// @brief 判断 PS 描述符是否原生声明无正文。文件缺失或读取失败不属于此形态。
+        bool null_pixel_program(const MaterialShader &shader) {
+            if (shader.stage != "ps" || shader.header.size() != 88) {
+                return false;
+            }
+            const ByteSpan header(shader.header);
+            const auto is_zero = [](std::uint8_t byte) {
+                return byte == 0;
+            };
+            return std::ranges::all_of(header.subspan(32, 4), is_zero) &&
+                std::ranges::all_of(header.subspan(48, 8), is_zero);
+        }
         /// @brief 共享原始层贴图偏移的色程序；来源资格仍分别核对。
         bool multichannel_layer_shader(std::string_view pixel) {
             return pixel == r_PS_MULTICHANNEL || pixel == r_PS_D1F6 || pixel == r_PS_3F8C;
         }
         constexpr std::string_view local_worldd591_pixel =
-            "d591689bb521bb9d16b50a7b137b3c76bc22b8b08a24971525dc2a5df0c51ac6";
+            "7ea4af1a9ec14b41";
         constexpr std::string_view local_worldd591_vertex =
-            "0430fbabf1b3c5ff0e1ed44306b8086b679f4a11891fcc29a28a1ef26bedb339";
+            "3f2bf0cd2c3253f2";
         /** @brief 仅该完整文件源域可选自身静态瞳孔/原Source80响应；实例/原帧分别准备。 */
         bool read_worldd591_inputs(
             const MaterialSnapshot &fields, NativeWorldD591Inputs &output, diagnostics::Failure &failure) {
@@ -45,8 +57,8 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *depth = native.technique(0);
             if (packet_bytes != 192 || !colour || !depth || !stage_matches(*colour, "ps", local_worldd591_pixel) ||
                 !stage_matches(*colour, "vs", local_worldd591_vertex) ||
-                !stage_matches(*depth, "ps", "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0") ||
-                !stage_matches(*depth, "vs", "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125") ||
+                !stage_matches(*depth, "ps", "7d42a120b1b2ec75") ||
+                !stage_matches(*depth, "vs", "0000000000000000") ||
                 colour->header.size() != 168 || depth->header.size() != 168 ||
                 !std::equal(colour->header.begin() + 104,
                     colour->header.begin() + 110,
@@ -542,194 +554,194 @@ namespace qcodex::asset_readers::ff24::native {
         }
         /// @brief World 首批基础层的完整自身身份；不与人物、模型或其它 World PS 合并资格。
         constexpr std::string_view local_worldd2d_pixel =
-            "d2d08b08a5552aed971c9add867803429949bfaabc76c70a53846fc2459a906a";
+            "2c5c7f1783af5437";
         constexpr std::string_view local_worldd2d_vertex =
-            "e0aa8ad62cd61c3ebe7db3746e1d38c92796d9ad4c5b74c15971a628415bccc6";
+            "6583b830417daa84";
         constexpr std::string_view local_worldd2d_pre_pixel =
-            "26502c5f499079b6de4b483a7ff241fd22ac23b0821061716c84e4ad2fc3bc2e";
+            "0000000000000000";
         constexpr std::string_view local_world95e_pixel =
-            "95e41ee324d21f13d9fdadfcbac5756b95151a958f723a9cd144f3d88878ed0e";
+            "0000000000000000";
         /// @brief 2B24 自身固定阈值预通道与颜色通道身份；同 VS 不授予其它 World PS 资格。
         constexpr std::string_view local_world2b24_pixel =
-            "2b24fea669dad0127ff85ae3ff622025479b25d73598c57d4b15f29db79ea810";
+            "0000000000000000";
         constexpr std::string_view local_world2b24_vertex =
-            "1a7e5fdf43228f473f04d8bf83d4231a9566a8b4e9983055931e78a770ba8714";
+            "0000000000000000";
         constexpr std::string_view local_world2b24_pre_pixel =
-            "301bd0ccbc2ec4222ab5cc80f5d3f3a432a7ed673aee91d16c571f84111d573b";
+            "0000000000000000";
         constexpr std::string_view local_world2b24_pre_vertex =
-            "af78c2806684dab6f4a5b3da9ef78fe82b1f9d666f4cae7396e79d095c6ed1ad";
+            "0000000000000000";
         /// @brief 432D 两层同主 UV 的完整程序身份；与相同 VS 的其它 World 资格独立。
         constexpr std::string_view local_world432d_pixel =
-            "432d30b7009a8d11d0c9233bd38915b7c830c9919b756d72da75b0d70a069276";
+            "0000000000000000";
         constexpr std::string_view local_world432d_vertex =
-            "1a7e5fdf43228f473f04d8bf83d4231a9566a8b4e9983055931e78a770ba8714";
+            "0000000000000000";
         constexpr std::string_view local_world432d_pre_pixel =
-            "cf511161062f3b7eb2113407c3190b99671732b98a25dbc50980d63a0dd6c5d9";
+            "0000000000000000";
         constexpr std::string_view local_world432d_pre_vertex =
-            "862c90c49f49a9bf96c3a4a801dc99cc1755d3af259e61cf43fa31a80272eb21";
+            "0000000000000000";
         constexpr std::string_view local_world8fc_pixel =
-            "8fc1af53a6eb8c955b34f90ee184a8421f2d627914b1629a3967e4e703e8a156";
+            "0000000000000000";
         constexpr std::string_view local_world8fc_vertex =
-            "1a7e5fdf43228f473f04d8bf83d4231a9566a8b4e9983055931e78a770ba8714";
+            "0000000000000000";
         constexpr std::string_view local_world8fc_pre_pixel =
-            "cf511161062f3b7eb2113407c3190b99671732b98a25dbc50980d63a0dd6c5d9";
+            "0000000000000000";
         constexpr std::string_view local_world8fc_pre_vertex =
-            "862c90c49f49a9bf96c3a4a801dc99cc1755d3af259e61cf43fa31a80272eb21";
+            "0000000000000000";
         /// @brief 7DF5 自身四 stage；完整 VS/pre 相同不合并 colour PS 或来源资格。
         constexpr std::string_view local_world7df5_pixel =
-            "7df547c636a7cb631f63d810b4b15e9af6bd51dffaa064898e1bbbe35126298b";
+            "60b5d42b488f0a51";
         constexpr std::string_view local_world7df5_vertex =
-            "9d28a5136e19bc9c2c150ff36f0b80ad5326b8b5e3e4d456707a969add6291a2";
+            "41e3fba6d846ce41";
         constexpr std::string_view local_world7df5_pre_pixel =
-            "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0";
+            "7d42a120b1b2ec75";
         constexpr std::string_view local_world7df5_pre_vertex =
-            "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125";
+            "0000000000000000";
         /// @brief FE11 独立 colour24/pre0 完整身份；不借 D2D 的固定阈值资格。
         constexpr std::string_view local_worldfe11_pixel =
-            "fe11037093cccf3dd949985de12b73f6446de95a59d870ecbf0fe75dd11daa72";
+            "73bc3b006cbc31c4";
         constexpr std::string_view local_worldfe11_vertex =
-            "9d28a5136e19bc9c2c150ff36f0b80ad5326b8b5e3e4d456707a969add6291a2";
+            "41e3fba6d846ce41";
         constexpr std::string_view local_worldfe11_pre_pixel =
-            "d2e633f6a21d9255322b01fb52dd44e9ff7d904ad47f56e5354b20fdb3d06a6c";
+            "0000000000000000";
         constexpr std::string_view local_worldfe11_pre_vertex =
-            "d1ee83cfd4fbe076c43bbd6dad322f158603cb14769ffd9a4f051f890203e66a";
+            "0000000000000000";
         /** @brief B167 自身 opaque 单层与真实吸收背光、R8 局部发光；不复用其它来源准入。 */
         constexpr std::string_view local_worldb167_pixel =
-            "b167891c152612f3d7d582c1f76675441095ddd4b291e24e8e4ce6c35faa3528";
+            "0aee3acb100668d2";
         constexpr std::string_view local_worldb167_vertex =
-            "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e";
+            "5469553b1507972f";
         constexpr std::string_view local_worldb167_pre_pixel =
-            "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0";
+            "7d42a120b1b2ec75";
         constexpr std::string_view local_worldb167_pre_vertex =
-            "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125";
+            "0000000000000000";
         /// @brief E7F5 独立完整 colour24 与原资源无关 pre0 身份，不借同记录或其它 VS 资格。
         constexpr std::string_view local_worlde7f5_pixel =
-            "e7f5d48863548c72daf2f56f818b43cae901821ef3cf6311ab4b481f74f4e470";
+            "3a5357c8fc50b9c7";
         constexpr std::string_view local_worlde7f5_vertex =
-            "7624212f8d0e4390a873cf417ed8a6793f86b25baf18df46c08efb9c59ddbd87";
+            "61fd3c2ae9cf07db";
         constexpr std::string_view local_worlde7f5_pre_pixel =
-            "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0";
+            "7d42a120b1b2ec75";
         constexpr std::string_view local_worlde7f5_pre_vertex =
-            "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125";
+            "0000000000000000";
         /// @brief 8C3A 独立 colour24 身份；同 VS 或记录长度不授予其它 PS 资格。
         constexpr std::string_view local_world8c3a_pixel =
-            "8c3a93e0b0d17153351c2daaf6e6e8289dbbc3490281a0f2235cc8023bf34ced";
+            "7e57f8be52a40e49";
         constexpr std::string_view local_world8c3a_vertex =
-            "1a92399df16bf076e11f3294787ab10ca008f46676869391df1c86cad4706ded";
+            "2e5ce4e8de326450";
         /// @brief F0DF 自身前向光学与 RGB loss；其完整来源资格独立核验。
         constexpr std::string_view local_worldf0df_pixel =
-            "f0dfd87926e11046d7aac5fa8ecc2a54434cd421ae16e79f75db177592a37b05";
+            "4814ad347db983f9";
         constexpr std::string_view local_worldf0df_vertex =
-            "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9";
+            "4a5b8ac3b457dfc5";
         /// @brief D5BFC4 独立双源光学输出；不借相邻 World PS 的局部资格。
         constexpr std::string_view local_worldd5bfc4_pixel =
-            "d5bfc4f9bb9a41db02d19c787080bcb2e3d8446764b37c9a3115e13f38539ad8";
+            "438a869bbe83ba85";
         constexpr std::string_view local_worldd5bfc4_vertex =
-            "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf";
+            "10e1ae7961212983";
         /// @brief F4A8 自身单层单 MRT 普通输出；不借其它 World PS 或当前帧常量授予资格。
         constexpr std::string_view local_worldf4a8_pixel =
-            "f4a84ddf816bdcb743c2118be4c15df5a6151340f2e19f4dd3243f7538cb194a";
+            "0000000000000000";
         constexpr std::string_view local_worldf4a8_vertex =
-            "1e966cf3e420b1ab44183b38978577dd66540eef6b8e334d87d41e4db9ae620f";
+            "0000000000000000";
         /// @brief 4FC1 独立 RGB 双源文件响应；只共享自身已匹配的纯数值核。
         constexpr std::string_view local_world4fc1_pixel =
-            "4fc1fc52103a80ce0c4b26e72bc4c80ff888e151cf507c0d0808f49f76dbda44";
+            "4b9d1bc71c2fd071";
         constexpr std::string_view local_world4fc1_vertex =
-            "24b59080ea04b7b3e6ce3d53a76a33d736f7ad9234127ed126d65570dc97a2ba";
+            "0b3ffc98a867f6df";
         /// @brief FA19 自身单位覆盖双 MRT 文件响应；完整来源独立核验。
         constexpr std::string_view local_worldfa19_pixel =
-            "fa191e650b573bd6fea8718e15debf53c2e8581aff3006baf1c208c4e822a4f2";
+            "161bc30652cf31e6";
         constexpr std::string_view local_worldfa19_vertex =
-            "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9";
+            "4a5b8ac3b457dfc5";
         constexpr std::string_view local_world6bd6_pixel =
-            "6bd6f62e4725173e057efb7f7745781f8e816aa8aa9fb65c5470f5dd97f60801";
+            "5f2613d329ae40ed";
         constexpr std::string_view local_world6bd6_vertex =
-            "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9";
+            "4a5b8ac3b457dfc5";
         /// @brief CF85 自身单 MRT 文件响应；不以其它 PS 的布局或数学借用来源资格。
         constexpr std::string_view local_worldcf85_pixel =
-            "cf854f3289a1054ce8c57e44dffbeef921a08fe1c3464eec23fc00fde9900a61";
+            "565fd136790c0578";
         constexpr std::string_view local_worldcf85_vertex =
-            "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17";
+            "3d0ed823b614792d";
         /** @brief 3511 自身单层薄层及普通 scalar alpha；完整源资格独立于共享数值核。 */
         constexpr std::string_view local_world3511_pixel =
-            "35116244068e0a5feb500f87d362904dc3817b86f4d601d65d31f7e71ee058a4";
+            "501a56f2e7b1f316";
         constexpr std::string_view local_world3511_vertex =
-            "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf";
+            "10e1ae7961212983";
         /** @brief 803A 自身单层普通双源响应；不以同 VS 或记录布局借用其它 PS 资格。 */
         constexpr std::string_view local_world803a_pixel =
-            "803a83eb2d82f6b61992d770758d0aab1c507ad1bc93da9b387e6c54db9ecfdb";
+            "13a613da9f27264f";
         constexpr std::string_view local_world803a_vertex =
-            "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9";
+            "4a5b8ac3b457dfc5";
         /// @brief 583B 自身单层普通预乘来源；不借光学薄层或同 VS 其它 PS 的资格。
         constexpr std::string_view local_world583b_pixel =
-            "583b386f71438aec568bd2b8c0ab7ec825cd67aed44a1f547aefc3c6a1c70afc";
+            "3b3b76b10b27bde5";
         constexpr std::string_view local_world583b_vertex =
-            "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9";
+            "4a5b8ac3b457dfc5";
         /// @brief 976C 自身已核方向 / Beer 背向和 RGB 两段覆盖的独立 colour24 身份。
         constexpr std::string_view local_world976c_pixel =
-            "976cbaa4ea8dbaa358e4579282efe0854163cad1f4a3d916ac10f67b68c96af5";
+            "650c642044e00ab2";
         constexpr std::string_view local_world976c_vertex =
-            "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e";
+            "5469553b1507972f";
         /// @brief E137 独立 colour24 与无 pre0 来源；双面符号仅由自身 PS65 作用于 normal 列。
         constexpr std::string_view local_worlde137_pixel =
-            "e1377d7fb98b27436ccd656014bd49b09cc1e7710799449ee0f1108ab99a10f7";
+            "5f33ff5b6e957a1d";
         constexpr std::string_view local_worlde137_vertex =
-            "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf";
+            "10e1ae7961212983";
         /// @brief 631C 自身完整 stage；RGB 双源 loss 不借同 VS 或其它薄层 PS 资格。
         constexpr std::string_view local_world631c_pixel =
-            "631c1d49ce852e6982a45668ba3cf5b732559d66b1eeae1f9fb9d70a012082d7";
+            "7b8a9384f9e25e57";
         constexpr std::string_view local_world631c_vertex =
-            "1a92399df16bf076e11f3294787ab10ca008f46676869391df1c86cad4706ded";
+            "2e5ce4e8de326450";
         /// @brief 6E49 自身 colour24 与标量光学输出；完整来源资格不借同形薄层数学。
         constexpr std::string_view local_world6e49_pixel =
-            "6e49bf6f6d6b40c5bf3c65bf6fc127ca23778e5cece6be54a1ccd9e6f7ab4968";
+            "60e5f1c96a2a6bdb";
         constexpr std::string_view local_world6e49_vertex =
-            "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf";
+            "10e1ae7961212983";
         /// @brief 7F9D 独立 colour24 全程序；不以同形薄层数学代替自身来源身份。
         constexpr std::string_view local_world7f9d_pixel =
-            "7f9d3c8a23ec5895928dd80f17bcf21069cd2ad90e5ff35e9a5c9343de9f0780";
+            "24e01dd0ddf68e3d";
         constexpr std::string_view local_world7f9d_vertex =
-            "1a92399df16bf076e11f3294787ab10ca008f46676869391df1c86cad4706ded";
+            "2e5ce4e8de326450";
         /// @brief D0C9 自身四 stage 身份；只授予独立 World 文件局部参考输出。
         constexpr std::string_view local_worldd0c9_masked_pre_pixel =
-            "9f26f80057cd4a735977ca41ba4016d1af8fed26af609f3056b371d16bc67212";
+            "0000000000000000";
         constexpr std::string_view local_worldd0c9_masked_pre_vertex =
-            "d1ee83cfd4fbe076c43bbd6dad322f158603cb14769ffd9a4f051f890203e66a";
+            "0000000000000000";
         constexpr std::string_view local_worldd0c9_pixel =
-            "d0c9d4e1531cd832bce807868263a26a61f2eb0e2c1b5d2f34a7e2bf30a1acc9";
+            "4b0e6d380db75c60";
         constexpr std::string_view local_worldd0c9_vertex =
-            "1568cf9fad78a46014fd25e5bac393e1d097829fefbefd13333cb71fe03914c7";
+            "40d7ee8740c6c61c";
         constexpr std::string_view local_worldd0c9_pre_pixel =
-            "26502c5f499079b6de4b483a7ff241fd22ac23b0821061716c84e4ad2fc3bc2e";
+            "0000000000000000";
         constexpr std::string_view local_worldd0c9_pre_vertex =
-            "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125";
+            "0000000000000000";
         constexpr std::string_view local_worlda02f_pixel =
-            "a02f365559488809c2f400e04e250b1f5cb7f474f7bd801422edf4ae3bea73b9";
+            "0000000000000000";
         constexpr std::string_view local_worlda02f_vertex =
-            "6446f97441e292c7f7c600445a079cad0704122bd188b5be9d60b0f9d3c14c00";
+            "0000000000000000";
         constexpr std::string_view local_worlda02f_pre_vertex =
-            "4fdbbb8decfdfabb4d362515b7decadc5553a4e574dfda2bf20208c6f88bbcee";
+            "0000000000000000";
         /// @brief 81445E 自身三层 World 原程序；共享纯核不合并来源资格。
         constexpr std::string_view local_world81445_pixel =
-            "81445e8871daf42ad9d22886ef0827ee173e68f73f2f0e2b0967197a981ac8b1";
+            "0000000000000000";
         constexpr std::string_view local_world81445_vertex =
-            "0610cd00bb86acb0ad8d756015423a53a37b159e5cff2e676df7b834f4708aaa";
+            "0000000000000000";
         constexpr std::string_view local_worldb350_pixel =
-            "b35053097a5ca35176a34138f755e60f14ffcadb39d6e09c3ee8d11e81c9e7a5";
+            "0000000000000000";
         constexpr std::string_view local_worldb350_vertex =
-            "6870329e5f5e67960983c8da1a9a97cf1e549ff219444026fe1bcb76826bddf0";
+            "0000000000000000";
         constexpr std::string_view local_world3fd_pixel =
-            "3fd0168ac53784d419f6a5999d8d8a71e3ab9f4ac3b4609036340168f6805625";
+            "36697937772707bc";
         constexpr std::string_view local_world3fd_vertex =
-            "11263ed9524d63735cb2a2d25e07330db060f61dc115833e7f4c444e9f5216a4";
+            "0e4e593b0ddd4f56";
         constexpr std::string_view local_world95e_vertex =
-            "9d28a5136e19bc9c2c150ff36f0b80ad5326b8b5e3e4d456707a969add6291a2";
+            "41e3fba6d846ce41";
         constexpr std::string_view local_world95e_pre_pixel =
-            "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0";
+            "7d42a120b1b2ec75";
         constexpr std::string_view local_world95e_pre_vertex =
-            "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125";
-        constexpr std::string_view worldd734_pixel = "d7343a5029468f25cd30ead574aedd30a0d4084e568a4915abe0a07b2214a389";
-        constexpr std::string_view worlda32e_pixel = "a32ecaa6f5f1aec2ebc28f10bbae82e9c556b579299f0845dfc99d950de0b4e8";
+            "0000000000000000";
+        constexpr std::string_view worldd734_pixel = "048c54d81bff1359";
+        constexpr std::string_view worlda32e_pixel = "2ea8d361ce09f33f";
         /** @brief 核对 A32E 自身原始声明，仅用于报告实际帧输入缺口；不发布可执行程序。 */
         bool worlda32e_runtime_source_profile(const MaterialSnapshot &fields, diagnostics::Failure &failure) {
             const auto reject = [&] {
@@ -752,7 +764,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             if (packet_bytes != 692 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", worlda32e_pixel) ||
-                !stage_matches(*colour, "vs", "62e3efd3299fee120daae93e8e657778d6928582d2e381c0018f37b6cca3fa16") ||
+                !stage_matches(*colour, "vs", "4afbad7a4a304a24") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 5 || colour->header[107] != 69 || colour->header[108] ||
                 colour->header[109] != 74 || colour->table_98.size() != 592) {
@@ -805,12 +817,12 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief E8E3 自身方向贴图程序；原方向矩阵、输出选择和最终抖动仍需真实帧输入。
-        constexpr std::string_view worlde8e3_pixel = "e8e3c0ed20cb6e77fc46fc27a1df60ca8606d89829507837e7cc807f0fb1994b";
+        constexpr std::string_view worlde8e3_pixel = "0000000000000000";
         /** @brief 只共用两份已独立核对的 direction VS、完整技术头与11条原参数声明。
          * @note 两个 PS、记录长度、C99 和 R74/R75 各由自身 caller 核验；不授予像素或帧输入。
          */
         bool world_direction_colour_source(const MaterialTechnique &colour, diagnostics::Failure &failure) {
-            if (!stage_matches(colour, "vs", "48e394dae8d1cd941a990ff596de772c4e639fd3fe602aab887eb1955df81b96") ||
+            if (!stage_matches(colour, "vs", "0000000000000000") ||
                 colour.header.size() != 168 || colour.header[104] || colour.header[105] || colour.header[106] != 4 ||
                 colour.header[107] != 6 || colour.header[108] != 1 || colour.header[109] != 11 ||
                 colour.table_98.size() != 88) {
@@ -882,7 +894,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 0F48 自身双图方向 PS；不是 E8E3 的 PS 或单图资格别名。
-        constexpr std::string_view world0f48_pixel = "0f48020e2200a00c611de47aa8dfb22f8609d18479e531e79dd80b9b1c6dae71";
+        constexpr std::string_view world0f48_pixel = "0000000000000000";
         /** @brief 核对自身60B、C99与两张原图声明；不创建可执行 programme 或原生帧默认值。 */
         bool world0f48_source_profile(const MaterialSnapshot &fields, diagnostics::Failure &failure) {
             const auto reject = [&]() {
@@ -925,7 +937,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief B81C 自身双材质源；其已启用薄膜输入尚无完整原生采样合同。
-        constexpr std::string_view worldb81c_pixel = "b81c40530b50e80d052f9ec4506992fbeaee904182d8ef1d07081456deed2860";
+        constexpr std::string_view worldb81c_pixel = "3e26e7325c68afc3";
         /** @brief 只核 B81C 原六 pass、记录、原字及启用源，不发布可执行 programme。
          * @note Source34 的真实 Fresnel / 能量 / alpha 后继独立核验；不从 Source33 单 mip 或通用材质 sampler 补值。
          */
@@ -961,8 +973,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22u,
-                    "b621b503da76fb83ad9293e08a8fe8bd2eae011bc65a4a0aab0d4ef83a0b69e3",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "0000000000000000",
+                    "3d0ed823b614792d",
                     0u,
                     0u,
                     6u,
@@ -973,8 +985,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {23u,
-                    "d2c915b376b53f3d243db6202ad48980efa848206f2be138a536f838cb446d82",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -985,8 +997,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x28050ull},
                 {24u,
-                    "b81c40530b50e80d052f9ec4506992fbeaee904182d8ef1d07081456deed2860",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "3e26e7325c68afc3",
+                    "3d0ed823b614792d",
                     0u,
                     0u,
                     6u,
@@ -997,8 +1009,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {25u,
-                    "f6b2e9eda41e81d365403903e4f8ef083c8f8ba6c8251b7f1e7381441dffca9c",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -1009,8 +1021,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x28050ull},
                 {26u,
-                    "e9ce19b559bec52a0ac051babdb531121cb627bd5544f1d475fb4754c0cf9e4a",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "0000000000000000",
+                    "3d0ed823b614792d",
                     0u,
                     0u,
                     5u,
@@ -1021,8 +1033,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {27u,
-                    "b1232277d05383e315a1c21123efc5162b24460a1d3c591ec7290a4bcb161e71",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -1248,7 +1260,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 235F 自身吸收薄膜来源；其已启用薄膜输入尚无完整原生采样合同。
-        constexpr std::string_view world235f_pixel = "235fc73170b2eed9273a450e7c9f0ad590879652b482467d8e912127ff5682c1";
+        constexpr std::string_view world235f_pixel = "0e90ae32e09c171a";
         /** @brief 只核 235F 原六 pass、记录、原字及启用源，不发布可执行 programme。
          * @note Source34 的真实 Fresnel / 能量 / alpha 后继独立核验；不从 Source33 单 mip 或通用材质 sampler 补值。
          */
@@ -1284,8 +1296,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22u,
-                    "6e25c4de96f02cb31221ae5ac440183dc8b6996f8587b1d1bdf506e1966c3449",
-                    "f1fb70f7238a84729637d508b1ef7445231074242158ec18d7f0f03d0491b1a6",
+                    "0000000000000000",
+                    "7a1665549ceb4b28",
                     0u,
                     0u,
                     6u,
@@ -1296,8 +1308,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {23u,
-                    "898eac5e5282a60e6e20305dcd90534b609fac3a5f51ffe0cf824c3f2b9b3e3a",
-                    "501f7ce19ba409bd115a0f69e5ab7914b681a2e5a8ab549075ca7c0c0d614b32",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -1308,8 +1320,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {24u,
-                    "235fc73170b2eed9273a450e7c9f0ad590879652b482467d8e912127ff5682c1",
-                    "f1fb70f7238a84729637d508b1ef7445231074242158ec18d7f0f03d0491b1a6",
+                    "0e90ae32e09c171a",
+                    "7a1665549ceb4b28",
                     0u,
                     0u,
                     6u,
@@ -1320,8 +1332,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {25u,
-                    "c1d8aff722ec8b84ffbeccac6ecc5cd18847301b7ab622003e46171574dce4a9",
-                    "501f7ce19ba409bd115a0f69e5ab7914b681a2e5a8ab549075ca7c0c0d614b32",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -1332,8 +1344,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {26u,
-                    "120f24eb5253cf243d1c4811b4668864e66ef82351b1729615c57b3028dcc0b2",
-                    "f1fb70f7238a84729637d508b1ef7445231074242158ec18d7f0f03d0491b1a6",
+                    "0000000000000000",
+                    "7a1665549ceb4b28",
                     0u,
                     0u,
                     5u,
@@ -1344,8 +1356,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {27u,
-                    "61a8516eaeacee68650e383c5297e51087bc14d953e16b37f306f18126498ec2",
-                    "501f7ce19ba409bd115a0f69e5ab7914b681a2e5a8ab549075ca7c0c0d614b32",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -1567,7 +1579,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 7A7C 自身 RGBA 材质种子来源；其已启用 Source153 与帧倍率尚无输入合同。
-        constexpr std::string_view world7a7c_pixel = "7a7c4b8a8fa6b11a42dbc22596e4756d3e49b0f59558c2aa36ac48318f46c70a";
+        constexpr std::string_view world7a7c_pixel = "6f8fc343f79824ab";
         /** @brief 只核 7A7C 原六 pass、记录、原字及启用源，不发布可执行 programme。
          * @note Source153 的 Cd/覆盖率/E 与最终输出后继独立核验；不从材质 R8、白色或其他 programme 补值。
          */
@@ -1603,8 +1615,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22u,
-                    "48f9f692e47e8da809d7ceea6b835e747e9fbb08da764ed29b6578743e1d8dfc",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     0u,
                     0u,
                     5u,
@@ -1615,8 +1627,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {23u,
-                    "34ac68b29e11d8765a6f5285fe331e8d000a98f0ce4a7e9bbbe7d3aa6fdf8d9e",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -1627,8 +1639,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {24u,
-                    "7a7c4b8a8fa6b11a42dbc22596e4756d3e49b0f59558c2aa36ac48318f46c70a",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "6f8fc343f79824ab",
+                    "4a5b8ac3b457dfc5",
                     0u,
                     0u,
                     5u,
@@ -1639,8 +1651,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {25u,
-                    "a7736f2cae26850ef86069fbe07c3366b13545d6c6d3bc34ab267a5b29c5fef9",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -1651,8 +1663,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {26u,
-                    "df9e3238d63a37b13df82e08efe0b7fd766848e66d9241ae862d210b0e40ea98",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     0u,
                     0u,
                     5u,
@@ -1663,8 +1675,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {27u,
-                    "54fe34af9c076aa9058e5a4085ce9d27162d4455834b4f6f25f6b646d4f38346",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -1867,7 +1879,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief F00C 自身完整 PS；存在尚未供应的原生局部颜色 / 覆盖插值因子。
-        constexpr std::string_view worldf00c_pixel = "f00c37522766d24b4404925ae6bbe18d0cdf079f050bb342b0f53e3e80c3bc3a";
+        constexpr std::string_view worldf00c_pixel = "7f0777039f5bec9f";
         /** @brief 只核 F00C 自身原 pass、记录、活动原字和资源声明，不创建可执行映射。
          * @note C48 的原生视图因子在 Cd/F0 之前修改材质颜色；C50 是其真实插值目标，不能借 C49 命名猜测。
          */
@@ -1891,7 +1903,7 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             if (packet_bytes != 692 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", worldf00c_pixel) ||
-                !stage_matches(*colour, "vs", "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e") ||
+                !stage_matches(*colour, "vs", "5469553b1507972f") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 6 || colour->header[107] != 70 || colour->header[108] ||
                 colour->header[109] != 76 || colour->table_98.size() != 608) {
@@ -1987,7 +1999,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 60C5 自身完整 PS，仅报告原随机阈值预通道的实际来源边界。
-        constexpr std::string_view world60c5_pixel = "60c58892ca9f5298359073b9e26f3a804159cc6948abc646571c9ac3a3ba5116";
+        constexpr std::string_view world60c5_pixel = "3356d399ea45c32a";
         /** @brief 核对 60C5 自身 colour/prepass、原 R12 声明及实际关闭的双 fade 分支。
          * @note 这里只核声明；不以历史像素授予恒一保留，也不供应当前 phase、selector 或 Source31 行。
          */
@@ -2011,9 +2023,9 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
             if (packet_bytes != 676 || !colour || !prepass || !stage_matches(*colour, "ps", world60c5_pixel) ||
-                !stage_matches(*colour, "vs", "1568cf9fad78a46014fd25e5bac393e1d097829fefbefd13333cb71fe03914c7") ||
-                !stage_matches(*prepass, "ps", "9f26f80057cd4a735977ca41ba4016d1af8fed26af609f3056b371d16bc67212") ||
-                !stage_matches(*prepass, "vs", "d1ee83cfd4fbe076c43bbd6dad322f158603cb14769ffd9a4f051f890203e66a") ||
+                !stage_matches(*colour, "vs", "40d7ee8740c6c61c") ||
+                !stage_matches(*prepass, "ps", "0000000000000000") ||
+                !stage_matches(*prepass, "vs", "0000000000000000") ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
                 colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
@@ -2148,7 +2160,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 66CA 自身完整 PS；仅识别原生图像／帧输入诊断，不发布执行程序。
-        constexpr std::string_view world66ca_pixel = "66ca35b22b43eb3149713f7177714ec05b996cf2c7e7b7591dd75b09a752c486";
+        constexpr std::string_view world66ca_pixel = "368de2f186884915";
         /** @brief 核对 66CA 自身四 stage、660 字节原记录及实际启用的 Source153／帧倍率。
          * @note Source153 是原 kind3 绑定编号，不猜测其图像名称、像素内容或物理缺席。
          */
@@ -2172,9 +2184,9 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             if (packet_bytes != 660 || !colour || !prepass || !stage_matches(*colour, "ps", world66ca_pixel) ||
-                !stage_matches(*colour, "vs", "9d28a5136e19bc9c2c150ff36f0b80ad5326b8b5e3e4d456707a969add6291a2") ||
-                !stage_matches(*prepass, "vs", "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125") ||
-                !stage_matches(*prepass, "ps", "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0") ||
+                !stage_matches(*colour, "vs", "41e3fba6d846ce41") ||
+                !stage_matches(*prepass, "vs", "0000000000000000") ||
+                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 6 || colour->header[107] != 56 || colour->header[108] ||
                 colour->header[109] != 62 || prepass->header[104] || prepass->header[105] ||
@@ -2213,7 +2225,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 83CB 自身完整 colour PS 身份；仅作来源诊断识别，不声明可执行程序。
-        constexpr std::string_view world83cb_pixel = "83cb175e66056a5e6d7b28ef2f9ffc167ad2de3c0c34aad83c96882cac756dc3";
+        constexpr std::string_view world83cb_pixel = "149112c7fb6172c3";
         /** @brief 核对 83CB 自身四 stage、原始 packet 与波形声明，仅供不可执行来源诊断。
          * @note World 文件参考策略不供应 native draw-prefix 因子、当前时间或 topdown 帧资源。
          */
@@ -2238,9 +2250,9 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             if (packet_bytes != 756 || !colour || !prepass || !stage_matches(*colour, "ps", world83cb_pixel) ||
-                !stage_matches(*colour, "vs", "1a45d788c13e3beb35d21fd522c772ee73542e0b2a6d69337bf1a0dc5ce2aa20") ||
-                !stage_matches(*prepass, "vs", "2ff93b88858f289e3f7ea81e2c6d21b9434416de2d5b9836f137980b457ad239") ||
-                !stage_matches(*prepass, "ps", "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0") ||
+                !stage_matches(*colour, "vs", "32ffb050c028fb12") ||
+                !stage_matches(*prepass, "vs", "0000000000000000") ||
+                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
                 colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
@@ -2379,7 +2391,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             return true;
         }
-        constexpr std::string_view world8315_pixel = "8315e3f0942f1004ccf9444be41e9777787f36954a7d63856110758552f82781";
+        constexpr std::string_view world8315_pixel = "0000000000000000";
         /** @brief 仅核已恢复 World8315 自身声明，不能据此发布可执行映射或选择原生 RTT 分支。 */
         bool world8315_runtime_source_profile(const MaterialSnapshot &fields, diagnostics::Failure &failure) {
             const auto reject = [&] {
@@ -2402,9 +2414,9 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             if (packet_bytes != 400 || !colour || !prepass || !stage_matches(*colour, "ps", world8315_pixel) ||
-                !stage_matches(*colour, "vs", "1cd0f4684e75cc7231f9d79fbbdfe3db5d8e35f6d68ef925c2d9697b39f93710") ||
-                !stage_matches(*prepass, "vs", "2cb71b5522aae49d6624de3f136b9aa7137395ec302019e8b517d96ed3719492") ||
-                !stage_matches(*prepass, "ps", "cf511161062f3b7eb2113407c3190b99671732b98a25dbc50980d63a0dd6c5d9") ||
+                !stage_matches(*colour, "vs", "0000000000000000") ||
+                !stage_matches(*prepass, "vs", "0000000000000000") ||
+                !stage_matches(*prepass, "ps", "0000000000000000") ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 7 || colour->header[107] != 51 || colour->header[108] ||
                 colour->header[109] != 58 || prepass->header[104] || prepass->header[105] ||
@@ -2473,7 +2485,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             if (packet_bytes != 708 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", worldd734_pixel) ||
-                !stage_matches(*colour, "vs", "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf") ||
+                !stage_matches(*colour, "vs", "10e1ae7961212983") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 5 || colour->header[107] != 69 || colour->header[108] ||
                 colour->header[109] != 74 || colour->table_98.size() != 592) {
@@ -2923,7 +2935,7 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         /// @brief 54F0 自身完整颜色 PS；原预通道的 frame 阈值没有材质位关闭支。
-        constexpr std::string_view world54f0_pixel = "54f0265f6efb39f72723b6ef3b60bb9b06ecaa9f4301184ffb3da60da4519da8";
+        constexpr std::string_view world54f0_pixel = "0000000000000000";
         /** @brief 核对自身9C/11T/224B、完整四stage与原声明，只发布必要 frame 输入诊断。 */
         bool world54f0_source_profile(const MaterialSnapshot &fields, diagnostics::Failure &failure) {
             const auto reject = [&]() {
@@ -2945,9 +2957,9 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
             if (packet_bytes != 224 || !colour || !prepass || !stage_matches(*colour, "ps", world54f0_pixel) ||
-                !stage_matches(*colour, "vs", "145b309a3c2f5c41e4e23ba457d22811db46999bb1dc2271b9a6c63a33925957") ||
-                !stage_matches(*prepass, "ps", "d847fdd6f7766aaf94a017e35cff528e5e4db8de9c04a1aa7fd776f476a67056") ||
-                !stage_matches(*prepass, "vs", "468bc699b47291de49f537c1db5ef59b50ae904a649a26f1bb128b840d63239b") ||
+                !stage_matches(*colour, "vs", "0000000000000000") ||
+                !stage_matches(*prepass, "ps", "0000000000000000") ||
+                !stage_matches(*prepass, "vs", "0000000000000000") ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 5 || colour->header[107] != 48 || colour->header[108] ||
                 colour->header[109] != 53 || prepass->header[104] || prepass->header[105] ||
@@ -3733,8 +3745,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 10> passes{{
                 {0u,
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125",
+                    "7d42a120b1b2ec75",
+                    "0000000000000000",
                     0u,
                     0u,
                     2u,
@@ -3745,8 +3757,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xe01ull,
                     0xffffffee00000000ull},
                 {1u,
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "e28fdf206fac2f440a0d555a8c850b43d1892b06f7dc51b8f5790c14a1870125",
+                    "7d42a120b1b2ec75",
+                    "0000000000000000",
                     0u,
                     0u,
                     2u,
@@ -3758,7 +3770,7 @@ namespace qcodex::asset_readers::ff24::native {
                     0xffffffee00000000ull},
                 {14u,
                     "",
-                    "916307e144d022856ba77cb0aef053ac42f279960d0f53668c27490642a03373",
+                    "0000000000000000",
                     0u,
                     0u,
                     2u,
@@ -3770,7 +3782,7 @@ namespace qcodex::asset_readers::ff24::native {
                     0xffffffff00000000ull},
                 {15u,
                     "",
-                    "916307e144d022856ba77cb0aef053ac42f279960d0f53668c27490642a03373",
+                    "0000000000000000",
                     0u,
                     0u,
                     2u,
@@ -3781,8 +3793,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xe22ull,
                     0xffffffff00000000ull},
                 {22u,
-                    "9405dffc376f606c13a82f17d6dfb226ef94ff1d30fd2e15d8201ba427924155",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "0000000000000000",
+                    "5469553b1507972f",
                     0u,
                     0u,
                     6u,
@@ -3793,8 +3805,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x801ull,
                     0x0ull},
                 {23u,
-                    "ce8c6457cffa178312a5d724f915b9723ad786a1b6297c239387537a41db8e43",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -3805,8 +3817,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600881ull,
                     0x0ull},
                 {24u,
-                    "b167891c152612f3d7d582c1f76675441095ddd4b291e24e8e4ce6c35faa3528",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "0aee3acb100668d2",
+                    "5469553b1507972f",
                     0u,
                     0u,
                     6u,
@@ -3817,8 +3829,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x801ull,
                     0x0ull},
                 {25u,
-                    "dc1eefda117f88fafa22c07349d14a1333ac56877a11d26561a18b467602169e",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -3829,8 +3841,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600881ull,
                     0x0ull},
                 {26u,
-                    "a81890858951d8a36741e3672aeaaa0df83ab4f539a757ef8c1dfab1884a62dd",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "0000000000000000",
+                    "5469553b1507972f",
                     0u,
                     0u,
                     5u,
@@ -3841,8 +3853,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x801ull,
                     0x0ull},
                 {27u,
-                    "841a4a8807543df74f551f1c12ffee848d8c311b95fc8b414fa9461ced95bd3e",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -3867,17 +3879,9 @@ namespace qcodex::asset_readers::ff24::native {
                         return reject("WorldB167 own complete pass PS differs");
                     }
                 } else {
-                    const MaterialShader *pixel = nullptr;
-                    for (const auto &shader : pass->shaders) {
-                        if (shader && shader->stage == "ps") {
-                            if (pixel) {
-                                return reject("WorldB167 duplicate depth-only PS declaration");
-                            }
-                            pixel = &*shader;
-                        }
-                    }
-                    if (!pixel || pixel->program.program || !pixel->program.diagnostic ||
-                        pixel->program.diagnostic->code != "no_shader_program_declared") {
+                    if (!std::ranges::any_of(pass->shaders, [](const auto &shader) {
+                            return shader && null_pixel_program(*shader);
+                        })) {
                         return reject(
                             "WorldB167 own pass14/15 no-body PS declaration differs; this is not a missing-file default");
                     }
@@ -4845,38 +4849,38 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22,
-                    "15d9bb104f6911a38087b8df0ea16ce2f2abf6af15539471d10bc154cdf5adf4",
-                    "1e966cf3e420b1ab44183b38978577dd66540eef6b8e334d87d41e4db9ae620f",
+                    "0000000000000000",
+                    "0000000000000000",
                     53,
                     464,
                     0xc01ull},
                 {23,
-                    "b13faccf940748bc424a0f863f86c2fe7473244af310974bc54cbe0239647d64",
-                    "f3e1d26361a6447ceff0a7898ce9c349a2b2157e8974abc7ec7e0e7421eed942",
+                    "0000000000000000",
+                    "0000000000000000",
                     53,
                     464,
                     0x80800000600c81ull},
                 {24,
-                    "f4a84ddf816bdcb743c2118be4c15df5a6151340f2e19f4dd3243f7538cb194a",
-                    "1e966cf3e420b1ab44183b38978577dd66540eef6b8e334d87d41e4db9ae620f",
+                    "0000000000000000",
+                    "0000000000000000",
                     48,
                     424,
                     0xc01ull},
                 {25,
-                    "fa8998a5b1fc3d306c34f79da9adfdcf4aee20d1b10ee7967728fa4af075b2f3",
-                    "f3e1d26361a6447ceff0a7898ce9c349a2b2157e8974abc7ec7e0e7421eed942",
+                    "0000000000000000",
+                    "0000000000000000",
                     48,
                     424,
                     0x80800000600c81ull},
                 {26,
-                    "19e33e113d692da659f06b08c7d7376c1f721cd5fbe8e9f3615707cf85252af1",
-                    "1e966cf3e420b1ab44183b38978577dd66540eef6b8e334d87d41e4db9ae620f",
+                    "0000000000000000",
+                    "0000000000000000",
                     48,
                     424,
                     0xc01ull},
                 {27,
-                    "57dc98b84f3fc4f694d124e0ab5a2cb9a8a06df99db01af2dfb7b6db5d3aa857",
-                    "f3e1d26361a6447ceff0a7898ce9c349a2b2157e8974abc7ec7e0e7421eed942",
+                    "0000000000000000",
+                    "0000000000000000",
                     48,
                     424,
                     0x80800000600c81ull},
@@ -5038,8 +5042,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22u,
-                    "f6f680763c857795b28a2d51869853f36d3bfd41405dd28e4fb3db62e09859ca",
-                    "24b59080ea04b7b3e6ce3d53a76a33d736f7ad9234127ed126d65570dc97a2ba",
+                    "0000000000000000",
+                    "0b3ffc98a867f6df",
                     0u,
                     0u,
                     6u,
@@ -5050,8 +5054,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {23u,
-                    "0c5260b8952d68b5652cae5e779259cb5d0a6d982cbf3c566b25f61f88b59863",
-                    "9aae3e381d52c4bd9e881718973194152cd7a4ab8dc78515e6c5eadf1aefa7d6",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -5062,8 +5066,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {24u,
-                    "4fc1fc52103a80ce0c4b26e72bc4c80ff888e151cf507c0d0808f49f76dbda44",
-                    "24b59080ea04b7b3e6ce3d53a76a33d736f7ad9234127ed126d65570dc97a2ba",
+                    "4b9d1bc71c2fd071",
+                    "0b3ffc98a867f6df",
                     0u,
                     0u,
                     6u,
@@ -5074,8 +5078,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {25u,
-                    "828fd6778aa1e84ba3656777d15b0a175b14f39527673120a6b06843f520dc77",
-                    "9aae3e381d52c4bd9e881718973194152cd7a4ab8dc78515e6c5eadf1aefa7d6",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     6u,
@@ -5086,8 +5090,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x580b0ull},
                 {26u,
-                    "6637c18f1dde38eecd6482e60a46487429ca3f9ecb384e9f6f2e32f31879ce6d",
-                    "24b59080ea04b7b3e6ce3d53a76a33d736f7ad9234127ed126d65570dc97a2ba",
+                    "0000000000000000",
+                    "0b3ffc98a867f6df",
                     0u,
                     0u,
                     5u,
@@ -5098,8 +5102,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x580b0ull},
                 {27u,
-                    "1e473e2a6dae50b7abb6e25d68106fb8f68fb073df73da4f0c8b539b799569d0",
-                    "9aae3e381d52c4bd9e881718973194152cd7a4ab8dc78515e6c5eadf1aefa7d6",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -5607,38 +5611,38 @@ namespace qcodex::asset_readers::ff24::native {
             };
             const std::array<PassIdentity, 6> passes{{
                 {22u,
-                    "695c46713a0d07658ac2910d1799097ca8941346397e43e5f4aeb0c0da6b80a3",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 76u, 0u, 81u},
                     0xc01ull,
                     arguments22},
                 {23u,
-                    "d9a616a27fb34748319ac088bb4988ecfb9949233e5af32a85ec132d3a49840d",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 76u, 0u, 81u},
                     0x80800000600c81ull,
                     arguments22},
                 {24u,
-                    "fa191e650b573bd6fea8718e15debf53c2e8581aff3006baf1c208c4e822a4f2",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "161bc30652cf31e6",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 69u, 0u, 74u},
                     0xc01ull,
                     arguments24},
                 {25u,
-                    "d0015f2a44745f98bf378ca8853395fb3583e5e9c0ce76afd72de57c937b5e75",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 69u, 0u, 74u},
                     0x80800000600c81ull,
                     arguments24},
                 {26u,
-                    "bac3442e482c95f480dfca4539972286211224d8cde6e32c71520fb4bd225b3d",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 64u, 0u, 69u},
                     0xc01ull,
                     arguments26},
                 {27u,
-                    "cee598dc606169563f1c5547cbcfb120e601f9c7e6e1ca627ebcd9ccd82cadc6",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 64u, 0u, 69u},
                     0x80800000600c81ull,
                     arguments26},
@@ -6016,38 +6020,38 @@ namespace qcodex::asset_readers::ff24::native {
             };
             const std::array<PassIdentity, 6> passes{{
                 {22u,
-                    "6f21aeeb5bf6ec3a62378ad6ec82f01b17b2828985c936d3dca68c86db2b65a7",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 76u, 0u, 81u},
                     0xc01ull,
                     arguments22},
                 {23u,
-                    "63ab194bb6ecc000c4b7e3fa6010ae0a0127ac4760837c719be985ce12d85a84",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 76u, 0u, 81u},
                     0x80800000600c81ull,
                     arguments22},
                 {24u,
-                    "6bd6f62e4725173e057efb7f7745781f8e816aa8aa9fb65c5470f5dd97f60801",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "5f2613d329ae40ed",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 69u, 0u, 74u},
                     0xc01ull,
                     arguments24},
                 {25u,
-                    "66a528a2b0092f112567afe3a6d259a3550f1f77fba60111701c31bf24bdba0b",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 69u, 0u, 74u},
                     0x80800000600c81ull,
                     arguments24},
                 {26u,
-                    "d2a2e1b649dc5dca1dd2c68a5d7e38723ec576edca3ed436642f098034091369",
-                    "2eab4aeea448a2c25ed84e5a618f9e29de84a6e1a2e86c4dabf97c80d4c094b9",
+                    "0000000000000000",
+                    "4a5b8ac3b457dfc5",
                     {0u, 0u, 5u, 64u, 0u, 69u},
                     0xc01ull,
                     arguments26},
                 {27u,
-                    "d01bdcf4da66344f8c7dab9be76b4fe6b62d162e595d89d40c2c77d6d0ec3167",
-                    "239c2a88d5edd45de4c546571ead4fa27af60de1c9d1faaddb7a13782be8235f",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0u, 0u, 5u, 64u, 0u, 69u},
                     0x80800000600c81ull,
                     arguments26},
@@ -6229,43 +6233,43 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22,
-                    "06aad831c8ce22d7c17be878b524ee1a7b6a5fb7fd675e8fc753aa578a3060e1",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "0000000000000000",
+                    "3d0ed823b614792d",
                     6,
                     76,
                     656,
                     0xc01ull},
                 {23,
-                    "f5a28336cdc19722f5c3c0117ae3235ffce52838781524169511c2179affcff7",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     6,
                     76,
                     656,
                     0x80800000600c81ull},
                 {24,
-                    "cf854f3289a1054ce8c57e44dffbeef921a08fe1c3464eec23fc00fde9900a61",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "565fd136790c0578",
+                    "3d0ed823b614792d",
                     6,
                     69,
                     600,
                     0xc01ull},
                 {25,
-                    "f48b45992fca3cf55e359f139dba2684151d6ba130f9ad59b675bd16b9ddb6b9",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     6,
                     69,
                     600,
                     0x80800000600c81ull},
                 {26,
-                    "9da2607992d398c0e298d560455fab71ca4614e5f39fef0bb4e0bb259e2131e9",
-                    "34db1a0fd353f350daef7f2f3643063ceada2af7a24a438bb0afdc1cceba6b17",
+                    "0000000000000000",
+                    "3d0ed823b614792d",
                     5,
                     64,
                     552,
                     0xc01ull},
                 {27,
-                    "5796c75580f6ef1f82f177ecb4f3c2018969e313e535aee5edc41b8847e4bcbf",
-                    "aa2ef32064a786319f3c546ad18a7ab4b5b8188540321dd2d4893aef87f4d834",
+                    "0000000000000000",
+                    "0000000000000000",
                     5,
                     64,
                     552,
@@ -6601,38 +6605,38 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<OwnPass, 6> passes{{
                 {22u,
-                    "668fb41d301c770fde489c71ff6af37853b89fe1d97e84044064112fb8406059",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "0000000000000000",
+                    "5469553b1507972f",
                     {0, 0, 6, 77, 0, 83},
                     664u,
                     0xc01ull},
                 {23u,
-                    "6afee3fc698cc7da7bb3ef52543502bae7e193e1699c60cd4169650f54842499",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0, 0, 6, 77, 0, 83},
                     664u,
                     0x80800000600c81ull},
                 {24u,
-                    "976cbaa4ea8dbaa358e4579282efe0854163cad1f4a3d916ac10f67b68c96af5",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "650c642044e00ab2",
+                    "5469553b1507972f",
                     {0, 0, 6, 70, 0, 76},
                     608u,
                     0xc01ull},
                 {25u,
-                    "47b6e3ed8ee3d772c4a36c1580a228bf5e622d6d066e2b8944c5dfe878ff5f53",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0, 0, 6, 70, 0, 76},
                     608u,
                     0x80800000600c81ull},
                 {26u,
-                    "30398742fff16c4816e77c780077445c9cc51d26355443299b412d02a0f08636",
-                    "59de237380e7ea9a970f8cd79130c4816390dfe8c98958bc417ee89038eb401e",
+                    "0000000000000000",
+                    "5469553b1507972f",
                     {0, 0, 5, 64, 0, 69},
                     552u,
                     0xc01ull},
                 {27u,
-                    "822a4321efcd6e3041550dcf4c06df727a7888db1c2f31a0a2f26953bc406dda",
-                    "62091abda098fdad9f8c2092d2a4df5a705d5137c7f4268a711aab008568b1a9",
+                    "0000000000000000",
+                    "0000000000000000",
                     {0, 0, 5, 64, 0, 69},
                     552u,
                     0x80800000600c81ull},
@@ -7393,8 +7397,8 @@ namespace qcodex::asset_readers::ff24::native {
             };
             constexpr std::array<Pass, 6> passes{{
                 {22u,
-                    "b1e3fe84f0b6b329de93d9039faea90046512adfe266d99179955a3266c966d7",
-                    "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf",
+                    "0000000000000000",
+                    "10e1ae7961212983",
                     0u,
                     0u,
                     5u,
@@ -7405,8 +7409,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {23u,
-                    "d468415c8afe0c0aa0c947023399da8734909fbca6f27960bc670349d7ddfe1d",
-                    "f90085f9df4d887f25222ab8c122ed2cfe5689aaa6407b184e42c5f1e2801023",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -7417,8 +7421,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x28050ull},
                 {24u,
-                    "35116244068e0a5feb500f87d362904dc3817b86f4d601d65d31f7e71ee058a4",
-                    "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf",
+                    "501a56f2e7b1f316",
+                    "10e1ae7961212983",
                     0u,
                     0u,
                     5u,
@@ -7429,8 +7433,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {25u,
-                    "23f860f346f203eded293ee31759c871208e7f877056c10e806dc3ff94c93da1",
-                    "f90085f9df4d887f25222ab8c122ed2cfe5689aaa6407b184e42c5f1e2801023",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -7441,8 +7445,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x80800000600c81ull,
                     0x28050ull},
                 {26u,
-                    "6952221f018744d8ccee3011636fef7a18cd00c7316191339cd075f08e08986e",
-                    "50d404ef072586b3a471d23ae466fabb137b9f939d8469ad235cf9fec092eedf",
+                    "0000000000000000",
+                    "10e1ae7961212983",
                     0u,
                     0u,
                     5u,
@@ -7453,8 +7457,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0xc01ull,
                     0x28050ull},
                 {27u,
-                    "4db3c07638ccc4320cfec80468101d6d33ee28ebaae00963601576a611944668",
-                    "f90085f9df4d887f25222ab8c122ed2cfe5689aaa6407b184e42c5f1e2801023",
+                    "0000000000000000",
+                    "0000000000000000",
                     0u,
                     0u,
                     5u,
@@ -9342,11 +9346,11 @@ namespace qcodex::asset_readers::ff24::native {
                 !stage_matches(*colour, "vs", local_worldd2d_vertex) ||
                 !stage_matches(*prepass,
                     "ps",
-                    masked ? "dd5edd22451e314c4805273d8e145365a800d4bc22a400dcacefb35069517e6c"
+                    masked ? "0000000000000000"
                            : local_worldd2d_pre_pixel) ||
                 !stage_matches(*prepass,
                     "vs",
-                    masked ? "d1ee83cfd4fbe076c43bbd6dad322f158603cb14769ffd9a4f051f890203e66a"
+                    masked ? "0000000000000000"
                            : local_world95e_pre_vertex) ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
@@ -9657,11 +9661,11 @@ namespace qcodex::asset_readers::ff24::native {
         }
         /// @brief 自身已核单 DV 预乘程序的完整来源身份；数学边界仍按各自证明保留。
         constexpr std::string_view local_single_premultiplied_f0_pixel =
-            "f0b85af189583ee3119690218d9fad5b10548967b780c2f0b108aacc7b3c2799";
+            "0000000000000000";
         constexpr std::string_view local_single_premultiplied_542_pixel =
-            "54288497c548bb6a64d790c640da452dd78c9fa9709255a2f754afbdf29f9569";
+            "0000000000000000";
         constexpr std::string_view local_single_premultiplied_429_pixel =
-            "429cf5d000ac24b90aae54b81d252391abc3c5fe793fb0699e15d779b7fa7c4d";
+            "0000000000000000";
         /** @brief 各自真实调用方共用的记录资格；完整 PS/VS、地址、控制和正反面域分别列出。 */
         struct SinglePremultipliedProfile {
             std::string_view pixel, vertex;
@@ -9673,7 +9677,7 @@ namespace qcodex::asset_readers::ff24::native {
         };
         constexpr std::array<SinglePremultipliedProfile, 7> single_premultiplied_profiles{
             {{local_single_premultiplied_f0_pixel,
-                 "127887b658c1ef0d8ad609bc4ab157460c4548c2b61a136362fcea924f5d6541",
+                 "6e4846681cdff28c",
                  32,
                  548,
                  680,
@@ -9681,7 +9685,7 @@ namespace qcodex::asset_readers::ff24::native {
                  {0x0c020050u, 0x000a0098u, 0u, 0u},
                  true},
                 {r_PS_PREMULTIPLIED_A923,
-                    "127887b658c1ef0d8ad609bc4ab157460c4548c2b61a136362fcea924f5d6541",
+                    "6e4846681cdff28c",
                     32,
                     548,
                     680,
@@ -9689,7 +9693,7 @@ namespace qcodex::asset_readers::ff24::native {
                     {0x0c020002u, 0x000a0098u, 0u, 0u},
                     true},
                 {local_single_premultiplied_542_pixel,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     30,
                     516,
                     648,
@@ -9697,7 +9701,7 @@ namespace qcodex::asset_readers::ff24::native {
                     {0x0c020044u, 0x00080098u, 0u, 0u},
                     false},
                 {r_PS_PREMULTIPLIED_28A3,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     30,
                     516,
                     648,
@@ -9706,7 +9710,7 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     78},
                 {r_PS_PREMULTIPLIED_71EC,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     30,
                     516,
                     648,
@@ -9714,7 +9718,7 @@ namespace qcodex::asset_readers::ff24::native {
                     {0x0c020040u, 0x80u, 0u, 0u},
                     false},
                 {r_PS_DUAL_SOURCE_0246,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     30,
                     516,
                     648,
@@ -9724,7 +9728,7 @@ namespace qcodex::asset_readers::ff24::native {
                     79,
                     true},
                 {local_single_premultiplied_429_pixel,
-                    "1a4ce2bbfd70c231c89873201e955ad0d22c1328dd6200eca55bd4c041906d25",
+                    "297dbb7c65fbe421",
                     32,
                     548,
                     680,
@@ -9861,14 +9865,14 @@ namespace qcodex::asset_readers::ff24::native {
             std::uint32_t constants, packet_bytes, object_arguments, extra_offset;
         };
         constexpr std::array<OpticalEmissionProfile, 2> optical_emission_profiles{
-            {{"de9043c1bf469bae2dc29aa86c657e770622a9cd53280a508f7ef68d3bc8a380",
-                 "1a4ce2bbfd70c231c89873201e955ad0d22c1328dd6200eca55bd4c041906d25",
+            {{"0000000000000000",
+                 "297dbb7c65fbe421",
                  45,
                  928,
                  79,
                  548},
-                {"c39428beb5c18b9d27a0dd51a42bcb21730a900cd55a638349c1b62287207747",
-                    "74f19ebbb45a0eec52e8c5f5d96424067fc024f02be0e4136a0a34e7c83337d2",
+                {"0000000000000000",
+                    "0063412b806d60ee",
                     43,
                     896,
                     78,
@@ -10005,27 +10009,27 @@ namespace qcodex::asset_readers::ff24::native {
         }
         /// @brief 已按完整 VS、原生记录和实际散射 producer 核验的 PS305 身份。
         constexpr std::string_view local_scatter_pixel =
-            "305e6806cf9382a14760503e441d9c4245057bea23982ca8a0211e86c63f343b";
+            "59319e08b6913667";
         /// @brief 已按自身 VS、37 个常量及独立地址 producer 核验的高度 / 视角 PS2439。
         constexpr std::string_view local_height_extended_pixel =
-            "2439cff9c1e5c19feb41535b5b4d5d9e267b7c7a6d75af35cd48d1dd690d4d7c";
+            "0000000000000000";
         /// @brief 分别保留已核人物薄层 PS 的完整身份；只共享独立证明等价的数值实现。
         constexpr std::string_view local_thin_rgb_pixel =
-            "5192fa15ae74a1f0a6db7e9d695425540a369809d52caa08123a02a2a303e86d";
+            "0000000000000000";
         constexpr std::string_view local_thin_alpha_pixel =
-            "08552dc36516625d51d039361a0ad7acd5f0415fa5797bf10371bb9ea8ea7c2c";
+            "0000000000000000";
         constexpr std::string_view local_emission_pixel =
-            "c52d66e993e13cfe7d2607ebc520c875b9534bb42bd82ab4ef925c863c324755";
+            "0000000000000000";
         constexpr std::string_view local_masked_emission_pixel =
-            "57dca8d6765e75ec4bb4f61ed80ec49460022234236d5febd8a58d49c02563ae";
+            "0000000000000000";
         /// @brief 独立核验次级 UV / 法线框架与活动层的 PSd307；不复用其他 PS 的布局准入。
         constexpr std::string_view local_secondary_layer_pixel =
-            "d307f9f427939afa9e646c3df92fd3bfef1dfe387128554c1b8a4a922c08f3ba";
+            "0000000000000000";
         /// @brief 两个独立人物层传输 PS；各自 VS 和 packet 资格在下面逐项核对。
         constexpr std::string_view local_layered_transmission_pixel =
-            "ddbdac1e76fe0e4842389e0b66072d5a4fc818c916e16274f7fc537d1f32a01d";
+            "0000000000000000";
         constexpr std::string_view local_layered_transmission_c629_pixel =
-            "c6299ad1356d88eff7cb9e6b6c326a80da7bdaaef595acda15c9aab60f3f215a";
+            "0000000000000000";
         /** @brief 读取各自完整传输记录及实际启用的 colour/normal/optical/UV 输入。
          * @note 只接已证 colour0、normal0/4、1x1 序列及无 opacity/emission/secondary 分支；
          *       薄膜采样的原生运行期状态由来源准备独立拒绝，不在此补默认值。
@@ -10062,8 +10066,8 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             const auto *colour = native.technique(24);
-            const auto vertex = second ? "5a306607899f3aacb9ecc41294b5b91fc8a7094a00d3ec282c1f835b10eb736e"
-                                       : "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230";
+            const auto vertex = second ? "0ed91ef3802562b8"
+                                       : "50817dca5fa0bb96";
             const auto group = second ? 81u : 79u;
             if (!colour || native.technique(0) || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
                 !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
@@ -10177,7 +10181,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
         /// @brief 自身单 DV、Beer 背向和 source34 薄膜响应已独立核验的 PSf65c。
         constexpr std::string_view local_absorption_film_pixel =
-            "f65c0f130e51594e536c9b42f5e0365fc9cbb4dd711fa28163a6e1f9aaca9217";
+            "0000000000000000";
         /** @brief 核对自身静态基础层和 colour0-disabled/normal4 第一层；保留启用的光学原图。
          * @note 原生场景覆盖及 s2/SRV 状态在实例准备阶段独立处理，不在此提供默认值。
          */
@@ -10215,9 +10219,9 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", local_absorption_film_pixel) ||
-                !stage_matches(*colour, "vs", "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230") ||
-                !stage_matches(*depth, "ps", "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0") ||
-                !stage_matches(*depth, "vs", "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018") ||
+                !stage_matches(*colour, "vs", "50817dca5fa0bb96") ||
+                !stage_matches(*depth, "ps", "7d42a120b1b2ec75") ||
+                !stage_matches(*depth, "vs", "4054d660ce2690b7") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 7 || colour->header[107] != 63 || colour->header[108] ||
                 colour->header[109] != 70 || colour->table_98.size() != 560) {
@@ -10307,7 +10311,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
         /// @brief 自身方向图和各向异性分母已独立核验的 PSd886。
         constexpr std::string_view local_anisotropic_pixel =
-            "d88621e286059986a03005e229e17937c6b0b6c7c4bf1942c8b23ec54a4aa96e";
+            "0000000000000000";
         /** @brief 核对 PSd886 自己的 33/34/700B、静态活动层、预通道及方向图消费者。 */
         bool read_anisotropic_primary_inputs(const MaterialSnapshot &fields,
             const MaterialSurfaceConfiguration &configuration,
@@ -10341,7 +10345,7 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", local_anisotropic_pixel) ||
-                !stage_matches(*colour, "vs", "8d7a78cf75fe088e791cace002e8c75e5e8399b249646f6bb0c1add42cfddfc5") ||
+                !stage_matches(*colour, "vs", "0000000000000000") ||
                 !stage_matches(*depth, "ps", r_PREPASS_PROP) ||
                 !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) || colour->header.size() != 168 ||
                 colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 ||
@@ -10444,8 +10448,8 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             const auto *colour = native.technique(24);
-            const auto vertex = masked ? "40465e48f6c0475cfe94e1ce128e9cd90fd1bdcc2aadbefdc213549c5820b167"
-                                       : "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f";
+            const auto vertex = masked ? "4b6924b942194f2a"
+                                       : "5972a6765e943fb5";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
                 !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
@@ -10463,12 +10467,12 @@ namespace qcodex::asset_readers::ff24::native {
             if (declarations != 1 || !prepass ||
                 !stage_matches(*prepass,
                     "vs",
-                    masked ? "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37"
-                           : "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018") ||
+                    masked ? "7b8c44bfd0ad0828"
+                           : "4054d660ce2690b7") ||
                 !stage_matches(*prepass,
                     "ps",
-                    masked ? "3b60b9a16a023b982a7a909a861961f9c2ba0e9d5a769fa17a54193458aaffbe"
-                           : "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0")) {
+                    masked ? "0000000000000000"
+                           : "7d42a120b1b2ec75")) {
                 return reject();
             }
             RuleFailure issue;
@@ -10593,8 +10597,8 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             const auto *colour = native.technique(24);
-            const std::string_view vertex = extra ? "652245013808311109855f5807daa608b5c2695ee9fa81b59ba5f6a4beee625e"
-                                                  : "c29676e0670979a50fa7ae204bcfc3ef76d423b8b97e954a6f8fdefe69abe22d";
+            const std::string_view vertex = extra ? "4d3612406c312748"
+                                                  : "7eb923000f7f61cc";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
                 !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
@@ -10604,11 +10608,11 @@ namespace qcodex::asset_readers::ff24::native {
             // 两个 technique 都来自同一 MaterialSnapshot::techset，深度图像仍读该原始记录。
             const auto *prepass = native.technique(0);
             const std::string_view depth_pixel = extra
-                ? "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0"
-                : "4c05dd60b25a71d05002dccaa2132972a6139510ebd11d0d33fbd562ea7ac18d";
+                ? "7d42a120b1b2ec75"
+                : "4ec3038b1b6b0c52";
             const std::string_view depth_vertex = extra
-                ? "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018"
-                : "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37";
+                ? "4054d660ce2690b7"
+                : "7b8c44bfd0ad0828";
             if (!prepass || !stage_matches(*prepass, "ps", depth_pixel) ||
                 !stage_matches(*prepass, "vs", depth_vertex)) {
                 return false;
@@ -10697,15 +10701,15 @@ namespace qcodex::asset_readers::ff24::native {
         /** @brief 各自完整 GA shader、布局和局部响应资格；不按文件名或常量数推断算法。 */
         /// @brief 自身不消费 bit10/11 光学值的 PSebe；仍保留其 R38 预载和原 VS8de 来源。
         constexpr std::string_view local_opaque_ebe_pixel =
-            "ebe2573915fb5ba9eefe28f703edb69099d411cc39384c486136db8da9c8bd77";
+            "0000000000000000";
         constexpr std::string_view local_displaced_ga_pixel =
-            "dd8e2cbee0770c3470aaaa40e7cd716bdae3f49bd3ab53a0cfa97eb6f3baa729";
+            "4f3593d451d7c769";
         constexpr std::string_view local_displaced_ga_vertex =
-            "4d7bd861dbdd1e35cbd09774a6f399cf65c16c71dd8b4a07d464feeeab88be6d";
+            "3ed92f16d58ce170";
         constexpr std::string_view local_displaced_mask_pixel =
-            "87f72e0c72f73261f2b738cc0a499be8a972c6634fe459ec56863c8ce06a5a7d";
+            "6cde6ac62cce0d1b";
         constexpr std::string_view local_displaced_mask_vertex =
-            "7beb3d530ac409f391f638795d79e60d340a9c57f94fc8216ec685a0046b2c26";
+            "035a9c9ad72727cc";
         struct GaVariantProfile {
             std::string_view pixel, vertex, depth_pixel, depth_vertex;
             std::size_t constants, textures;
@@ -10720,10 +10724,10 @@ namespace qcodex::asset_readers::ff24::native {
             std::optional<std::array<std::uint32_t, 2>> control_words;
         };
         constexpr std::array<GaVariantProfile, 17> ga_variant_profiles{
-            {{"946e206e0108839b113c5945deeb7bb96ad6d3836d54c73951f7cf4479d15302",
-                 "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f",
-                 "17dfc6dca0d4c6e501f6ef02c5d4b227e3cb99a27287a2af77e30bafa4d446b9",
-                 "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+            {{"21e827895004e950",
+                 "5972a6765e943fb5",
+                 "6f30b47a7bfcc19b",
+                 "4054d660ce2690b7",
                  32,
                  33,
                  680,
@@ -10735,10 +10739,10 @@ namespace qcodex::asset_readers::ff24::native {
                  false,
                  false,
                  false},
-                {"8785dc06a4d2a87f0d1a2e6b7ba821f6024d53fa16f3e8c2c630a7d636c366ea",
-                    "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362",
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"2b874ec4f9db72c7",
+                    "3201b07e0e2fbd1a",
+                    "7d42a120b1b2ec75",
+                    "4054d660ce2690b7",
                     30,
                     33,
                     648,
@@ -10752,8 +10756,8 @@ namespace qcodex::asset_readers::ff24::native {
                     false},
                 {local_displaced_ga_pixel,
                     local_displaced_ga_vertex,
-                    "c9593a0630bff2ba7346a8bfb0415d37d862820b6192cde10ff4e00ac2e38728",
-                    "28e7a43315c457ab6399a4a302c34fa29a2f4e7f15e15bc143095a9f32f447ba",
+                    "0aa893ffa5881027",
+                    "1326a4c265892554",
                     35,
                     33,
                     728,
@@ -10782,10 +10786,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     true},
-                {"94f6876f4aa8eaf3082d86e8c9a734d506046960d28bc1763aac8f08dccdd447",
-                    "5a306607899f3aacb9ecc41294b5b91fc8a7094a00d3ec282c1f835b10eb736e",
-                    "aa7c73c5cd3a8a0ca9fa98491b0b1f3f2ab527ea499b0709662b6149a36b8f24",
-                    "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37",
+                {"0000000000000000",
+                    "0ed91ef3802562b8",
+                    "6862ac6751af4785",
+                    "7b8c44bfd0ad0828",
                     32,
                     33,
                     680,
@@ -10797,10 +10801,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"729d537bc1f0262c4a670d87c06bb3bb9c4f536f658c1befd01682976fa09248",
-                    "40465e48f6c0475cfe94e1ce128e9cd90fd1bdcc2aadbefdc213549c5820b167",
-                    "aa7c73c5cd3a8a0ca9fa98491b0b1f3f2ab527ea499b0709662b6149a36b8f24",
-                    "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37",
+                {"5044c5fdeb570629",
+                    "4b6924b942194f2a",
+                    "6862ac6751af4785",
+                    "7b8c44bfd0ad0828",
                     32,
                     33,
                     680,
@@ -10815,10 +10819,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     std::array<std::uint32_t, 2>{0x4c020042u, 0x000a00f8u}},
-                {"68dd1947c530aec4b6f667fdcfc3603dbffde504c8a74b0ac405201f827286bb",
-                    "906e2d742041cb9d8b5c3556382d888677187b1adc25f0d68f89320b1494e3fc",
-                    "26502c5f499079b6de4b483a7ff241fd22ac23b0821061716c84e4ad2fc3bc2e",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"2d411a8255359084",
+                    "1c77fd6e6e5438a1",
+                    "0000000000000000",
+                    "4054d660ce2690b7",
                     30,
                     33,
                     648,
@@ -10830,10 +10834,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"68dd1947c530aec4b6f667fdcfc3603dbffde504c8a74b0ac405201f827286bb",
-                    "906e2d742041cb9d8b5c3556382d888677187b1adc25f0d68f89320b1494e3fc",
-                    "4cd940d686fd8e3d7dd2070a37c198ba1c261f43ebd6c8d50f02dd61741e971a",
-                    "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37",
+                {"2d411a8255359084",
+                    "1c77fd6e6e5438a1",
+                    "447e062632aee949",
+                    "7b8c44bfd0ad0828",
                     30,
                     33,
                     648,
@@ -10845,10 +10849,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"93d54ad36c55cebf3d18121fff0affe39b81c82b386a60f9b2f0fb6577774f88",
-                    "d53878a4c6c7561eeb4820e31c0aa406cb4eabf6dd5a434d4fb63264e0bc02d1",
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"0000000000000000",
+                    "0e3cbba77569db41",
+                    "7d42a120b1b2ec75",
+                    "4054d660ce2690b7",
                     32,
                     33,
                     680,
@@ -10860,10 +10864,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"652a6153631f25f3ad7fbde092480b0e3c7108c22710435d87f8360fec236311",
-                    "906e2d742041cb9d8b5c3556382d888677187b1adc25f0d68f89320b1494e3fc",
-                    "26502c5f499079b6de4b483a7ff241fd22ac23b0821061716c84e4ad2fc3bc2e",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"6351b7fb8d8f15c2",
+                    "1c77fd6e6e5438a1",
+                    "0000000000000000",
+                    "4054d660ce2690b7",
                     30,
                     33,
                     648,
@@ -10875,10 +10879,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"076cfc8ee3798eb49aa20413f684b2067f53ced11fbe03da02edd263c5601bdf",
-                    "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f",
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"0000000000000000",
+                    "5972a6765e943fb5",
+                    "7d42a120b1b2ec75",
+                    "4054d660ce2690b7",
                     46,
                     41,
                     936,
@@ -10890,10 +10894,10 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     true,
                     true},
-                {"7b06eb822b25ff97a6944d79d1dd8f53dc983d88dc3f1243ec097a2451b75741",
-                    "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230",
-                    "17dfc6dca0d4c6e501f6ef02c5d4b227e3cb99a27287a2af77e30bafa4d446b9",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"0000000000000000",
+                    "50817dca5fa0bb96",
+                    "6f30b47a7bfcc19b",
+                    "4054d660ce2690b7",
                     30,
                     33,
                     648,
@@ -10905,10 +10909,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"cecadb1b89ae8089131195514cb332311bc10f4208caaffecf1763b091c53455",
-                    "40465e48f6c0475cfe94e1ce128e9cd90fd1bdcc2aadbefdc213549c5820b167",
-                    "26502c5f499079b6de4b483a7ff241fd22ac23b0821061716c84e4ad2fc3bc2e",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"0000000000000000",
+                    "4b6924b942194f2a",
+                    "0000000000000000",
+                    "4054d660ce2690b7",
                     45,
                     40,
                     916,
@@ -10920,10 +10924,10 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     false,
                     true},
-                {"5efa489a87985c6a19b313117894f117f4c04f62a4943d4529015da1cf53fc62",
-                    "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f",
-                    "7d2058e0ca093400b2afcc3d8b676395b3c46882733ab79117c4631823f474a0",
-                    "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018",
+                {"0000000000000000",
+                    "5972a6765e943fb5",
+                    "7d42a120b1b2ec75",
+                    "4054d660ce2690b7",
                     45,
                     39,
                     912,
@@ -10936,9 +10940,9 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false},
                 {local_opaque_ebe_pixel,
-                    "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be",
-                    "17dfc6dca0d4c6e501f6ef02c5d4b227e3cb99a27287a2af77e30bafa4d446b9",
-                    "28e7a43315c457ab6399a4a302c34fa29a2f4e7f15e15bc143095a9f32f447ba",
+                    "7c24e5717d42ef4c",
+                    "6f30b47a7bfcc19b",
+                    "1326a4c265892554",
                     37,
                     37,
                     776,
@@ -10950,10 +10954,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     false},
-                {"e4e8d81be7ef32fe49d39140081f5ea1341774b5019c1e3a14ca1c1b4a641c2e",
-                    "90a829e55ae262ef38ba53ab9562cb619ff332a1355630c86f82db33812c6209",
-                    "7f11b5692917264901168ff54e4781c8beeea0104aad6ab609ebcff32cff3224",
-                    "7beb3d530ac409f391f638795d79e60d340a9c57f94fc8216ec685a0046b2c26",
+                {"0000000000000000",
+                    "0000000000000000",
+                    "0000000000000000",
+                    "035a9c9ad72727cc",
                     37,
                     37,
                     776,
@@ -10966,10 +10970,10 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     true},
-                {"82719849ee9b84392309d3faea334931f2b1508264c3057e07526de197f7fb74",
-                    "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f",
-                    "75df0a464f24598786fc144bc8c5425fdee16349a8858033b9782dbf219364ee",
-                    "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37",
+                {"0000000000000000",
+                    "5972a6765e943fb5",
+                    "0000000000000000",
+                    "7b8c44bfd0ad0828",
                     46,
                     40,
                     932,
@@ -11087,7 +11091,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             if (profile->opaque_beer ||
-                profile->pixel == "82719849ee9b84392309d3faea334931f2b1508264c3057e07526de197f7fb74") {
+                profile->pixel == "0000000000000000") {
                 const bool beer = profile->opaque_beer;
                 std::uint64_t raster_state, blend_state;
                 if (!u64(colour->header, 136, raster_state, failure) ||
@@ -11184,7 +11188,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (profile->extra) {
                 NativeGaExtraInputs extra;
                 if (!original(108, 548, extra.controls) ||
-                    (profile->pixel == "82719849ee9b84392309d3faea334931f2b1508264c3057e07526de197f7fb74" &&
+                    (profile->pixel == "0000000000000000" &&
                         extra.controls[3] != 0x00010411u) ||
                     !std::isfinite(std::bit_cast<float>(extra.controls[0])) ||
                     (extra.controls[3] & ~(1u | 16u | 32u | 1024u | 65536u | 131072u)) || !(extra.controls[3] & 16u)) {
@@ -11281,8 +11285,8 @@ namespace qcodex::asset_readers::ff24::native {
             bool front_only_lens = false;
         };
         constexpr std::array<WeaponOpticalProfile, 7> weapon_optical_profiles{{
-            {"b26bea9a002f2d65bf94b4c8a11029fe91e4514fa44a93e99deb92821d289672",
-                "1a8877b90dfcd84f3ce1bf0e533a3b32e0c46d3977bf04fd905e46ebe5ba1325",
+            {"0000000000000000",
+                "47c851fa4b3066a3",
                 "packed_weapon_anisotropic_native",
                 38,
                 700,
@@ -11292,8 +11296,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x4c020040u,
                 0x00080098u,
                 {}},
-            {"b668c2dfc94abd4f5d0c508c22a787d57b4010f9eb138f5ff3657d7f9e25c49c",
-                "1a8877b90dfcd84f3ce1bf0e533a3b32e0c46d3977bf04fd905e46ebe5ba1325",
+            {"0000000000000000",
+                "47c851fa4b3066a3",
                 "packed_weapon_anisotropic_native",
                 38,
                 700,
@@ -11303,8 +11307,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x4c020040u,
                 0x00000080u,
                 {}},
-            {"a3139bfbbf82ba1e0069edb1db1d03a262b36cfccfe46b61d53cc548f59e30a2",
-                "2a3812941f96761edb1e9c7e6ff37d973f4049ac6962f47aa08f59852a9a57a9",
+            {"5b69141596e2a410",
+                "6fcd0c8967fa84e7",
                 "packed_weapon_lens_native",
                 37,
                 696,
@@ -11314,8 +11318,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x4c020042u,
                 0x00080098u,
                 2},
-            {"3935ec360baff8622f54442186a6109ca94a2c9a3be8a2ea41d022b41d07d814",
-                "57cd4eaedd04d6ecde9da8dd259b6922cf5fa3ac695423db6346c9ac0eca39df",
+            {"0000000000000000",
+                "0000000000000000",
                 "packed_weapon_lens_native",
                 37,
                 696,
@@ -11326,8 +11330,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x00080098u,
                 3},
             // 两个独立完整程序只在 PS/VS 的 cb3[255] 分量改为 x/y；原位字段仍分别冻结。
-            {"529109172dde197b0c074ee855cf9fe9489ca5dc4e39d2728c5848ab769a15a4",
-                "b941a2a4292e4548fb7bfadcab4400796c3d5257125c630fd10d5f2d63205e17",
+            {"45fad541daa8d61a",
+                "6bd0cfedad254c2f",
                 "packed_weapon_lens_native",
                 37,
                 696,
@@ -11337,8 +11341,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x4c020042u,
                 0x00080098u,
                 0},
-            {"da21e439e6824aacf66e292ab3534ad32077ff9409072309db03992e76661b23",
-                "82e4943e5f67009fcee583e3f86aca58883a6d292a171db739447be49469bf86",
+            {"0650dfd237a799a7",
+                "60552a5d10c5ba02",
                 "packed_weapon_lens_native",
                 37,
                 696,
@@ -11348,8 +11352,8 @@ namespace qcodex::asset_readers::ff24::native {
                 0x4c020042u,
                 0x00080098u,
                 1},
-            {"211dda00340cc191298377d3ed2c069d9ffb7053b53d8f662b1a6361fdc1709c",
-                "093c95058783aa13dc2f7c7d77242627a8490bd2f230f968aab5a98480769331",
+            {"68591cbe546b2cdb",
+                "524efe97472fc4d2",
                 "packed_weapon_lens_front_native",
                 37,
                 696,
@@ -11511,7 +11515,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         constexpr std::string_view local_weapon_two_surface_pixel =
-            "77c3707a2d339e9df455a6fe7335f1e09f4729bdbe9c35db22918b7651135eb9";
+            "2731eebc50ca3a8d";
         /** @brief 只读取 PS77c 自身两表面作者域，分别保留覆盖通道、薄膜与帧门。
          * @note 不把 R1 单独解码误认为 normal4 fold，不从 metadata-only 图像推断像素。
          */
@@ -11524,7 +11528,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Own PS77c/VSb0b two-surface source differs from its complete shaders, pass, 32C/37T/696B packet, enabled fields or image declarations"};
                 return false;
             };
-            constexpr std::string_view vertex = "b0b14be204120ab079e00301dc59fe1e06c73c42a864439ec939d413d71d28ec";
+            constexpr std::string_view vertex = "737b17dbab591ada";
             if (configuration.pixel_shader != local_weapon_two_surface_pixel || fields.header.size() != 120 ||
                 fields.table_38.size() != 32 || fields.table_28.size() != 37 || configuration.texture_start != 548 ||
                 !configuration.layers || configuration.height_weights || configuration.height_prepass ||
@@ -11641,9 +11645,9 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         constexpr std::string_view weapon_pair_pixel =
-            "0b7999679c1d2ddb201ae9c9cba0cccabb535ea1575eef4da396f66c151e0009";
+            "01a2f040fcdccad8";
         constexpr std::string_view weapon_pair_anisotropic_pixel =
-            "e7a17731673d0b20760de6446e8fd6c7bc0480f49f825fb81476edaa886b21e8";
+            "0000000000000000";
         bool weapon_pair_pixel_matches(std::string_view pixel) {
             return pixel == weapon_pair_pixel || pixel == weapon_pair_anisotropic_pixel;
         }
@@ -11673,7 +11677,7 @@ namespace qcodex::asset_readers::ff24::native {
                 fields.table_28.size() != textures || !u32(fields.header, 108, packet_bytes, failure) ||
                 packet_bytes != texture_start + 4u * textures || !colour || !depth ||
                 !stage_matches(*colour, "ps", pixel) ||
-                !stage_matches(*colour, "vs", "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362") ||
+                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") ||
                 !stage_matches(*depth, "ps", r_PREPASS) || !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) ||
                 colour->header.size() != 168 || depth->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 7 || colour->header[107] != 65 || colour->header[108] ||
@@ -11797,9 +11801,9 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         constexpr std::string_view local_scope_anisotropic_pixel =
-            "5381818b80e172cba7a910b68b41ea986984eed26b709907487740a5f46cc283";
+            "1b156f96525feeed";
         constexpr std::string_view local_scope_colour_pixel =
-            "95eb4aea2b8df4504c83415b71f82670f7f71b0a2e1afe2f454ee85e7b70d83e";
+            "5a99f8b55f02fc11";
         /** @brief 核验 PS538 自身来源；普通 Fresnel / BA 能量与含厚度的光学程序分别准入。 */
         bool read_scope_anisotropic_inputs(const MaterialSnapshot &fields,
             const MaterialSurfaceConfiguration &configuration,
@@ -11827,7 +11831,7 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             if (packet != 716 || native.technique(0) || !colour || colour->header.size() != 168 ||
                 !stage_matches(*colour, "ps", local_scope_anisotropic_pixel) ||
-                !stage_matches(*colour, "vs", "92e15c7ba1ff23e775a7adb0061799a55d2d8cec3dc0ee1e353ea9ec857df7d0") ||
+                !stage_matches(*colour, "vs", "6b77ff19f65e2459") ||
                 colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 79 ||
                 colour->header[108] || colour->header[109] != 86 || colour->table_98.size() != 86 * 8) {
                 return reject();
@@ -11838,7 +11842,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto &profile = *configuration.transparent_profile;
             if (raster != 0xc01 || blend != 0x580b0 || profile.pixel != local_scope_anisotropic_pixel ||
-                profile.vertex != "92e15c7ba1ff23e775a7adb0061799a55d2d8cec3dc0ee1e353ea9ec857df7d0" ||
+                profile.vertex != "6b77ff19f65e2459" ||
                 profile.constants != 34 || profile.textures != 34 || profile.face_oriented || profile.premultiplied) {
                 return reject();
             }
@@ -11914,7 +11918,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         constexpr std::string_view local_weapon_height_optical_pixel =
-            "dafc561c63e977ec44d695e75535c7b4d93474b624531321c1c7318b5766e0c2";
+            "0000000000000000";
         /** @brief 核验 PSdafc 的独立高度与光学源域；不把同 VS 或同记录计数作为算法别名。
          * @note 四条曲线和 dot4 均保留；power 限于已证有限 fptosi 域 (0,1]，不强制曲线为零。
          */
@@ -11947,14 +11951,14 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             if (packet_bytes != 668 || native.technique(0) || !colour || colour->header.size() != 168 ||
                 !stage_matches(*colour, "ps", local_weapon_height_optical_pixel) ||
-                !stage_matches(*colour, "vs", "1a8877b90dfcd84f3ce1bf0e533a3b32e0c46d3977bf04fd905e46ebe5ba1325") ||
+                !stage_matches(*colour, "vs", "47c851fa4b3066a3") ||
                 colour->header[104] || colour->header[105] || colour->header[106] != 8 || colour->header[107] != 81 ||
                 colour->header[108] || colour->header[109] != 89 || colour->table_98.size() != 89 * 8) {
                 return reject();
             }
             const auto &transparent = *configuration.transparent_profile;
             if (transparent.pixel != local_weapon_height_optical_pixel ||
-                transparent.vertex != "1a8877b90dfcd84f3ce1bf0e533a3b32e0c46d3977bf04fd905e46ebe5ba1325" ||
+                transparent.vertex != "47c851fa4b3066a3" ||
                 transparent.constants != 30 || transparent.textures != 38 || transparent.face_oriented ||
                 transparent.premultiplied) {
                 return reject();
@@ -12074,8 +12078,8 @@ namespace qcodex::asset_readers::ff24::native {
             bool screen_visibility_required = false;
         };
         constexpr std::array<OpticalVariantProfile, 17> optical_variant_profiles{
-            {{"d1c77933ee96c429309a74d02ca859d40c7d3fb2863043a27ce9e987adb015c7",
-                 "53e7253042a4cc8373a5c0fa91e59d38edcfe9881dfbd569ad719e415590666f",
+            {{"0000000000000000",
+                 "058bbdfbff38ad20",
                  "packed_ga_variants_rgb_transparent_native",
                  32,
                  696,
@@ -12088,7 +12092,7 @@ namespace qcodex::asset_readers::ff24::native {
                  6,
                  true},
                 {r_PS_OPTICAL_6D2F,
-                    "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230",
+                    "50817dca5fa0bb96",
                     "packed_ga_variants_full_loss_native",
                     30,
                     664,
@@ -12100,7 +12104,7 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     7},
                 {r_PS_OPTICAL_AD4B,
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                    "21dd2c6f59ea8e3a",
                     "packed_ga_variants_alpha_transparent_native",
                     30,
                     664,
@@ -12111,7 +12115,7 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     true},
                 {r_PS_OPTICAL_7615,
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                    "21dd2c6f59ea8e3a",
                     "packed_ga_variants_alpha_transparent_native",
                     30,
                     664,
@@ -12122,7 +12126,7 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     false},
                 {r_PS_OPTICAL_8AFF,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     "packed_ga_variants_rgb_transparent_native",
                     30,
                     664,
@@ -12132,8 +12136,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x00000080u,
                     false,
                     false},
-                {"55e8da1994ac99bfe3db1ce48915b189a19e8eb4eeb1a0135055ad3895d6ea61",
-                    "1a8877b90dfcd84f3ce1bf0e533a3b32e0c46d3977bf04fd905e46ebe5ba1325",
+                {"2b4b8a0d972a8ddd",
+                    "47c851fa4b3066a3",
                     "packed_ga_variants_full_loss_native",
                     30,
                     664,
@@ -12144,8 +12148,8 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     8},
-                {"ef2a988017d76056676b8fa84b407468f96187443cb4d05793c02f20fdd9b156",
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                {"131338c0ffe46624",
+                    "21dd2c6f59ea8e3a",
                     "packed_ga_variants_alpha_transparent_native",
                     30,
                     664,
@@ -12155,8 +12159,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x00080098u,
                     true,
                     false},
-                {"8ee041d34e88050e7f3e67d20dd62d1e8c53a9eaede720e432a3b5c7a693b778",
-                    "53e7253042a4cc8373a5c0fa91e59d38edcfe9881dfbd569ad719e415590666f",
+                {"0000000000000000",
+                    "058bbdfbff38ad20",
                     "packed_ga_variants_alpha_transparent_native",
                     32,
                     696,
@@ -12166,8 +12170,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x00080098u,
                     true,
                     false},
-                {"2e9ef70dd7d50d72eadce79cd8431980c19a03a9e19eb6288b023602dc866004",
-                    "53e7253042a4cc8373a5c0fa91e59d38edcfe9881dfbd569ad719e415590666f",
+                {"0000000000000000",
+                    "058bbdfbff38ad20",
                     "packed_ga_variants_rgb_transparent_native",
                     32,
                     696,
@@ -12177,8 +12181,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x00080098u,
                     false,
                     false},
-                {"d151f9d0b391b386ebcf48da6e33a4b82ef398246f7945ce64bf48352a10fd90",
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                {"0000000000000000",
+                    "21dd2c6f59ea8e3a",
                     "packed_ga_variants_alpha_transparent_native",
                     30,
                     664,
@@ -12188,8 +12192,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0u,
                     true,
                     false},
-                {"6f89103e9168ec95a022d93a349eead710b07b9affb911205dcaedc504015ab1",
-                    "127887b658c1ef0d8ad609bc4ab157460c4548c2b61a136362fcea924f5d6541",
+                {"0000000000000000",
+                    "6e4846681cdff28c",
                     "packed_ga_variants_alpha_front_native",
                     32,
                     696,
@@ -12199,8 +12203,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x000a0018u,
                     true,
                     true},
-                {"105cabfee586c762d1f7046480e6916e1a9dc812ffa4a3eaf541519f001c4dc2",
-                    "5a306607899f3aacb9ecc41294b5b91fc8a7094a00d3ec282c1f835b10eb736e",
+                {"0000000000000000",
+                    "0ed91ef3802562b8",
                     "packed_ga_variants_full_loss_native",
                     32,
                     696,
@@ -12211,8 +12215,8 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     false,
                     7},
-                {"078f0a023143c805623b656edd092a5d30f70f1ee14480c33d483b1a7b333f50",
-                    "1a4ce2bbfd70c231c89873201e955ad0d22c1328dd6200eca55bd4c041906d25",
+                {"0000000000000000",
+                    "297dbb7c65fbe421",
                     "packed_ga_variants_alpha_front_native",
                     32,
                     696,
@@ -12224,7 +12228,7 @@ namespace qcodex::asset_readers::ff24::native {
                     false,
                     6},
                 {r_PS_OPTICAL_7F2F,
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                    "1d73c83f4681d3a4",
                     "packed_ga_variants_alpha_front_native",
                     30,
                     664,
@@ -12234,8 +12238,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0u,
                     true,
                     false},
-                {"678099e88dd19d9510178fd071892f225665edf71aa3de5ddcdfe5a241412674",
-                    "6ebf3a7638b846df2f4e478a8882a71cc1ca7c23fe2975eb25145e516f57b875",
+                {"0000000000000000",
+                    "2a2fc009ecddcaad",
                     "packed_ga_variants_alpha_front_native",
                     30,
                     664,
@@ -12246,8 +12250,8 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     true,
                     6},
-                {"0400409c6010b58d4df554aa135dc850b1d13b5f5fadb5273cb49d7440c9902b",
-                    "127887b658c1ef0d8ad609bc4ab157460c4548c2b61a136362fcea924f5d6541",
+                {"0000000000000000",
+                    "6e4846681cdff28c",
                     "packed_ga_variants_alpha_front_native",
                     32,
                     696,
@@ -12259,7 +12263,7 @@ namespace qcodex::asset_readers::ff24::native {
                     true,
                     6},
                 {r_PS_OPTICAL_69E8,
-                    "127887b658c1ef0d8ad609bc4ab157460c4548c2b61a136362fcea924f5d6541",
+                    "6e4846681cdff28c",
                     "packed_ga_variants_alpha_front_native",
                     32,
                     696,
@@ -12472,11 +12476,11 @@ namespace qcodex::asset_readers::ff24::native {
             bool absorption_slots = true;
         };
         constexpr std::string_view local_anisotropic_absorption_pixel =
-            "0251422b830fa83a469dc356feb13ee9c10e59bb6c713e201162fc7b4549b090";
+            "517e0a394adbb761";
         constexpr std::array<OpaqueOpticalProfile, 5> opaque_optical_profiles{{
             {local_anisotropic_absorption_pixel,
-                "bc92a9c0301b7068ce5382041db7298d3e14024deea07a44df20aef19bd9cf9e",
-                "4c05dd60b25a71d05002dccaa2132972a6139510ebd11d0d33fbd562ea7ac18d",
+                "772df81c0c60bc00",
+                "4ec3038b1b6b0c52",
                 "packed_ga_variants_anisotropic_absorption_native",
                 34,
                 38,
@@ -12485,7 +12489,7 @@ namespace qcodex::asset_readers::ff24::native {
                 0x000a0070u,
                 true},
             {local_anisotropic_absorption_pixel,
-                "bc92a9c0301b7068ce5382041db7298d3e14024deea07a44df20aef19bd9cf9e",
+                "772df81c0c60bc00",
                 r_PREPASS_MASK34,
                 "packed_ga_variants_anisotropic_absorption_native",
                 34,
@@ -12497,9 +12501,9 @@ namespace qcodex::asset_readers::ff24::native {
                 true,
                 0x01e02c30u,
                 0x4c020042u},
-            {"75ede9f02a749e890a9bc11ebfb73ac47c567f4962d413142fdf824efba1e9ef",
-                "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230",
-                "4cd940d686fd8e3d7dd2070a37c198ba1c261f43ebd6c8d50f02dd61741e971a",
+            {"6d8f892d50b93038",
+                "50817dca5fa0bb96",
+                "447e062632aee949",
                 "packed_ga_variants_absorption_native",
                 30,
                 37,
@@ -12508,7 +12512,7 @@ namespace qcodex::asset_readers::ff24::native {
                 0x000a0078u,
                 false},
             {r_PS_MASKED_ANISOTROPIC,
-                "c29676e0670979a50fa7ae204bcfc3ef76d423b8b97e954a6f8fdefe69abe22d",
+                "7eb923000f7f61cc",
                 r_PREPASS_MASK34,
                 "packed_ga_variants_anisotropic_absorption_native",
                 34,
@@ -12522,7 +12526,7 @@ namespace qcodex::asset_readers::ff24::native {
                 0x0c020042u,
                 false},
             {r_PS_MASKED_ANISOTROPIC_1F35,
-                "c29676e0670979a50fa7ae204bcfc3ef76d423b8b97e954a6f8fdefe69abe22d",
+                "7eb923000f7f61cc",
                 r_PREPASS_MASK34,
                 "packed_ga_variants_anisotropic_absorption_native",
                 34,
@@ -12623,7 +12627,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != profile->packet_bytes || !colour || !depth ||
                 !stage_matches(*colour, "ps", profile->pixel) || !stage_matches(*colour, "vs", profile->vertex) ||
                 !stage_matches(*depth, "ps", profile->depth_pixel) ||
-                !stage_matches(*depth, "vs", "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37") ||
+                !stage_matches(*depth, "vs", "7b8c44bfd0ad0828") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 7 || colour->header[107] != profile->object_arguments || colour->header[108] ||
                 colour->header[109] != 7u + profile->object_arguments ||
@@ -12727,13 +12731,13 @@ namespace qcodex::asset_readers::ff24::native {
 
         /// @brief 各自独立核验的高度程序；不按 packet 大小推断 shader。
         constexpr std::array<std::string_view, 7> height_variant_pixels{
-            "c64f6f3e5e3d261062d01e1123e3c311ac5865f2afb0164c8834414544e236a9",
-            "ed8808bad00f29f94110bf019901358e132af5eba258cb137ea7767a3d0c2897",
-            "99e24f2ea173bd25d4bcd35c41bacf0775552991855b91877e7eb57afd752465",
-            "55b2e884c163a06ba5cfec5c2c596f73ebfb6d13150ecaeeb620b1c896772b2d",
-            "7fa61eb07ace96ea180789afdfd7191177bfa0c63f0028db4032d0cc22a65268",
-            "ae18f871bc564a89b11b86bc9d62e562d1ff66302b08094e70325dcaf30cb837",
-            "bf4eb4378ce3e740ebd777a0117fcb3cbd34dee5ac96e74cfcb6eef52370b7b1"};
+            "79839325600a44e9",
+            "0000000000000000",
+            "0000000000000000",
+            "55e562dc7214200e",
+            "22725506fb58a51f",
+            "2998bad48f6ff9f6",
+            "0000000000000000"};
         /** @brief 核验各自 PS/VS、同源预通道及原始高度、层和时间选择字段。
          * @note 这里只声明已还原的 source-local 图；实例阈值和 shader-time 由实际模型请求另行提供。
          */
@@ -12785,10 +12789,10 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *colour = native.technique(24);
             const std::string_view vertex = displaced
-                ? "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be"
-                : film    ? "906e2d742041cb9d8b5c3556382d888677187b1adc25f0d68f89320b1494e3fc"
-                : optical ? "5a306607899f3aacb9ecc41294b5b91fc8a7094a00d3ec282c1f835b10eb736e"
-                          : "40465e48f6c0475cfe94e1ce128e9cd90fd1bdcc2aadbefdc213549c5820b167";
+                ? "7c24e5717d42ef4c"
+                : film    ? "1c77fd6e6e5438a1"
+                : optical ? "0ed91ef3802562b8"
+                          : "4b6924b942194f2a";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
                 !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
@@ -12801,16 +12805,16 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const bool masked = configuration.opacity.has_value();
             const std::string_view depth_pixel = profile == 3
-                ? "0b972b3fd0639ad31f5b49e7ab13aea4bc40ed1c08f7860b2217dca82bcef00f"
-                : profile == 5            ? "e3332aea295574e7c3dcba592ca1924bcc8abec26acd64c2c1d7a5c5ea9cdd77"
-                : (first || profile == 4) ? "d52dd58a375974124c90749c02c6944f2647932906779e6f1b6448e63d5968a0"
-                : displaced               ? "f8b55c7ade254427c85c6a582b101e109ec79ef5ff10b3b991cdfd5e64dba6b6"
-                : masked                  ? "3332c4aa43ec13290e9c7f0be99fb72f1eabcbd39f3271a73b96273ba58d0de0"
-                                          : "383b022e947d0b13e2412bf0a6faef126bd87b73f33e4aa8cc4a8900253b143b";
+                ? "0000000000000000"
+                : profile == 5            ? "0ba1e1acff72b405"
+                : (first || profile == 4) ? "30c1be315c74d054"
+                : displaced               ? "6387d0c03ab07676"
+                : masked                  ? "743196824c745543"
+                                          : "337ac843308ccf29";
             const std::string_view depth_vertex = displaced
-                ? "28e7a43315c457ab6399a4a302c34fa29a2f4e7f15e15bc143095a9f32f447ba"
-                : masked ? "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37"
-                         : "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018";
+                ? "1326a4c265892554"
+                : masked ? "7b8c44bfd0ad0828"
+                         : "4054d660ce2690b7";
             // 相同 colour PS 的 ed88 两个深度域分别检查，不能从 colourtech24 推断 opacity。
             if (masked != configuration.vertex_alpha || ((first || optical) && !masked) || (displaced && masked) ||
                 !stage_matches(*prepass, "ps", depth_pixel) || !stage_matches(*prepass, "vs", depth_vertex)) {
@@ -13069,7 +13073,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (!prepass ||
                 !stage_matches(*prepass,
                     "ps",
-                    sh ? (masked ? "0d841dbee190ae754f07c750b7f43abff058aa6a8f9e11600fcf72300c0fbdb4"
+                    sh ? (masked ? "300201a0f8edb0ef"
                                  : r_PREPASS_SH_TRIANGLES)
                        : r_PREPASS_PIPELINE_TRIANGLES) ||
                 !stage_matches(*prepass,
@@ -13327,7 +13331,7 @@ namespace qcodex::asset_readers::ff24::native {
                 !stage_matches(*prepass,
                     "ps",
                     dual_roughness ? r_PREPASS
-                        : masked   ? "0043f62a63707314eedf4ebbdd430c0b7c7929417c6de5f7b7156f195565c2c7"
+                        : masked   ? "0000000000000000"
                                    : r_PREPASS_PROP) ||
                 !stage_matches(*prepass, "vs", masked ? r_PREPASS_MASK32_VS : r_PREPASS_SH_TRIANGLES_VS)) {
                 return false;
@@ -13488,7 +13492,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *prepass = native.technique(0);
             if (!prepass ||
-                !stage_matches(*prepass, "ps", "4cd940d686fd8e3d7dd2070a37c198ba1c261f43ebd6c8d50f02dd61741e971a") ||
+                !stage_matches(*prepass, "ps", "447e062632aee949") ||
                 !stage_matches(*prepass, "vs", r_PREPASS_MASK32_VS)) {
                 return false;
             }
@@ -13672,9 +13676,9 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", r_PS_WEAPON_HEIGHT) ||
-                !stage_matches(*colour, "vs", "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362") ||
+                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") ||
                 !stage_matches(*depth, "ps", r_PREPASS) ||
-                !stage_matches(*depth, "vs", "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018") ||
+                !stage_matches(*depth, "vs", "4054d660ce2690b7") ||
                 colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
                 colour->header[106] != 7 || colour->header[107] != 65 || colour->header[108] ||
                 colour->header[109] != 72 || colour->table_98.size() != 72 * 8) {
@@ -13920,8 +13924,8 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *prepass = native.technique(0);
             if (!prepass ||
-                !stage_matches(*prepass, "vs", "28e7a43315c457ab6399a4a302c34fa29a2f4e7f15e15bc143095a9f32f447ba") ||
-                !stage_matches(*prepass, "ps", "f8b55c7ade254427c85c6a582b101e109ec79ef5ff10b3b991cdfd5e64dba6b6")) {
+                !stage_matches(*prepass, "vs", "1326a4c265892554") ||
+                !stage_matches(*prepass, "ps", "6387d0c03ab07676")) {
                 return false;
             }
             if (!reference_vertex_wave_inputs(native)) {
@@ -14719,27 +14723,27 @@ namespace qcodex::asset_readers::ff24::native {
             }
             std::optional<bool> height_view;
             if (is(pixel,
-                    {"3ceb48634b1c6a8cff4eb7594afe79f5a091ebcfcf18bf5d5ada7e0d09ba4b72",
-                        "2439cff9c1e5c19feb41535b5b4d5d9e267b7c7a6d75af35cd48d1dd690d4d7c"})) {
+                    {"0000000000000000",
+                        "0000000000000000"})) {
                 height_view = true;
             } else if (pixel == r_PS_WEAPON_HEIGHT) {
                 height_view = false;
             } else if (is(pixel,
-                           {"9f7c75c8e4e08f7957035d3fd4850ab0e1f89ca44b2405d1b9412463a1428dc2",
-                               "99e24f2ea173bd25d4bcd35c41bacf0775552991855b91877e7eb57afd752465",
-                               "ed8808bad00f29f94110bf019901358e132af5eba258cb137ea7767a3d0c2897",
-                               "bf4eb4378ce3e740ebd777a0117fcb3cbd34dee5ac96e74cfcb6eef52370b7b1",
-                               "c64f6f3e5e3d261062d01e1123e3c311ac5865f2afb0164c8834414544e236a9",
-                               "55b2e884c163a06ba5cfec5c2c596f73ebfb6d13150ecaeeb620b1c896772b2d",
-                               "7fa61eb07ace96ea180789afdfd7191177bfa0c63f0028db4032d0cc22a65268",
-                               "ae18f871bc564a89b11b86bc9d62e562d1ff66302b08094e70325dcaf30cb837"})) {
+                           {"300de449c825c2ae",
+                               "0000000000000000",
+                               "0000000000000000",
+                               "0000000000000000",
+                               "79839325600a44e9",
+                               "55e562dc7214200e",
+                               "22725506fb58a51f",
+                               "2998bad48f6ff9f6"})) {
                 height_view = false;
             }
             const std::size_t height_offset =
                 is(pixel,
-                    {"c64f6f3e5e3d261062d01e1123e3c311ac5865f2afb0164c8834414544e236a9",
-                        "7fa61eb07ace96ea180789afdfd7191177bfa0c63f0028db4032d0cc22a65268",
-                        "ae18f871bc564a89b11b86bc9d62e562d1ff66302b08094e70325dcaf30cb837"})
+                    {"79839325600a44e9",
+                        "22725506fb58a51f",
+                        "2998bad48f6ff9f6"})
                 ? 144
                 : 128;
             std::optional<MaterialHeightWeights> height;
@@ -15718,31 +15722,31 @@ namespace qcodex::asset_readers::ff24::native {
         std::uint32_t texture_start, packet_bytes;
         std::uint8_t prefix_arguments = 7, object_arguments = 64;
         if (configuration->pixel_shader == rules::r_PS) {
-            vertex = "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f";
+            vertex = "5972a6765e943fb5";
             constants = 32;
             texture_start = 548;
             packet_bytes = 680;
         } else if (configuration->pixel_shader == rules::r_PS_HEIGHT_REFERENCE ||
             configuration->pixel_shader == rules::r_PS_HEIGHT_VIEW) {
-            vertex = "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f";
+            vertex = "5972a6765e943fb5";
             constants = 32;
             textures = 34;
             texture_start = 548;
             packet_bytes = 684;
         } else if (configuration->pixel_shader == local_height_extended_pixel) {
-            vertex = "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be";
+            vertex = "7c24e5717d42ef4c";
             constants = 37;
             textures = 34;
             texture_start = 628;
             packet_bytes = 764;
         } else if (configuration->pixel_shader == rules::r_PS_DISTORTED) {
-            vertex = "652245013808311109855f5807daa608b5c2695ee9fa81b59ba5f6a4beee625e";
+            vertex = "4d3612406c312748";
             constants = 34;
             textures = 34;
             texture_start = 580;
             packet_bytes = 716;
         } else if (configuration->pixel_shader == local_secondary_layer_pixel) {
-            vertex = "906e2d742041cb9d8b5c3556382d888677187b1adc25f0d68f89320b1494e3fc";
+            vertex = "1c77fd6e6e5438a1";
             constants = 30;
             textures = 37;
             texture_start = 516;
@@ -15751,18 +15755,18 @@ namespace qcodex::asset_readers::ff24::native {
         } else if (multichannel_layer_shader(configuration->pixel_shader)) {
             vertex = configuration->pixel_shader == rules::r_PS_3F8C
                 ? rules::r_VS_SH_F9
-                : "44540704d468dcc9fe9782c4a72b2c82c7bb181a435b730c7425e69189a07b8f";
+                : "5972a6765e943fb5";
             constants = 32;
             textures = 37;
             texture_start = 548;
             packet_bytes = 696;
         } else if (configuration->pixel_shader == rules::r_PS37) {
-            vertex = "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be";
+            vertex = "7c24e5717d42ef4c";
             constants = 37;
             texture_start = 628;
             packet_bytes = 760;
         } else if (configuration->pixel_shader == rules::r_PS_PROP_BASE) {
-            vertex = "865f3229459021bd1781e8ff07e67f7b1a489cb01302e158a457aa88ba7f743b";
+            vertex = "26af094c3a928c54";
             constants = 30;
             texture_start = 516;
             packet_bytes = 648;
@@ -15770,19 +15774,19 @@ namespace qcodex::asset_readers::ff24::native {
         } else if (configuration->pixel_shader == rules::r_PS_WEAPON ||
             configuration->pixel_shader == rules::r_PS_WEAPON_2649) {
             // 两个独立原 PS 均已核对同一 c61d 顶点、30/33/648B 布局和 65 个对象实参。
-            vertex = "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362";
+            vertex = "3201b07e0e2fbd1a";
             constants = 30;
             texture_start = 516;
             packet_bytes = 648;
             object_arguments = 65;
         } else if (configuration->pixel_shader == rules::r_PS_SH) {
-            vertex = "40465e48f6c0475cfe94e1ce128e9cd90fd1bdcc2aadbefdc213549c5820b167";
+            vertex = "4b6924b942194f2a";
             constants = 32;
             texture_start = 548;
             packet_bytes = 680;
         } else if (configuration->pixel_shader == rules::r_PS37_SH) {
             /// @brief 本源 37 行布局与独立 VS；resource64 在 580，不能把其地址变化当成纹理。
-            vertex = "dec13194dd1cb91cb169b57deaf0a7862410122872dfe4cd0b5588ccc81bd08b";
+            vertex = "611f048acd158acf";
             constants = 37;
             texture_start = 628;
             packet_bytes = 760;
@@ -15792,7 +15796,7 @@ namespace qcodex::asset_readers::ff24::native {
             texture_start = 548;
             packet_bytes = 680;
         } else if (configuration->pixel_shader == local_scatter_pixel) {
-            vertex = "5a306607899f3aacb9ecc41294b5b91fc8a7094a00d3ec282c1f835b10eb736e";
+            vertex = "0ed91ef3802562b8";
             constants = 32;
             texture_start = 548;
             packet_bytes = 680;
@@ -16259,7 +16263,7 @@ namespace qcodex::asset_readers::ff24::native {
         if (fields.header.size() != 120 || !fields.table_38.empty() || !fields.values.empty() ||
             fields.table_28.size() != 2 || packet != 44 || !colour || native.technique(0) ||
             !stage_matches(*colour, "ps", local_scope_colour_pixel) ||
-            !stage_matches(*colour, "vs", "855f05d83c9a890ab9047142e5799e0b3510ad6062e28fb8565a80e75bc9aec4") ||
+            !stage_matches(*colour, "vs", "18c0ffd19c52a16a") ||
             colour->header.size() != 168 || colour->header[104] || colour->header[105] || colour->header[106] != 4 ||
             colour->header[107] != 8 || colour->header[108] || colour->header[109] != 12 ||
             colour->table_98.size() != 12 * 8) {
@@ -16297,7 +16301,7 @@ namespace qcodex::asset_readers::ff24::native {
             return reject();
         }
         result.scope_pixel_shader = local_scope_colour_pixel;
-        result.scope_vertex_shader = "855f05d83c9a890ab9047142e5799e0b3510ad6062e28fb8565a80e75bc9aec4";
+        result.scope_vertex_shader = "18c0ffd19c52a16a";
         output = std::move(result);
         return true;
     }
@@ -16470,7 +16474,7 @@ namespace qcodex::asset_readers::ff24::native {
                      optical_emission_profile(configuration->pixel_shader) ||
                      optical_variant_profile(configuration->pixel_shader) ||
                      configuration->pixel_shader ==
-                         "e4e8d81be7ef32fe49d39140081f5ea1341774b5019c1e3a14ca1c1b4a641c2e" ||
+                         "0000000000000000" ||
                      (opaque_profile && opaque_profile->absorption_slots) ||
                      configuration->pixel_shader == local_opaque_ebe_pixel ||
                      configuration->pixel_shader == height_variant_pixels[0] ||
@@ -16904,10 +16908,8 @@ namespace qcodex::asset_readers::ff24::native {
                 const auto &pixel = *depth->shaders[3];
                 return vertex.stage == "vs" && vertex.header.size() >= vertex_key.size() &&
                     std::ranges::equal(vertex_key, ByteSpan(vertex.header).first(vertex_key.size())) &&
-                    pixel.stage == "ps" && pixel.header.size() >= null_pixel_key.size() &&
-                    std::ranges::equal(null_pixel_key, ByteSpan(pixel.header).first(null_pixel_key.size())) &&
-                    !pixel.program.program && pixel.program.diagnostic &&
-                    pixel.program.diagnostic->code == "no_shader_program_declared";
+                    null_pixel_program(pixel) &&
+                    std::ranges::equal(null_pixel_key, ByteSpan(pixel.header).first(null_pixel_key.size()));
             };
             std::uint32_t packet_bytes, technique_mask;
             if (!u32(fields.header, 108, packet_bytes, failure) ||
@@ -16939,8 +16941,8 @@ namespace qcodex::asset_readers::ff24::native {
                 std::uint32_t scene_arguments, object_arguments, raster, blend, surface_flags, control_x, control_y;
             };
             constexpr std::array<OpticalDrawProfile, 4> profiles{{
-                {"b2f9587ba59dde41ab5832eb822c05eb12ee311eec99cf4f10c860a5702428ea",
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                {"58a5d653d6f8e32a",
+                    "21dd2c6f59ea8e3a",
                     "ff24.psb2f9-optical-draw",
                     6,
                     79,
@@ -16949,8 +16951,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x01e00c30u,
                     0x0c020040u,
                     0x00080098u},
-                {"ef2a988017d76056676b8fa84b407468f96187443cb4d05793c02f20fdd9b156",
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                {"131338c0ffe46624",
+                    "21dd2c6f59ea8e3a",
                     "ff24.psef2a-optical-draw",
                     6,
                     79,
@@ -16959,8 +16961,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x01e00c30u,
                     0x0c020040u,
                     0x00080098u},
-                {"7ba94ef630c14d688f0e92e7e66febbdd2bb013fd7fc6132fe6c48024c744f31",
-                    "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230",
+                {"2be86708bb4255ed",
+                    "50817dca5fa0bb96",
                     "ff24.ps7ba9-optical-draw",
                     7,
                     80,
@@ -16969,8 +16971,8 @@ namespace qcodex::asset_readers::ff24::native {
                     0x01e00cb0u,
                     0x0c020040u,
                     0x000a0098u},
-                {"6e53a1891bbf46f216ababb0b2e9956f29b26f67d733cfaa6ac182ac3b4adc0f",
-                    "ce2dd07c46e8d5e79814d7d2c01fe8e841a75677e9ff54876c0a87486ec5e230",
+                {"6fab5625e173d2f9",
+                    "50817dca5fa0bb96",
                     "ff24.ps6e53-optical-draw",
                     7,
                     80,
@@ -17022,29 +17024,29 @@ namespace qcodex::asset_readers::ff24::native {
             }
         }
         if (!fields.world_reference && colour && colour->header.size() == 168u && colour->table_98.size() == 70u * 8u &&
-            rules::stage_matches(*colour, "vs", "865f3229459021bd1781e8ff07e67f7b1a489cb01302e158a457aa88ba7f743b")) {
+            rules::stage_matches(*colour, "vs", "26af094c3a928c54")) {
             const bool prop_layout = fields.table_38.size() == 30u && fields.table_28.size() == 33u &&
-                rules::stage_matches(*colour, "ps", "9bf47d527418dc21070667b684d636b00571a603ae90cdabead25eecf0b474a0");
+                rules::stage_matches(*colour, "ps", "75571d9a40f0b5af");
             const bool shell_layout = fields.table_38.size() == 31u && fields.table_28.size() == 34u &&
-                rules::stage_matches(*colour, "ps", "00a0b7a66506c8cf5a13a261d1c5587ce77ad41daafe575e661be4dd2f68bd1a");
+                rules::stage_matches(*colour, "ps", "1c44f0a6c6df9147");
             const auto *depth = input.technique(0);
             const bool dither_prepass = prop_layout && depth &&
                 rules::stage_matches(
-                    *depth, "ps", "97a640fe16db37ba6412556a1ab8e02fa7280d34642bfd766a94270209e0dec5") &&
+                    *depth, "ps", "0696423ef4a700b2") &&
                 depth->table_98.size() == 16u * 8u;
             const bool mask_prepass = prop_layout && depth &&
                 rules::stage_matches(
-                    *depth, "ps", "c35cf43c28c9bc9db127dad93bf2954e158e4953028d60e59c6bb433c32ea2b1") &&
+                    *depth, "ps", "4466bd2b9b73387c") &&
                 depth->table_98.size() == 14u * 8u;
             constexpr std::array<std::uint8_t, 8> dither_image_argument{4, 2, 37, 0, 37, 0, 2, 4};
             const bool shell_prepass = shell_layout && depth && depth->header.size() == 168u &&
                 rules::stage_matches(
-                    *depth, "ps", "177d91079af4fed437c3e9a137ca53c4076d2c4015edb75b3dff3def3dd69e04") &&
+                    *depth, "ps", "49922f63199b29fa") &&
                 depth->header[106] == 3u && depth->header[107] == 11u && depth->table_98.size() == 14u * 8u &&
                 std::ranges::equal(dither_image_argument, ByteSpan(depth->table_98).subspan(24, 8));
             if ((dither_prepass || mask_prepass || shell_prepass) &&
                 rules::stage_matches(
-                    *depth, "vs", "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37")) {
+                    *depth, "vs", "7b8c44bfd0ad0828")) {
                 std::uint32_t packet_bytes, raster, blend;
                 if (!u32(fields.header, 108, packet_bytes, failure) || !u32(colour->header, 136, raster, failure) ||
                     !u32(colour->header, 144, blend, failure)) {
@@ -17085,17 +17087,17 @@ namespace qcodex::asset_readers::ff24::native {
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 30u && fields.table_28.size() == 34u &&
             colour->header.size() == 168u && colour->table_98.size() == 72u * 8u &&
-            rules::stage_matches(*colour, "ps", "bac2e9f0905b2407dd197320864270ea6cc30673244eb2214d01ce232ef3134e") &&
-            rules::stage_matches(*colour, "vs", "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362")) {
+            rules::stage_matches(*colour, "ps", "3153cca36957f07b") &&
+            rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
             const auto *depth = input.technique(0);
             constexpr std::array<std::uint8_t, 8> source9{6, 2, 9, 0, 9, 0, 7, 1};
             if (depth && depth->header.size() == 168u && depth->table_98.size() == 13u * 8u &&
                 depth->header[106] == 4u && depth->header[107] == 9u &&
                 std::ranges::equal(source9, ByteSpan(depth->table_98).subspan(48, 8)) &&
                 rules::stage_matches(
-                    *depth, "ps", "17dfc6dca0d4c6e501f6ef02c5d4b227e3cb99a27287a2af77e30bafa4d446b9") &&
+                    *depth, "ps", "6f30b47a7bfcc19b") &&
                 rules::stage_matches(
-                    *depth, "vs", "c804c541f5e4e970f0e9e8244a2ed41e0d7baa29ac46b3250745f4677fd4b018")) {
+                    *depth, "vs", "4054d660ce2690b7")) {
                 std::uint32_t packet_bytes;
                 std::uint64_t colour_raster, colour_blend, depth_raster, depth_blend;
                 if (!u32(fields.header, 108, packet_bytes, failure) ||
@@ -17135,11 +17137,13 @@ namespace qcodex::asset_readers::ff24::native {
             }
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 31u && fields.table_28.size() == 33u &&
-            rules::stage_matches(*colour, "vs", "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362")) {
+            rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
             const bool source153 =
-                rules::stage_matches(*colour, "ps", "84fb8ae6aa0650b15b0a170d8c19c7842beebb3cd22e2d8f4570e71841958d20");
+                rules::stage_matches(*colour, "ps", "0c0945f6e7f80e34") ||
+                rules::stage_matches(*colour, "ps", "47062f767dc3402a") ||
+                rules::stage_matches(*colour, "ps", "77414f13e54c2076");
             const bool source158 =
-                rules::stage_matches(*colour, "ps", "e4984093cc7edd49c9cf08293659b20f710d77ef3ae88aa15e78d65501ec7be7");
+                rules::stage_matches(*colour, "ps", "31dcdd93ec4c45d3");
             if (source153 || source158) {
                 const auto object_arguments = source153 ? 64u : 62u;
                 const auto total_arguments = 7u + object_arguments;
@@ -17186,11 +17190,11 @@ namespace qcodex::asset_readers::ff24::native {
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 30u && colour->header.size() == 168u &&
             colour->table_98.size() == 70u * 8u &&
-            rules::stage_matches(*colour, "vs", "c61d86b063b1e16228f91be896a05c827a242ecd08a63f831d5ae59ce989d362")) {
+            rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
             const bool ps5d6c = fields.table_28.size() == 37u &&
-                rules::stage_matches(*colour, "ps", "5d6c9cda0945303ab61b7793ba3e559f243ca6d3091fb7c4abf418309bb30433");
+                rules::stage_matches(*colour, "ps", "79353ff17e642169");
             const bool ps8785 = fields.table_28.size() == 33u &&
-                rules::stage_matches(*colour, "ps", "8785dc06a4d2a87f0d1a2e6b7ba821f6024d53fa16f3e8c2c630a7d636c366ea");
+                rules::stage_matches(*colour, "ps", "2b874ec4f9db72c7");
             if (ps5d6c || ps8785) {
                 constexpr std::array<std::uint8_t, 8> source100{3, 2, 0, 0, 100, 0, 2, 4};
                 std::uint32_t packet_bytes, raster, blend;
@@ -17235,26 +17239,26 @@ namespace qcodex::asset_readers::ff24::native {
                 bool draw_selector = false;
             };
             constexpr std::array<Source90Profile, 4> profiles{{
-                {"8ebcb841f08b7ad339bafa48bcc6cc50a27ba1e24634746b129aada4f5747f76",
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                {"73c4aecf68312a20",
+                    "1d73c83f4681d3a4",
                     "ff24.ps8ebcb-source90-optical",
                     37,
                     664,
                     0x01e00c50u},
-                {"90f14df266c3589cb51bce75edd7a352c506a5aca15de1eb80a2f5c549d6bc11",
-                    "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                {"7fef623235f723b3",
+                    "1d73c83f4681d3a4",
                     "ff24.ps90f14-source90-optical",
                     33,
                     648,
                     0x01e008b0u},
-                {"b2ea9eda3f83c1724ad3b394a1c425b6a12d5fda3d1f6e855afcf73c8a5b0c2c",
-                    "72e8f66cf1c74d7a6df8a9627ae72082aae32536be72f6d2a457b795f56dc066",
+                {"41a3ad4dfe7f425d",
+                    "21dd2c6f59ea8e3a",
                     "ff24.psb2ea9-source90-optical",
                     37,
                     664,
                     0x01e00c30u},
-                {.pixel = "de30f9da34f3e2fa79786ce61f35fcde2fb932daf4b80d3e510227b95e0be6e6",
-                    .vertex = "f6af27e7321d12b7b125a9302dab746c38c11377579c3d4cef9ef48d43945e3f",
+                {.pixel = "4ac70136e04290b3",
+                    .vertex = "1d73c83f4681d3a4",
                     .rule = "ff24.psde30-source90-optical",
                     .textures = 33u,
                     .packet_bytes = 760u,
@@ -17314,8 +17318,8 @@ namespace qcodex::asset_readers::ff24::native {
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 34 && fields.table_28.size() == 35 &&
             colour->table_98.size() == 71u * 8u &&
-            rules::stage_matches(*colour, "ps", "e227d26320344444db7ff6c98a0bf8fb63ea7fe46f3639fade77a80a09184e97") &&
-            rules::stage_matches(*colour, "vs", "c29676e0670979a50fa7ae204bcfc3ef76d423b8b97e954a6f8fdefe69abe22d")) {
+            rules::stage_matches(*colour, "ps", "2b82114e6939f85d") &&
+            rules::stage_matches(*colour, "vs", "7eb923000f7f61cc")) {
             const auto *depth = input.technique(0);
             constexpr std::array<std::uint8_t, 8> source9_argument{6, 2, 9, 0, 9, 0, 7, 1};
             std::uint32_t packet_bytes;
@@ -17328,9 +17332,9 @@ namespace qcodex::asset_readers::ff24::native {
             std::uint32_t image;
             if (packet_bytes == 720u && depth && depth->table_98.size() == 16u * 8u &&
                 rules::stage_matches(
-                    *depth, "ps", "dadcb8fbb09039756dda9c8dd245555fbadc7192754c1396b9417cf43dda61e9") &&
+                    *depth, "ps", "4824fbc00229778a") &&
                 rules::stage_matches(
-                    *depth, "vs", "8a96b7cc349bb62c95d2c99cc4936689c7ef097299c72bb2684859b4b1395b37") &&
+                    *depth, "vs", "7b8c44bfd0ad0828") &&
                 input.constant(0, 36, block, issue) && rules::words(block, coverage, issue) &&
                 (coverage[0] & 0x20000000u) && input.texture(51, 708, image, issue) &&
                 input.texture(12, 628, image, issue)) {
@@ -17757,8 +17761,8 @@ namespace qcodex::asset_readers::ff24::native {
                 configuration.two_sided = true;
                 configuration.opacity = masked.mask_image;
                 configuration.triangle_prepass =
-                    std::array{std::string("dd5edd22451e314c4805273d8e145365a800d4bc22a400dcacefb35069517e6c"),
-                        std::string("d1ee83cfd4fbe076c43bbd6dad322f158603cb14769ffd9a4f051f890203e66a")};
+                    std::array{std::string("0000000000000000"),
+                        std::string("0000000000000000")};
                 result.configuration = std::move(configuration);
                 output = std::move(result);
                 return true;
@@ -18755,7 +18759,7 @@ namespace qcodex::asset_readers::ff24::native {
                     const bool scatter = configuration.pixel_shader == rules::r_PS_CHANNEL_ATLAS ||
                         configuration.pixel_shader == rules::r_PS_SH_F9 ||
                         configuration.pixel_shader ==
-                            "305e6806cf9382a14760503e441d9c4245057bea23982ca8a0211e86c63f343b";
+                            "59319e08b6913667";
                     const bool premultiplied_basic = configuration.pixel_shader == rules::r_PS_PREMULTIPLIED_BASIC;
                     const bool premultiplied =
                         configuration.pixel_shader == rules::r_PS_PREMULTIPLIED || premultiplied_basic;

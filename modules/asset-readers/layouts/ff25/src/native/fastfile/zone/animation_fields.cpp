@@ -71,6 +71,35 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
     bool water_1f1ecd0(Context &ctx, View o, diagnostics::Failure &operation_failure) {
         return water_array(ctx, o, Width::U16, 0, 8, 16, true, 0x1f1ecd0, water_1f1eac0, operation_failure);
     }
+    /// @brief 读取 MP 01DDC2B0 的 24 字节行表，供状态根和事件载荷共用。
+    static bool read_xanim_state_rows(Context &ctx, View body, diagnostics::Failure &failure) {
+        return water_array(ctx, body, Width::U8, 0, 8, 24, true, 0x1ddc2b0,
+            [](Context &source, View row, diagnostics::Failure &issue) {
+            return water_array(source, row, Width::U16, 0, 0x12, 16, true, 0x1ddc5d0, water_1f1eac0, issue) &&
+                water_array(source, row, Width::U16, 8, 0x10, 2, true, 0x1ddc6e0, {}, issue);
+        },
+            failure);
+    }
+    /// @brief 读取 MP 01DE0867–01DE0940 的尾部引用及状态行表。
+    static bool read_xanim_state_tail(Context &ctx, View root, diagnostics::Failure &failure) {
+        return ref_block(ctx, root, 0x28, 1, 24, false, 0x1ddfef0, failure, water_1dd6c90) &&
+            ref_block(ctx, root, 0x30, 1, 16, true, 0x1de0990, failure, water_1f21eb0) &&
+            embedded(ctx, root, 0x38, 16, 0x1ddc2b0, read_xanim_state_rows, failure);
+    }
+    bool read_xanim_expanded_event_rows(Context &ctx, View body, diagnostics::Failure &failure) {
+        return water_array(ctx, body, Width::U32, 0, 8, 48, false, 0x1ddf000, water_1f21390, failure) &&
+            embedded(ctx, body, 0x10, 16, 0x1ddc2b0, read_xanim_state_rows, failure);
+    }
+    bool read_xanim_expanded_event_config(Context &ctx, View body, diagnostics::Failure &failure) {
+        for (std::size_t slot = 0; slot < 0x40; slot += 0x10) {
+            if (!water_array(ctx, body, Width::U32, slot, slot + 8, 4, false, 0x1ddf5c0, {}, failure)) {
+                return false;
+            }
+        }
+        return asset_pointer(ctx, body, 0x40, 287, 0x1d480a0, failure) &&
+            embedded(ctx, body, 0x48, 16, 0x1ddcc50, water_1f1e6a0, failure) &&
+            remap_at(ctx, body, 0x58, failure);
+    }
     bool water_1f1edd0(Context &ctx, View o, diagnostics::Failure &operation_failure) {
         const bool current = ctx.alternative(WireLayout::xanim_graph);
         return ctx.with_stream(15, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
@@ -189,11 +218,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
             return false;
         }
         if (read_1) {
+            // MP 01DDDC82 的计数位置与 136 字节根不绑定。
+            const bool count_at_28 = ctx.alternative(WireLayout::xanim_graph) ||
+                ctx.alternative(WireLayout::xanim_transition_count28);
             if (!water_array(ctx,
                     o,
                     Width::U8,
                     0x20,
-                    ctx.alternative(WireLayout::xanim_graph) ? 0x28 : 0x29,
+                    count_at_28 ? 0x28 : 0x29,
                     16,
                     false,
                     0x1f1f7d0,
@@ -308,6 +340,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
             }
 
             if (!current) {
+                bool has_tail = false;
+                for (const auto slot : {0x28, 0x30, 0x38, 0x40}) {
+                    std::uint64_t value;
+                    if (!ctx.field<std::uint64_t>(o, slot, value, operation_failure, 0x1de05b0)) {
+                        return false;
+                    }
+                    has_tail |= value != 0;
+                }
+                if (has_tail && ctx.alternative(WireLayout::xanim_state_tail24)) {
+                    return read_xanim_state_tail(ctx, o, operation_failure);
+                }
                 if (!ref_block(ctx, o, 0x28, 1, 24, true, 0x1f21a20, operation_failure, water_1dd6730)) {
                     return false;
                 }

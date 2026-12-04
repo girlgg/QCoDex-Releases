@@ -352,6 +352,8 @@ namespace qcodex::sources {
         }
         std::ranges::sort(candidates);
 
+        using SourceKey = std::tuple<std::string, std::string, std::string, std::filesystem::path>;
+        std::vector<std::pair<SourceKey, source::DiscoveryDiagnostic>> unbound_companions;
         const auto inspect = [&](const std::filesystem::path &path,
                                  std::optional<source::SourceContext> &inspect_output,
                                  diagnostics::Failure &inspect_failure,
@@ -364,6 +366,15 @@ namespace qcodex::sources {
                 if (!adapter->probe(path, context, inspect_failure, token, {})) {
                     if (inspect_failure.code == "unsupported_source") {
                         continue;
+                    }
+                    if (inspect_failure.code == source::unbound_empty_companion) {
+                        const auto identity = adapter->descriptor().identity;
+                        unbound_companions.emplace_back(SourceKey{identity.provider_id,
+                                                            identity.family_id,
+                                                            identity.format_version,
+                                                            io::path_key(path.parent_path())},
+                            source::DiscoveryDiagnostic{path, inspect_failure.code, inspect_failure.message});
+                        return true;
                     }
                     return false;
                 }
@@ -381,10 +392,12 @@ namespace qcodex::sources {
                 inspect_output = std::move(context);
                 return true;
             }
-            inspect_output.reset();
+            result.diagnostics.push_back({path,
+                "unsupported_source",
+                localization::message("message.resource-service.no_supported_resource_header_was_found")});
             return true;
         };
-        std::set<std::tuple<std::string, std::string, std::string, std::filesystem::path>> discovered;
+        std::set<SourceKey> discovered;
         std::uint64_t completed = 0;
         for (const auto &path : candidates) {
             if ((stop).stop_requested()) {
@@ -409,17 +422,18 @@ namespace qcodex::sources {
                         .second) {
                     result.sources.push_back(std::move(*context));
                 }
-            } else {
-                result.diagnostics.push_back({path,
-                    "unsupported_source",
-                    localization::message("message.resource-service.no_supported_resource_header_was_found")});
             }
             if (progress) {
                 progress({"probe", ++completed, candidates.size()});
             }
         }
+        for (auto &[scope, diagnostic] : unbound_companions) {
+            if (!discovered.contains(scope)) {
+                result.diagnostics.push_back(std::move(diagnostic));
+            }
+        }
         // 覆盖只应用于提供方明确声明的同根组合，互补格式继续保留。
-        std::set<std::tuple<std::string, std::string, std::string, std::filesystem::path>> covered;
+        std::set<SourceKey> covered;
         for (const auto &context : result.sources) {
             const auto d = std::ranges::find(format_service, context.identity, &source::FormatDescriptor::identity);
             if (d != format_service.end()) {
@@ -585,7 +599,8 @@ namespace qcodex::sources {
                     }
                     source::SourceContext current;
                     if (!adapter->probe(path, current, inspect_failure, stop, {})) {
-                        if (inspect_failure.code == "unsupported_source") {
+                        if (inspect_failure.code == "unsupported_source" ||
+                            inspect_failure.code == source::unbound_empty_companion) {
                             inspect_output = false;
                             return true;
                         }

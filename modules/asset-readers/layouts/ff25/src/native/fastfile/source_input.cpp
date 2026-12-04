@@ -14,11 +14,12 @@
 
 namespace qcodex::asset_readers::ff25::native::fastfile {
     namespace {
+        constexpr std::string_view file_observation_schema = "qcodex.source-file-metadata/1";
+
         bool observe_source(const std::filesystem::path &path,
             bool allow_patch,
             std::vector<std::shared_ptr<const io::ReadOnlyFile>> &observations,
             std::optional<std::string> &observed,
-            bool &patched,
             diagnostics::Failure &failure) {
             io::ReadOnlyFile ff_file;
             if (!io::ReadOnlyFile::open(path, ff_file, failure)) {
@@ -27,20 +28,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             observations.push_back(std::make_shared<io::ReadOnlyFile>(std::move(ff_file)));
             auto patch = path;
             patch.replace_extension(L".fp");
-            patched = false;
             if (allow_patch) {
                 std::filesystem::file_status status;
                 if (!io::query_status(patch, status, failure)) {
                     return false;
                 }
-                patched = std::filesystem::exists(status);
-            }
-            if (patched) {
-                io::ReadOnlyFile patch_file;
-                if (!io::ReadOnlyFile::open(patch, patch_file, failure)) {
-                    return false;
+                if (std::filesystem::exists(status)) {
+                    io::ReadOnlyFile patch_file;
+                    if (!io::ReadOnlyFile::open(patch, patch_file, failure)) {
+                        return false;
+                    }
+                    observations.push_back(std::make_shared<io::ReadOnlyFile>(std::move(patch_file)));
                 }
-                observations.push_back(std::make_shared<io::ReadOnlyFile>(std::move(patch_file)));
             }
             std::vector<asset::SourceComponent> components;
             for (const auto &observed_file : observations) {
@@ -118,6 +117,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
         };
     } // namespace
+    const io::ReadOnlyFile *patch_payload(std::span<const std::shared_ptr<const io::ReadOnlyFile>> files) {
+        if (files.size() == 2 && files[1]->opened_observation().size != 0) {
+            return files[1].get();
+        }
+        return nullptr;
+    }
     std::shared_ptr<const asset::ISourceLease> source_lease(
         std::vector<std::shared_ptr<const io::ReadOnlyFile>> files, std::shared_ptr<const asset::ISourceLease> parent) {
         return std::make_shared<Lease>(std::move(files), std::move(parent));
@@ -182,7 +187,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::optional<std::string> &operation_output,
         diagnostics::Failure &operation_failure) {
         io::FieldWriter fields;
-        fields.text("qcodex.source-file-metadata/1");
+        fields.text(file_observation_schema);
         for (const auto &component : components) {
             std::string path;
             if (!io::encode_path(io::path_key(component.path), path, operation_failure)) {
@@ -193,6 +198,31 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
         operation_output = fields.token();
         return true;
+    }
+
+    bool input_observation_matches(std::string_view token, std::string_view source_path) {
+        diagnostics::Failure failure;
+        std::vector<std::uint8_t> bytes;
+        std::filesystem::path source;
+        if (!io::decode_field_token(token, bytes, failure) || !io::decode_path(source_path, source, failure)) {
+            return false;
+        }
+        io::FieldReader fields(bytes);
+        std::string schema, observed_path, expected_path;
+        std::optional<std::string> revision;
+        auto path = io::path_key(source);
+        if (!fields.text(schema, failure) || schema != file_observation_schema ||
+            !io::encode_path(path, expected_path, failure) || !fields.text(observed_path, failure) ||
+            observed_path != expected_path || !fields.optional(revision, failure) || !revision || revision->empty()) {
+            return false;
+        }
+        if (fields.finish(failure)) {
+            return true;
+        }
+        path.replace_extension(L".fp");
+        return io::encode_path(path, expected_path, failure) && fields.text(observed_path, failure) &&
+            observed_path == expected_path && fields.optional(revision, failure) && revision && !revision->empty() &&
+            fields.finish(failure);
     }
 
     bool indexed_input_revision(const source::SourceContext &installation,
@@ -289,8 +319,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         auto value = std::make_shared<PhysicalInputs>();
         value->path = path;
         const bool allow_patch = !container_source(path);
-        bool patched = false;
-        if (!observe_source(path, allow_patch, value->files, value->observation, patched, failure)) {
+        if (!observe_source(path, allow_patch, value->files, value->observation, failure)) {
             return false;
         }
         QCODEX_MEASURE_COUNT(Ff25::PhysicalInputsOpened, value->files.size());
@@ -300,7 +329,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             patch.replace_extension(L".fp");
             auto membership = std::make_shared<MembershipLease>();
             membership->parent = value->lease;
-            membership->paths.push_back({patch, patched});
+            membership->paths.push_back({patch, value->files.size() == 2});
             value->lease = std::move(membership);
         }
         const auto descriptor =
@@ -387,9 +416,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             embedded ? embedded->size : file->opened_observation().size,
             true,
             {}};
-        if (result.files.size() == 2) {
-            const auto &patch = result.files.back();
-            result.patch = Region{patch, 0, patch->opened_observation().size, true, {}};
+        if (const auto *patch = patch_payload(result.files)) {
+            result.patch = Region{result.files[1], 0, patch->opened_observation().size, true, {}};
         }
         output = std::move(result);
         return true;
@@ -507,7 +535,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!source.embedded) {
             auto patch_path = source.path;
             patch_path.replace_extension(L".fp");
-            result.receipt.membership.push_back({patch_path, result.receipt.patched});
+            result.receipt.membership.push_back({patch_path, source.files.size() == 2});
             if (!source.lease) {
                 auto membership = std::make_shared<MembershipLease>();
                 membership->parent = result.receipt.lease;

@@ -152,8 +152,9 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<material_evidence::PreviewOpticalReference> optical_reference;
         std::map<std::uint32_t, std::uint32_t> spline_materials, spline_slots;
         std::map<std::uint32_t, MaterialProgramEvaluation> evaluations;
-        std::map<std::uint32_t, View> material_techsets;
+        std::map<std::uint32_t, asset::MaterialResolution> basic_previews;
+        std::map<std::uint32_t, asset::DataDiagnostic> basic_preview_failures;
         std::map<View, std::optional<material_evidence::Techset>> techsets;
-        std::map<View, MaterialProgramRecognition> families;
+        std::map<std::uint32_t, View> material_techsets;
     };
 } // namespace qcodex::asset_readers::ff25::native

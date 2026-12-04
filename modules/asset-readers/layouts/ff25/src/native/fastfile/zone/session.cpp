@@ -258,6 +258,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
                 if (!failure || ctx.cursor > failure_cursor) {
                     failure = error;
+                    // 备选布局从源字段请求超过单个视图上限的范围时，只否决本解释。
+                    // 保留诊断中的范围，由有序遍历隔离未核验记录并登记状态缺口。
+                    if (bounded_extent) {
+                        failure->code = "unsupported_layout";
+                    }
                     failure_cursor = ctx.cursor;
                     failure_extent = extent_failure;
                 }
@@ -274,6 +279,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             // 必须重新核验已恢复的备选配方，不能把旧条目的选择固化为来源级约束。
             if (!first && structural_alternatives) {
                 known.reset();
+            } else if (!first) {
+                // 布局宽度用错时可能把原值读成共享引用。
+                known.reset(static_cast<std::size_t>(WireLayout::material_root112));
+                known.reset(static_cast<std::size_t>(WireLayout::light_auxiliary88));
+                known.reset(static_cast<std::size_t>(WireLayout::xanim_event_expanded_mp));
+                known.reset(static_cast<std::size_t>(WireLayout::xanim_transition_count28));
+                known.reset(static_cast<std::size_t>(WireLayout::sight_shape_row168));
+                known.reset(static_cast<std::size_t>(WireLayout::timelapse_sky));
+                known.reset(static_cast<std::size_t>(WireLayout::timelapse_root64));
+                known.reset(static_cast<std::size_t>(WireLayout::timelapse_tables_reordered));
+                known.reset(static_cast<std::size_t>(WireLayout::ai_interaction_root176));
+                known.reset(static_cast<std::size_t>(WireLayout::cinematic_motion_root1400));
+                known.reset(static_cast<std::size_t>(WireLayout::sfx_body890));
+                known.reset(static_cast<std::size_t>(WireLayout::mayhem_root128));
+                known.reset(static_cast<std::size_t>(WireLayout::scriptable_event91_body32));
             }
             // 没有新布局选择时，第一次读取已经覆盖全部合法解释。
             // 保留当前事务，避免回滚后再次读取同一记录并清空已有注册表索引。
@@ -785,6 +805,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
                 bytes += context.borrowed.capacity() * sizeof(decltype(context.borrowed)::value_type);
                 bytes += data.assets.capacity() * sizeof(Asset) + data.script_strings.capacity() * sizeof(View);
+                bytes += nodes(data.compact_mp_weather_states);
+                bytes += nodes(data.reordered_timelapse_roots);
                 bytes += data.state_key_gaps.capacity() * sizeof(decltype(data.state_key_gaps)::value_type);
                 // Context::allocated已包含每个StateKeyGap的实际retained_bytes()，不能重复计正文。
                 for (const auto &gap : data.state_key_gaps) {

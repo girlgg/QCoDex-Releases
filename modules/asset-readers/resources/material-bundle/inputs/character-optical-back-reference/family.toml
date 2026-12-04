@@ -25,14 +25,14 @@ shared_blend = true
 slot = "brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["3c1626c7403a8899c68573806e5dda8418da9557928f833d5a3d4c5304cf9a74"]
+shader_keys = ["09d7de7254017cf2"]
 view = "linear"
 required = true
 [[data.passes]]
 technique = 19
 [data.passes.shaders]
-ps = "e365bce19966c372fb69fbb812284406ae0877c1884b5f07e8af48866c06f76c"
-vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+ps = "41e1e69209d136fa"
+vs = "6685e1c666c46590"
 
 [data.words.c8]
 resource = 8

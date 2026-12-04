@@ -538,7 +538,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return true;
         }
         std::uint32_t weight_bytes = 0;
-        if (flags == 0x442 || flags == 0x462) {
+        // 0x0443 与 0x0442 的原生权重流均含首影响的混合参数，依赖运行期蒙皮分派。
+        if (flags == 0x442 || flags == 0x443 || flags == 0x462) {
             std::uint32_t declared;
             if (!u32(h, 0x34, declared, operation_failure)) {
                 return false;
@@ -610,7 +611,9 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             std::ranges::all_of(std::span(counts).subspan(1), [](auto v) {
             return v == 0;
         });
-        constexpr std::array<std::uint16_t, 9> supported = {0x2, 0x3, 0x12, 0x402, 0x403, 0x422, 0x442, 0x462, 0x502};
+        // 0x0443、0x0802 与 0x0c02 保留原生八桶布局和 +0x78 权重流。
+        constexpr std::array<std::uint16_t, 12> supported = {
+            0x2, 0x3, 0x12, 0x402, 0x403, 0x422, 0x442, 0x443, 0x462, 0x502, 0x0802, 0x0c02};
         if (std::ranges::find(supported, flags) == supported.end() && !single && flags != 0x1403) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.geometry.complex_skin_flags_are_outside_the_supported_set") +
@@ -764,9 +767,9 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             operation_output = std::optional<asset::SkinWeights>{};
             return true;
         }
-        // FF25 原始 0x09 和 0x29 均沿 08562E2A–08562ECB 读取 +0x90 的 16 字节刚性组。
-        constexpr std::array<std::uint16_t, 13> supported =
-            {0, 1, 8, 0x09, 0x20, 0x21, 0x28, 0x29, 0x40, 0x41, 0x60, 0x61, 0x88};
+        // 08562E2A 按 bit1 选择刚性组分支。0x0800、0x0801 的 +0x90 组仍为 16 字节。
+        constexpr std::array<std::uint16_t, 15> supported =
+            {0, 1, 8, 0x09, 0x20, 0x21, 0x28, 0x29, 0x40, 0x41, 0x60, 0x61, 0x88, 0x0800, 0x0801};
         if (std::ranges::find(supported, flags) == supported.end() || rows.size() != count * 16 || !vertices) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.geometry.rigid_skin_flags_or_record_count_are_unsupported")};

@@ -1593,28 +1593,6 @@ Offline rendering:
         <source>Remove installation registration (archive)</source>
         <translation>Remove installation registration (archive)</translation>
     </message>
-    <message id="ui.GameLibraryPane.collapse">
-        <source>Collapse</source>
-        <translation>Collapse</translation>
-    </message>
-    <message id="ui.GameLibraryPane.view">
-        <source>View</source>
-        <translation>View</translation>
-    </message>
-    <message id="ui.GameLibraryPane.scan_diagnostics">
-        <source>%1Scan diagnostics (%2)</source>
-        <translation>%1Scan diagnostics (%2)</translation>
-    </message>
-    <message id="ui.GameLibraryPane.showing_the_first_20_items_only_full_diagnostics_are_stored_in_the_installation">
-        <source>
-Showing the first 20 items only. Full diagnostics are stored in the installation registration.</source>
-        <translation>
-Showing the first 20 items only. Full diagnostics are stored in the installation registration.</translation>
-    </message>
-    <message id="ui.GameLibraryPane.asset_scan_diagnostics">
-        <source>Asset scan diagnostics</source>
-        <translation>Asset scan diagnostics</translation>
-    </message>
     <message id="ui.GameProbePane.open_temporary_asset_source">
         <source>Open temporary asset source</source>
         <translation>Open temporary asset source</translation>
@@ -9594,8 +9572,8 @@ Commit: %5</translation>
         <translation>Binding count and layer count do not permit construction of the GPU record layout.</translation>
     </message>
     <message id="message.materials.formula_layout_differs_from_0x60_the_field_may_have_been_overwritten_with_a">
-        <source>Formula layout differs from +0x60; the field may have been overwritten with a runtime index. Diagnostic preserved.</source>
-        <translation>Formula layout differs from +0x60; the field may have been overwritten with a runtime index. Diagnostic preserved.</translation>
+        <source>Computed layout differs from the declared GPU record size. The field may contain a runtime index.</source>
+        <translation>Computed layout differs from the declared GPU record size. The field may contain a runtime index.</translation>
     </message>
     <message id="message.materials.the_zero_value_branch_does_not_construct_a_gpu_record">
         <source>The zero-value branch does not construct a GPU record.</source>

@@ -28,14 +28,14 @@ mean_free_path = true
 
 [[data.coverage]]
 
-shader = "28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"
-vertex = "036e7d391e7b342f908726836c9a63e3b55b87d9dc6848955837407333867045"
+shader = ""
+vertex = ""
 kind = 1
 
 [[data.coverage]]
 
-shader = "1ca630e9f18b6c79cfa68d99b5506861bf444eb09ec4286ad2d5748d3399cacd"
-vertex = "036e7d391e7b342f908726836c9a63e3b55b87d9dc6848955837407333867045"
+shader = ""
+vertex = ""
 kind = 2
 
 [data.register_banks]

@@ -1,3 +1,7 @@
+#include <charconv>
+#include <map>
+#include <qcodex/asset_readers/material_declarations.hpp>
+#include <qcodex/diagnostics/crash.hpp>
 #include <qcodex/localization/message.hpp>
 #include "material_fields.hpp"
 #include "material_record.hpp"
@@ -197,6 +201,68 @@ namespace qcodex::asset_readers::ff24::native {
         output = std::move(result);
         return true;
     }
+    struct MaterialStageProgram {
+        std::uint32_t kind = 0;
+        std::string vs, ps;
+    };
+
+    struct MaterialProgramDeclaration {
+        std::vector<MaterialStageProgram> stages;
+        std::vector<std::string> keys;
+    };
+
+
+    namespace {
+        /// @brief 以材质头的原生键查找已核验的阶段程序，保留当前 technique 及其全部输入。
+        void assign_material_programs(MaterialSnapshot &material) {
+            if (material.header.size() < sizeof(std::uint64_t) || !material.techset) {
+                return;
+            }
+            struct ProgramIndex {
+                std::vector<MaterialProgramDeclaration> declarations;
+                std::map<std::uint64_t, std::size_t> materials;
+            };
+            static const auto index = [] {
+                ProgramIndex routes;
+                const auto &files = asset_readers::material_declarations().files;
+                const auto found = files.find("ff24-material-programs.json");
+                if (found == files.end() || glz::read_json(routes.declarations, found->second)) {
+                    diagnostics::fatal("Invalid FF24 native material program declarations");
+                }
+                for (std::size_t i = 0; i < routes.declarations.size(); ++i) {
+                    for (const auto &text : routes.declarations[i].keys) {
+                        std::uint64_t key = 0;
+                        const auto end = text.data() + text.size();
+                        const auto parsed = std::from_chars(text.data(), end, key, 16);
+                        if (text.size() != 16 || parsed.ec != std::errc{} || parsed.ptr != end || !key ||
+                            !routes.materials.emplace(key, i).second) {
+                            diagnostics::fatal("Invalid or duplicate FF24 native material program key");
+                        }
+                    }
+                }
+                return routes;
+            }();
+            std::uint64_t key = 0;
+            for (std::size_t i = 0; i < sizeof(key); ++i) {
+                key |= static_cast<std::uint64_t>(material.header[i]) << (8 * i);
+            }
+            const auto route = index.materials.find(key);
+            if (route == index.materials.end()) {
+                return;
+            }
+            const auto &stages = index.declarations[route->second].stages;
+            for (auto &technique : material.techset->techniques) {
+                if (technique) {
+                    const auto stage = std::ranges::find(stages, technique->kind, &MaterialStageProgram::kind);
+                    if (stage != stages.end()) {
+                        technique->program_vertex = stage->vs;
+                        technique->program_pixel = stage->ps;
+                    }
+                }
+            }
+        }
+    }
+
     bool retain_material_snapshot(
         const MaterialSnapshot &value, asset::ProviderPayload &output, diagnostics::Failure &failure) {
         Bytes encoded;
@@ -227,6 +293,7 @@ namespace qcodex::asset_readers::ff24::native {
             failure = {"invalid_content", "Trailing bytes in native FF24 material snapshot"};
             return false;
         }
+        assign_material_programs(candidate);
         output = std::move(candidate);
         return true;
     }
@@ -335,6 +402,7 @@ namespace qcodex::asset_readers::ff24::native {
         snapshot.table_28 = std::move(read_5);
         snapshot.table_38 = std::move(read_6);
         snapshot.values = std::move(values);
+        assign_material_programs(snapshot);
         operation_output = std::move(snapshot);
         return true;
     }

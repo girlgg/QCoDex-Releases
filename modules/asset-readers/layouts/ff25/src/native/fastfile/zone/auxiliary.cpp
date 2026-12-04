@@ -46,7 +46,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::auxiliary {
             }
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
             if (!ctx.subview(object,
-                    object.size == 1336       ? 0x4f0
+                    object.size == 1400       ? 0x530
+                        : object.size == 1336 ? 0x4f0
                         : object.size == 1328 ? 0x4e8
                                               : 0x4a8,
                     16,
@@ -60,7 +61,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::auxiliary {
             }
 
             return ctx.asset_pointer(object,
-                object.size == 1336       ? 0x518
+                object.size == 1400       ? 0x558
+                    : object.size == 1336 ? 0x518
                     : object.size == 1328 ? 0x510
                     : object.size == 1264 ? 0x4d0
                                           : 0x4c8,
@@ -702,6 +704,20 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::auxiliary {
     }
     bool body_1e1e4f0(Context &ctx, View object, diagnostics::Failure &operation_failure) {
         return ctx.with_stream(15, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
+            if (object.size == 6680) {
+                for (std::size_t row = 0x18; row < object.size; row += 0x68) {
+                    for (const auto group : {0x8, 0x28, 0x48}) {
+                        const auto slot = row + group;
+                        if (!ctx.asset_pointer(object, slot, 10, 0x1c661d0, operation_failure) ||
+                            !ctx.asset_pointer(object, slot + 8, 10, 0x1c661d0, operation_failure) ||
+                            !ctx.asset_pointer(object, slot + 16, 58, 0x1c97b50, operation_failure) ||
+                            !ctx.asset_pointer(object, slot + 24, 58, 0x1c97b50, operation_failure)) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
             for (std::size_t start = 0; start < 0xE00; start += 0x38) {
                 for (const auto field : {0x20, 0x28, 0x30, 0x38, 0x40, 0x48}) {
                     if (!ctx.asset_pointer(object, start + field, 10, 0x1DC1420, operation_failure)) {

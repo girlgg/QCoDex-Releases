@@ -331,13 +331,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     "message.feature-settings.feature_settings_reader_has_not_been_migrated"));
             return false;
         }
-        const bool extended_game_mode = kind == 185 && c.alternative(WireLayout::game_mode_root384);
+        const bool game_mode_root384 = kind == 185 && c.alternative(WireLayout::game_mode_root384);
+        const bool game_mode_root392 = kind == 185 && !game_mode_root384 && c.alternative(WireLayout::game_mode_root392);
         const bool extended_ragdoll = kind == 134 && c.alternative(WireLayout::ragdoll);
         const bool extended_deployable = kind == 288 && c.alternative(WireLayout::deployable_weapon_config);
         const bool extended_shockwave = kind == 278 && c.alternative(WireLayout::shockwave_tail);
         const bool extended_wearable = kind == 399 && c.alternative(WireLayout::weapon_wearable_tail);
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!c.read(extended_game_mode                          ? 384
+        if (!c.read(game_mode_root392                           ? 392
+                    : game_mode_root384                         ? 384
                     : extended_ragdoll                          ? 432
                     : (extended_shockwave || extended_wearable) ? 256
                     : extended_deployable                       ? 128
@@ -462,7 +464,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 break;
             }
             case 185: {
-                const std::size_t shift = extended_game_mode ? 8 : 0;
+                // 0x1cd0120 的 0x188 字节布局沿用 384 字节布局的中段引用位置。
+                const std::size_t shift = game_mode_root384 || game_mode_root392 ? 8 : 0;
                 for (const auto [at, k, rva] : {std::tuple{32, 109, 0x1df7410},
                          std::tuple{40, 253, 0x1e25140},
                          std::tuple{48, 338, 0x1e050b0},
@@ -486,7 +489,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                if (!c.asset_pointer(v, 360 + shift, 58, 0x1df1a50, operation_failure)) {
+                if (!c.asset_pointer(v, game_mode_root392 ? 0x178 : 360 + shift, 58, 0x1df1a50, operation_failure)) {
                     return false;
                 }
 

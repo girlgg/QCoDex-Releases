@@ -256,13 +256,13 @@ when = {resource=97,word=2,bits_any=0xFFFF0000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "3759c5e4ca8327722d5d4203bf572bc0561696e777073bc8a8fbdf70e8c760a2"
-vs = "6e9345a03d184fbadb541fa8894d5537109e25f8ba61c4b33ed20e570aaaa703"
+ps = "0ce986f0c5ea2ff4"
+vs = "1ed240a7f7249006"
 
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["a86a1c1095543137dc72d07eb5bd5e79483c8c39c516b4ee815e84cc0212c814"]
+shader_keys = ["31dce2e3cab2fbce"]
 view = "linear"
 required = true

@@ -349,6 +349,7 @@ namespace qcodex::asset_readers::ff25::characters {
             const auto transform = animation::compose(
                 bs.bones[anchor->second].reference_world, animation::inverse(hs.bones[0].reference_world));
             std::size_t agreement = 0;
+            std::size_t shared_identities = 0;
             for (std::size_t i = 0; i < hs.bones.size(); ++i) {
                 if ((stop).stop_requested()) {
                     assembled_failure = diagnostics::cancellation_failure();
@@ -356,6 +357,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 }
 
                 const auto match = body_ids.find(identifier(hs.bones[i].identifier));
+                shared_identities += match != body_ids.end();
                 const bool agrees = match != body_ids.end() &&
                     compatible(animation::compose(transform, hs.bones[i].reference_world),
                         bs.bones[match->second].reference_world);
@@ -366,7 +368,10 @@ namespace qcodex::asset_readers::ff25::characters {
                 }
                 agreement += agrees;
             }
-            if (agreement < 3) {
+            // 唯一共享的普通根帧提供完整挂接变换，头部独有的附属骨骼随根一起放置。
+            const bool root_only_binding = hs.root_count == 1 && hs.ordinary_bone_count == 1 &&
+                shared_identities == 1 && anchor->second < bs.ordinary_bone_count;
+            if (agreement < (root_only_binding ? 1u : 3u)) {
                 assembled_failure = invalid(qcodex::localization::message(
                     "message.character-preview.character_attachment_lacks_at_least_three_consistent_reference_frames"));
                 return false;

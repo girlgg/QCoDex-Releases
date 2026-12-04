@@ -352,7 +352,6 @@ when = {resource=108,word=2,bits_any=0xFFFF0000}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c", "45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394", "44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753"]
 view = "linear"
 required = true
 
@@ -393,8 +392,7 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
-shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+owner = "resolve"
 view = "linear"
 required = true
 

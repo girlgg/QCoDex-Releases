@@ -179,7 +179,6 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
-shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+owner = "resolve"
 view = "linear"
 required = true

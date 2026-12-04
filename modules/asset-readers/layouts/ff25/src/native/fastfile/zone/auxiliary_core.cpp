@@ -416,11 +416,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             size = 288;
         }
         if (c.kind == 106) {
-            if (c.alternative(WireLayout::cinematic_motion_root1336)) {
+            if (c.alternative(WireLayout::cinematic_motion_root1400)) {
+                size = 1400;
+            } else if (c.alternative(WireLayout::cinematic_motion_root1336)) {
                 size = 1336;
             } else if (c.alternative(WireLayout::cinematic_motion)) {
                 size = c.alternative(WireLayout::cinematic_motion_compact) ? 1264 : 1328;
             }
+        }
+        if (c.kind == 361 && c.alternative(WireLayout::footstep_decal_root6680)) {
+            size = 6680;
         }
         if (c.kind == 364 && c.alternative(WireLayout::foliage_vfx_table)) {
             size = 232;

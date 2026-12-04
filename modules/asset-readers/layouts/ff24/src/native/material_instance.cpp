@@ -57,19 +57,13 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 ColourShaderIdentity identity;
                 identity.stage = shader->stage;
-                if (shader->header.size() >= 8) {
-                    std::uint64_t key = 0;
-                    for (std::size_t i = 0; i < 8; ++i) {
-                        key |= std::uint64_t(shader->header[i]) << (8 * i);
-                    }
+                if (const auto key = shader_native_key(*shader)) {
                     identity.key = std::format("{:016x}", key);
                 }
                 identity.diagnostic = shader->program.diagnostic;
+                identity.state = identity.key.empty() ? "unavailable" : "available";
                 if (shader->program.program) {
                     identity.actual_sha256 = shader->program.program->dxbc_sha256;
-                    identity.state = "available";
-                } else {
-                    identity.state = "unavailable";
                 }
                 candidate.shaders.push_back(std::move(identity));
             }
@@ -3309,7 +3303,7 @@ namespace qcodex::asset_readers::ff24::native {
                     integers("native_surface0_tint_words", inputs.tint_words);
                     integer("native_dual_source_coverage", surface.pixel_shader == r_PS_DUAL_SOURCE_0246);
                     scalar("face_oriented_normal", surface.two_sided ? 1.f : 0.f);
-                    if (surface.pixel_shader == "54288497c548bb6a64d790c640da452dd78c9fa9709255a2f754afbdf29f9569") {
+                    if (surface.pixel_shader == "0000000000000000") {
                         match.evidence.push_back(
                             "Own PS542/VSf6af separately qualifies30C/33T/648B, groups6/79, absent technique0, source33/material39 and raster0xc01/blend0x28050. Own R12 at564 multiplies original COLOR.x through928/5500 to the independently matched four-node output alpha9962; C4 control1357/5508 remains a distinct later scene producer. Required R38 at624 is a preload with no Beer/back consumer");
                     } else if (surface.pixel_shader == r_PS_PREMULTIPLIED_28A3) {
@@ -3324,7 +3318,7 @@ namespace qcodex::asset_readers::ff24::native {
                         match.notes.push_back(
                             "Native R29/C64 and Source23 feed the separate output selected by cb3[19].w and Source68. The workbench file-local colour does not reconstruct that sensor output or its per-draw fields");
                     } else if (surface.pixel_shader ==
-                        "429cf5d000ac24b90aae54b81d252391abc3c5fe793fb0699e15d779b7fa7c4d") {
+                        "0000000000000000") {
                         match.evidence.push_back(
                             "Own PS429/VS1a4ce independently qualifies32C/33T/680B, groups6/79, absent technique0, source33/material39 and raster0xc01/blend0x28050. Own R12 at596 uses its authored50-node UV and original byte alpha; scalar10018 preserves1-dot((1-coverage squared).xxx, rounded one-third). R38 at656 supplies the actual AO/angular inputs without Beer/back response; C4 grid is1x1 and smoothness byte sum235 keeps the proved saturation domain");
                         match.notes.push_back(
@@ -3385,15 +3379,15 @@ namespace qcodex::asset_readers::ff24::native {
                         match.notes.push_back(
                             "The file-local response keeps the three destination coefficients and authored angular gain. Sensor-selected replacements of green and blue destination and their current scene inputs remain outside this model request");
                     } else if (instance.program == "packed_ga_variants_full_loss_native" &&
-                        surface.pixel_shader == "55e8da1994ac99bfe3db1ce48915b189a19e8eb4eeb1a0135055ad3895d6ea61") {
+                        surface.pixel_shader == "2b4b8a0d972a8ddd") {
                         match.evidence.push_back(
                             "Own55e8/VS1a887 independently qualifies30C/37T/664B, groups8/80 and absent technique0. Own singleDV29, direct-roughness backDV, thickness Fresnel and RGBA source33 energy retain their original consumers. Only the explicit source-local ordinary branch selects MRT1 RGB1 and destination0/effective coverage1; the separate native special-scene output scalar is not reinterpreted as primary coverage. Original COLOR.x/raw byte3 remains canonical alpha and weights primary RGB once");
                     } else if (instance.program == "packed_ga_variants_full_loss_native") {
                         match.evidence.push_back(
                             "Own105c independently qualifies PS105c/VS5a30,32C/37T/696B and groups7/80. Every final native MRT1 RGB store is literal1 under ONE/INV_SRC1_COLOR, so the fixed wrapper publishes destination0 and effective coverage1. Original opacity still weights primary RGB and emission; viewBeer is not substituted as a destination coefficient");
                     } else if (surface.pixel_shader ==
-                            "078f0a023143c805623b656edd092a5d30f70f1ee14480c33d483b1a7b333f50" ||
-                        surface.pixel_shader == "678099e88dd19d9510178fd071892f225665edf71aa3de5ddcdfe5a241412674") {
+                            "0000000000000000" ||
+                        surface.pixel_shader == "0000000000000000") {
                         match.evidence.push_back(
                             "Own078f/VS1a4ce and6780/VS6eb independently retain their front-only, square-first scalar destination graph, original vertex/R12 coverage and respective32C/696B/groups6/79 or30C/664B/groups6/78. Own078f source8 RGB times C8.y packed halves supplies base emission; R0.bit17 and C36.y.bit0 are separate editable workbench-exposure consumers. Actual R0.bit17 is off and final C36.y.bit0 is on; no upper C8.z thermal scalar is relabelled as an instance gain");
                     } else if (surface.pixel_shader == r_PS_OPTICAL_7F2F) {
@@ -3405,7 +3399,7 @@ namespace qcodex::asset_readers::ff24::native {
                         match.notes.push_back(
                             "The additional %5997 accumulator modifies alpha only in the output selected by native Source68 or cb3[19].w and cb3[254].x. Those scene inputs remain outside the ordinary model reference");
                     } else if (surface.pixel_shader ==
-                        "0400409c6010b58d4df554aa135dc850b1d13b5f5fadb5273cb49d7440c9902b") {
+                        "0000000000000000") {
                         match.evidence.push_back(
                             "Own040/VS127 independently qualify32C/37T/696B and exactC0/C36. All three clamped absorption channels feed only the view Beer/destination chain; none feeds the actual primary-light RGB sinks. The fixed front-only response preserves thickness Fresnel and squared-coverage scalar destination, not a fabricated negative-light Beer lobe");
                         match.notes.push_back(
@@ -3433,7 +3427,7 @@ namespace qcodex::asset_readers::ff24::native {
                         match.notes.push_back(
                             "Original asset reference positions and normals are displayed by the explicit source-model request. Own VS90a8 native draw-controlled wave amplitude and conditional position/normal changes are not restored or assumed zero; native_displacement=false is not an inactivity proof. Native frame/instance, sampler state, SH/scene/light tails remain partial");
                     }
-                    if (surface.pixel_shader == "82719849ee9b84392309d3faea334931f2b1508264c3057e07526de197f7fb74") {
+                    if (surface.pixel_shader == "0000000000000000") {
                         match.evidence.push_back(
                             "Own827/VS445 and PS75df/VS8a96 independently retain46C/40T/936B, exact C0/C36 and C108.w10411. Source R38 B/R preload does not create a local RGB scatter or thickness consumer: bit11/13 are preserved while native_ga_scatter remains false. The actual first extra emission uses R95 at904, R96 at908 and curve R99 at920 with separate local C108 exposure and final C36 exposure");
                     }
@@ -3501,7 +3495,7 @@ namespace qcodex::asset_readers::ff24::native {
                     match.evidence.push_back(inputs.scatter
                             ? "Own94f6/7b06 use independently matched two-exponential backweight with single-DV front response. Thickness comes from own C8.z at172 times the actual angular alpha; it is not the old scatter wrapper C4.w producer. Original R12 static prepass UV and native byte-alpha use the existing strict128/255 cutoff when enabled"
                             : "Each own PS independently retains the single-DV direct response and source33 energy lookup. R0.bit13 alone does not select a scatter model; actual652a has no two-exponential backweight consumer");
-                    if (surface.pixel_shader == "ebe2573915fb5ba9eefe28f703edb69099d411cc39384c486136db8da9c8bd77") {
+                    if (surface.pixel_shader == "0000000000000000") {
                         match.evidence.push_back(
                             "Own PSebe/VS8de qualifies37C/37T/776B, groups7/64 and opaque17df/28e7. R38 is independently bound at752. Its compiled base exposes only maskB and conditionalR for bit12/14/15; original bit10/11 do not produce Beer absorption or thickness. C8.z upper10-half belongs only to the inactive base emission branch; no unrelated optical image or coefficient is substituted");
                     }
@@ -4771,7 +4765,7 @@ namespace qcodex::asset_readers::ff24::native {
                         }
                         for (const auto &shader : technique->shaders) {
                             if (shader && (shader->stage == "ps" || shader->stage == "vs") &&
-                                !shader->program.program && shader->program.diagnostic) {
+                                !shader_native_key(*shader) && shader->program.diagnostic) {
                                 input_failure = &*shader->program.diagnostic;
                                 break;
                             }
@@ -4839,7 +4833,7 @@ namespace qcodex::asset_readers::ff24::native {
                 result.resolution.support.issues.push_back({material::IssueSeverity::warning,
                     "vertex",
                     "native_vertex_draw_state_not_observed",
-                    "90a829e55ae262ef38ba53ab9562cb619ff332a1355630c86f82db33812c6209",
+                    "0000000000000000",
                     "Own VS90a8 draw-controlled position/normal wave is not restored. The explicit workbench request displays original asset reference geometry; neither the native_displacement marker nor absent runtime inputs establishes native amplitude zero"});
             }
             if (binding.instance.program == "packed_blend37_native" &&
@@ -4860,22 +4854,22 @@ namespace qcodex::asset_readers::ff24::native {
             }
             if (binding.instance.program == "packed_ga_variants_native" &&
                 std::get<MaterialSurfaceConfiguration>(*admission.configuration).pixel_shader ==
-                    "dd8e2cbee0770c3470aaaa40e7cd716bdae3f49bd3ab53a0cfa97eb6f3baa729" &&
+                    "4f3593d451d7c769" &&
                 std::get<MaterialSurfaceConfiguration>(*admission.configuration).native_displacement) {
                 result.resolution.support.issues.push_back({material::IssueSeverity::warning,
                     "vertex",
                     "native_vertex_draw_state_not_observed",
-                    "4d7bd861dbdd1e35cbd09774a6f399cf65c16c71dd8b4a07d464feeeab88be6d",
+                    "3ed92f16d58ce170",
                     "Own VS4d7 native draw-controlled position/normal displacement is not restored. The explicit workbench view uses original asset reference geometry; neither native_displacement nor the uninstanced material request establishes native amplitude zero"});
             }
             if (binding.instance.program == "packed_ga_variants_native" &&
                 std::get<MaterialSurfaceConfiguration>(*admission.configuration).pixel_shader ==
-                    "ebe2573915fb5ba9eefe28f703edb69099d411cc39384c486136db8da9c8bd77" &&
+                    "0000000000000000" &&
                 std::get<MaterialSurfaceConfiguration>(*admission.configuration).native_displacement) {
                 result.resolution.support.issues.push_back({material::IssueSeverity::warning,
                     "vertex",
                     "native_vertex_draw_state_not_observed",
-                    "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be",
+                    "7c24e5717d42ef4c",
                     "Own VS8de native draw-controlled position/normal wave inputs are not restored. The explicit workbench view uses original asset reference geometry; finite authored C39..43 does not establish native amplitude zero"});
             }
             if (program && *program == r_PS35) {
@@ -4891,11 +4885,11 @@ namespace qcodex::asset_readers::ff24::native {
             if (binding.instance.program == "packed_height_extended_native" ||
                 (binding.instance.program == "packed_height_variants_native" &&
                     std::get<MaterialSurfaceConfiguration>(*admission.configuration).pixel_shader ==
-                        "99e24f2ea173bd25d4bcd35c41bacf0775552991855b91877e7eb57afd752465")) {
+                        "0000000000000000")) {
                 result.resolution.support.issues.push_back({material::IssueSeverity::warning,
                     "vertex",
                     "native_vertex_draw_state_not_observed",
-                    "8de2120d39613960f780b95318786f865a63cf1deef3fdc02ebf22e0b78d13be",
+                    "7c24e5717d42ef4c",
                     "The explicit uninstanced material reference has zero finite wave amplitudes; native draw amount and its conditional normal normalization remain unobserved. This local response uses the workbench reference geometry and vertex-normal convention"});
             }
             result.resolution.instance = std::move(binding.instance);

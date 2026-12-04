@@ -145,6 +145,13 @@ namespace qcodex::asset_readers::ff25::native {
     public:
         MaterialPacket(const material_evidence::MaterialSnapshot &material, std::size_t image_count)
             : raw(material), image_count(image_count) {}
+        /// @brief 从原生常量绑定位置准备当前程序所用的材质视图，借用原始材质。
+        static MaterialPacket program_inputs(const material_evidence::MaterialSnapshot &, std::size_t image_count);
+
+        /// @brief 当前模型层控制字使用两个 binary16 缩放，角度由原生静态分支固定。
+        bool uses_model_half_uv_scale() const {
+            return relocated_model_constants;
+        }
         bool file_constant(
             std::uint8_t resource, fastfile::ByteSpan &operation_output, MaterialError &operation_failure) const;
         bool file_constant(std::uint8_t resource,
@@ -179,6 +186,7 @@ namespace qcodex::asset_readers::ff25::native {
         bool inspect(PacketInspection &operation_output, MaterialError &operation_failure) const;
 
     private:
+        std::uint8_t native_constant(std::uint8_t resource) const;
         bool offsets(const char *subject,
             const std::vector<material_evidence::BindingOffset> *&operation_output,
             MaterialError &operation_failure) const;
@@ -198,6 +206,8 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &operation_failure) const;
         const material_evidence::MaterialSnapshot &raw;
         std::size_t image_count;
+        bool relocated_model_constants = false;
+        bool relocated_eye_constants = false;
     };
 
     /** @brief 为 QCoDex 普通常规 model 三角形表面提供重建合同，不伪造原生 packed geometry key。 */
@@ -228,7 +238,7 @@ namespace qcodex::asset_readers::ff25::native {
         MaterialError &);
     bool material_prepass(
         const material_evidence::MaterialSnapshot &, const material_evidence::Technique *&, MaterialError &);
-    bool material_shader_identity(
+    bool material_shader_key(
         const material_evidence::Technique *, const char *, std::optional<std::string> &, MaterialError &);
     bool require_material_code_image(const material_evidence::Technique &, std::uint32_t, MaterialError &);
     bool require_material_pass(const material_evidence::MaterialSnapshot &,

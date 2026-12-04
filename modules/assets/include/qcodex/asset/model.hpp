@@ -318,6 +318,10 @@ namespace qcodex::asset {
         bool all_images = false;
         bool discover_references = false;
         bool inspect_materials = false;
+        /** @brief 允许预览保留已核验的模型及骨架，并用占位显示无法核验的材质槽。
+         * @note 由支持该能力的提供方保留每槽诊断；不用于原生字段读取。
+         */
+        bool allow_unresolved_preview_materials = false;
         /** @brief 读取作者参考材质，不请求场景逐实例的材质覆盖。
          * @note 默认关闭；仅真实参考模型调用方显式请求，由提供方解释和保存来源上下文。
          * 此选项不代表已观察原生实例记录，也不改变 native_fields 导出。

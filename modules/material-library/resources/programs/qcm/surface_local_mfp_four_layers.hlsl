@@ -13,7 +13,7 @@ qcm_LocalLayerInput local_fourth_layer_input(Surface s) {
     layer.gate=sample_l3_gate(s.uv).r; layer.gate_resident=engine_l3_gate_is_resident();
     if ((layer.words.y & 0x1000u) == 0u) { return layer; }
     uint flags=layer.words.x;
-    qcm_F323Uv uv=qcm_local_layer_uv(layer.words,layer.r89,s.uv);
+    qcm_F323Uv uv=qcm_local_layer_uv(layer.words, layer.r89, s, 3u, s.uv);
     layer.sample_valid=uv.valid;
     if ((flags & 128u) != 0u) {
         layer.color=sample_l3_color(uv.value); layer.sample_valid=layer.sample_valid&&engine_l3_color_is_resident();
@@ -49,7 +49,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     for (uint k = 0u; k < min(params.layer_count,3u); ++k) {
         if ((words[k].y & 0x1000u) == 0u || (words[k].x & 0x10000u) == 0u
             || (r86[k].z & 0x00ff0000u) == 0u) { continue; }
-        qcm_F323Uv uv = qcm_local_layer_uv(words[k],r89[k],s.uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(words[k], r89[k], s, k, s.uv);
         if (k == 0u) { samples[k] = sample_l0_mfp(uv.value); resident[k] = engine_l0_mfp_is_resident(); }
         else if (k == 1u) { samples[k] = sample_l1_mfp(uv.value); resident[k] = engine_l1_mfp_is_resident(); }
         else { samples[k] = sample_l2_mfp(uv.value); resident[k] = engine_l2_mfp_is_resident(); }

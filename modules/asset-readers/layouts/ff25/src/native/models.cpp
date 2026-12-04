@@ -708,6 +708,7 @@ namespace qcodex::asset_readers::ff25::native {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         ModelAssemblyPurpose purpose,
+        bool allow_unresolved_materials,
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root) {
         QCODEX_MEASURE_SCOPE(Model::Assemble);
@@ -888,9 +889,10 @@ namespace qcodex::asset_readers::ff25::native {
                         return true;
                     }()) {
                         const auto &e = material_failure;
-                        if (coverage ? !asset::isolatable_content_error(e.code)
-                                     : (e.code != "input_missing" && e.code != "missing_input" &&
-                                           e.code != "semantic_unknown")) {
+                        const bool optional_material = e.code == "input_missing" || e.code == "missing_input" ||
+                            e.code == "semantic_unknown" ||
+                            (allow_unresolved_materials && e.code == "dependency_unresolved");
+                        if (coverage ? !asset::isolatable_content_error(e.code) : !optional_material) {
                             operation_failure = diagnostics::Failure(e);
                             return false;
                         }
@@ -1181,10 +1183,20 @@ namespace qcodex::asset_readers::ff25::native {
         asset::ModelGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        ModelAssemblyPurpose purpose) {
+        ModelAssemblyPurpose purpose,
+        bool allow_unresolved_materials) {
         asset::ModelGeometry read_1;
-        if (!read_model_data(
-                graph, model, selected, stream, read_1, operation_failure, stop, purpose, nullptr, nullptr)) {
+        if (!read_model_data(graph,
+                model,
+                selected,
+                stream,
+                read_1,
+                operation_failure,
+                stop,
+                purpose,
+                allow_unresolved_materials,
+                nullptr,
+                nullptr)) {
             return false;
         }
         operation_output = std::move(read_1);
@@ -1210,6 +1222,7 @@ namespace qcodex::asset_readers::ff25::native {
                     attempt_3_failure,
                     stop,
                     purpose,
+                    false,
                     &result.coverage,
                     &root)) {
                 return false;

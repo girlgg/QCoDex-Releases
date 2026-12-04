@@ -33,8 +33,8 @@ depth_write = false
 technique = 0
 
 [data.passes.shaders]
-ps = "c79e829c0649d1d29df57b9bf1b74ac4ef8b53244e25a74371da6bde5da815d4"
-vs = "c4976b95f3d433a956703008cc0ab1afed65d6fa19c0713a662ebc2d1de688c5"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -43,8 +43,8 @@ depth_test = true
 depth_write = true
 
 [[data.coverage]]
-shader = "c79e829c0649d1d29df57b9bf1b74ac4ef8b53244e25a74371da6bde5da815d4"
-vertex = "c4976b95f3d433a956703008cc0ab1afed65d6fa19c0713a662ebc2d1de688c5"
+shader = ""
+vertex = ""
 kind = 2
 
 [data.layer_outputs]

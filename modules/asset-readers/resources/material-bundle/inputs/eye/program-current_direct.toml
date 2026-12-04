@@ -53,6 +53,6 @@ domain = "nonnegative"
 slot = "irradiance"
 resource = 105
 source_profile = "code_images_current"
-shader_sha256 = ["d7add8ad5bff6f3bd29e710e535440c73bd713901c67d1c3b1d5e877c6379192", "3bfcdfc0bf2ba701229a8c1d9b2e3be17f846bf2f79101833552779257877cad"]
+shader_keys = ["46c043427e6b2766", "72547b9ce345e01d"]
 view = "linear"
 required = true

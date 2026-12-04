@@ -450,8 +450,8 @@ bits_set = 131072
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"
-vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -460,6 +460,6 @@ depth_test = true
 depth_write = true
 
 [[data.coverage]]
-shader = "f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"
-vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+shader = ""
+vertex = ""
 kind = 2

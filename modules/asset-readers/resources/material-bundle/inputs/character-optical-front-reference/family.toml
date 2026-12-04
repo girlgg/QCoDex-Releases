@@ -24,22 +24,22 @@ shared_blend = true
 slot = "brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["188d791b4d21cc74cf5224edf9beb474eb395491252c9fbbc07a65f5b01e03d9", "32acd88a31333cb7b8d730754d9857f20a215e1c3fa18588064839819200608b", "fa7d93a2cabf6aa01cba21094c5b7a4d9aaf02b5c501fd94c0948bb67f401834"]
+shader_keys = ["0f1f56fccb9f0f01", "6db26b35f6ec66af", "69e0bccb8228e705"]
 view = "linear"
 required = true
 [[data.passes]]
 technique = 19
 [[data.passes.alternatives]]
-ps = "19a7779724bcc59d47c01648ee1711c1eecace5db0701ccf4e3239c0eaaf57ab"
-vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+ps = "230df20386743a73"
+vs = "6685e1c666c46590"
 
 [[data.passes.alternatives]]
-ps = "190c20959aee9f87081bb89d1f2ac1331b62ac96e6a1894477c9220acac8996d"
-vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+ps = "4f5f0d2e815ca5bf"
+vs = "6685e1c666c46590"
 
 [[data.passes.alternatives]]
-ps = "0beab33802ed976ded4a114f29a76b85f8b235e19bbc7322fc564f9a6185de20"
-vs = "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"
+ps = "391417021bf41ab0"
+vs = "6685e1c666c46590"
 
 [data.words.c8]
 resource = 8

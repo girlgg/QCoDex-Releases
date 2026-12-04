@@ -93,7 +93,7 @@ required = true
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"]
+shader_keys = ["1dd9ea2370279a19"]
 view = "linear"
 required = true
 
@@ -102,7 +102,6 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"}
-shader_sha256 = ["3632196273fba431d92b8ae659cb9dac09444c43c6244205ba4b4fefab02e591"]
+owner = "resolve"
 view = "linear"
 required = true

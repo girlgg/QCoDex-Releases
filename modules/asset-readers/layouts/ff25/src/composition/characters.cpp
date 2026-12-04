@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "characters.hpp"
+#include <qcodex/asset/diagnostic.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include "../catalog/occurrence.hpp"
 #include "../name_exchange_rules.hpp"
@@ -71,7 +72,7 @@ namespace qcodex::asset_readers::ff25::characters {
             if (!graph.bytes(view, bytes, operation_failure)) {
                 return false;
             }
-            if (bytes.size() != 200) {
+            if (bytes.size() != 200 && bytes.size() != 216) {
                 operation_failure = failure("occurrence_mismatch",
                     qcodex::localization::message(
                         "message.characters.operatorskin_materialized_object_length_mismatch"));
@@ -466,21 +467,27 @@ namespace qcodex::asset_readers::ff25::characters {
                                 qcodex::localization::message("message.characters.operator_0x30_entry_is_0", {n})});
                         }
                     }
-                } else if (raw_count == 0 && folded_default) {
+                }
+                // +0x10 声明的默认皮肤可独立于 +0x30 的普通皮肤数组。
+                if (folded_default && (count || raw_count == 0) &&
+                    std::ranges::none_of(character.skins, &c::CharacterSkin::default_for_gender)) {
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
-                    if (!graph.assets_by_name(212, default_key, target, operation_failure)) {
-                        return false;
+                    diagnostics::Failure default_failure;
+                    c::CharacterSkin default_skin;
+                    if (graph.assets_by_name(212, default_key, target, default_failure) && target &&
+                        skin(graph, *target, {}, folded_default, labels, default_skin, default_failure, names_only)) {
+                        character.skins.push_back(std::move(default_skin));
+                    } else {
+                        if (default_failure.code.empty()) {
+                            default_failure = failure("input_missing",
+                                qcodex::localization::message("message.characters.default_skin_not_materialized"));
+                        }
+                        if (character.skins.empty() || !asset::isolatable_content_error(default_failure.code)) {
+                            operation_failure = std::move(default_failure);
+                            return false;
+                        }
+                        character.diagnostics.push_back({default_failure.code, std::move(default_failure.message)});
                     }
-                    if (!target) {
-                        operation_failure = failure("input_missing",
-                            qcodex::localization::message("message.characters.default_skin_not_materialized"));
-                        return false;
-                    }
-                    c::CharacterSkin read_7;
-                    if (!skin(graph, *target, {}, folded_default, labels, read_7, operation_failure, names_only)) {
-                        return false;
-                    }
-                    character.skins.push_back(read_7);
                 }
                 // +0x08 is accepted only when it exactly identifies one skin in this
                 // operator's declared selection array. Do not interpret +0x60.
@@ -491,7 +498,10 @@ namespace qcodex::asset_readers::ff25::characters {
                 const auto selected = std::format("{:016x}", read_8 & mask);
                 const auto matches = std::ranges::count(character.skins, selected, &c::CharacterSkin::identity);
                 if (matches == 1) {
-                    character.names = std::ranges::find(character.skins, selected, &c::CharacterSkin::identity)->names;
+                    const auto named_skin = std::ranges::find(character.skins, selected, &c::CharacterSkin::identity);
+                    if (raw_count == 0 || named_skin->array_index) {
+                        character.names = named_skin->names;
+                    }
                 }
                 character.names.internal_name = character.codename.value_or(character.identity);
                 character.display_name = roster_names::preferred(character.names);

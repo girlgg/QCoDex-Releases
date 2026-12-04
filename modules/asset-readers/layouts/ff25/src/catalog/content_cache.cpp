@@ -47,6 +47,8 @@ template<> struct glz::meta<qcodex::asset::ModelReadOptions> {
         &T::images,
         "native_fields",
         &T::native_fields,
+        "allow_unresolved_preview_materials",
+        &T::allow_unresolved_preview_materials,
         "image_options",
         &T::image_options,
         "all_images",

@@ -192,9 +192,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
         if (tag == 2) {
             return ref_block(c, v, 8, 1, 9, true, 0x1f202a0, operation_failure, {});
         }
-        if (tag == 4) {
-            return ref_block(c, v, 8, 1, 12, false, 0x1f202a0, operation_failure, script_remap);
-        }
         if (tag == 6 || tag == 7) {
             return ref_block(c, v, 8, 1, 32, true, 0x1f202a0, operation_failure, water_1f20a30);
         }
@@ -207,6 +204,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
         }
         if (!v_field_8_value) {
             return true;
+        }
+        if (tag == 4) {
+            // MP 01DDE7D7 读取 24 B，再于 01DDEAA5 重映射行首的原标识。
+            const bool expanded = c.alternative(WireLayout::xanim_event_expanded_mp);
+            return ref_block(c, v, 8, 1, expanded ? 24 : 12, false, 0x1f202a0, operation_failure, script_remap);
         }
 
         struct Body {
@@ -252,6 +254,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
             }
         };
         const auto original = body(false), alternate = body(true);
+        Body expanded{};
+        if (tag == 8 || tag == 10) {
+            expanded = {32, read_xanim_expanded_event_rows};
+        } else if (tag == 16) {
+            expanded = {96, read_xanim_expanded_event_config};
+        }
+        const auto select_body = [&] {
+            if (expanded.size && c.alternative(WireLayout::xanim_event_expanded_mp)) {
+                return expanded;
+            }
+            if (c.alternative(WireLayout::xanim_graph)) {
+                return alternate;
+            }
+            // MP 01DDE590 的事件表也用于 144 字节状态根。例如选择项 13 是不带子表的 40 字节块。
+            if (!expanded.size && c.kind == 267 && c.alternative(WireLayout::xanim_event_expanded_mp)) {
+                return alternate;
+            }
+            return original;
+        };
         if (original.size && alternate.size) {
             // Both native recipes admit the same gated reference. A pooled value
             // reuses its verified object without decoding a body, so it supplies no
@@ -262,10 +283,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
                 8,
                 true,
                 0x1f9b430,
-                [&](Context &c,
+                [&](Context &,
                     auxiliary::ExtentValue &operation_output,
                     diagnostics::Failure &operation_failure) -> bool {
-                selected = c.alternative(WireLayout::xanim_graph) ? alternate : original;
+                selected = select_body();
                 operation_output = auxiliary::ExtentValue{1, selected.size};
                 return true;
             },
@@ -280,7 +301,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
                 operation_failure);
         }
         // Here one native variant is a scalar notification with no reference read.
-        const auto selected = c.alternative(WireLayout::xanim_graph) ? alternate : original;
+        const auto selected = select_body();
         if (selected.size) {
             if (!ref_block(c,
                     v,
@@ -737,6 +758,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::animation {
             return counted(c, row, 16, 26, 8, false, 0x1e51e30, operation_failure, {}, Width::U8);
         }
         bool batch253(Context &c, View v, diagnostics::Failure &operation_failure) {
+            if (v.size == 40) {
+                // MP 01d73590 / 01fa1370：根先读 96 字节定长行，再读 56 字节引用行。
+                if (!counted(c, v, 8, 16, 96, false, 0x1d73670, operation_failure)) {
+                    return false;
+                }
+                return counted(c, v, 24, 32, 56, false, 0x1d736e1, operation_failure,
+                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
+                        // MP 01d73913–01d7397d：原引用槽 +0x20 与 200 字节子行。
+                        return c.asset_pointer(row, 32, 393, 0x1d730c0, operation_failure) &&
+                            counted(c, row, 40, 48, 200, false, 0x1d7396b, operation_failure);
+                    });
+            }
             return counted(c,
                 v,
                 8,
@@ -913,6 +946,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         if (kind == 237 && c.alternative(WireLayout::xanim_tree)) {
             size = 48;
+        }
+        if (kind == 253 && c.alternative(WireLayout::sound_breath_state_root40)) {
+            size = 40;
         }
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
         if (!c.read(size, read_1, operation_failure)) {

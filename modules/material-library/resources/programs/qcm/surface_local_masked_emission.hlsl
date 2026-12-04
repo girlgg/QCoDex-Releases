@@ -5,7 +5,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     a.material_valid=false;
     if (!engine_source_record_validated() || params.layer_count != 1u
         || (params.l0_words.y & 0x1000u) == 0u) { return a; }
-    qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words,params.l0_r89,s.uv);
+    qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
     if (!uv.valid) { return a; }
     qcm_LocalUnitEmission emission={float3(0.0,0.0,0.0),uv.valid};
     if ((params.l0_words.x & 512u) != 0u) {

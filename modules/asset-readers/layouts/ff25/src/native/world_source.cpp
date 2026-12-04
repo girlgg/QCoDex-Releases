@@ -421,6 +421,7 @@ namespace qcodex::asset_readers::ff25::native {
         case 0xb370: {
             return 0x5ab0;
         }
+        case 0xbeb0:
         case 0xc528: {
             return 0x5cb0;
         }
@@ -439,12 +440,12 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<WorldFallbackProbeRegions> &output,
         diagnostics::Failure &failure) {
         namespace ff = fastfile;
-        if (world.size != 0xc528 && world.size != 0xc530 && world.size != 0xc538) {
+        if (world.size != 0xc528 && world.size != 0xc530 && world.size != 0xc538 && world.size != 0xbeb0) {
             output.reset();
             return true;
         }
         // MP 0899dd2a–0899de51 / SP 0880f4aa–0880f5d1 按源行序复制 24 B 到运行时视区。
-        const std::uint32_t count_slot = world.size == 0xc528 ? 0x5d48 : 0x5d50;
+        const std::uint32_t count_slot = world.size == 0xc528 || world.size == 0xbeb0 ? 0x5d48 : 0x5d50;
         const auto table_slot = count_slot + 8;
         ff::ByteSpan fields;
         std::optional<ff::zone::View> table;
@@ -640,10 +641,12 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<fastfile::zone::View> &rows,
         std::uint32_t &count,
         diagnostics::Failure &failure) {
-        if (world.size != 0xc528 && world.size != 0xc530 && world.size != 0xc538 && world.size != 0xb370) {
+        if (world.size != 0xc528 && world.size != 0xc530 && world.size != 0xc538 &&
+            world.size != 0xb370 && world.size != 0xbeb0) {
             return true;
         }
-        // 渲染 World 尾区和旧版布局都以 WeatherMap 之后的 224 B 行选择 CloudVolume。
+        // MP 01cf64b0 使用 240 B，已有的 World 路径继续使用 224 B。
+        const auto stride = world.size == 0xbeb0 ? 240 : 224;
         const auto offset = world.size - 0x2e0;
         fastfile::ByteSpan fields;
         if (!graph.bytes(world, fields, failure)) {
@@ -656,7 +659,7 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.resolve(world, offset + 16, rows, failure)) {
             return false;
         }
-        if (!rows || rows->size != std::uint64_t(count) * 224) {
+        if (!rows || rows->size != std::uint64_t(count) * stride) {
             failure = {"invalid_content", "FF25 weather row extent differs from the authored World table"};
             return false;
         }
@@ -668,7 +671,8 @@ namespace qcodex::asset_readers::ff25::native {
         WorldWeatherSparseTable &output,
         diagnostics::Failure &failure) {
         using fastfile::zone::decode;
-        if (world.size != 0xb370 && world.size != 0xc528 && world.size != 0xc530 && world.size != 0xc538) {
+        if (world.size != 0xb370 && world.size != 0xc528 && world.size != 0xc530 &&
+            world.size != 0xc538 && world.size != 0xbeb0) {
             failure = {"unsupported_layout", "FF25 World sparse weather has an unverified root"};
             return false;
         }
@@ -1658,6 +1662,10 @@ namespace qcodex::asset_readers::ff25::native {
             slot = 0xb358;
             break;
         }
+        case 0xbeb0: {
+            slot = 0xbe98;
+            break;
+        }
         case 0xc528: {
             slot = 0xc510;
             break;
@@ -1683,7 +1691,7 @@ namespace qcodex::asset_readers::ff25::native {
             output.reset();
             return true;
         }
-        const bool image_field = world.size == 0xc528;
+        const bool image_field = world.size == 0xc528 || world.size == 0xbeb0;
         if (source->size != (image_field ? 0x1fb68u : 0x1fb58u)) {
             failure = {"unsupported_layout", "FF25 World environment preset owner extent differs"};
             return false;

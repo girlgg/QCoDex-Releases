@@ -147,8 +147,8 @@ technique = 0
 
 [data.passes.shaders]
 
-ps = "64895a5c76608183d0ff83804e93cad3d8fb7965b55ef0ef58c816872c32b721"
-vs = "494ce1447190b0d3e99ddc216d1d73599b0b1ce1ae644fd389780277563cb475"
+ps = "40463b220aec6d24"
+vs = "571884aafbaeed69"
 
 [[data.local_images]]
 
@@ -307,6 +307,6 @@ required = true
 
 [[data.coverage]]
 
-shader = "64895a5c76608183d0ff83804e93cad3d8fb7965b55ef0ef58c816872c32b721"
-vertex = "494ce1447190b0d3e99ddc216d1d73599b0b1ce1ae644fd389780277563cb475"
+shader = "40463b220aec6d24"
+vertex = "571884aafbaeed69"
 kind = 1

@@ -105,14 +105,14 @@ resource = 122
 
 [[data.coverage]]
 
-shader = "ace2a9a0e3b2f0347e6bf32ad3e4386a0c7b4e1950b771e66ef77dd0aa1bbe30"
-vertex = "eeeeaf9cba3a114c9356c71cb986193821ed154c22dde7108112968921ea7704"
+shader = "7315e75acba6248f"
+vertex = "118250ae673c46d8"
 kind = 1
 
 [[data.coverage]]
 
-shader = "d15e07de2ad2d2f639e012c7d939ac08387050a60eccf70c1f41964eb072ce54"
-vertex = "eeeeaf9cba3a114c9356c71cb986193821ed154c22dde7108112968921ea7704"
+shader = ""
+vertex = "118250ae673c46d8"
 kind = 2
 
 [data.layer_outputs]

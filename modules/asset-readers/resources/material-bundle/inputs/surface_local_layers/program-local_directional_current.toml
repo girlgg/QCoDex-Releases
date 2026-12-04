@@ -388,22 +388,27 @@ when = {resource=85,word=1,bits_set=0x00040000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "931af26fc050c669540e683ad188f820daa145f52f5bdcc1b00fc16ed6adfb4b"
-vs = "48952840182a7d505ff3b0cb125f0e27b7d816f0ae741f43d31252fe6ef90621"
+ps = ""
+vs = ""
 
 # Native 54db consumes the current record +172 selector, +344 coverage binding
 # and primary UV; four derivative-offset red samples multiply the selected
 # native colour channel. Native sample thresholds/MRT remain outside this
 # local preview's existing explicit cutoff policy.
 [[data.passes.alternatives]]
-ps = "54dbf48b5fe52d428ff8e935565df6e38d8b7a1a2d22cf58ed77720c9cf30efd"
-vs = "74b36341bb518b11605cd2ea8493736f2b4420f25443f8e6c7508aa971ade2b2"
+ps = "79f37ffbfb6dd46a"
+vs = "7e152978234907db"
+
+# 原预通道的三个 scene CB2 表项后移一行。覆盖分支和 R74 红通道计算保持一致。
+[[data.passes.alternatives]]
+ps = "7d64ce998c3d7e6a"
+vs = "715de7d6072a43d2"
 
 # This exact current PS pair consumes source35 in the proven current code-image domain.
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223", "89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d"]
+shader_keys = ["1d9a68cfd7b3281a", "77deb3e1e9f05dab"]
 view = "linear"
 required = true

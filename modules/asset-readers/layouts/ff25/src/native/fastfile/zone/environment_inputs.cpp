@@ -1,5 +1,6 @@
 // Environment inputs from the frozen names/environment.rs dispatcher.
 #include "variant_buffers.hpp"
+#include "animation.hpp"
 #include "auxiliary.hpp"
 #include <array>
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
@@ -34,6 +35,37 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         bool spatial_animation(Context &c, View row, diagnostics::Failure &operation_failure) {
             return c.asset_pointer(row, 0, 171, 0x1dfd150, operation_failure);
+        }
+        bool read_timelapse_markers(Context &c,
+            View root,
+            std::size_t slot,
+            std::size_t count_offset,
+            std::uint32_t rva,
+            diagnostics::Failure &failure) {
+            return auxiliary::counted(c, root, slot, count_offset, 12, false, rva, failure,
+                [](Context &c, View row, diagnostics::Failure &failure) {
+                return animation::remap_at(c, row, 4, failure);
+            });
+        }
+        /// @brief 读取现版 MP 01D9B390 的采样记录、标识表和双图像表。
+        bool read_current_timelapse(Context &c, View root, std::uint32_t samples, diagnostics::Failure &failure) {
+            constexpr auto root_rva = 0x1d9b390;
+            constexpr auto image_table_rva = 0x1d9b6f0;
+            if (!environment_array(c, root, 0x18, samples, 16, root_rva, failure) ||
+                !read_timelapse_markers(c, root, 0x28, 0x20, root_rva, failure) ||
+                !environment_array(c, root, 0x30, samples, 8, image_table_rva, failure, image) ||
+                !environment_array(c, root, 0x38, samples, 8, image_table_rva, failure, image)) {
+                return false;
+            }
+            c.describe_field(root, 8, "sample_count");
+            c.describe_field(root, 0x18, "sample_records", "sample_count");
+            c.describe_field(root, 0x30, "image_table_0", "sample_count");
+            c.describe_field(root, 0x38, "image_table_1", "sample_count");
+            for (const auto slot : {0x18u, 0x30u, 0x38u}) {
+                c.set_array_count_source(root, slot, 8, 4, 0);
+            }
+            c.edit(c.data.reordered_timelapse_roots, root) = true;
+            return true;
         }
 
     } // namespace
@@ -87,6 +119,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (!c.field<std::uint32_t>(v, 8, n, operation_failure, rva)) {
                     return false;
                 }
+                if (v.size == 72) {
+                    bool has_tables = false;
+                    for (const auto slot : {0x18, 0x20, 0x28, 0x30, 0x38}) {
+                        std::uint64_t value;
+                        if (!c.field<std::uint64_t>(v, slot, value, operation_failure, rva)) {
+                            return false;
+                        }
+                        has_tables |= value != 0;
+                    }
+                    if (has_tables && c.alternative(WireLayout::timelapse_tables_reordered)) {
+                        return read_current_timelapse(c, v, n, operation_failure);
+                    }
+                }
                 if (!environment_array(c, v, 24, n, 8, rva, operation_failure, image)) {
                     return false;
                 }
@@ -107,31 +152,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     c.set_array_count_source(v, slot, 8, 4, 0);
                 }
 
-                if (v.size >= 64) {
-                    if (!auxiliary::counted(c,
-                            v,
-                            56,
-                            48,
-                            12,
-                            false,
-                            0x1f59ab0,
-                            operation_failure,
-                            [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                        std::uint32_t read_1;
-                        if (!c.field<std::uint32_t>(row, 4, read_1, operation_failure, 0x2590370)) {
-                            return false;
-                        }
-                        static_cast<void>(read_1);
-                        std::uint32_t read_2;
-                        if (!c.physical<std::uint32_t>(read_2, operation_failure, 0x2590370, 4)) {
-                            return false;
-                        }
-                        static_cast<void>(read_2);
-
-                        return true;
-                    })) {
-                        return false;
-                    }
+                if (v.size >= 64 && !read_timelapse_markers(c, v, 56, 48, 0x1f59ab0, operation_failure)) {
+                    return false;
                 }
                 break;
             }

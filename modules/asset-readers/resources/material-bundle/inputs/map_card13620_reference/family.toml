@@ -66,5 +66,5 @@ depth_test = true
 depth_write = true
 
 [data.passes.shaders]
-ps = "0b6b3c6e0cadc557a0b87a93ec1c3bb5aa2c4df4e2cbb6875c03a944cc27fa1b"
-vs = "2696f78028bb2cf2c0c8d60b5b7f1cc76b611b61ce061ba47dce3d2df5c38b60"
+ps = ""
+vs = ""

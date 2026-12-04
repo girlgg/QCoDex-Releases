@@ -14,6 +14,8 @@
 #include <format>
 #include <set>
 #include <qcodex/serialization/cbor.hpp>
+#include <qcodex/asset_readers/model/material_preview.hpp>
+#include <qcodex/asset_readers/model/encoding.hpp>
 namespace qcodex::asset_readers::ff24::catalog_detail::storage {
     /// @brief ff24.material-image/1 保留源图像记录，三个字节容器使用 CBOR byte string。
     struct ImageSnapshot {
@@ -466,11 +468,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             operation_output = static_cast<std::uint32_t>(found - prepared_appearance.materials.begin());
             return true;
         }
-        native::MaterialFields reader(this->dependencies,
-            this->purpose == MaterialReadPurpose::preview && (this->options.shaders || this->options.images)
-                ? &this->programs
-                : nullptr,
-            this->cancel);
+        const bool inspect_shader_body = this->purpose == MaterialReadPurpose::preview && this->options.shaders &&
+            !this->options.images && !this->options.preview_instance;
+        native::MaterialFields reader(this->dependencies, inspect_shader_body ? &this->programs : nullptr, this->cancel);
         native::MaterialSnapshot fields;
         if (!reader.read(source->records, at, fields, operation_failure)) {
             return false;
@@ -848,6 +848,107 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         output = result;
         return true;
     }
+    namespace {
+        namespace iw_model = qcodex::asset_readers::model;
+
+        /** @brief FF24 普通模型已核验的单层 1E3D 读取。原 R0/R4 和系数从当前材质记录读取。 */
+        std::optional<iw_model::BasicMaterialInput> basic_slot_input(
+            const native::MaterialSnapshot &fields, const asset::MaterialData &source, std::size_t image_count) {
+            if (fields.rule_admission.state != "near_miss" || fields.table_28.size() != 33u ||
+                fields.table_38.size() != 37u) {
+                return {};
+            }
+            native::rules::Input native_input{fields};
+            diagnostics::Failure failure;
+            if (!native_input.initialize(failure)) {
+                return {};
+            }
+            const auto stage_key = [](const native::MaterialTechnique *pass, std::string_view stage) {
+                if (!pass) {
+                    return std::uint64_t{0};
+                }
+                for (const auto &shader : pass->shaders) {
+                    if (shader && shader->stage == stage) {
+                        return native::rules::shader_native_key(*shader);
+                    }
+                }
+                return std::uint64_t{0};
+            };
+            const auto *color = native_input.technique(24u);
+            const auto *depth = native_input.technique(0u);
+            if (stage_key(color, "ps") != 0x1e3d64d561b68f2dull ||
+                stage_key(color, "vs") != 0x7c24e5717d42ef4cull ||
+                stage_key(depth, "ps") != 0x6f30b47a7bfcc19bull ||
+                stage_key(depth, "vs") != 0x1326a4c265892554ull) {
+                return {};
+            }
+            // 色通道 %760、%984 读取 R0/R4，原深度通道只含逐绘制抖动。
+            native::rules::RuleFailure issue;
+            native::rules::State state;
+            if (!native::rules::state(*color, state, issue) || state.blend != "opaque") {
+                return {};
+            }
+            const auto words = [&](std::uint8_t resource, std::size_t offset, auto &out) {
+                native::rules::Block block;
+                if (!native_input.constant(resource, offset, block, issue)) {
+                    return false;
+                }
+                for (std::size_t lane = 0; lane < out.size(); ++lane) {
+                    if (!native::u32(block, lane * 4u, out[lane], failure)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            std::array<std::uint32_t, 4> control{}, coefficients{}, tint{}, uv{};
+            if (!words(0u, 36u, control) || !words(4u, 100u, coefficients) || !words(12u, 228u, tint) ||
+                !words(16u, 292u, uv) || control[1] != 0u ||
+                (control[0] & ~0x2000u) != 0x01c04830u ||
+                (coefficients[0] & 0xffff0000u) != 0x01010000u ||
+                (uv[1] >> 16u) != 0u || uv[2] != 0u || uv[3] != 0x3c003c00u) {
+                return {};
+            }
+            for (std::uint8_t layer = 1; layer < 4; ++layer) {
+                std::array<std::uint32_t, 4> layer_control{};
+                if (!words(layer, 36u + 16u * layer, layer_control) ||
+                    layer_control != std::array<std::uint32_t, 4>{}) {
+                    return {};
+                }
+            }
+            const auto image = [&](std::uint8_t resource, std::size_t offset) -> std::optional<std::uint32_t> {
+                std::uint32_t slot;
+                if (!native_input.texture(resource, offset, slot, issue) || slot >= source.texture_slots.size()) {
+                    return {};
+                }
+                const auto index = source.texture_slots[slot].image;
+                return index && *index < image_count ? index : std::nullopt;
+            };
+            const auto start = 36u + 16u * fields.table_38.size();
+            const auto color_image = image(0u, start);
+            if (!color_image) {
+                return {};
+            }
+            const auto half = [](std::uint32_t value) {
+                return iw_model::half_float(static_cast<std::uint16_t>(value));
+            };
+            iw_model::BasicMaterialInput input;
+            input.color = *color_image;
+            input.two_sided = state.two_sided;
+            input.normal_expected = true;
+            input.normal = image(4u, start + 16u);
+            input.scale = {half((control[2] << 4u) & 32752u), half((control[2] >> 7u) & 32752u)};
+            input.angle = half((control[2] >> 22u) << 5u);
+            input.offset = {half(control[3]), half(control[3] >> 16u)};
+            for (std::size_t lane = 0; lane < input.tint.size(); ++lane) {
+                const auto channel = float((tint[0] >> (lane * 8u)) & 255u) / 255.0f;
+                input.tint[lane] = channel * channel;
+            }
+            input.reflectance_word = coefficients[0];
+            input.normal_word = coefficients[1];
+            return input;
+        }
+    }
+
     bool MaterialReader::prepare(diagnostics::Failure &operation_failure, const asset::ModelGeometry *model) {
         return prepare_meshes(
             model ? std::span<const asset::MeshData>(model->meshes) : std::span<const asset::MeshData>{},
@@ -858,9 +959,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &failure,
         const asset::ModelGeometry *model,
         const asset::SceneGeometry *scene) {
+        std::vector<std::optional<iw_model::BasicMaterialInput>> basic_inputs;
+        if (this->options.images && model && this->purpose == MaterialReadPurpose::preview) {
+            basic_inputs.resize(prepared_appearance.materials.size());
+        }
         if (this->options.images) {
             std::vector<bool> needed(prepared_appearance.images.size(),
                 meshes.empty() || this->options.all_images || this->purpose == MaterialReadPurpose::export_fields);
+            for (std::size_t n = 0; n < basic_inputs.size(); ++n) {
+                basic_inputs[n] = basic_slot_input(
+                    this->material_snapshots[n], prepared_appearance.materials[n], needed.size());
+                if (basic_inputs[n]) {
+                    const auto &input = *basic_inputs[n];
+                    needed[input.color] = true;
+                    if (input.normal) {
+                        needed[*input.normal] = true;
+                    }
+                }
+            }
             if (!meshes.empty() && this->purpose == MaterialReadPurpose::preview) {
                 for (std::size_t n = 0; n < prepared_appearance.materials.size(); ++n) {
                     for (const auto &slot : prepared_appearance.materials[n].texture_slots) {
@@ -991,6 +1107,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             asset::MaterialAdaptation adaptation;
             adaptation.candidates.push_back(std::move(binding.resolution));
+            if (index < basic_inputs.size() && basic_inputs[index] &&
+                adaptation.candidates.front().source_preparation != asset::MaterialSourcePreparation::ready) {
+                if (auto basic = iw_model::basic_material_preview(
+                        *basic_inputs[index], description, prepared_appearance.images, adaptation.candidates.front())) {
+                    adaptation.selected = adaptation.candidates.size();
+                    adaptation.candidates.push_back(std::move(*basic));
+                }
+            }
             description.adaptation = std::move(adaptation);
             bindings.push_back(std::move(binding.inspection));
         }
@@ -1021,6 +1145,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (this->cancel.stop_requested()) {
                         failure = diagnostics::cancellation_failure();
                         return false;
+                    }
+                    if (selected.instance->algorithm == iw_model::basic_material_algorithm) {
+                        if (auto vertex = iw_model::basic_material_vertices(mesh, mesh_index, *selected.instance)) {
+                            slot.vertex_candidates.push_back(std::move(*vertex));
+                        }
+                        continue;
                     }
                     asset::MaterialVertexPreparation vertex;
                     vertex.mesh_index = mesh_index;

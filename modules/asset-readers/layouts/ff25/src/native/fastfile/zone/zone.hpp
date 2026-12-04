@@ -188,6 +188,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         terrain,
         /// @brief 地形的 1016 字节根；共享主体后移 8 字节，材质描述行扩展为 52 字节。
         terrain_root1016,
+        /// @brief 1016 字节地形根下独立出现的 128 / 164 字节地表与层布局。
+        terrain_surface128,
         /// @brief Gobo 的 48 字节根，+8 借用共享 40 字节缓冲头。
         gobo_root48,
         /// @brief ComMap 的 520 字节子体，+0x58/+0x60 为 u64 计数与 Gobo 描述符表。
@@ -226,6 +228,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         world_compact_root,
         /// @brief 0xc538 字节 World；材质与图像槽分别在 +0x7690/+0x7698，之后字段后移八字节。
         world_rootc538,
+        /// @brief FF25 MP 的 0xbeb0 World 主体，天气头缩短并重排其后的字段。
+        world_rootbeb0,
         /// @brief SoundBankTransient 的 72 字节根与 +0x38 条目计数，保留旧 64 字节配方。
         soundbank_root72,
         /// @brief 原生 MapInfo 的 256 字节根；子字段偏移沿用 240 字节布局。
@@ -242,6 +246,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         scriptable_hud192,
         /// @brief GameMode 在 +0x20 插入 8 字节标量，后续原生引用整体后移。
         game_mode_root384,
+        /// @brief GameMode 的 392 字节根，末尾原生引用位于 +0x178。
+        game_mode_root392,
+        /// @brief OperatorSkin 的 216 字节根，+0x80 起的尾部引用沿新布局读取。
+        operator_skin_root216,
         /// @brief 武器蓝图属性块前新增 8 字节标量，根扩展为 0x218 字节。
         blueprint_root536,
         /// @brief 已由原生整根读取与空子闭包核验的扩展标量大小。
@@ -252,6 +260,72 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         cinematic_motion_root1336,
         /// @brief SfxPkg 的 0x880 字节子体，含独立的 0x200 字节表。
         sfx_body880,
+        /// @brief 112 字节材质根保留原引用顺序，technique 判别值及后续字段整体前移 8 字节。
+        material_root112,
+        /// @brief ParticleSystem 的 48 字节标签组头。
+        particle_tagged_group48,
+        /// @brief ParticleSystem 标签 74 的 128 字节正文。
+        particle_tag74_body128,
+        /// @brief ParticleSystem 标签 76 的 112 字节正文。
+        particle_tag76_body112,
+        /// @brief MapInfo 264 字节根在 +0x100 声明一个附加字符串。
+        mapinfo_root264,
+        // 当前 sndmodifier 根固定读取 216 字节并移动尾部引用槽。
+        modifier_root216,
+        // 存在信封引用的原生声音库表使用后移的 16 字节修改器槽。
+        soundbank_envelope_properties,
+        // 现装 VectorField 的两个载荷联合分支入口均前移 8 字节。
+        vector_field_payload_offsets,
+        // 现装 PbgPostFxBundle 使用 0x17a18 字节根和五个尾部图像引用。
+        postfx_root17a18,
+        /// @brief 224 字节 Scriptable 根在 +0x80 保存可空的独立表引用，后续字段后移。
+        scriptable_root224,
+        /// @brief 声音 HDR 包络的 32 字节根及两组样本表。
+        sound_hdr_envelope_root32,
+        /// @brief XModel 的 48 字节私有块只有两组定长行，元素计数移至 +0x28。
+        model_packed48,
+        /// @brief 脚步贴花根为 6680 字节，每组同时携带材质和粒子引用。
+        footstep_decal_root6680,
+        /// @brief Weather 根为 168 字节，曲线描述及后续资源槽提前 16 字节。
+        weather_root168,
+        /// @brief 新版 MP WeatherState 使用 440 字节根，曲线描述位于 +0x40，内嵌状态位于 +0x60。
+        weather_state440_mp,
+        /// @brief WaterVis 根扩展至 528 字节，图像和粒子槽后移 8 字节。
+        water_vis_root528,
+        /// @brief 地图实体体积贴花 112 字节行，材质与遮罩在行首。
+        map_entity_decal112,
+        /// @brief MapEnts 私有 24 字节行的 +0x10 载荷以字节为计数单位。
+        map_entity_byte_payload,
+        /// @brief MapEnts 的原水动态表使用 932 字节行。
+        map_entity_water_rows932,
+        /// @brief 新版 SndBreathState 根为 40 字节，原统计行与引用行分别序列化。
+        sound_breath_state_root40,
+        /// @brief MP Camera 的 1472 字节根及七组原参数表。
+        camera_root1472,
+        /// @brief 场景灯与粒子灯共用的 +0x18 附属块采用现版 MP 的 88 字节布局。
+        light_auxiliary88,
+        /// @brief 现版 MP 武器参数根为 0x5568 字节，包含重定位后的原引用表。
+        weapon_tunables_root21864,
+        /// @brief 现版 MP 的 XAnimSetState 保留 144 字节根，尾表采用 24 字节行。
+        xanim_state_tail24,
+        /// @brief 现版 MP 动画事件表及选择项 4、8、10、16 的扩展载荷。
+        xanim_event_expanded_mp,
+        /// @brief 144 字节根的过渡行也可从 +0x28 读取事件数。
+        xanim_transition_count28,
+        /// @brief 现版 MP SightConfig 的数组采用 168 字节行和 +0x38 选择项。
+        sight_shape_row168,
+        /// @brief 现版 MP 的 72 字节 TimeLapseSky 根重排采样、标识和图像表。
+        timelapse_tables_reordered,
+        /// @brief 现版 MP CinematicMotion 的 1400 字节根。
+        cinematic_motion_root1400,
+        /// @brief 现版 MP SfxPackage 的 0x890 字节子块和重定位的尾表。
+        sfx_body890,
+        /// @brief 现版 MP Mayhem 的 128 字节根及三组缓冲表。
+        mayhem_root128,
+        /// @brief 现版 MP 的 Scriptable 选择项 0x5b 包含 32 字节原始载荷。
+        scriptable_event91_body32,
+        /// @brief 现版 MP 的 176 字节 AI Interaction 根将数据表移到 +0x90。
+        ai_interaction_root176,
         count
     };
     using WireLayoutMask = std::bitset<static_cast<std::size_t>(WireLayout::count)>;
@@ -379,6 +453,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         /// @brief 仅保存目标发生项读取单元成功提交的字段位置和编码。
         ObservedFields observed_fields;
         ObservedStructures observed_structures;
+        /// @brief 记录已核验的 MP WeatherState 根，和相同大小的 SP 布局区分。
+        std::map<View, bool> compact_mp_weather_states;
+        /// @brief 已核验的 TimeLapseSky 根使用重排后的采样和图像表。
+        std::map<View, bool> reordered_timelapse_roots;
         /// @brief 目标读取单元在 stream 11 分配、没有读取盘面字节的范围。
         std::set<std::size_t> observed_initializations;
         std::map<BindingKey, AssetReference> asset_references;
@@ -585,6 +663,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             diagnostics::Failure &operation_failure) const;
         bool owns(View view) const {
             return view.owner == this->data.owner;
+        }
+        /// @brief 已发布的根是否使用 MP 的紧凑天气状态布局。
+        bool compact_mp_weather_state(View view) const {
+            return data.compact_mp_weather_states.contains(view);
+        }
+        /// @brief 查询已提交的原生读取单元选择的 TimeLapseSky 表顺序。
+        bool reordered_timelapse_root(View view) const {
+            return data.reordered_timelapse_roots.contains(view);
         }
         bool resolve(View,
             std::size_t field,
@@ -1084,6 +1170,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     bool walk_terrain(Context &, diagnostics::Failure &operation_failure);
     bool map_inputs_supports(std::uint32_t kind);
     bool walk_map_inputs(Context &, diagnostics::Failure &operation_failure);
+    /// @brief 读取场景灯与粒子灯共有的 +0x18 原始附属块。
+    bool read_light_auxiliary(Context &, View, bool allow_expanded, std::uint32_t reader_rva, diagnostics::Failure &);
+    /// @brief 读取 World 或 ComMap 内 280 字节灯记录的原始引用及附属块。
+    /// @param[in] allow_expanded_auxiliary 调用者已核对该原始布局允许 88 字节附属块。
+    bool read_map_light_record(Context &, View, bool allow_expanded_auxiliary, diagnostics::Failure &);
     bool vm_world_supports(std::uint32_t kind);
     bool environment_inputs_supports(std::uint32_t kind);
     bool walk_environment_inputs(Context &, diagnostics::Failure &operation_failure);

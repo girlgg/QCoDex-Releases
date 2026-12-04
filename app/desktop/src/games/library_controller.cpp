@@ -298,21 +298,10 @@ namespace qcodex::desktop {
                             selected = true;
                         }
                     }
-                    UiText diagnostics;
-                    for (std::size_t n = 0; n < (std::min)(folder.diagnostics.size(), std::size_t{20}); ++n) {
-                        const auto &d = folder.diagnostics[n];
-                        if (n) {
-                            diagnostics += "\n";
-                        }
-                        diagnostics += QString::fromStdWString(d.path.lexically_relative(folder.root).native()) + ": " +
-                            text(d.code) + " — " + text(d.message);
-                    }
                     rows.push_back(QVariantMap{{"id", text(folder.id)},
                         {"name", text(folder.display_name)},
                         {"root", QString::fromStdWString(folder.root.native())},
-                        {"selected", selected},
-                        {"diagnosticCount", qulonglong(folder.diagnostics.size())},
-                        {"diagnostics", diagnostics}});
+                        {"selected", selected}});
                 }
                 emit libraryChanged();
             }

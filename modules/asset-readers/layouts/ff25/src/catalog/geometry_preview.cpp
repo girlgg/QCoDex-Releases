@@ -6,6 +6,7 @@
 #include "record.hpp"
 #include "../native/models.hpp"
 #include "../native/material_model_source.hpp"
+#include "../native/material_layout.hpp"
 #include "../native/world.hpp"
 #include "../native/world_geometry.hpp"
 #include "../native/world_source.hpp"
@@ -1035,7 +1036,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!world_graph.resolve(world_header, 8, world, failure)) {
                 return false;
             }
-            if (!world || (world->size != 0xc528 && world->size != 0xc530 && world->size != 0xc538)) {
+            if (!world || (world->size != 0xc528 && world->size != 0xc530 && world->size != 0xc538 && world->size != 0xbeb0)) {
                 failure = {"unsupported_layout", "FF25 alternate environment has an unverified World layout"};
                 return false;
             }
@@ -1155,7 +1156,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 !collision_graph.bytes(collision, collision_fields, failure)) {
                 return false;
             }
-            if (!world || (world->size != 0xc528 && world->size != 0xc530 && world->size != 0xc538) ||
+            if (!world || (world->size != 0xc528 && world->size != 0xc530 && world->size != 0xc538 && world->size != 0xbeb0) ||
                 collision_fields.size() != 0x2220) {
                 failure = {"unsupported_layout", "FF25 directional light namespace has an unverified source layout"};
                 return false;
@@ -3931,6 +3932,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return 0x6ac8;
             case 0xc528:
                 return 0x7c80;
+            case 0xbeb0:
             case 0xc530:
                 return 0x7c88;
             case 0xc538:
@@ -5320,15 +5322,19 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     if (!wrapper || (mask_index != use_code_mask && !mask)) {
                         continue;
                     }
+                    const auto *material_root = native::material_layout(wrapper->size);
+                    if (!material_root) {
+                        continue;
+                    }
                     ff::ByteSpan material_header;
                     if (!graph.bytes(*wrapper, material_header, failure)) {
                         return false;
                     }
-                    if (material_header.size() < 40 ||
-                        ff::zone::decode<std::uint64_t>(material_header.subspan(24, 8)) != 0x01000000) {
+                    if (ff::zone::decode<std::uint64_t>(material_header.subspan(material_root->offset(0x18), 8)) !=
+                        0x01000000) {
                         continue;
                     }
-                    if (!graph.asset_field(*wrapper, 32, 125, material, failure)) {
+                    if (!graph.asset_field(*wrapper, material_root->offset(0x20), 125, material, failure)) {
                         return false;
                     }
                     if (!material || material->size != 128) {
@@ -6133,25 +6139,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             : model_options->native_fields ? ff::PackageRequest::DependencySelection::unique
                                            : ff::PackageRequest::DependencySelection::equal_values;
         // 实际预览材质读取借用严格离线程序源，等值核验的输入租约由结果拥有。
-        std::optional<native::Streams> dependency_streams;
-        native::ShaderReader dependency_shaders(installation, this->cdn, dependency_streams, stop);
         const auto *scene_options = std::get_if<asset::SceneReadOptions>(&requested);
         if (scene_options && scene_options->environment_member) {
             operation_failure = {
                 "scene_environment_unavailable", "This source has no selectable world environment member table"};
             return false;
         }
-        const bool material_values = (!model_options || !model_options->native_fields) &&
-            std::visit([](const auto &options) {
-                return options.materials || options.shaders || options.images || options.inspect_materials;
-            }, requested);
         ff::PackageRequest request(packages,
             installation,
             references,
             stop,
             progress,
-            dependency_selection,
-            material_values ? &dependency_shaders : nullptr);
+            dependency_selection);
         std::optional<asset::GeometryPreviewSource> prepared;
         asset::GeometryPreviewSource initial_value;
         diagnostics::Failure initial_failure;
@@ -6734,7 +6733,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 native::ShaderReader shaders(installation, this->cdn, streams, stop);
                 transients.emplace(packages, installation, graph, *record.name_key, stop);
                 {
-                    native::MaterialReader reader(*graph, stop, programs, &shaders);
+                    native::MaterialReader reader(*graph, stop, programs);
                     reader.request_reference_world_surface();
                     reader.request_reference_world_spline(ref);
                     if (diagnostics::Failure attempt_2_failure; ![&]() -> bool {
@@ -6862,9 +6861,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         world_companion_leases.push_back(companion.source_lease());
                         return true;
                     };
-                    // 同图碰撞记录也按冻结目录中的完整原生 TechSet 比较相同定义。
+                    // 同图碰撞记录在相同冻结目录中按原生 TechSet 键读取。
                     ff::PackageRequest companion_request(
-                        request, graph->zones().front(), ff::PackageRequest::DependencySelection::unique, &shaders);
+                        request, graph->zones().front(), ff::PackageRequest::DependencySelection::unique);
                     std::shared_ptr<const ff::PackageGraph> sky_graph;
                     ff::zone::View collision{};
                     asset::AssetRef collision_source;
@@ -6895,7 +6894,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             result->scene.diagnostics.push_back({state_failure.code,
                                 localization::Text("FF25 alternate map environment: ") + state_failure.message});
                         }
-                        native::MaterialReader sky_materials(*sky_graph, stop, programs, &shaders);
+                        native::MaterialReader sky_materials(*sky_graph, stop, programs);
                         std::optional<WorldSkyBlendVision> sky_blend_vision;
                         if (read_world_sky(companion_request,
                                 *sky_graph,

@@ -9,7 +9,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
         a.primary_smoothness_scale = params.source_native_primary_smoothness_scale;
     }
     if ((params.l0_words.y&0x40000u)!=0u) {
-        qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words,params.l0_r89,s.uv);
+        qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
         // Uniform feature branch; sample before any varying validity return.
         float4 direction_sample=sample_l0_direction(uv.value);
         precise float sign=select(!s.front_facing&&((params.prefix.y&4096u)!=0u),-1.0,1.0);

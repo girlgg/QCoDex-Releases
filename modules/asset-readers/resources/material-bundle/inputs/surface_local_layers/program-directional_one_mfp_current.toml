@@ -176,7 +176,7 @@ when = {resource=85,word=0,bits_any=0x2000}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223", "89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d", "4f0c1853813c2515ae96b6189ab696f2f49ac698f445674012639c647114e56f"]
+shader_keys = ["1d9a68cfd7b3281a", "77deb3e1e9f05dab", "0772929219327b97"]
 view = "linear"
 required = true
 
@@ -196,8 +196,7 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
-shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+owner = "resolve"
 view = "linear"
 required = true
 
@@ -219,9 +218,14 @@ when = {resource=85,word=1,bits_set=0x00040000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "54dbf48b5fe52d428ff8e935565df6e38d8b7a1a2d22cf58ed77720c9cf30efd"
-vs = "74b36341bb518b11605cd2ea8493736f2b4420f25443f8e6c7508aa971ade2b2"
+ps = "79f37ffbfb6dd46a"
+vs = "7e152978234907db"
 
 [[data.passes.alternatives]]
-ps = "2f91dbd8ae595bbd181274df64def84ae00240345abd7c8fc34abb2966d53188"
-vs = "90f06aa0e50538ffd3d47df26cd5765adf4774c924b286dd5b66a34e4c05c14d"
+ps = "787df912aaade058"
+vs = "3365406fb48fcf7c"
+
+# 当前普通模型深度阶段保留 R74 红通道和顶点颜色的覆盖计算。
+[[data.passes.alternatives]]
+ps = "7d64ce998c3d7e6a"
+vs = "715de7d6072a43d2"

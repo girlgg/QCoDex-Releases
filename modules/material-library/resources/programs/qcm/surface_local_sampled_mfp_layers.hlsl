@@ -4,7 +4,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     bool resident[3] = {false,false,false};
     if ((params.l0_words.y & 0x1000u) != 0u && (params.l0_words.x & 0x10000u) != 0u
         && (params.l0_r86.z & 0x00ff0000u) != 0u) {
-        qcm_F323Uv uv = qcm_local_layer_uv(params.l0_words,params.l0_r89,s.uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
         samples[0] = sample_l0_mfp(uv.value);
         resident[0] = engine_l0_mfp_is_resident();
     }

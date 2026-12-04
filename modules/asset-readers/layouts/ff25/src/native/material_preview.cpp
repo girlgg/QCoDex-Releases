@@ -241,7 +241,7 @@ namespace qcodex::asset_readers::ff25::native {
                     "message.material-preview.preview_source_projection_differs_from_its_authored_inputs")};
             return false;
         }
-        MaterialPacket packet(raw, appearance.images.size());
+        const auto packet = MaterialPacket::program_inputs(raw, appearance.images.size());
         MaterialDemand demand(raw, packet);
         if (!demand.initialize(selection.inputs, operation_failure)) {
             return false;

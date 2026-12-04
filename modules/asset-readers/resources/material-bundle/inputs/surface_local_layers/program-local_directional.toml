@@ -388,13 +388,13 @@ when = {resource=85,word=1,bits_set=0x00040000}
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "931af26fc050c669540e683ad188f820daa145f52f5bdcc1b00fc16ed6adfb4b"
-vs = "48952840182a7d505ff3b0cb125f0e27b7d816f0ae741f43d31252fe6ef90621"
+ps = ""
+vs = ""
 
 # Native 54db consumes the current record +172 selector, +344 coverage binding
 # and primary UV; four derivative-offset red samples multiply the selected
 # native colour channel. Native sample thresholds/MRT remain outside this
 # local preview's existing explicit cutoff policy.
 [[data.passes.alternatives]]
-ps = "54dbf48b5fe52d428ff8e935565df6e38d8b7a1a2d22cf58ed77720c9cf30efd"
-vs = "74b36341bb518b11605cd2ea8493736f2b4420f25443f8e6c7508aa971ade2b2"
+ps = "79f37ffbfb6dd46a"
+vs = "7e152978234907db"

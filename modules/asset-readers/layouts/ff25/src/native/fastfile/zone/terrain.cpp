@@ -43,7 +43,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool layer(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool mesh(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool index_row(Context &ctx, View object, diagnostics::Failure &operation_failure);
-        bool chunks(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool descriptors(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool part(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool descriptor_tail(Context &ctx, View object, diagnostics::Failure &operation_failure);
@@ -65,18 +64,38 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
             return field_array(ctx, object, 0x30, Count::U32(0x2c), 2, true, 0x1ed3200, operation_failure, {});
         }
+        /** @brief 按地表行的已核验布局读取嵌入缓冲和声明资源。 */
         bool layer(Context &ctx, View object, diagnostics::Failure &operation_failure) {
+            const bool extended_surface = object.size == 128;
+            const std::size_t layer_stride = extended_surface ? 164 : 116;
             if (!ctx.with_stream(13, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
-                return field_array(ctx, object, 0x20, Count::U32(0x1c), 116, true, 0x1ed30b0, operation_failure, {});
+                return field_array(
+                    ctx, object, 0x20, Count::U32(0x1c), layer_stride, true, 0x1ed30b0, operation_failure);
             }, operation_failure)) {
                 return false;
             }
 
-            qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-            if (!ctx.subview(object, 0x30, 56, read_1, operation_failure, 0x1ed3200)) {
+            View buffer;
+            if (!ctx.subview(object, 0x30, 56, buffer, operation_failure, 0x1ed3200) ||
+                !layer_buffer(ctx, buffer, operation_failure)) {
                 return false;
             }
-            return layer_buffer(ctx, read_1, operation_failure);
+            if (!extended_surface) {
+                return true;
+            }
+
+            // MP 01d8a965–01d8a9ed：+0x70 的 48 字节行按 +0x68 计数，行首是 kind 58 引用。
+            return field_array(ctx,
+                object,
+                0x70,
+                Count::U32(0x68),
+                48,
+                false,
+                0x1d8a965,
+                operation_failure,
+                [](Context &ctx, View row, diagnostics::Failure &operation_failure) -> bool {
+                return ctx.asset_pointer(row, 0, 58, 0x1c97b50, operation_failure);
+            });
         }
         bool mesh(Context &ctx, View object, diagnostics::Failure &operation_failure) {
             if (!material(ctx, object, operation_failure)) {
@@ -88,7 +107,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool index_row(Context &ctx, View object, diagnostics::Failure &operation_failure) {
             return field_array(ctx, object, 0, Count::U32(8), 2, false, 0x1ed4fd0, operation_failure, {});
         }
-        bool chunks(Context &ctx, View object, diagnostics::Failure &operation_failure) {
+        bool chunks(Context &ctx, View object, bool root1016, diagnostics::Failure &operation_failure) {
             const auto rva = 0x1ed3c90;
             if (!field_array(ctx, object, 0, Count::U32(0x10), 40, false, rva, operation_failure, gpu_buffer)) {
                 return false;
@@ -202,8 +221,45 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            return field_array(
-                ctx, object, 0x198 + shift, Count::U32(0x194 + shift), 112, true, rva, operation_failure, layer);
+            const auto surface_pointer_offset = 0x198 + shift;
+            const auto surface_count_offset = 0x194 + shift;
+            if (!root1016) {
+                return field_array(ctx,
+                    object,
+                    surface_pointer_offset,
+                    Count::U32(surface_count_offset),
+                    112,
+                    true,
+                    rva,
+                    operation_failure,
+                    layer);
+            }
+
+            // MP 01d8bf0c–01d8bf3c 以 128 字节读入原地表行并逐项推进。旧 1016 字节根仍有 112 字节行。
+            // 仅在原引用要求读取本地行且计数非零时选择步长。
+            if (!auxiliary::deferred_array(ctx,
+                    object,
+                    surface_pointer_offset,
+                    true,
+                    rva,
+                    [&](Context &ctx, auxiliary::ExtentValue &extent, diagnostics::Failure &operation_failure) -> bool {
+                std::uint32_t count;
+                if (!ctx.field(object, surface_count_offset, count, operation_failure, rva)) {
+                    return false;
+                }
+                const std::size_t stride = count != 0 && ctx.alternative(WireLayout::terrain_surface128) ? 128 : 112;
+                extent = {count, stride};
+                return true;
+            },
+                    layer,
+                    operation_failure)) {
+                return false;
+            }
+            ctx.observe_field(object,
+                surface_count_offset,
+                {.kind = ObservedField::Kind::unsigned_integer, .width = 4, .reader = rva});
+            ctx.set_array_count_source(object, surface_pointer_offset, surface_count_offset, 4, 0);
+            return true;
         }
         bool descriptors(Context &ctx, View object, diagnostics::Failure &operation_failure) {
             const auto rva = 0x1ed3970;
@@ -284,14 +340,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return buffer(c, read_1, operation_failure);
             });
         }
-        bool expanded_terrain_body(Context &c, View v, diagnostics::Failure &operation_failure) {
+        bool expanded_terrain_body(Context &c, View v, bool root1016, diagnostics::Failure &operation_failure) {
             constexpr auto rva = 0x1f4c4b0;
             return c.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
                 qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
                 if (!c.subview(v, 0x18, 472, read_1, operation_failure, 0x1f49ea0)) {
                     return false;
                 }
-                if (!chunks(c, read_1, operation_failure)) {
+                if (!chunks(c, read_1, root1016, operation_failure)) {
                     return false;
                 }
 
@@ -437,7 +493,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (!ctx.subview(object, 0x18, 416, read_1, operation_failure, 0x1ed3c90)) {
                     return false;
                 }
-                if (!chunks(ctx, read_1, operation_failure)) {
+                if (!chunks(ctx, read_1, false, operation_failure)) {
                     return false;
                 }
 
@@ -587,7 +643,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (root1016 && !c.subview(v, 8, 1008, body, operation_failure, 0x1f4c4b0)) {
                     return false;
                 }
-                if (!expanded_terrain_body(c, body, operation_failure)) {
+                if (!expanded_terrain_body(c, body, root1016, operation_failure)) {
                     return false;
                 }
 

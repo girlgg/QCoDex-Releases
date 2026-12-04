@@ -139,10 +139,7 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
     const CodNativeProgram &cod_scope_optical_native() {
-        static const CodNativeProgram value{"ff25.scope.optical.902b.sp",
-            qualify_scope_optical,
-            {{"ps", false, {"902b21ec4c700a0e52e13cfc51f0910bc117238b0c26a5b1896dc3cdf96a8b1e"}},
-                {"vs", false, {"f4319304fc05d41bfa7f7aa177822e5d6afe301b5fa29978a8fe08f4eff1bb13"}}}};
+        static const CodNativeProgram value{"ff25.scope.optical.902b.sp", qualify_scope_optical};
         return value;
     }
     const CodProgramImages &cod_scope_optical_images() {

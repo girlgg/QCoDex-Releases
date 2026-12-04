@@ -11,7 +11,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
         if ((words[k].y & 0x1000u) == 0u || (words[k].x & 0x10000u) == 0u
             || (r86[k].z & 0x00ff0000u) == 0u) { continue; }
         float2 source_uv = (words[k].x & 0x200000u) != 0u ? s.uv_layers[1] : s.uv;
-        qcm_F323Uv uv = qcm_local_layer_uv(words[k],r89[k],source_uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(words[k], r89[k], s, k, source_uv);
         if (k == 0u) { samples[k] = sample_l0_mfp(uv.value); resident[k] = engine_l0_mfp_is_resident(); }
         else if (k == 1u) { samples[k] = sample_l1_mfp(uv.value); resident[k] = engine_l1_mfp_is_resident(); }
         else { samples[k] = sample_l2_mfp(uv.value); resident[k] = engine_l2_mfp_is_resident(); }
@@ -26,7 +26,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
         a.primary_smoothness_scale = params.source_native_primary_smoothness_scale;
     }
     if ((params.l0_words.y&0x40000u)!=0u) {
-        qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words,params.l0_r89,s.uv);
+        qcm_F323Uv uv=qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
         // Uniform feature branch; sample before any varying validity return.
         float4 direction_sample=sample_l0_direction(uv.value);
         precise float sign=select(!s.front_facing&&((params.prefix.y&4096u)!=0u),-1.0,1.0);

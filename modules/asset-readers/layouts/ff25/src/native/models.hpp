@@ -47,7 +47,8 @@ namespace qcodex::asset_readers::ff25::native {
         asset::ModelGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token,
-        ModelAssemblyPurpose purpose = ModelAssemblyPurpose::model);
+        ModelAssemblyPurpose purpose = ModelAssemblyPurpose::model,
+        bool allow_unresolved_materials = false);
     bool static_model_lod_distances(const fastfile::PackageGraph &,
         fastfile::zone::View,
         std::vector<float> &operation_output,

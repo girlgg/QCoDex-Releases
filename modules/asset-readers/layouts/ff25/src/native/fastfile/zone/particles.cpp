@@ -96,6 +96,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             case 79: {
             }
             case 80: {
+            }
+            case 81: {
                 kind = 58;
                 rva = 0x1df1a50;
                 break;
@@ -222,8 +224,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             {78, 0x80, 0, 0, 0x50, 0x1e89e90},
             {79, 0x80, 0, 0, 0x50, 0x1e89fc0},
             {80, 0x80, 0, 0, 0x50, 0x1e8a0f0},
+            {81, 0x80, 0, 0, 0x50, 0x1d34080},
         };
-        bool tagged(Context &c, View descriptor, diagnostics::Failure &operation_failure) {
+        constexpr std::size_t expanded_tagged_group_size = 48;
+
+        bool tagged(Context &c, View descriptor, bool expanded_group, diagnostics::Failure &operation_failure) {
             std::uint16_t tag;
             if (!c.field<std::uint16_t>(descriptor, 18, tag, operation_failure, 0x1e821d0)) {
                 return false;
@@ -238,14 +243,24 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
             if (const auto it = std::ranges::find(tag_readers, tag, &TagReader::tag); it != std::end(tag_readers)) {
                 const auto r = *it;
-                return block(c,
+                return auxiliary::deferred_array(c,
                     descriptor,
                     0,
-                    1,
-                    r.size,
                     true,
                     0x1e821d0,
-                    operation_failure,
+                    [r, expanded_group](Context &source, auxiliary::ExtentValue &extent, diagnostics::Failure &) {
+                        auto size = r.size;
+                        // 现装 48 字节组的 tag 表 0x1df8a10：74 的数组消费者 0x1e44116 步进 0x80，
+                        // 76 的 0x1e440b6 步进 0x70。两者均从模块 +0x50 核验嵌套引用。
+                        if (r.tag == 74 && (expanded_group || source.alternative(WireLayout::particle_tag74_body128))) {
+                            size = 128;
+                        } else if (r.tag == 76 &&
+                            (expanded_group || source.alternative(WireLayout::particle_tag76_body112))) {
+                            size = 112;
+                        }
+                        extent = {1, size};
+                        return true;
+                    },
                     [r](Context &c, View v, diagnostics::Failure &operation_failure) -> bool {
                     if (r.tag == 2) {
                         if (!nested(c, v, r.nested, r.tag, operation_failure)) {
@@ -264,7 +279,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
 
                     return true;
-                });
+                },
+                    operation_failure);
             }
             std::size_t size = 0;
             Child child;
@@ -388,7 +404,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         return false;
                     }
 
-                    if (!block(c, v, 24, 1, 64, false, 0x1e87e10, operation_failure)) {
+                    if (!read_light_auxiliary(c, v, true, 0x1e87e10, operation_failure)) {
                         return false;
                     }
 
@@ -456,8 +472,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             return block(c, descriptor, 0, 1, size, true, 0x1e821d0, operation_failure, child);
         }
-        bool tagged_row(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (!tagged(c, v, operation_failure)) {
+        bool tagged_row(Context &c, View v, bool expanded_group, diagnostics::Failure &operation_failure) {
+            if (!tagged(c, v, expanded_group, operation_failure)) {
                 return false;
             }
 
@@ -467,11 +483,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             return block(c, v, 8, read_1, 10, true, 0x1e820b0, operation_failure);
         }
-        bool tagged_rows(Context &c, View v, diagnostics::Failure &operation_failure) {
-            return signed_block(c, v, 0, 8, 32, true, 0x1e845b0, operation_failure, tagged_row);
-        }
         bool tagged_groups(Context &c, View v, diagnostics::Failure &operation_failure) {
-            return block(c, v, 0, 3, 16, true, 0x1e8ba80, operation_failure, tagged_rows);
+            const bool expanded_group = v.size == expanded_tagged_group_size;
+            const auto read_row = [expanded_group](Context &source, View row, diagnostics::Failure &failure) {
+                return tagged_row(source, row, expanded_group, failure);
+            };
+            return block(c,
+                v,
+                0,
+                3,
+                16,
+                true,
+                0x1e8ba80,
+                operation_failure,
+                [&](Context &source, View rows, diagnostics::Failure &failure) {
+                    return signed_block(source, rows, 0, 8, 32, true, 0x1e845b0, failure, read_row);
+                });
         }
         bool component(Context &c, View v, diagnostics::Failure &operation_failure) {
             std::int32_t read_1;
@@ -508,7 +535,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!block(c, v, 8, a, 32, true, 0x1e80080, operation_failure, tagged_groups)) {
+            if (!auxiliary::deferred_array(c,
+                    v,
+                    8,
+                    true,
+                    0x1e80080,
+                    [a](Context &source, auxiliary::ExtentValue &extent, diagnostics::Failure &) {
+                        // 0x1d31e6a 与 0x20d543d 每组读取 48 字节，组内描述符表仍用原尺寸。
+                        const auto count = static_cast<std::size_t>(a);
+                        const std::size_t stride =
+                            count && source.alternative(WireLayout::particle_tagged_group48) ? expanded_tagged_group_size : 32;
+                        extent = {count, stride};
+                        return true;
+                    },
+                    tagged_groups,
+                    operation_failure)) {
                 return false;
             }
 

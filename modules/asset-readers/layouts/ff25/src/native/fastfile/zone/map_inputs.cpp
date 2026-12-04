@@ -191,7 +191,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool body_1e06e50(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool body_1e07190(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool body_1e07470(Context &ctx, View object, diagnostics::Failure &operation_failure);
-        bool body_1e31440(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool body_1e31880(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool spawn_rows72(Context &ctx, View object, diagnostics::Failure &operation_failure);
         bool body_1e76680(Context &ctx, View object, diagnostics::Failure &operation_failure);
@@ -354,7 +353,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
             }
-            if (!counted(ctx, object, tail(0x60), tail(0x5c), 280, false, 0x1e067e0, operation_failure, body_1e31440)) {
+            const auto light_record = [descriptors](Context &source, View row, diagnostics::Failure &failure) {
+                return read_map_light_record(source, row, descriptors, failure);
+            };
+            if (!counted(ctx, object, tail(0x60), tail(0x5c), 280, false, 0x1e067e0, operation_failure, light_record)) {
                 return false;
             }
 
@@ -370,7 +372,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
 
-            if (!counted(ctx, object, tail(0xe0), tail(0x5c), 280, false, 0x1e067e0, operation_failure, body_1e31440)) {
+            if (!counted(ctx, object, tail(0xe0), tail(0x5c), 280, false, 0x1e067e0, operation_failure, light_record)) {
                 return false;
             }
 
@@ -517,29 +519,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
 
             return true;
-        }
-        bool body_1e31440(Context &ctx, View object, diagnostics::Failure &operation_failure) {
-            if (!fixed(ctx, object, 0, 72, false, 0x1e31440, operation_failure, no_children)) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(object, 8, 43, 0x1e2f6c0, operation_failure)) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(object, 0x10, 309, 0x1e2e6e0, operation_failure)) {
-                return false;
-            }
-
-            if (!fixed(ctx, object, 0x18, 64, false, 0x1e31440, operation_failure, no_children)) {
-                return false;
-            }
-
-            if (!ctx.asset_pointer(object, 0x20, 171, 0x1dfd150, operation_failure)) {
-                return false;
-            }
-
-            return fixed(ctx, object, 0x108, 72, false, 0x1e31440, operation_failure, collision_planes);
         }
         bool body_1e31880(Context &ctx, View object, diagnostics::Failure &operation_failure) {
             for (const auto [slot, at, stride] : {std::tuple{8, 0, 16}, std::tuple{16, 1, 1}, std::tuple{24, 2, 12}}) {
@@ -1906,21 +1885,31 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             // 2376B根的1e0d3a0读完typed槽后，按mark条件读取+8指向的28B。
             return owner.size != 2376 || fixed(c, v, 8, 28, true, 0x1e0d3a0, operation_failure, {});
         }
-        bool entity_1e803c0(Context &c, View v, [[maybe_unused]] View owner, diagnostics::Failure &operation_failure) {
-            return counted(c,
+        bool entity_1e803c0(Context &c, View v, View owner, diagnostics::Failure &operation_failure) {
+            // 新版 MP 0x1cbeb50、0x207d4c0 的 112 字节行按顺序解析材质和贴花遮罩。
+            return map_array(c,
                 v,
                 0,
-                8,
-                104,
                 false,
                 0x1e803c0,
+                [&](Context &c, ExtentValue &extent, diagnostics::Failure &failure) {
+                    std::uint32_t count;
+                    if (!c.field<std::uint32_t>(v, 8, count, failure, 0x1e803c0)) {
+                        return false;
+                    }
+                    const auto stride =
+                        count && owner.size == 2424 && c.alternative(WireLayout::map_entity_decal112) ? 112u : 104u;
+                    extent = {count, stride};
+                    return true;
+                },
                 operation_failure,
                 [&](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                if (!c.asset_pointer(row, 64, 10, 0x1e292d0, operation_failure)) {
+                const auto material_slot = row.size == 112 ? 0u : 64u;
+                if (!c.asset_pointer(row, material_slot, 10, 0x1e292d0, operation_failure)) {
                     return false;
                 }
 
-                return c.asset_pointer(row, 72, 126, 0x1e80050, operation_failure);
+                return c.asset_pointer(row, material_slot + 8, 126, 0x1e80050, operation_failure);
             });
         }
         bool entity_1f46780_row(
@@ -2012,9 +2001,24 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return entity_1ec6c40_row(c, row, owner, operation_failure);
             });
         }
-        bool entity_1f70470_row(
-            Context &c, View v, [[maybe_unused]] View owner, diagnostics::Failure &operation_failure) {
-            return counted(c, v, 16, 8, 2, false, 0x1f70470, operation_failure, {});
+        bool entity_1f70470_row(Context &c, View v, View owner, diagnostics::Failure &operation_failure) {
+            // 当前 MP 0x1db25cd、0x214060d 直接传递 +8 的字节数。
+            return map_array(c,
+                v,
+                16,
+                false,
+                0x1f70470,
+                [&](Context &c, ExtentValue &extent, diagnostics::Failure &failure) {
+                    std::uint32_t count;
+                    if (!c.field<std::uint32_t>(v, 8, count, failure, 0x1f70470)) {
+                        return false;
+                    }
+                    const auto stride =
+                        count && owner.size == 2424 && c.alternative(WireLayout::map_entity_byte_payload) ? 1u : 2u;
+                    extent = {count, stride};
+                    return true;
+                },
+                operation_failure);
         }
         bool entity_1f70940(Context &c, View v, [[maybe_unused]] View owner, diagnostics::Failure &operation_failure) {
             if (!counted(c, v, 0, 76, 1, false, 0x1f70940, operation_failure, {})) {
@@ -2509,7 +2513,23 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
 
             if (!c.with_stream(14, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
-                return counted(c, v, 1704 + shift, 1632 + shift, 928, true, 0x1ed15a0, operation_failure, {});
+                // 当前 MP 0x877a466、0x877a984 逐行访问并上传 932 字节水动态记录。
+                return map_array(c,
+                    v,
+                    1704 + shift,
+                    true,
+                    0x1ed15a0,
+                    [&](Context &c, ExtentValue &extent, diagnostics::Failure &failure) {
+                        std::uint32_t count;
+                        if (!c.field<std::uint32_t>(v, 1632 + shift, count, failure, 0x1ed15a0)) {
+                            return false;
+                        }
+                        const auto stride = count && shift && c.alternative(WireLayout::map_entity_water_rows932)
+                            ? 932u : 928u;
+                        extent = {count, stride};
+                        return true;
+                    },
+                    operation_failure);
             }, operation_failure)) {
                 return false;
             }
@@ -3198,6 +3218,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
     } // namespace
+    bool read_light_auxiliary(
+        Context &ctx, View object, bool allow_expanded, std::uint32_t reader_rva, diagnostics::Failure &failure) {
+        const auto auxiliary_extent = [allow_expanded](Context &source, ExtentValue &extent, diagnostics::Failure &) {
+            const bool expanded = allow_expanded && source.alternative(WireLayout::light_auxiliary88);
+            extent = {1, expanded ? 88u : 64u};
+            return true;
+        };
+        return map_array(ctx, object, 0x18, false, reader_rva, auxiliary_extent, failure);
+    }
+    bool read_map_light_record(
+        Context &ctx, View object, bool allow_expanded_auxiliary, diagnostics::Failure &failure) {
+        // MP 01cdd7a1–01cdd83b：+0x18 借用 88 B，父灯记录为 280 B。
+        return fixed(ctx, object, 0, 72, false, 0x1e31440, failure, no_children) &&
+            ctx.asset_pointer(object, 8, 43, 0x1e2f6c0, failure) &&
+            ctx.asset_pointer(object, 0x10, 309, 0x1e2e6e0, failure) &&
+            read_light_auxiliary(ctx, object, allow_expanded_auxiliary, 0x1e31440, failure) &&
+            ctx.asset_pointer(object, 0x20, 171, 0x1dfd150, failure) &&
+            fixed(ctx, object, 0x108, 72, false, 0x1e31440, failure, collision_planes);
+    }
     bool map_inputs_supports(std::uint32_t kind) {
         return kind == 243 || kind == 35 || kind == 37 || kind == 28 || kind == 29 || kind == 32 || kind == 33 ||
             kind == 34 || kind == 39 || kind == 118 || kind == 119 || kind == 149 || kind == map_circle_template_kind;

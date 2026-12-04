@@ -21,6 +21,8 @@ namespace qcodex::source {
         std::uint64_t completed = 0, total = 0;
     };
     using ProbeProgressSink = std::function<void(const ProbeProgress &)>;
+    /// @brief 空附属文件缺少可用主文件；只有其目录已确认属于该提供方格式时，安装扫描才略过此诊断。
+    inline constexpr char unbound_empty_companion[] = "unbound_empty_companion";
     /// @brief 已打开的物理文件观察，时间保留原始最后写入精度。
     struct ObservedFile {
         std::filesystem::path path;
@@ -118,8 +120,9 @@ namespace qcodex::source {
             const std::filesystem::path &source_path, const std::filesystem::path &first_dependency) const = 0;
         /**
          * @brief 执行一次格式识别并准备上下文；调用方不应先调用 accepts 重复识别同一输入。
-         * @note unsupported_source 表示头不属于当前适配器，可继续尝试其他格式；已识别后的缺失基线、
-         * IO、格式及取消保留各自诊断。成功输出仅在本次只读复核后有效，不是永久验证令牌。
+         * @note unsupported_source 表示头不属于当前适配器，可继续尝试其他格式。
+         * unbound_empty_companion 表示缺少空附属文件的主文件，显式探测保留该诊断。
+         * 已识别后的缺失基线、IO、格式及取消保留各自诊断。成功输出仅在本次只读复核后有效。
          */
         virtual bool probe(const std::filesystem::path &,
             SourceContext &operation_output,

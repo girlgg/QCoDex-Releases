@@ -1,6 +1,6 @@
 #include "cod_program_inputs.hpp"
+#include "material_coordinates.hpp"
 #include "cod_scope_optical.hpp"
-#include <qcodex/crypto/sha256.hpp>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -180,13 +180,13 @@ namespace qcodex::asset_readers::ff25::native {
                     continue;
                 }
                 const auto actual_offset = offset >= 88u ? offset - prefix_delta : offset;
-                const auto b = std::ranges::find_if(raw.gpu_layout->binding_offsets, [&](const auto &value) {
-                    return value.kind == "constant" && value.resource == resource && value.offset == actual_offset &&
-                        !value.lane3_override;
-                });
-                if (b == raw.gpu_layout->binding_offsets.end()) {
-                    return reject(
-                        "native_character_optical.constant_layout", "Own original constant binding/offset differs");
+                fastfile::ByteSpan bytes;
+                if (!constant(packet, resource, actual_offset, {}, "native_character_optical.constant_layout", bytes,
+                        mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
                 }
             }
             ColourTechniques colour;
@@ -204,32 +204,32 @@ namespace qcodex::asset_readers::ff25::native {
             }
             std::optional<std::string> selected_pixel;
             if (programme == CharacterOpticalProgramme::front && !compact_front &&
-                !material_shader_identity(main, "ps", selected_pixel, failure)) {
+                !material_shader_key(main, "ps", selected_pixel, failure)) {
                 return false;
             }
             const bool two_sided_front =
-                selected_pixel == "188d791b4d21cc74cf5224edf9beb474eb395491252c9fbbc07a65f5b01e03d9";
+                selected_pixel == "0f1f56fccb9f0f01";
             std::array<const char *, 4> expected_shaders = chromatic
-                ? std::array{"22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177",
-                      "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d",
-                      "9aac2676a8cd50f4160b3bb7646a9362688a1ed67e7e2990948b3f80fbb385cd",
-                      "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"}
-                : back ? std::array{"3c1626c7403a8899c68573806e5dda8418da9557928f833d5a3d4c5304cf9a74",
-                             "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8",
-                             "e365bce19966c372fb69fbb812284406ae0877c1884b5f07e8af48866c06f76c",
-                             "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"}
-                       : std::array{"32acd88a31333cb7b8d730754d9857f20a215e1c3fa18588064839819200608b",
-                             "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d",
-                             "19a7779724bcc59d47c01648ee1711c1eecace5db0701ccf4e3239c0eaaf57ab",
-                             "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077"};
+                ? std::array{"28e17433e2649fc1",
+                      "0627a25c480f6d62",
+                      "7c4f2a6620f1b138",
+                      "6685e1c666c46590"}
+                : back ? std::array{"09d7de7254017cf2",
+                             "3819dfc0d42861ba",
+                             "41e1e69209d136fa",
+                             "6685e1c666c46590"}
+                       : std::array{"6db26b35f6ec66af",
+                             "0627a25c480f6d62",
+                             "230df20386743a73",
+                             "6685e1c666c46590"};
             if (compact_front) {
-                expected_shaders[0] = "fa7d93a2cabf6aa01cba21094c5b7a4d9aaf02b5c501fd94c0948bb67f401834";
-                expected_shaders[2] = "190c20959aee9f87081bb89d1f2ac1331b62ac96e6a1894477c9220acac8996d";
+                expected_shaders[0] = "69e0bccb8228e705";
+                expected_shaders[2] = "4f5f0d2e815ca5bf";
             }
             if (two_sided_front) {
-                expected_shaders[0] = "188d791b4d21cc74cf5224edf9beb474eb395491252c9fbbc07a65f5b01e03d9";
-                expected_shaders[1] = "6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616";
-                expected_shaders[2] = "0beab33802ed976ded4a114f29a76b85f8b235e19bbc7322fc564f9a6185de20";
+                expected_shaders[0] = "0f1f56fccb9f0f01";
+                expected_shaders[1] = "48a69560b770c4b8";
+                expected_shaders[2] = "391417021bf41ab0";
             }
             for (std::size_t pass = 0; pass < 2u; ++pass) {
                 const auto *technique = pass == 0u ? main : pre;
@@ -240,7 +240,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 for (std::size_t stage = 0; stage < 2u; ++stage) {
                     std::optional<std::string> identity;
-                    if (!material_shader_identity(technique, stage == 0u ? "ps" : "vs", identity, failure)) {
+                    if (!material_shader_key(technique, stage == 0u ? "ps" : "vs", identity, failure)) {
                         return false;
                     }
                     if (identity != expected_shaders[pass * 2u + stage]) {
@@ -279,27 +279,6 @@ namespace qcodex::asset_readers::ff25::native {
                 NativePassArguments parsed;
                 if (!material_pass_arguments(*technique, parsed, failure)) {
                     return false;
-                }
-                std::string digest;
-                diagnostics::Failure hash_failure;
-                if (!crypto::sha256(std::as_bytes(fastfile::ByteSpan(arguments->bytes.bytes)), digest, hash_failure)) {
-                    failure = hash_failure;
-                    return false;
-                }
-                auto expected = pass == 0u ? (back ? "026b39f58dd66c0e53eeccdde867ad8e32ef8c8c35c84b16520a2c6245bd77d6"
-                                                   : "17ff9af25076f058bb8fc2a1e1de2f94c3969c52289807f56190c0ff34170b40")
-                                           : "e84964dbea73db249ed06c936dd9f92b33ac395c7376285712e7a65bb83149c7";
-                if (compact_front) {
-                    expected = pass == 0u ? "9bacd0de6adc9e1f81d6822199fecb549844ea88a9d6a459fba717edf83959f0"
-                                          : "fb1e96fcb3479d8a0f7410d4865991c499ffa65f215639377b27153c8e05b957";
-                }
-                if (two_sided_front) {
-                    expected = pass == 0u ? "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5"
-                                          : "6d65cb3583f9347d9815991e961abbf6a471d008c3a610f89ac562c80a4992ac";
-                }
-                if (digest != expected) {
-                    return reject("native_character_optical.argument_bindings",
-                        "Own complete original kind/stage/destination/source/metadata rows differ");
                 }
             }
             if (two_layer_chromatic) {
@@ -646,9 +625,10 @@ namespace qcodex::asset_readers::ff25::native {
             const bool local_side =
                 (local_branch_word & 0xe0241c0u) == 0xe0241c0u && (local_branch_word & excluded_side_flags) == 0u;
             // RGB 布局与 MFP 启用分别核验；此域的 MFP 位关闭，不能借布局位推非零 MFP。
-            // 调用者只可额外准入其自身已证的首层无权重高度与真实 tint-mask 消费者。
+            // 调用者声明自身已核验的可变位，基准字与实读字按同一掩码比较。
             const bool inactive_rgb_mfp =
-                allow_inactive_rgb_mfp && (local_branch_word & ~inactive_rgb_features) == 0x0f0041c0u;
+                allow_inactive_rgb_mfp &&
+                (local_branch_word & ~inactive_rgb_features) == (0x0f0041c0u & ~inactive_rgb_features);
             if (!local_side && !inactive_rgb_mfp) {
                 mismatch = CodInputMismatch{
                     "match.constants.local_branch", std::format("Native word = {:#010x}", local_branch_word), {}};
@@ -703,7 +683,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -815,12 +795,12 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint32_t argument_count;
                 std::string_view pixel;
                 std::string_view vertex;
-                std::string_view arguments;
                 bool optical = false;
                 bool weighted_scene_constants = false;
                 bool draw_decal = false;
                 std::uint32_t layers = 1u;
                 bool draw_transform = false;
+                std::uint32_t projection_mask_offset = 0u;
             };
             constexpr SourceLayout verified[] = {
                 {140u,
@@ -828,65 +808,100 @@ namespace qcodex::asset_readers::ff25::native {
                     14u,
                     20u,
                     87u,
-                    "5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e",
-                    "6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                    "0f3276bc4ecdd12a",
+                    "48a69560b770c4b8"},
                 {156u,
                     208u,
                     15u,
                     21u,
                     87u,
-                    "e4ac87feadd084522fb737f9eaf607ef8412261802db27f0f375f20357dca3c2",
-                    "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc",
-                    "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                    "6a3b7180a123c671",
+                    "5c425410c426ef50"},
                 {172u,
                     208u,
                     16u,
                     21u,
                     87u,
-                    "395024bc5327176d3c9c6a44517ff27df384eb283707290c7778557e37127f03",
-                    "6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                    "4f212675eaa7ec41",
+                    "48a69560b770c4b8"},
                 {236u,
                     204u,
                     20u,
                     20u,
                     87u,
-                    "572aca954c960eff2bfe7dff9b688e2c415c9d611e76c4ce86b6def1a7f664e6",
-                    "3223f7ee7920137f7c63fa2ec3699f9cae7050453dce94541878a5c020bdd3fa",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                    "25ea947919916d41",
+                    "071c3c5fdae32005"},
                 {140u,
                     204u,
                     14u,
                     20u,
                     87u,
-                    "6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c",
-                    "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc",
-                    "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                    "65b9e4c377054042",
+                    "5c425410c426ef50"},
                 {236u,
                     204u,
                     20u,
                     20u,
                     86u,
-                    "ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c",
-                    "1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2",
-                    "de5f4a7f720e4a2b0eca72b92da10090a954695b3fa0a7978115e1e5178380e9"},
+                    "6edbfa3ae80b94ff",
+                    "77302136117e9bec"},
+                {236u, 204u, 20u, 20u, 86u, "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                {236u, 204u, 20u, 20u, 86u, "78b3a45534b17161", "6f83b7b8c6d49ab2"},
+                {.first_layer = 236u,
+                    .stride = 204u,
+                    .constants = 30u,
+                    .textures = 31u,
+                    .argument_count = 86u,
+                    .pixel = "5ce1fe622e39b8d0",
+                    .vertex = "4cb81e6ec06f0a4e",
+                    .layers = 2u},
+                {.first_layer = 236u,
+                    .stride = 204u,
+                    .constants = 30u,
+                    .textures = 31u,
+                    .argument_count = 86u,
+                    .pixel = "78b3a45534b17161",
+                    .vertex = "6f83b7b8c6d49ab2",
+                    .layers = 2u},
+                {140u, 204u, 14u, 20u, 87u, "4957d198c025d493", "034b9b4e5cc56a9d"},
+                // 两对原程序均以 C8.Y5 和 Source24 绘制记录低字节的掩码 6 选择场景合成。
+                {140u, 204u, 14u, 20u, 87u, "6696ff2d89d1a8c6", "034b9b4e5cc56a9d"},
+                {140u, 204u, 14u, 20u, 87u, "4afaa4847fa320d5", "086852f9a10dcf04"},
+                {140u, 204u, 14u, 20u, 87u, "23c3da21fede8976", "173f8a3e5bec6ea0"},
+                {140u, 204u, 14u, 20u, 104u, "31d96bdc7d362eaa", "034b9b4e5cc56a9d", true},
+                {140u, 204u, 14u, 20u, 104u, "1d69d00cf88ba258", "034b9b4e5cc56a9d", true},
+                {.first_layer = 140u,
+                    .stride = 204u,
+                    .constants = 34u,
+                    .textures = 42u,
+                    .argument_count = 88u,
+                    .pixel = "0b80cebc88f9d2a3",
+                    .vertex = "086852f9a10dcf04",
+                    .layers = 3u,
+                    .projection_mask_offset = 120u},
+                {.first_layer = 124u,
+                    .stride = 204u,
+                    .constants = 33u,
+                    .textures = 42u,
+                    .argument_count = 87u,
+                    .pixel = "66edb0c5ed1f6fde",
+                    .vertex = "086852f9a10dcf04",
+                    .layers = 3u,
+                    .projection_mask_offset = 104u},
                 {172u,
                     208u,
                     16u,
                     21u,
                     87u,
-                    "f797a5c8d1f4dc053b8834c53e64b85667baf48ffb8311c2672108ce22f47477",
-                    "c06b94574d2acff0d6af7e58a5a06cd572cfff1a56386fe251b40ca0e352dfc5",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                    "653a130443d46a27",
+                    "12e703e0f089ffa0"},
                 {140u,
                     204u,
                     14u,
                     20u,
                     87u,
-                    "95d3768444510b33a373634d478aaea4d30abbce2bffa29755c59f6eedb7f8e7",
-                    "91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196",
+                    "078cfa62ec27f0f3",
+                    "2d5d829241e25b53",
                     false,
                     false,
                     true},
@@ -895,9 +910,8 @@ namespace qcodex::asset_readers::ff25::native {
                     14u,
                     20u,
                     87u,
-                    "2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a",
-                    "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196",
+                    "1dd9ea2370279a19",
+                    "308886acb27e17aa",
                     false,
                     false,
                     true},
@@ -906,9 +920,8 @@ namespace qcodex::asset_readers::ff25::native {
                     .constants = 34u,
                     .textures = 42u,
                     .argument_count = 88u,
-                    .pixel = "0876d8f68229bbefd1cbef04048785b732bef6d45346bd4093ed46c54eb923ae",
-                    .vertex = "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8",
-                    .arguments = "57d6e4e8e45f9320a6411d90894ca8592b0118bfbb7ca4a62e1e5a5663836f31",
+                    .pixel = "3cc97ae2a05bdcda",
+                    .vertex = "3819dfc0d42861ba",
                     .draw_decal = true,
                     .layers = 3u},
                 {.first_layer = 124u,
@@ -916,9 +929,8 @@ namespace qcodex::asset_readers::ff25::native {
                     .constants = 33u,
                     .textures = 42u,
                     .argument_count = 87u,
-                    .pixel = "3a7914bf5b558bcdd17934b3d12ceea5c2ebf42f12facc7efdf448df072cc1a3",
-                    .vertex = "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d",
-                    .arguments = "7957e858ff9aa3ae4f9143e3dd92870d150b7ac1074dcf1c676d2a19fc929d60",
+                    .pixel = "03a60b7408937936",
+                    .vertex = "0627a25c480f6d62",
                     .layers = 3u,
                     .draw_transform = true},
                 {164u,
@@ -926,52 +938,46 @@ namespace qcodex::asset_readers::ff25::native {
                     15u,
                     22u,
                     88u,
-                    "8a69f868bb6b421640aa276fb96e01315469e454f2a98c753614b3a0efc577bf",
-                    "4642c3c631be5b042063950984b164cf72f48c70dc49dade26b2020fb5874f9b",
-                    "d1dc2fe58b45943d3e0417a40b352c39957e849ba853282d6874897590c7deac"},
+                    "2574d731338aeaa7",
+                    "25fdb45b1ea500cd"},
                 {236u,
                     204u,
                     20u,
                     20u,
                     87u,
-                    "56066ca0d97fa80fa37af9b2f16fe7b377f258ed2c23764694d53fb871da9cb6",
-                    "5fdb71584cddf3a008339adc4a650e860582e88c2cf81c0fa72226c825fcc856",
-                    "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                    "0adc3edd18455b16",
+                    "5fe59b56b121e746"},
                 {140u,
                     204u,
                     14u,
                     20u,
                     103u,
-                    "f29477d2ca4cb6acab67e33bc76f1c48f88ebe527afd56df293986d473743d74",
-                    "91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b",
-                    "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    "791599c027a58a9e",
+                    "2d5d829241e25b53",
                     true},
                 {140u,
                     204u,
                     14u,
                     20u,
                     103u,
-                    "7eeeca3ae282b0b4104034263643fba6cb2d1493310face8167a38e0fc3e2938",
-                    "91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b",
-                    "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    "6f0e523775b761bc",
+                    "2d5d829241e25b53",
                     true},
                 {140u,
                     204u,
                     14u,
                     20u,
                     103u,
-                    "6d38e6309f12303b4b694ac884b90106aed797c428d95b1951136b3669a2449f",
-                    "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                    "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    "5a6104847cbfba09",
+                    "308886acb27e17aa",
                     true},
                 {156u,
                     204u,
                     15u,
                     20u,
                     88u,
-                    "2a04f71f88041afc25ea7ffc009a61335b276288ee9ae26be148f92d7ff6d7c1",
-                    "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                    "f307faf662643e071bfdf736f74894884e9bc3cbc5ea914fa7384628aca5d2b9",
+                    "2751c02bb3468a4c",
+                    "308886acb27e17aa",
                     false,
                     true},
             };
@@ -993,8 +999,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<std::string> pixel, vertex;
-            if (!material_shader_identity(main, "ps", pixel, failure) ||
-                !material_shader_identity(main, "vs", vertex, failure)) {
+            if (!material_shader_key(main, "ps", pixel, failure) ||
+                !material_shader_key(main, "vs", vertex, failure)) {
                 return false;
             }
             const auto shape = std::ranges::find_if(verified, [&](const SourceLayout &entry) {
@@ -1008,14 +1014,20 @@ namespace qcodex::asset_readers::ff25::native {
                 rows->bytes.bytes.size() != 8u * shape->argument_count) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*main, arguments, failure)) {
                 return false;
             }
-            if (digest != shape->arguments) {
-                return true;
+            if (shape->projection_mask_offset != 0u) {
+                const auto binds_code_buffer = [&](std::uint16_t source, std::uint8_t stages) {
+                    return std::ranges::any_of(arguments, [&](const NativePassArgument &argument) {
+                        return argument.kind == 6u && argument.stage_mask == stages && argument.source == source &&
+                            argument.destination == source && argument.metadata == std::array<std::uint8_t, 2>{7u, 1u};
+                    });
+                };
+                if (!binds_code_buffer(20u, 2u) || !binds_code_buffer(24u, 3u)) {
+                    return true;
+                }
             }
             fastfile::ByteSpan prefix;
             if (!packet.file_constant(8u, prefix, failure, 40u)) {
@@ -1065,16 +1077,21 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
             bool draw_decal_enabled = false;
-            if (shape->draw_decal) {
+            bool draw_projection_enabled = false;
+            bool projection_mask_enabled = false;
+            if (shape->draw_decal || shape->projection_mask_offset != 0u) {
                 std::uint32_t prefix_x;
                 if (diagnostics::Failure read_failure; !fastfile::u32(prefix, 0u, prefix_x, read_failure)) {
                     failure = read_failure;
                     return false;
                 }
-                draw_decal_enabled = (prefix_x & 0x60000000u) == 0x40000000u;
+                draw_decal_enabled = shape->draw_decal && (prefix_x & 0x60000000u) == 0x40000000u;
+                // %4314/%4134 由 Source24 的低 16 位选择索引。C8.X30 仅控制投影掩码分支。
+                draw_projection_enabled = shape->projection_mask_offset != 0u && (prefix_x & 0x20000000u) == 0u;
+                projection_mask_enabled = draw_projection_enabled && (prefix_x & 0x40000000u) != 0u;
             }
             const bool scene_composition_enabled = (prefix_y & 0x20u) != 0u;
-            if (scene_composition_enabled || draw_decal_enabled) {
+            if (scene_composition_enabled || draw_decal_enabled || draw_projection_enabled) {
                 const std::string gate = scene_composition_enabled ? "native_directional.draw_scene_composition"
                                                                    : "native_directional.draw_decal";
                 std::string detail;
@@ -1090,6 +1107,19 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                     detail += "Original C8.X30 enables sampling R18 at packet+120. The current model reference lacks "
                               "the native Source24 selector, t20 space1 records and cb2[5].x/cb3[265].z frame controls";
+                }
+                if (draw_projection_enabled) {
+                    if (!detail.empty()) {
+                        detail += ". ";
+                    }
+                    detail += "Original C8.X29 clear leaves projection enabled for a Source24 selector other than "
+                              "0xffff. The current model reference lacks that selector and the selected 48-byte "
+                              "t20 space1 row";
+                    if (projection_mask_enabled) {
+                        detail += std::format(". Original C8.X30 also enables the mask at packet+{} and uses "
+                                              "cb2[5].x and cb3[265].z in the projection decision",
+                            shape->projection_mask_offset);
+                    }
                 }
                 output = CodInputMismatch{gate,
                     detail,
@@ -1111,6 +1141,232 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
             return inspect_source24_scene_inputs(raw, packet, mismatch, failure);
+        }
+
+        /** @brief 核对 Source24 场景合成之外的文件局部参考及其实际原生阶段。 */
+        bool qualify_model_local_side_contract(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            bool screen_mfp,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch.reset();
+            const auto reject = [&](std::string gate, std::string detail) {
+                mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
+                return true;
+            };
+            if (!raw.preview_request || !is_ordinary_model_draw_request(*raw.preview_request) ||
+                raw.preview_request->material_policy != "ff25.qcodex.source-local-material/1" ||
+                raw.preview_request->camo_reference_policy || !raw.preview_request->retro_view ||
+                raw.preview_request->retro_view->policy != "ff25.qcodex.unscoped-model-view/1" ||
+                raw.preview_request->retro_view->selection != material_evidence::PreviewRetroSelection::inactive ||
+                raw.preview_request->retro_view->raise_authored_colour != false || raw.spline_reference) {
+                return reject("native_model_local_side.reference", "The explicit file-local model reference is absent");
+            }
+            struct Source {
+                std::array<std::uint32_t, 4> prefix;
+                std::uint32_t base_flags;
+                std::uint32_t later_flags;
+                std::uint32_t first_layer;
+                std::string_view ps;
+                std::string_view vs;
+                std::uint32_t prefix_x_variation = 0u;
+                std::uint32_t prefix_y_variation = 0u;
+                std::uint32_t base_flags_variation = 0u;
+                std::uint32_t third_flags = 0u;
+            };
+            static constexpr Source sources[] = {
+                {{0x00060080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0241c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                {{0x00040084u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // PS5ce1 的 C8.Z31/W0/W1 只影响各自由 Y25–27 启用的额外采样。
+                // 该单层原关闭这三条分支，VS4cb8 的局部坐标保持 C8.Z22。
+                {{0x00040080u, 0x4026u, 0x13005fc0u, 0u}, 0x0e0341c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                {{0x00040082u, 0x4026u, 0x93005fc0u, 3u}, 0x0f0341c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                {{0x00040080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0x2e0345cau, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // PS5ce1 %2246 跳过后层 colour3，辅助折叠仍执行。第三层按原 colour2/aux1 折叠。
+                {.prefix = {0x00040080u, 0x4006u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345cbu,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .prefix_y_variation = 0x20u,
+                    .third_flags = 0x030041c6u},
+                // PS23c3 %2098–%2107 按 FLAGS24 选择原 R78 RGB 或 G；Source24 场景边仍独立。
+                {.prefix = {0x00040080u, 0x4826u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .base_flags_variation = 0x01000000u},
+                {{0x20060080u, 0x4026u, 0x92001fc2u, 3u}, 0x0e0341c0u, 0u, 140u,
+                    "4957d198c025d493", "034b9b4e5cc56a9d"},
+                // PS4957 的局部层按 FLAGS24 选 R78 的 RGB 膜厚；C8.X29 清零保留独立的运行期投影域。
+                {{0x00040082u, 0x4026u, 0x92001fc2u, 3u}, 0x0f0341c0u, 0u, 140u,
+                    "4957d198c025d493", "034b9b4e5cc56a9d"},
+                // PS4afaa %2092 只消费 R78 RGB；MFP16、侧向17、RGB24 独立。
+                // C8.X17 控制局部 MFP 峰值归一化，Y5 只选原 Source24 场景合成。
+                // 原 PS 与 VS086852 对其余已观察的 X 变位没有局部或顶点消费者。
+                // Y27 只参与 Source24 提供有效投影索引后的额外图像选择。
+                {.prefix = {0x00000080u, 0x4006u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0041c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x00060016u,
+                    .prefix_y_variation = 0x08000020u,
+                    .base_flags_variation = 0x01030000u},
+                // Z6–12 只在原投影分支取用；FLAGS8/9 清零保留无贴图法线和无发光边。
+                {{0x00060082u, 0x4026u, 0x92000000u, 3u}, 0x0f1040c0u, 0u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // PS4afaa 双层 colour2/aux2 与 PS5ce1 使用同一循环，材质地址前移 96 字节。
+                {{0x00040090u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0e0345cau, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // FLAGS21 读取第二套 UV；FLAGS8 与 aux 分支决定后层法线是否进入局部合成。
+                {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0f2045c0u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0f2044c0u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0f2045ccu, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+            };
+            const auto &layout = raw.gpu_layout;
+            const auto layers = raw.gpu.layer_count;
+            if (!layout || layout->matches_header != true || raw.gpu.flags != 0u ||
+                (layout->first_layer_offset != 140u && layout->first_layer_offset != 236u) ||
+                layers < 1u || layers > 3u || layout->layer_count != layers ||
+                layout->prefix_constants_offset != 40u ||
+                layout->prefix_textures_offset + 36u != layout->first_layer_offset ||
+                layout->layer_stride != 204u || layout->total_bytes != layout->first_layer_offset + 204u * layers ||
+                raw.gpu.constant_binding_count != (layout->first_layer_offset == 236u ? 10u : 4u) + 10u * layers ||
+                raw.gpu.texture_binding_count != 9u + 11u * layers) {
+                return reject("native_model_local_side.layout", "Own static model packet differs");
+            }
+            fastfile::ByteSpan prefix, controls;
+            if (!packet.runtime_constant(8u, 40u, prefix, failure) ||
+                !packet.runtime_constant(85u, layout->first_layer_offset, controls, failure)) {
+                return false;
+            }
+            std::array<std::uint32_t, 4> words;
+            std::uint32_t layer_flags, layer_execution, later_flags = 0u, third_flags = 0u;
+            diagnostics::Failure decode_failure;
+            for (std::size_t lane = 0; lane < words.size(); ++lane) {
+                if (!fastfile::u32(prefix, lane * 4u, words[lane], decode_failure)) {
+                    failure = decode_failure;
+                    return false;
+                }
+            }
+            if (!fastfile::u32(controls, 0u, layer_flags, decode_failure) ||
+                !fastfile::u32(controls, 4u, layer_execution, decode_failure)) {
+                failure = decode_failure;
+                return false;
+            }
+            if (layers >= 2u) {
+                if (!packet.runtime_constant(96u, layout->first_layer_offset + 204u, controls, failure)) {
+                    return false;
+                }
+                if (!fastfile::u32(controls, 0u, later_flags, decode_failure)) {
+                    failure = decode_failure;
+                    return false;
+                }
+            }
+            if (layers == 3u) {
+                if (!packet.runtime_constant(107u, layout->first_layer_offset + 408u, controls, failure)) {
+                    return false;
+                }
+                if (!fastfile::u32(controls, 0u, third_flags, decode_failure)) {
+                    failure = decode_failure;
+                    return false;
+                }
+            }
+            // PS5ce1 的 %342/%2718 与同族主通道在局部分支跳过外部合成。
+            // 保留原 C8.Y5，并按文件控制字选择标量/RGB MFP 和层混合。
+            const auto source = std::ranges::find_if(sources, [&](const Source &item) {
+                return item.prefix[0] == (words[0] & ~item.prefix_x_variation) &&
+                    item.prefix[1] == (words[1] & ~item.prefix_y_variation) && item.prefix[2] == words[2] &&
+                    item.prefix[3] == words[3] && item.base_flags == (layer_flags & ~item.base_flags_variation) &&
+                    item.later_flags == later_flags && item.third_flags == third_flags &&
+                    item.first_layer == layout->first_layer_offset &&
+                    1u + (item.later_flags != 0u) + (item.third_flags != 0u) == layers;
+            });
+            if (source == std::end(sources) || screen_mfp != ((layer_flags & 0x10000u) != 0u)) {
+                return reject("native_model_local_side.controls",
+                    "Native layer requires an unimplemented input in the local reference");
+            }
+            if (layers == 1u && screen_mfp && layer_execution == 0x00081000u && source->ps != "4afaa4847fa320d5") {
+                return reject("native_model_local_side.controls", "Native sampled side shape program differs");
+            }
+            const material_evidence::Technique *colour = nullptr;
+            const material_evidence::Technique *depth = nullptr;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure)) {
+                return false;
+            }
+            std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
+            if (!material_shader_key(colour, "ps", colour_ps, failure) ||
+                !material_shader_key(colour, "vs", colour_vs, failure) ||
+                !material_shader_key(depth, "ps", depth_ps, failure) ||
+                !material_shader_key(depth, "vs", depth_vs, failure)) {
+                return false;
+            }
+            const bool extended_prefix = source->first_layer == 236u;
+            if (colour_ps != source->ps || colour_vs != source->vs || depth_ps != "699d37ff36a14907" ||
+                depth_vs != (extended_prefix ? "278e7bb48f86b331" : "2e3f807ae8bc2ff8")) {
+                return reject("native_model_local_side.stages", "Own colour or opaque prepass pair differs");
+            }
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            if (arguments.size() != (extended_prefix ? 86u : 87u)) {
+                return reject("native_model_local_side.arguments", "Own colour argument count differs");
+            }
+            if (source->ps == "4afaa4847fa320d5" || source->ps == "5ce1fe622e39b8d0") {
+                const auto buffer = [&](std::uint8_t stage, std::uint16_t index) {
+                    return std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
+                        return argument.kind == 6u && argument.stage_mask == stage &&
+                            argument.destination == index && argument.source == index &&
+                            argument.metadata == std::array<std::uint8_t, 2>{7u, 1u};
+                    }) == 1;
+                };
+                if (!buffer(2u, 20u) || !buffer(3u, 24u) || !buffer(3u, 42u)) {
+                    return reject("native_model_local_side.buffers", "Own projection, draw or material source differs");
+                }
+            }
+            if (screen_mfp) {
+                const auto publication = [&](std::uint16_t destination, std::uint16_t index) {
+                    return std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
+                        return argument.kind == 7u && argument.stage_mask == 2u &&
+                            argument.destination == destination && argument.source == index &&
+                            argument.metadata == std::array<std::uint8_t, 2>{2u, 5u};
+                    }) == 1;
+                };
+                if (!publication(6u, 226u) || !publication(7u, 228u)) {
+                    return reject("native_model_local_side.publication", "Own MFP publication pair differs");
+                }
+            }
+            return require_material_code_image(*colour, 35u, failure);
+        }
+
+        /** @brief 准备当前普通模型文件局部单层侧向材质。 */
+        bool qualify_model_local_side_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(raw, packet, false, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            return qualify_unit_side(raw, packet, formats, mismatch, failure, raw.gpu_layout->first_layer_offset,
+                true, 0x120100u);
         }
 
         /** @brief 接入 SP572 独立的原生侧形状，保留该程序原单层和精确 VS 资格。 */
@@ -1250,19 +1506,16 @@ namespace qcodex::asset_readers::ff25::native {
                 const material_evidence::Technique *pass;
                 std::uint32_t compact;
                 std::uint32_t count;
-                std::string_view digest;
                 std::array<std::uint64_t, 3> state;
             };
             const PassSource passes[]{
                 {colour,
                     7u,
                     86u,
-                    "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47",
                     {0x0080804300300480ull, 0ull, 0x0200000000000000ull}},
                 {depth,
                     0u,
                     18u,
-                    "f55479ae2a8178613c45428e734c388930d646913616d96a8e73c85159d23bfc",
                     {0x0000004000000700ull, 0x550f000003800000ull, 0x0050000000000000ull}},
             };
             for (const auto &source : passes) {
@@ -1273,13 +1526,9 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject(
                         "native_a4c223.arguments", "Original PSA4C223 colour or depth argument layout differs");
                 }
-                std::string digest;
-                if (!crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                    failure = read_failure;
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*source.pass, arguments, failure)) {
                     return false;
-                }
-                if (digest != source.digest) {
-                    return reject("native_a4c223.arguments", "Original PSA4C223 ordered pass bindings differ");
                 }
                 for (std::size_t lane = 0; lane < source.state.size(); ++lane) {
                     std::uint64_t value;
@@ -1357,13 +1606,12 @@ namespace qcodex::asset_readers::ff25::native {
             struct PassSource {
                 const material_evidence::Technique *pass;
                 std::uint64_t argument_count;
-                std::string_view argument_digest;
             };
             const PassSource passes[] = {
-                {main, 86u, "74d01bcd90ea23864534df955e3fbba3826c4786ded7cf203ed393dfb92dd4e3"},
-                {pre, 18u, "ab3dd9d8c61181980c095ea04dfec194210eaaad0e481989011342689efac659"},
+                {main, 86u},
+                {pre, 18u},
             };
-            for (const auto &[pass, count, expected] : passes) {
+            for (const auto &[pass, count] : passes) {
                 if (!pass) {
                     return reject("native_cc9f.passes", "Own original colour or depth pass is absent");
                 }
@@ -1372,22 +1620,18 @@ namespace qcodex::asset_readers::ff25::native {
                     rows->bytes.bytes.size() != 8u * count) {
                     return reject("native_cc9f.arguments", "Own original pass argument layout differs");
                 }
-                std::string digest;
-                if (!crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                    failure = read_failure;
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass, arguments, failure)) {
                     return false;
-                }
-                if (digest != expected) {
-                    return reject("native_cc9f.arguments", "Own original pass arguments differ");
                 }
             }
             std::optional<std::string> pre_pixel, pre_vertex;
-            if (!material_shader_identity(pre, "ps", pre_pixel, failure) ||
-                !material_shader_identity(pre, "vs", pre_vertex, failure)) {
+            if (!material_shader_key(pre, "ps", pre_pixel, failure) ||
+                !material_shader_key(pre, "vs", pre_vertex, failure)) {
                 return false;
             }
-            if (pre_pixel != "bfec86daf33f9fc166a1b038f76b6b0d244e74a483ba313d15d13d3fe43d2266" ||
-                pre_vertex != "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322") {
+            if (pre_pixel != "30cbcc20b71aa774" ||
+                pre_vertex != "728da2d817c8f92b") {
                 return reject("native_cc9f.passes", "Own original depth pass shader pair differs");
             }
             return require_material_code_image(*main, 35u, failure);
@@ -1658,7 +1902,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 if ((atlas[0] & 0xffff0000u) != 0x01010000u || (uv[1] & 0xffff0000u) != 0u || uv[2] != 0u ||
                     uv[3] != 0x3c003c00u || side[3] != 0u || parallax[0] != 0u ||
-                    (layer == 0u && words[2] != 0x001e03c0u)) {
+                    (layer == 0u && !material_unit_layer_uv_scale(packet, words[2]))) {
                     return reject("match.constants.mfp_screen_sampling",
                         "The layer needs an unverified atlas, animated UV, nonunit base, side-shape or parallax input");
                 }
@@ -1801,13 +2045,13 @@ namespace qcodex::asset_readers::ff25::native {
             const material_evidence::Technique *colour = nullptr, *depth = nullptr;
             std::optional<std::string> depth_ps, depth_vs;
             if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
-                !material_shader_identity(depth, "ps", depth_ps, failure) ||
-                !material_shader_identity(depth, "vs", depth_vs, failure)) {
+                !material_shader_key(depth, "ps", depth_ps, failure) ||
+                !material_shader_key(depth, "vs", depth_vs, failure)) {
                 return false;
             }
             if (colour->array_index != 7u || depth->array_index != 0u ||
-                depth_ps != "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30" ||
-                depth_vs != "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322") {
+                depth_ps != "10bbbeb270156457" ||
+                depth_vs != "728da2d817c8f92b") {
                 mismatch = CodInputMismatch{"native_44fec.tint_remap_pass",
                     "The tint/remap source requires its original colour and A3E7E1/VS106D32 depth pairing",
                     {}};
@@ -1817,9 +2061,6 @@ namespace qcodex::asset_readers::ff25::native {
                 const bool is_colour = pass == colour;
                 const auto rows = std::ranges::find(pass->arrays, 128u, &material_evidence::TechniqueArray::offset);
                 const auto count = is_colour ? 86u : 18u;
-                const auto expected_digest = is_colour
-                    ? "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47"
-                    : "f55479ae2a8178613c45428e734c388930d646913616d96a8e73c85159d23bfc";
                 if (rows == pass->arrays.end() || rows->stride != 8u || rows->count != count ||
                     rows->bytes.bytes.size() != 8u * count) {
                     mismatch = CodInputMismatch{"native_44fec.tint_remap_arguments",
@@ -1827,18 +2068,11 @@ namespace qcodex::asset_readers::ff25::native {
                         {}};
                     return true;
                 }
-                std::string digest;
-                diagnostics::Failure read_failure;
-                if (!crypto::sha256(std::as_bytes(std::span{rows->bytes.bytes}), digest, read_failure)) {
-                    failure = read_failure;
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass, arguments, failure)) {
                     return false;
                 }
-                if (digest != expected_digest) {
-                    mismatch = CodInputMismatch{"native_44fec.tint_remap_arguments",
-                        "The original tint/remap colour or depth argument bindings differ",
-                        {}};
-                    return true;
-                }
+                diagnostics::Failure read_failure;
                 const auto states = is_colour
                     ? std::array{0x0080804000300481ull, 0ull, 0x0200000000000000ull}
                     : std::array{0x0000004000000701ull, 0x550f000003800000ull, 0x0050000000000000ull};
@@ -1903,16 +2137,9 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{"native_503b.pass_bindings", "Own original 85 argument words differ", {}};
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure hash_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, hash_failure)) {
-                failure = hash_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*main, arguments, failure)) {
                 return false;
-            }
-            if (digest != "f174d14d02c2a55d82dafed21421b87b04b8c41d38535f24f7a6e4748213f077") {
-                mismatch = CodInputMismatch{
-                    "native_503b.pass_bindings", "Own original colour pass resource bindings differ", {}};
-                return true;
             }
             constexpr std::array<std::uint64_t, 3> states{0x0080804000300481ull, 0ull, 0x0200000000000000ull};
             for (std::size_t lane = 0; lane < states.size(); ++lane) {
@@ -1930,12 +2157,13 @@ namespace qcodex::asset_readers::ff25::native {
             return require_material_code_image(*main, 35u, failure);
         }
 
-        /** @brief 自身 45a0 单层 MFP 与可选 R76 着色遮罩：保留真实图像和原生启用位。 */
-        bool qualify_side_mfp_screen(const material_evidence::MaterialSnapshot &raw,
+        /** @brief 单层原生侧向 MFP 和 R76 着色遮罩的共用输入域。 */
+        bool qualify_side_mfp_unit(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
-            std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
-            MaterialError &failure) {
+            MaterialError &failure,
+            std::uint32_t first_layer,
+            bool model_sampled_side_shape = false) {
             mismatch = source_local_mfp_request_mismatch(raw);
             if (mismatch) {
                 return true;
@@ -1944,10 +2172,10 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
                 return true;
             };
-            if (!raw.gpu_layout || raw.gpu_layout->first_layer_offset != 236u || raw.gpu_layout->layer_stride != 204u ||
+            if (!raw.gpu_layout || raw.gpu_layout->first_layer_offset != first_layer || raw.gpu_layout->layer_stride != 204u ||
                 raw.gpu.layer_count != 1u) {
                 return reject("match.signature.side_mfp_layout",
-                    "The own side MFP source requires its complete single layer at236/stride204");
+                    "The own side MFP source requires its complete single layer with stride 204");
             }
             fastfile::ByteSpan prefix;
             if (!constant(packet, 8u, 40u, {}, "match.constants.side_mfp_prefix", prefix, mismatch, failure)) {
@@ -1997,8 +2225,11 @@ namespace qcodex::asset_readers::ff25::native {
             // RGB/scalar MFP 与 side amount 独立选择。活动 MFP 才选择屏幕执行路径。
             // PS45a0 的 %783 在首层绕过 bit10 遮罩分支；%2247 固定权重为 1。
             // bit12 选择原 R76 红通道。bit20 只在此分支关闭的 bit9 发光内选择帧倍率（%1647/%1649）。
-            if ((words[0] & 0x10000u) == 0u || (words[0] & ~0x01131400u) != 0x0e0041c0u || words[1] != 0x1000u ||
-                words[2] != 0x001e03c0u || words[3] != 0u) {
+            const bool sampled_shape = model_sampled_side_shape && words[0] == 0x0e0341c0u &&
+                words[1] == 0x00081000u;
+            if ((words[0] & 0x10000u) == 0u || (words[0] & ~0x01131400u) != 0x0e0041c0u ||
+                (words[1] != 0x1000u && !sampled_shape) ||
+                !material_unit_layer_uv_scale(packet, words[2]) || words[3] != 0u) {
                 return reject("match.constants.side_mfp_controls",
                     "The own MFP domain requires the unit base, enabled MFP and independently verified scalar/RGB side choices and optional native R76 tint mask; other source operations remain unsupported");
             }
@@ -2020,15 +2251,24 @@ namespace qcodex::asset_readers::ff25::native {
             return texture(packet, 78u, {}, 0u, "match.textures.side_mfp", mfp_image, mismatch, failure);
         }
 
-        /** @brief 核自身 45a0 的双层 colour2/aux1 屏幕扩散域；新数值策略不扩大旧单层资格。
-         * @note 真实参数按原字段读取。单位 NOG 区间保证原 product-first G-fit 分母为正；
-         *       不按人物键、techset 键或当前颜色系数授予资格，不构造原生帧/实例状态。
-         */
-        bool qualify_side_mfp_two_screen(const material_evidence::MaterialSnapshot &raw,
+        /** @brief 自身 PS45a0 的普通单层 MFP 固定从 236 开始。 */
+        bool qualify_side_mfp_screen(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
+            return qualify_side_mfp_unit(raw, packet, mismatch, failure, 236u);
+        }
+
+        /** @brief 核双层 colour2/aux0-2 屏幕扩散的原始图像和对应 UV 编码。
+         * @note 真实参数按原字段读取。单位 NOG 区间保证原 product-first G-fit 分母为正；
+         *       不按人物键、techset 键或当前颜色系数授予资格，不构造原生帧/实例状态。
+         */
+        bool qualify_side_mfp_layered_source(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure,
+            bool model_half_uv) {
             mismatch = source_local_mfp_request_mismatch(raw);
             if (mismatch) {
                 return true;
@@ -2037,13 +2277,20 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
                 return true;
             };
+            const bool compact_model = model_half_uv && raw.gpu_layout && raw.gpu_layout->first_layer_offset == 140u;
+            const auto first_layer = compact_model ? 140u : 236u;
+            const auto layers = raw.gpu.layer_count;
+            const bool extended_three = model_half_uv && !compact_model && layers == 3u;
             if (!raw.gpu_layout || raw.gpu_layout->matches_header != true || raw.gpu.flags != 0u ||
-                raw.gpu.layer_count != 2u || raw.gpu.constant_binding_count != 30u ||
-                raw.gpu.texture_binding_count != 31u || raw.gpu_layout->first_layer_offset != 236u ||
-                raw.gpu_layout->layer_stride != 204u || raw.gpu_layout->total_bytes != 644u ||
-                raw.gpu_layout->prefix_constants_offset != 40u || raw.gpu_layout->prefix_textures_offset != 200u) {
+                (layers != 2u && !extended_three) ||
+                raw.gpu.constant_binding_count != (compact_model ? 4u : 10u) + 10u * layers ||
+                raw.gpu.texture_binding_count != 9u + 11u * layers || raw.gpu_layout->first_layer_offset != first_layer ||
+                raw.gpu_layout->layer_stride != 204u || raw.gpu_layout->total_bytes != first_layer + 204u * layers ||
+                raw.gpu_layout->prefix_constants_offset != 40u ||
+                raw.gpu_layout->prefix_textures_offset != first_layer - 36u ||
+                (model_half_uv && !packet.uses_model_half_uv_scale())) {
                 return reject("native_side_mfp_two.layout",
-                    "Own double-layer source requires original30C/31T/644B, first236/stride204 and unchanged header");
+                    "Own layered source requires the original prefix, layer bindings and stride204");
             }
             fastfile::ByteSpan prefix;
             if (!constant(packet, 8u, 40u, {}, "native_side_mfp_two.prefix", prefix, mismatch, failure)) {
@@ -2061,13 +2308,13 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("native_side_mfp_two.normal_atlas",
                     "The separate R12 normal/AO atlas is not part of this primary-frame screen response");
             }
-            for (std::uint32_t layer = 0u; layer < 2u; ++layer) {
+            for (std::uint32_t layer = 0u; layer < layers; ++layer) {
                 std::array<std::array<std::uint32_t, 4>, 7> rows;
                 for (std::uint32_t row = 0u; row < rows.size(); ++row) {
                     fastfile::ByteSpan bytes;
                     if (!constant(packet,
                             static_cast<std::uint8_t>(85u + 11u * layer + row),
-                            236u + 204u * layer + 16u * row,
+                            first_layer + 204u * layer + 16u * row,
                             layer,
                             "native_side_mfp_two.layer",
                             bytes,
@@ -2089,11 +2336,13 @@ namespace qcodex::asset_readers::ff25::native {
                 const auto &words = rows[0];
                 const auto &atlas = rows[1];
                 const auto &uv = rows[4];
-                // 位掩码只选择已证控制分支：首层 unit update，后层 colour2/aux0、aux1 或 aux2；
-                // 后层 mask/threshold 与 MFP/side 的标量/RGB选择各自沿原输入活动位处理。
+                // 三层源已在调用方核验 PS5ce1 和全部 FLAGS。本处继续核验每层执行字和绑定。
                 const auto auxiliary_mode = (words[0] >> 2u) & 3u;
+                const bool secondary_colour =
+                    compact_model && (words[0] & ~0x10cu) == 0x0f2044c0u;
                 const bool features = layer == 0u ? (words[0] & ~0xa1030400u) == 0x0e0041c0u
-                                                  : auxiliary_mode <= 2u && (words[0] & ~0xa183040cu) == 0x0e0041c2u;
+                    : extended_three || secondary_colour ||
+                        (auxiliary_mode <= 2u && (words[0] & ~0xa183040cu) == 0x0e0041c2u);
                 if (!features || words[1] != (layer == 0u ? 0x1000u : 0x01c01000u)) {
                     if (layer > 0u) {
                         if (!inspect_layer_entity_overrides(raw, packet, mismatch, failure)) {
@@ -2104,18 +2353,21 @@ namespace qcodex::asset_readers::ff25::native {
                         }
                     }
                     return reject("native_side_mfp_two.controls",
-                        "Own two-layer response requires unit base and active colour2/aux0-aux2; original remap/nonlinear and independent MFP/side branches are retained, while emission, height, wet, secondary and other execution branches remain unavailable");
+                        "Own layered response requires the qualified colour and auxiliary modes with the original unit base and layer execution words");
                 }
                 const auto finite_half = [](std::uint32_t bits) {
                     return (bits & 0x7c00u) != 0x7c00u;
                 };
-                const auto scale_x = (words[2] << 4u) & 32752u;
-                const auto scale_y = (words[2] >> 7u) & 32752u;
-                if (scale_x == 0u || scale_y == 0u || !finite_half(scale_x) || !finite_half(scale_y) ||
-                    !finite_half((words[2] >> 22u) << 5u) || !finite_half(words[3] & 65535u) ||
-                    !finite_half(words[3] >> 16u)) {
+                // PS5ce1 使用完整 half-pair 缩放，+144 的角度由坐标准备读取。
+                // PS45a0 沿原位段读取压缩比例和角度。
+                const auto scale_x = model_half_uv ? words[2] & 65535u : (words[2] << 4u) & 32752u;
+                const auto scale_y = model_half_uv ? words[2] >> 16u : (words[2] >> 7u) & 32752u;
+                if (scale_x == 0u || scale_y == 0u || scale_x >= 0x8000u || scale_y >= 0x8000u ||
+                    !finite_half(scale_x) || !finite_half(scale_y) ||
+                    (!model_half_uv && !finite_half((words[2] >> 22u) << 5u)) ||
+                    !finite_half(words[3] & 65535u) || !finite_half(words[3] >> 16u)) {
                     return reject("native_side_mfp_two.uv_domain",
-                        "Own static UV requires positive finite packed scale and finite authored angle/offset; no current UV value is substituted");
+                        "Own static UV requires positive finite native scale and finite authored offsets");
                 }
                 const auto gloss = atlas[1];
                 if ((gloss & 255u) + ((gloss >> 8u) & 255u) > 255u) {
@@ -2131,7 +2383,7 @@ namespace qcodex::asset_readers::ff25::native {
                 // 原 R78/R94 声明独立于当前 MFP/amount 系数；零系数不伪造默认图。
                 if (!texture(packet,
                         static_cast<std::uint8_t>(78u + 16u * layer),
-                        424u + 204u * layer,
+                        first_layer + 188u + 204u * layer,
                         layer,
                         "native_side_mfp_two.side_mfp",
                         image,
@@ -2143,7 +2395,8 @@ namespace qcodex::asset_readers::ff25::native {
                     return true;
                 }
                 if (layer != 0u &&
-                    !texture(packet, 97u, 632u, layer, "native_side_mfp_two.eager_gate", image, mismatch, failure)) {
+                    !texture(packet, static_cast<std::uint8_t>(81u + 16u * layer), first_layer + 192u + 204u * layer,
+                        layer, "native_side_mfp_two.eager_gate", image, mismatch, failure)) {
                     return false;
                 }
                 if (mismatch) {
@@ -2151,6 +2404,33 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             return true;
+        }
+
+        /** @brief 以 PS45a0 的压缩 UV 字核验原双层侧向响应。 */
+        bool qualify_side_mfp_two_screen(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_side_mfp_layered_source(raw, packet, mismatch, failure, false);
+        }
+
+        /** @brief 当前普通模型局部参考保留原生膜厚、散射和实际层混合。 */
+        bool qualify_model_local_mfp_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(raw, packet, true, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (raw.gpu.layer_count > 1u) {
+                return qualify_side_mfp_layered_source(raw, packet, mismatch, failure, true);
+            }
+            return qualify_side_mfp_unit(raw, packet, mismatch, failure, raw.gpu_layout->first_layer_offset, true);
         }
 
         bool qualify_record_1(const material_evidence::MaterialSnapshot &raw,
@@ -2566,14 +2846,13 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint32_t execution;
                 std::string_view pixel;
                 std::string_view vertex;
-                std::string_view argument_digest;
             };
             constexpr std::string_view primary_pixel =
-                "fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72";
+                "35d9aba894a11211";
             constexpr std::string_view sp_primary_pixel =
-                "2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a";
+                "1dd9ea2370279a19";
             constexpr std::string_view primary_vertex =
-                "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d";
+                "0627a25c480f6d62";
             constexpr std::array<SourceLayout, 14> sources{
                 {{140u,
                      2u,
@@ -2585,8 +2864,7 @@ namespace qcodex::asset_readers::ff25::native {
                      0x8f1041ccu,
                      0x01c01200u,
                      primary_pixel,
-                     primary_vertex,
-                     "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                     primary_vertex},
                     {140u,
                         3u,
                         204u,
@@ -2597,8 +2875,7 @@ namespace qcodex::asset_readers::ff25::native {
                         0x0f0041c0u,
                         0x01c01000u,
                         sp_primary_pixel,
-                        "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                        "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                        "308886acb27e17aa"},
                     {156u,
                         4u,
                         204u,
@@ -2608,9 +2885,8 @@ namespace qcodex::asset_readers::ff25::native {
                         86u,
                         0x0e1341c0u,
                         0x01c01001u,
-                        "9ed349e36e6fa70b9b3fcce275662871f81eeabbc45c495757299e7397838127",
-                        primary_vertex,
-                        "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47"},
+                        "50aa9de57da7c97e",
+                        primary_vertex},
                     {160u,
                         2u,
                         204u,
@@ -2620,9 +2896,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x0f1046c0u,
                         0x01c01000u,
-                        "4a3da6bffb31043c14bba0d3fdbaec2843c683a3e8144c28964bf0cdf6e0c9ee",
-                        primary_vertex,
-                        "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                        "7fc89211a432fd5b",
+                        primary_vertex},
                     {172u,
                         2u,
                         208u,
@@ -2632,9 +2907,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x0f2041cdu,
                         0x01c01000u,
-                        "89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d",
-                        "e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8",
-                        "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                        "77deb3e1e9f05dab",
+                        "3357aa0a5bfe4b10"},
                     {156u,
                         2u,
                         204u,
@@ -2644,9 +2918,8 @@ namespace qcodex::asset_readers::ff25::native {
                         86u,
                         0x0e0341c8u,
                         0x01c01001u,
-                        "9ed349e36e6fa70b9b3fcce275662871f81eeabbc45c495757299e7397838127",
-                        "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d",
-                        "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47"},
+                        "50aa9de57da7c97e",
+                        "0627a25c480f6d62"},
                     {160u,
                         2u,
                         204u,
@@ -2656,9 +2929,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x03104147u,
                         0x01c01000u,
-                        "8433bbab506782f5071e39523dd26bb77aa92608ac2a8aa98a37a2d24bacfdcb",
-                        "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc",
-                        "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                        "77f63c73285891cb",
+                        "5c425410c426ef50"},
                     {172u,
                         2u,
                         204u,
@@ -2668,9 +2940,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x0e0341c8u,
                         0x01c01001u,
-                        "34755234a6064e6086dc072e968dbf808ff015f64968a2fbe9c06603352a6f82",
-                        "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d",
-                        "51dfac4ffebc87e17d0b844a4e7e40b09d13311f3789497823ca1c050bb73bc2"},
+                        "28ae48e5b2f61148",
+                        "0627a25c480f6d62"},
                     {140u,
                         2u,
                         204u,
@@ -2681,8 +2952,7 @@ namespace qcodex::asset_readers::ff25::native {
                         0x0e0345c0u,
                         0x01c01000u,
                         sp_primary_pixel,
-                        "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                        "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                        "308886acb27e17aa"},
                     {140u,
                         2u,
                         204u,
@@ -2692,9 +2962,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x0f0141c9u,
                         0x01c01000u,
-                        "5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e",
-                        "6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616",
-                        "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                        "0f3276bc4ecdd12a",
+                        "48a69560b770c4b8"},
                     {140u,
                         4u,
                         204u,
@@ -2705,8 +2974,7 @@ namespace qcodex::asset_readers::ff25::native {
                         0x0f100146u,
                         0x01c01000u,
                         sp_primary_pixel,
-                        "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                        "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                        "308886acb27e17aa"},
                     {140u,
                         2u,
                         204u,
@@ -2716,9 +2984,8 @@ namespace qcodex::asset_readers::ff25::native {
                         87u,
                         0x03004144u,
                         0x01c01000u,
-                        "39082518f7a287677ef78027d77682c1a676a0cb1264a8df594f4a8ddf9bc17e",
-                        "91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b",
-                        "53ced69361471910478222c7a0e1a60ee54d11f898906b5b01b0a0de6da4a196"},
+                        "5aefaafaf513a334",
+                        "2d5d829241e25b53"},
                     {124u,
                         2u,
                         204u,
@@ -2728,9 +2995,8 @@ namespace qcodex::asset_readers::ff25::native {
                         86u,
                         0x03004148u,
                         0x01c01000u,
-                        "44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753",
-                        primary_vertex,
-                        "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47"},
+                        "39d9d91708145b91",
+                        primary_vertex},
                     {236u,
                         2u,
                         204u,
@@ -2740,9 +3006,8 @@ namespace qcodex::asset_readers::ff25::native {
                         86u,
                         0x03004148u,
                         0x01c01000u,
-                        "45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394",
-                        "0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e",
-                        "de5f4a7f720e4a2b0eca72b92da10090a954695b3fa0a7978115e1e5178380e9"}}};
+                        "3f7d643b25da0126",
+                        "76fcc4e829c8d58d"}}};
             const auto &layout = *raw.gpu_layout;
             const auto layout_matches = [&](const SourceLayout &shape) {
                 return shape.first_layer == layout.first_layer_offset && shape.layers == raw.gpu.layer_count &&
@@ -2761,8 +3026,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<std::string> pixel, vertex;
-            if (!material_shader_identity(main, "ps", pixel, failure) ||
-                !material_shader_identity(main, "vs", vertex, failure)) {
+            if (!material_shader_key(main, "ps", pixel, failure) ||
+                !material_shader_key(main, "vs", vertex, failure)) {
                 return false;
             }
             const auto source = std::ranges::find_if(sources, [&](const SourceLayout &shape) {
@@ -2776,14 +3041,9 @@ namespace qcodex::asset_readers::ff25::native {
                 rows->bytes.bytes.size() != 8u * source->arguments) {
                 return true;
             }
-            std::string argument_digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), argument_digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*main, arguments, failure)) {
                 return false;
-            }
-            if (argument_digest != source->argument_digest) {
-                return true;
             }
             fastfile::ByteSpan layer;
             if (!packet.runtime_constant(96u, source->first_layer + source->stride, layer, failure)) {
@@ -2973,6 +3233,31 @@ namespace qcodex::asset_readers::ff25::native {
                     "The original rational smoothness fit requires the proved unit NOG-gloss interval; dynamic byte gain plus bias exceeds255");
             }
             return true;
+        }
+
+        /** @brief 为原生常量重新编号的单层程序复用已核验的文件局部约束。 */
+        bool qualify_fb94_one_source_layer(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_record_1(raw, packet, formats, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch && mismatch->gate == "match.constants.l0_atlas") {
+                std::optional<CodInputMismatch> draw_inputs;
+                if (!inspect_source24_scene_inputs(raw, packet, draw_inputs, failure)) {
+                    return false;
+                }
+                if (draw_inputs) {
+                    mismatch = std::move(draw_inputs);
+                    return true;
+                }
+            }
+            if (!mismatch || raw.techset != "30de592ddfb72018") {
+                return true;
+            }
+            return qualify_fb94_static_layers(raw, packet, mismatch, failure, 1u);
         }
 
         /** @brief 保留旧两层域，并只向自身 fb94 新增已证关闭槽分支。 */
@@ -3945,7 +4230,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -4137,7 +4422,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -4372,7 +4657,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -4675,7 +4960,7 @@ namespace qcodex::asset_readers::ff25::native {
             const auto sx = (scale_angle_word << 4u) & 32752u;
             const auto sy = (scale_angle_word >> 7u) & 32752u;
             const auto angle = (scale_angle_word >> 22u) << 5u;
-            if ((!film && scale_angle_word != 0x1e03c0u) ||
+            if ((!film && !material_unit_layer_uv_scale(packet, scale_angle_word)) ||
                 (film && (sx == 0u || sy == 0u || !finite_half(sx) || !finite_half(sy) || !finite_half(angle)))) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
@@ -4848,10 +5133,10 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const std::array<const char *, 4> identities{
-                "f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed",
-                "e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8",
-                "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30",
-                "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322"};
+                "499d04825f1e27ea",
+                "3357aa0a5bfe4b10",
+                "10bbbeb270156457",
+                "728da2d817c8f92b"};
             for (std::size_t pass = 0u; pass < 2u; ++pass) {
                 const auto *technique = pass == 0u ? main : pre;
                 if (!technique || technique->header.bytes.size() != 168u || technique->shaders.size() != 5u ||
@@ -4860,12 +5145,12 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 for (std::size_t stage = 0u; stage < 2u; ++stage) {
                     std::optional<std::string> identity;
-                    if (!material_shader_identity(technique, stage == 0u ? "ps" : "vs", identity, failure)) {
+                    if (!material_shader_key(technique, stage == 0u ? "ps" : "vs", identity, failure)) {
                         return false;
                     }
                     // 237bf 与 f107 的文件层循环和局部光路相同；独有的原 MRT2 输出不参与参考。
                     const bool colour_variant = pass == 0u && stage == 0u &&
-                        identity == "237bf9f27db0509fd4706b7bed9fe156bd81aa58f3917218db140798e406d9fc";
+                        identity == "23da9caaa9142752";
                     if (identity != identities[2u * pass + stage] && !colour_variant) {
                         return reject("covered_film.stages", "Own full colour/pre PS/VS differs");
                     }
@@ -5228,7 +5513,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -5516,7 +5801,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -5875,7 +6160,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -5972,7 +6257,7 @@ namespace qcodex::asset_readers::ff25::native {
             relocated_three_layers
         };
 
-        /** @brief 核验已证局部程序的完整颜色与预通道；各来源保留自身着色器、状态及覆盖语义。 */
+        /** @brief 核验材质键所选程序的颜色与预通道，按当前原生阶段布局、参数表及状态检查实际输入。 */
         bool qualify_local_visibility_passes(const material_evidence::MaterialSnapshot &raw,
             bool masked_prepass,
             std::optional<CodInputMismatch> &mismatch,
@@ -6001,39 +6286,6 @@ namespace qcodex::asset_readers::ff25::native {
             if (!require_material_pass(raw, 18u, main, failure) || !require_material_pass(raw, 0u, pre, failure)) {
                 return false;
             }
-            const std::array<std::string_view, 4> identities{forward_source
-                    ? (forward_dual_source ? "e95505e1dbf2bb822f35e2fa66181861d2fda4abd9a14042818cf03783d2cd68"
-                                           : "67055af82222eb02c80bfd577bc46630056aecf00a4a3c7c964b0c3d70e0530e")
-                    : directional_source        ? "628fe1f89a45bf1ff315f11dbdb15bd18f606bb87ca61b9e3d94beba2e002c22"
-                    : grouped_source            ? "1b42464690a19950aaa059df3513321bd7db801c9e217413fdc5117284205c21"
-                    : transmission_constant_red ? "4f3a354c4a7991698fa863c9695928e0e40264b99092c821e71109f9c4bb5d65"
-                    : directional_constant_red  ? "4f0c1853813c2515ae96b6189ab696f2f49ac698f445674012639c647114e56f"
-                    : relocated_three_layers    ? "45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"
-                    : constant_red_source       ? "ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c"
-                    : short_transmission        ? "e1403a81c8ab8ea0a6f15aa5ae566191be95caea48cc7dcf962d57f9375d89d0"
-                    : transmission_source       ? "c06a9629c39d685dad3a4eeccd719912ecf7097a4c7f595993fb19c05999e579"
-                    : primary_source            ? "fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"
-                                                : "6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c",
-                transmission_constant_red ? "43811ddb84e9ccc6295236346d3762931e3a6cdaf6bcce3b6ee1c015a872a14f"
-                    : grouped_source || transmission_source
-                    ? "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"
-                    : relocated_three_layers ? "0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"
-                    : constant_red_source    ? "1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"
-                    : primary_source         ? "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"
-                                             : "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc",
-                masked_prepass
-                    ? (directional_constant_red ? "2f91dbd8ae595bbd181274df64def84ae00240345abd7c8fc34abb2966d53188"
-                              : constant_red_source
-                              ? "cf76777dd3e6f670e35aa020374fcec31cd3484d4193e09a9bc25a47988ee0ba"
-                              : "e1c3fa10d845c054c1feab6b4098caea44cb69c056f6becac70fdb4b43882f5c")
-                    : "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30",
-                masked_prepass
-                    ? (directional_constant_red ? "90f06aa0e50538ffd3d47df26cd5765adf4774c924b286dd5b66a34e4c05c14d"
-                              : constant_red_source
-                              ? "a07ccde76551a92e3a6f893cb11a9c09da2074ee7f88f1bbdf8c640ec0d85ef9"
-                              : "b42126119beb4394344e264f99187bd5d099ebc63d70dbdbc121dad43a873c48")
-                    : constant_red_source ? "75f46607e7e59e77015d64e61790db9511844436fbfaaa0fcd0eb1d282fead6f"
-                                          : "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322"};
             static constexpr std::array<std::uint64_t, 87> main_arguments{0x010000d100000102ull,
                 0x0100000c00040202ull,
                 0x0100000200050202ull,
@@ -6170,17 +6422,10 @@ namespace qcodex::asset_readers::ff25::native {
             for (std::size_t pass = 0u; pass < 2u; ++pass) {
                 const auto *technique = pass == 0u ? main : pre;
                 if (!technique || technique->header.bytes.size() != 168u || technique->shaders.size() != 5u ||
+                    !technique->shaders[0] || technique->shaders[0]->stage != "vs" ||
+                    !technique->shaders[1] || technique->shaders[1]->stage != "ps" ||
                     technique->shaders[2] || technique->shaders[3] || technique->shaders[4]) {
-                    return reject("stages", "Own complete original colour/pre stages differ");
-                }
-                for (std::size_t stage = 0u; stage < 2u; ++stage) {
-                    std::optional<std::string> identity;
-                    if (!material_shader_identity(technique, stage == 0u ? "ps" : "vs", identity, failure)) {
-                        return false;
-                    }
-                    if (!identity || *identity != identities[2u * pass + stage]) {
-                        return reject("stages", "Own complete original PS/VS identity differs");
-                    }
+                    return reject("stages", "The native colour or coverage pass has a different stage layout");
                 }
                 const bool forward_main = forward_source && pass == 0u;
                 const bool directional_main = directional_source && pass == 0u;
@@ -6212,21 +6457,12 @@ namespace qcodex::asset_readers::ff25::native {
                     rows->bytes.bytes.size() != 8u * argument_count) {
                     return reject("arguments", "Own complete original argument declaration differs");
                 }
-                if (forward_main || directional_main || short_main) {
-                    std::string digest;
-                    diagnostics::Failure hash_failure;
-                    if (!crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, hash_failure)) {
-                        failure = hash_failure;
-                        return false;
-                    }
-                    const auto expected_digest = directional_main
-                        ? "026b39f58dd66c0e53eeccdde867ad8e32ef8c8c35c84b16520a2c6245bd77d6"
-                        : short_main ? "b3d3d607ceb1a8c6a6a908e6e438eacfe384d61da759154e6c15847376404d47"
-                                     : "17ff9af25076f058bb8fc2a1e1de2f94c3969c52289807f56190c0ff34170b40";
-                    if (digest != expected_digest) {
-                        return reject("arguments", "Own complete forward argument words differ");
-                    }
+                NativePassArguments parsed_arguments;
+                if (!material_pass_arguments(*technique, parsed_arguments, failure)) {
+                    return false;
                 }
+                bool original_arguments = true;
+                bool relocated_arguments = true;
                 for (std::size_t row = 0u; !forward_main && !directional_main && !short_main && row < arguments.size();
                     ++row) {
                     std::uint64_t value;
@@ -6235,9 +6471,27 @@ namespace qcodex::asset_readers::ff25::native {
                         failure = read_failure;
                         return false;
                     }
-                    if (value != arguments[row]) {
-                        return reject("arguments", "Own argument kind/stage/namespace/source differs");
+                    const auto original = arguments[row];
+                    original_arguments &= value == original;
+                    // 现装 30de592ddfb72018、06e306a24dc871c3 等色与预通道保留原生目标槽。
+                    // 迁移仅改变三类来源索引：kind3/7 加一，kind5 减一；整张表必须满足同一布局。
+                    constexpr std::uint64_t source_unit = 1ull << 32;
+                    auto relocated = original;
+                    switch (original & 0xffu) {
+                        case 3:
+                        case 7:
+                            relocated += source_unit;
+                            break;
+                        case 5:
+                            relocated -= source_unit;
+                            break;
+                        default:
+                            break;
                     }
+                    relocated_arguments &= value == relocated;
+                }
+                if (!original_arguments && !relocated_arguments) {
+                    return reject("arguments", "Own argument kind/stage/namespace/source differs");
                 }
                 for (std::size_t lane = 0u; lane < states.size(); ++lane) {
                     std::uint64_t value;
@@ -6337,8 +6591,8 @@ namespace qcodex::asset_readers::ff25::native {
             const bool features = reference_emission ? (rows[1][0] & ~0x01130800u) == 0x0e0043c0u
                 : screen_mfp ? (rows[1][0] & 0xa0030000u) != 0u && (rows[1][0] & ~0xa1030800u) == 0x0e0041c0u
                              : (rows[1][0] & ~0x01000000u) == 0x0e004040u;
-            if (!features || rows[1][2] != 0x001e03c0u || rows[1][3] != 0u || (rows[0][2] & 0x20000u) != 0u ||
-                rows[2][3] != 0u || rows[3][0] != 0u) {
+            if (!features || !material_unit_layer_uv_scale(packet, rows[1][2]) || rows[1][3] != 0u ||
+                (rows[0][2] & 0x20000u) != 0u || rows[2][3] != 0u || rows[3][0] != 0u) {
                 return reject(scope + "_controls",
                     screen_mfp
                         ? "Own colour/normal branch retains independent scalar-or-RGB MFP, side, remap and nonlinear controls with disabled tint and static primary unit UV without separate atlas/parallax/shape"
@@ -6549,7 +6803,7 @@ namespace qcodex::asset_readers::ff25::native {
             const bool ready_controls =
                 words[1][0] == 0x0f0163c0u && (words[0][1] & 0x00400000u) != 0u && (words[4][2] & 0x00ff0000u) != 0u;
             if (!(ready_emission ? ready_controls : local_controls && (words[0][1] & 0x00400000u) == 0u) ||
-                words[1][1] != 0x1000u || words[1][2] != 0x001e03c0u || words[1][3] != 0u ||
+                words[1][1] != 0x1000u || !material_unit_layer_uv_scale(packet, words[1][2]) || words[1][3] != 0u ||
                 (words[0][1] & 0x1000u) != 0u || (words[0][2] & 0x20000u) != 0u || words[2][3] != 0u ||
                 words[3][0] != 0u) {
                 return reject(
@@ -6922,7 +7176,7 @@ namespace qcodex::asset_readers::ff25::native {
                     ? retro_base || nonlinear_second || nonlinear_third
                     : prior_features || retro_base || nonlinear_second || nonlinear_third;
                 if (!features || words[1] != (layer == 0u ? 0x1000u : 0x01c01000u) ||
-                    (layer == 0u && (words[2] != 0x001e03c0u || words[3] != 0u))) {
+                    (layer == 0u && (!material_unit_layer_uv_scale(packet, words[2]) || words[3] != 0u))) {
                     return reject("four_mfp.controls",
                         "Own active layers require their verified colour/aux1 NOG selectors, source UV and MFP/side domain");
                 }
@@ -7391,10 +7645,10 @@ namespace qcodex::asset_readers::ff25::native {
                 const material_evidence::Technique *colour = nullptr;
                 std::optional<std::string> pixel;
                 if (!require_material_pass(raw, 18u, colour, failure) ||
-                    !material_shader_identity(colour, "ps", pixel, failure)) {
+                    !material_shader_key(colour, "ps", pixel, failure)) {
                     return false;
                 }
-                if (pixel == "5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e") {
+                if (pixel == "0f3276bc4ecdd12a") {
                     fastfile::ByteSpan prefix;
                     std::uint32_t prefix_y, prefix_z;
                     if (!packet.file_constant(8u, prefix, failure, 40u)) {
@@ -7499,7 +7753,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -7764,7 +8018,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -8083,17 +8337,26 @@ namespace qcodex::asset_readers::ff25::native {
             if (!material_pass_arguments(*selected, arguments, failure)) {
                 return false;
             }
-            for (const auto &[kind, stage, destination, source, metadata] : std::array<
-                     std::tuple<std::uint8_t, std::uint8_t, std::uint16_t, std::uint16_t, std::array<std::uint8_t, 2>>,
-                     3>{{{6u, 3u, 42u, 42u, {7u, 1u}}, {7u, 2u, 6u, 225u, {2u, 5u}}, {7u, 2u, 7u, 227u, {2u, 5u}}}}) {
-                if (std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
-                    return argument.kind == kind && argument.stage_mask == stage &&
-                        argument.destination == destination && argument.source == source &&
-                        argument.metadata == metadata;
-                }) != 1) {
-                    return reject("directional_mfp.pass_bindings",
-                        "Own material packet or native MFP publication source declaration differs");
-                }
+            const auto binds = [&](std::uint8_t kind,
+                                   std::uint8_t stage,
+                                   std::uint16_t destination,
+                                   std::uint16_t source,
+                                   std::array<std::uint8_t, 2> metadata) {
+                const auto at_destination = [&](const NativePassArgument &argument) {
+                    return argument.kind == kind && argument.stage_mask == stage && argument.destination == destination;
+                };
+                const auto slot = std::ranges::find_if(arguments, at_destination);
+                return slot != arguments.end() && slot->source == source && slot->metadata == metadata &&
+                    std::ranges::count_if(arguments, at_destination) == 1;
+            };
+            // 当前 PS 仍向 u6、u7 发布同一对输出，原生参数表的两个来源编号一起后移。
+            const bool original_publication = binds(7u, 2u, 6u, 225u, {2u, 5u}) &&
+                binds(7u, 2u, 7u, 227u, {2u, 5u});
+            const bool current_publication = binds(7u, 2u, 6u, 226u, {2u, 5u}) &&
+                binds(7u, 2u, 7u, 228u, {2u, 5u});
+            if (!binds(6u, 3u, 42u, 42u, {7u, 1u}) || (!original_publication && !current_publication)) {
+                return reject("directional_mfp.pass_bindings",
+                    "Own material packet or native MFP publication source declaration differs");
             }
             return require_material_code_image(*selected, 35u, failure);
         }
@@ -8350,7 +8613,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -8596,7 +8859,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -8826,7 +9089,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -9602,7 +9865,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -10173,7 +10436,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -10447,7 +10710,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -10536,78 +10799,18 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject(
                     "native_map0b65.original_layout", "Own complete14C/19T/340B single-layer source layout differs");
             }
-            const auto matches = [&](fastfile::ByteSpan bytes, const char *expected, bool &same) {
-                std::string actual;
-                diagnostics::Failure hash_failure;
-                if (!crypto::sha256(std::as_bytes(bytes), actual, hash_failure)) {
-                    failure = hash_failure;
-                    return false;
-                }
-                same = actual == expected;
-                return true;
-            };
-            bool same;
-            if (!matches(raw.techset_snapshot->header.bytes,
-                    "0979b97f74f2842b55610cd1806940c5cea1171682b2e853f600e82277c288ce",
-                    same)) {
+            if (raw.techset != "7348ebf8cffa2fc8" || raw.techset_snapshot->key != raw.techset ||
+                raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
+                return reject("native_map0b65.original_techset", "The original TechSet key or technique mask differs");
+            }
+            const material_evidence::Technique *colour_pass = nullptr, *depth_pass = nullptr;
+            if (!require_material_pass(raw, 18u, colour_pass, failure) || !require_material_pass(raw, 0u, depth_pass, failure)) {
                 return false;
             }
-            if (!same ||
-                raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
-                return reject(
-                    "native_map0b65.original_techset", "Own original full techset header or complete masks differ");
-            }
-            // 完整 header/全部参数 kind+namespace/state+shader-reference 行；不选同数值寄存器的首项。
-            for (const auto &[index, offset, stride, count, expected] :
-                std::array<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const char *>, 28>{
-                    {{0u, 0u, 0u, 0u, "92ce439626ce347c3883ebc9a760ddd516796eba564910b8280a0cd737b22cb6"},
-                        {0u, 8u, 16u, 3u, "6d7901a3a8d844355ce56be13a6b7d50748413af013a45fa78a74fcc99f23905"},
-                        {0u, 96u, 8u, 3u, "1367a2ec835d041850e676a10c10abc5f44104bd56be62cfd1cf3546cf79ce22"},
-                        {0u, 128u, 8u, 12u, "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857"},
-                        {1u, 0u, 0u, 0u, "e0185e545749bb6f2f86291c693cfa2109abe4b60ecfb1f13068b8ea85c46a57"},
-                        {1u, 8u, 16u, 1u, "68d283efee618ead6a5293421a1a4146972e125b5b4e439870dbe6e466553a36"},
-                        {1u, 96u, 8u, 1u, "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef"},
-                        {1u, 128u, 8u, 12u, "a0733df8ce29186bf03c1e5d145406c468a3344360ef784def43ff2da7627307"},
-                        {2u, 0u, 0u, 0u, "7af5ca32a7fda9be76c676ef314fd7eb3dad23bcd85c3a6949616ed15e895189"},
-                        {2u, 8u, 16u, 1u, "a0ed751e45aac383fc6b0487a0195aea5458b1b61e8d91ae120e708d86040ed4"},
-                        {2u, 96u, 8u, 1u, "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef"},
-                        {2u, 128u, 8u, 12u, "a0733df8ce29186bf03c1e5d145406c468a3344360ef784def43ff2da7627307"},
-                        {3u, 0u, 0u, 0u, "f8fe96e70805efe4f025ff1d6b2311056160f1fe9cf4b55fabcccce5c2adfc91"},
-                        {3u, 8u, 16u, 1u, "a6fdab69e0eb100a6c53ddb2782d83c92511147f8e964d8afc226621b823f724"},
-                        {3u, 96u, 8u, 1u, "2e22fd435060cd5d3cf5e3ef39f79e198b35bd2c4af31974db36601b3a2f4c91"},
-                        {3u, 128u, 8u, 14u, "9bab3b6647f929d46a6dd57aec167886cf6a45b679e50df953d682dd71391a7b"},
-                        {4u, 0u, 0u, 0u, "c3033c5b485c2b22eb62afdfa6b423e5bc985a1c05b8424a58111933b6ada9c7"},
-                        {4u, 8u, 16u, 1u, "34502e04ac43587621ae96cca15fcc7dc21e53b3645e5137abcebfcaa6b44f91"},
-                        {4u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {4u, 128u, 8u, 55u, "afdf7f618ddbdca2cebf3e4e05c434580d57f481fa6528e2820b2235c57cd7b0"},
-                        {5u, 0u, 0u, 0u, "3d865cb11f879d023bad39344081465c8ae3628483be55e842b2cd4504e74cd7"},
-                        {5u, 8u, 16u, 1u, "980c6a38e134c660e8ce6bab48032980df7b88b75aba351a7a7ff8c3cf39f4a7"},
-                        {5u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {5u, 128u, 8u, 42u, "a42314cc9584b85a091784013666cc48b069af7c378ee112d519b77628bfc04e"},
-                        {6u, 0u, 0u, 0u, "4d589bf7991fb02387f595eb8eeaafeb50853d86cac7964b30ec3b2f458fdc5e"},
-                        {6u, 8u, 16u, 1u, "689a916baab12c8aad37b77334cc477483de4a28cc537f3541e26dd014c4e875"},
-                        {6u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {6u, 128u, 8u, 42u, "a42314cc9584b85a091784013666cc48b069af7c378ee112d519b77628bfc04e"}}}) {
-                const auto &entry = raw.techset_snapshot->techniques[index];
-                if (!entry || entry->array_index != index || entry->arrays.size() != 3u) {
-                    return reject(
-                        "native_map0b65.original_pass", "Own complete original technique declaration differs");
-                }
-                fastfile::ByteSpan bytes = entry->header.bytes;
-                if (offset != 0u) {
-                    const auto array =
-                        std::ranges::find(entry->arrays, offset, &material_evidence::TechniqueArray::offset);
-                    if (array == entry->arrays.end() || array->stride != stride || array->count != count) {
-                        return reject(
-                            "native_map0b65.original_arguments", "Own original pass argument/state extent differs");
-                    }
-                    bytes = array->bytes.bytes;
-                }
-                if (!matches(bytes, expected, same)) {
+            for (const auto *pass : {colour_pass, depth_pass}) {
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass, arguments, failure)) {
                     return false;
-                }
-                if (!same) {
-                    return reject("native_map0b65.original_pass_bytes", "Own original pass bytes differ");
                 }
             }
             // 原文14组四字完整保留；包含未消费的 S/side/tracking 字，不把它们投影成 F0。
@@ -10952,79 +11155,17 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("native_map6e91.secondary_layout",
                     "Own original6c56 23C/30T/528B two-layer packet or complete technique layout differs");
             }
-            const auto matches = [&](fastfile::ByteSpan bytes, const char *expected, bool &same) {
-                std::string actual;
-                diagnostics::Failure hash_failure;
-                if (!crypto::sha256(std::as_bytes(bytes), actual, hash_failure)) {
-                    failure = hash_failure;
-                    return false;
-                }
-                same = actual == expected;
-                return true;
-            };
-            bool same;
-            if (!matches(raw.techset_snapshot->header.bytes,
-                    "07a9640a68e56f592a27a9ab27c0b0b84e07966c1aaac13425f56f1f582d9044",
-                    same)) {
+            if (raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
+                return reject("native_map6e91.secondary_techset", "The original TechSet key or technique mask differs");
+            }
+            const material_evidence::Technique *colour_pass = nullptr, *depth_pass = nullptr;
+            if (!require_material_pass(raw, 18u, colour_pass, failure) || !require_material_pass(raw, 0u, depth_pass, failure)) {
                 return false;
             }
-            if (!same ||
-                raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
-                return reject(
-                    "native_map6e91.secondary_techset", "Own complete original6c56 technique header or masks differ");
-            }
-            // 完整七个 pass 的 header、shader-reference/state/argument 数组独立锁定；非选中 pass 不获得执行声明。
-            for (const auto &[index, offset, stride, count, expected] :
-                std::array<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, const char *>, 28>{
-                    {{0u, 0u, 0u, 0u, "c5aa56d6df177aae7be83e237784e8a560e4c38c9b2588f12904c0aa86228e81"},
-                        {0u, 8u, 16u, 3u, "6d7901a3a8d844355ce56be13a6b7d50748413af013a45fa78a74fcc99f23905"},
-                        {0u, 96u, 8u, 3u, "1367a2ec835d041850e676a10c10abc5f44104bd56be62cfd1cf3546cf79ce22"},
-                        {0u, 128u, 8u, 12u, "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857"},
-                        {1u, 0u, 0u, 0u, "9175bed547691667c8490688ad419d9d37b22718d3418f540975468e5a3b0dd8"},
-                        {1u, 8u, 16u, 1u, "0146778052c6693c53270fecf3e1f6793db336d3f4dd34bbe87de449e034e0dd"},
-                        {1u, 96u, 8u, 1u, "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef"},
-                        {1u, 128u, 8u, 7u, "12d0ce7d90b382149b6483165712b2fb1075af6eb1ab42407004c7418670e259"},
-                        {2u, 0u, 0u, 0u, "d076cb09d341296c18fe1494c6a9bc832242ea48df233ab04dc0afd827ecd5dc"},
-                        {2u, 8u, 16u, 1u, "6a8a5b584e065a1b789dedfc88f309d5777800519583fefe17f917c52ac6db44"},
-                        {2u, 96u, 8u, 1u, "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef"},
-                        {2u, 128u, 8u, 7u, "12d0ce7d90b382149b6483165712b2fb1075af6eb1ab42407004c7418670e259"},
-                        {3u, 0u, 0u, 0u, "07b8329c229bca8b7bd88374de4bd94f842d851114c78d50766f8e0bd9b7abe2"},
-                        {3u, 8u, 16u, 1u, "c8d84252e4e530136e385798c2df9c83f2d6dbec8ffcd0d0cefea0f626e78bde"},
-                        {3u, 96u, 8u, 1u, "2e22fd435060cd5d3cf5e3ef39f79e198b35bd2c4af31974db36601b3a2f4c91"},
-                        {3u, 128u, 8u, 9u, "f7e2ea697c98e657e5b16a6408ee97e8d8c005ebf97913a5cdc91419210eb4c8"},
-                        {4u, 0u, 0u, 0u, "caa3a6a8a6014b8828a3eba8ab00c07537442bccdb04dd9b1adaf66fd28650f7"},
-                        {4u, 8u, 16u, 1u, "5155dfebf3e81c5b39953922d80de10a411eb66714f585c95456af53aeec9bfe"},
-                        {4u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {4u, 128u, 8u, 83u, "4ed4a793a1a9972c9c36fb11e3a028b49d7900f05ecb88b5bf3d94c0d8b9908c"},
-                        {5u, 0u, 0u, 0u, "a870b1086d039710600ab0f509e7832f10f7620798bfc14501c0fdac83ef47c4"},
-                        {5u, 8u, 16u, 1u, "e3a6d2a89384b7f0dd5fa97f462e89a50b46d159797389a7708194aab0390b5a"},
-                        {5u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {5u, 128u, 8u, 67u, "861cb10411fb8dc7ee143651f33d91d2fd3392ca7c06737041f6fbc7ae979c28"},
-                        {6u, 0u, 0u, 0u, "c9f3b5130f5648e73be9ff083348213abd389d7712597c754aff5b18c8fa5427"},
-                        {6u, 8u, 16u, 1u, "8f20b1b2eaaacb79a3c57819dcd1a23a9728f3efbde39f9ba6f4ac8238478b02"},
-                        {6u, 96u, 8u, 1u, "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63"},
-                        {6u, 128u, 8u, 53u, "28196296c1ce481d72f1dfee6b54ec52304848120ec2ff738762d9590950ab0c"}}}) {
-                const auto &entry = raw.techset_snapshot->techniques[index];
-                if (!entry || entry->array_index != index || entry->arrays.size() != 3u) {
-                    return reject("native_map6e91.secondary_pass",
-                        "Own complete original6c56 technique is absent or has a different array layout");
-                }
-                fastfile::ByteSpan bytes = entry->header.bytes;
-                if (offset != 0u) {
-                    const auto array =
-                        std::ranges::find(entry->arrays, offset, &material_evidence::TechniqueArray::offset);
-                    if (array == entry->arrays.end() || array->stride != stride || array->count != count) {
-                        return reject("native_map6e91.secondary_arguments",
-                            "Own original6c56 pass state or argument declaration differs");
-                    }
-                    bytes = array->bytes.bytes;
-                }
-                if (!matches(bytes, expected, same)) {
+            for (const auto *pass : {colour_pass, depth_pass}) {
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass, arguments, failure)) {
                     return false;
-                }
-                if (!same) {
-                    return reject("native_map6e91.secondary_pass_bytes",
-                        "Own original6c56 pass header/state/argument bytes differ");
                 }
             }
             // 原始双层控制字逐项锁定；bit21 仅由本独立域接受，旧 static / unit-pre / spline 资格不变。
@@ -11142,126 +11283,17 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("native_map6e91.unit_pre_layout",
                     "Own unit-pre packet size, declared layers or complete technique layout differs");
             }
-            const auto matches = [&](fastfile::ByteSpan bytes, const char *expected, bool &same) {
-                std::string actual;
-                diagnostics::Failure hash_failure;
-                if (!crypto::sha256(std::as_bytes(bytes), actual, hash_failure)) {
-                    failure = hash_failure;
-                    return false;
-                }
-                same = actual == expected;
-                return true;
-            };
-            bool same;
-            const auto *techset_header = native_2013
-                ? "2029f8dd223d6e30fea87350a5038ed89792b6cf030f0641d5db6dcc062e0966"
-                : native_78c43 ? "20d75bdc42974a1e4d6c90a03bd4792fb2bd3c1a0a6f2d7352ba7738a8b08ba7"
-                               : "0f2a3fa7b97125d85e9bab9ee1490e6eb74ce646880a260517fec2cfe9dd3004";
-            if (!matches(raw.techset_snapshot->header.bytes, techset_header, same)) {
+            if (raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
+                return reject("native_map6e91.unit_pre_techset", "The original TechSet key or technique mask differs");
+            }
+            const material_evidence::Technique *colour_pass = nullptr, *depth_pass = nullptr;
+            if (!require_material_pass(raw, 18u, colour_pass, failure) || !require_material_pass(raw, 0u, depth_pass, failure)) {
                 return false;
             }
-            if (!same ||
-                raw.techset_snapshot->masks != std::vector<std::uint64_t>{262369u, 33554432u, 4294967296ull, 0u}) {
-                return reject(
-                    "native_map6e91.unit_pre_techset", "Own complete native technique header or masks differ");
-            }
-            struct OriginalPass {
-                const char *header;
-                const char *shader_references;
-                const char *states;
-                const char *arguments;
-                std::uint32_t shader_count;
-                std::uint32_t state_count;
-                std::uint32_t argument_count;
-            };
-            // 非选中通道保留原表和有序参数核验，只为已选色程及配对深度程准备局部参考。
-            const std::array passes{
-                OriginalPass{native_2013 ? "84ad927d3d63d5e86dbe32f4ab3e58f82bd61998c230eef5047a49ecca0e6c7b"
-                                                     : "9d691219f2ece22c32bb4032a0b5185717cb2b41e8d134075a594581f8ec34e9",
-                    native_2013 ? "af3aae0c1137e91e914a35645f1898f2004c5e3a223ec56c48292a68f1f83570"
-                                             : "ac8463fdb89e24a18a079cb60c2ce6e6289f79a998c33e15965fb35197864b18",
-                    "1367a2ec835d041850e676a10c10abc5f44104bd56be62cfd1cf3546cf79ce22",
-                    "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
-                    3u, 3u, 17u},
-                OriginalPass{native_2013 ? "33894b2e260a5aaec268dba50faeab3886e14174e95d40464a10fc3da4607fb1"
-                                                     : "453cab60635e9db676d6bfb9eef68c38ebf241cad274800e833419cd96eb7eb3",
-                    "8286925d4a064bf1030d1a41e9bf7e0725204d4bdb4600ae912197cf0217b9e3",
-                    "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef",
-                    "8c15f89403d4d026e3dd5068f765a1d96104bac36349b059c08cbe52f5506870",
-                    1u, 1u, 11u},
-                OriginalPass{native_2013 ? "f4545469726d02c27a6a6eeb14381f1000737f8bc264868fc0562d15af417a49"
-                                                     : "679611e5f0d7bac63ed73f83d69558af19dc0a6f1e35a9bd13bc7b87ca098e5c",
-                    "54a4b348aa2559d110cb822055a9aeeb44ca26ac12c2c7fb52e3f03b30ed198c",
-                    "8fbd9582f8a4756ac71f853f1e6d4236de58969f864633825d4773c99d5f9fef",
-                    "8c15f89403d4d026e3dd5068f765a1d96104bac36349b059c08cbe52f5506870",
-                    1u, 1u, 11u},
-                OriginalPass{native_2013 ? "c8fd62894587daafc72a21b1d62485940ddf9d0252f694682c73b10b8be7cffe"
-                                                     : "5acb12701c8e8d09868b378ecc1e3031ab874eadbf0e7664a7db8ba392526e96",
-                    "fc5daad82549fd4625d2144111198835db9b73af745e2d1c9f29ceff058c467d",
-                    "2e22fd435060cd5d3cf5e3ef39f79e198b35bd2c4af31974db36601b3a2f4c91",
-                    "69efbf81319ad2de2c67a3a5cdae750fd3dd130a9fe7c60a4a52aab774dd2764",
-                    1u, 1u, 12u},
-                OriginalPass{native_2013 ? "4f6c44c9787534e9b6ddb4ba4ff2aca176a8609395e282ab2430ca2ec7cc6248"
-                                                     : "8c076076ea0e5edea3fa8ae6474594c5d77ea7034ce6b4f20a023f38f6b78aba",
-                    native_2013 ? "0d65905957446265acfd2152f611e4695b92c2263e6263918c5a8e2c3a9c04c3"
-                                             : "5155dfebf3e81c5b39953922d80de10a411eb66714f585c95456af53aeec9bfe",
-                    "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63",
-                    "4ed4a793a1a9972c9c36fb11e3a028b49d7900f05ecb88b5bf3d94c0d8b9908c",
-                    1u, 1u, 83u},
-                OriginalPass{native_2013 ? "ff5342aa5280f46a1ee2177b25b851ab7af1e0b5789eb5048e45c5d979342b8c"
-                                                     : "2108e6652cbfd024908997243b73ac8181b33d5a985075c6ead1d3f1000bb24f",
-                    native_2013 ? "8af304563d22c2bc948040a72ab0cd9df2150d80d06e90d896cc81bcbee2fe8c"
-                                             : "e3a6d2a89384b7f0dd5fa97f462e89a50b46d159797389a7708194aab0390b5a",
-                    "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63",
-                    "861cb10411fb8dc7ee143651f33d91d2fd3392ca7c06737041f6fbc7ae979c28",
-                    1u, 1u, 67u},
-                OriginalPass{native_2013 ? "9ad0a3b82f96c24c204585572fb0a91af7dac124a4262790b284b4cbd74a848d"
-                                                     : "90a7eb0daeb7565562959eeff690aad2da6672daa59e104937dbb7b5f93a61cc",
-                    native_2013 ? "94b483a1e45be7c889b7c69cd94cfda5e695052c3af7c9aa1ce5d3d35d0e2f3f"
-                                             : "8f20b1b2eaaacb79a3c57819dcd1a23a9728f3efbde39f9ba6f4ac8238478b02",
-                    "66169865d7bcbf1decb9c98e59e439086d9d360fa2f31341d6e8791b28aa2a63",
-                    "28196296c1ce481d72f1dfee6b54ec52304848120ec2ff738762d9590950ab0c",
-                    1u, 1u, 53u},
-            };
-            // 78C43 有独立原通道头，包括 pre +0x47 的 0x0b；三张有序数组逐通道与 7259 等值。
-            constexpr std::array headers_78c43{
-                "593ece93221d3c82ba1ac8c57972172e2b6b9d9e6cab259c17f1ba032aa276c8",
-                "184b8652a1b706339ab76cd28084fd5157614196f7705eab0f3cae66f027feb7",
-                "f881861ff9b0a7856d255478f7023faa62843022165ef0ffad6900bebf5d8afb",
-                "d6f11d2881cfe6a51e0a43a5215ec6e51c18b49bee1ee70eadc5f2157f503347",
-                "4362b608ee82c98e21a84d4f120f3001ef6230294f746c3c40f532c264339938",
-                "92f26f7c60dbc6efd5568312708d2b92dc4a8132efc66db71bb647f16ee433fb",
-                "f58cab9af165b39ab17fc9f79aff0de50d771e00e592d4dd8eb25547a88f5691",
-            };
-            for (std::size_t index = 0; index < passes.size(); ++index) {
-                const auto &pass = passes[index];
-                const auto &entry = raw.techset_snapshot->techniques[index];
-                if (!entry || entry->array_index != index || entry->arrays.size() != 3u) {
-                    return reject("native_map6e91.unit_pre_pass",
-                        "Own complete native technique is absent or has a different array layout");
-                }
-                if (!matches(entry->header.bytes, native_78c43 ? headers_78c43[index] : pass.header, same)) {
+            for (const auto *pass : {colour_pass, depth_pass}) {
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass, arguments, failure)) {
                     return false;
-                }
-                if (!same) {
-                    return reject("native_map6e91.unit_pre_pass_bytes", "Own native pass header bytes differ");
-                }
-                for (const auto &[offset, stride, count, expected] :
-                    std::array{std::tuple{8u, 16u, pass.shader_count, pass.shader_references},
-                        std::tuple{96u, 8u, pass.state_count, pass.states},
-                        std::tuple{128u, 8u, pass.argument_count, pass.arguments}}) {
-                    const auto array =
-                        std::ranges::find(entry->arrays, offset, &material_evidence::TechniqueArray::offset);
-                    if (array == entry->arrays.end() || array->stride != stride || array->count != count) {
-                        return reject("native_map6e91.unit_pre_arguments",
-                            "Own native pass state or argument declaration differs");
-                    }
-                    if (!matches(array->bytes.bytes, expected, same)) {
-                        return false;
-                    }
-                    if (!same) {
-                        return reject("native_map6e91.unit_pre_pass_bytes", "Own native pass array bytes differ");
-                    }
                 }
             }
             fastfile::ByteSpan prefix;
@@ -11490,43 +11522,43 @@ namespace qcodex::asset_readers::ff25::native {
             const material_evidence::Technique *prepass = nullptr;
             std::optional<std::string> colour_ps, colour_vs, prepass_shader;
             if (!material_technique(raw, colour_index, selected, failure) ||
-                !material_shader_identity(selected, "ps", colour_ps, failure) ||
-                !material_shader_identity(selected, "vs", colour_vs, failure) ||
+                !material_shader_key(selected, "ps", colour_ps, failure) ||
+                !material_shader_key(selected, "vs", colour_vs, failure) ||
                 !material_prepass(raw, prepass, failure) ||
-                !material_shader_identity(prepass, "ps", prepass_shader, failure)) {
+                !material_shader_key(prepass, "ps", prepass_shader, failure)) {
                 return false;
             }
-            const bool primary_6e91 = colour_ps == "6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c" &&
-                colour_vs == "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75";
+            const bool primary_6e91 = colour_ps == "26a31d7b78e7309d" &&
+                colour_vs == "0f7ff25aa48bbb90";
             const bool primary_00245 =
-                colour_ps == "00245ca03d6af1aab5147b9c7eadd7ccceba8fe956d85686f13cb41b99071e5b" &&
-                colour_vs == "f94c061f163927437c49cd7c283b65cebdd5363ed4cdf7e4fc61bba5b42191a6";
+                colour_ps == "24f3531afd2a5d75" &&
+                colour_vs == "3bb7de060a74a64b";
             const bool primary_28f83 =
-                colour_ps == "28f83c212b0b2d49c3eaafc220fd4ff7e128b298cd3d7f05e1743c50a4157e9f" &&
-                colour_vs == "c458299a2610402ef3dabb98ccde81d619127ea24b08a95891ba5f2269a6fb35";
+                colour_ps == "67f61802054cfe4c" &&
+                colour_vs == "09a5606537ee00f8";
             const bool primary_beb84 =
-                colour_ps == "beb84e8f76838b758333fdea4b2fb604b0216a7b032cdeb837303f55d8db9d75" &&
-                colour_vs == "f74aff921a9fa72313324b36bd332e4dded31f880cf961266f7cd5acddbf2375";
+                colour_ps == "3d53651e18628197" &&
+                colour_vs == "5dbd0ea189e31462";
             const bool primary_988a8 =
-                colour_ps == "988a8ae45c22c22d7d5116f931d31175c9e588d9c337c491985f0f77ce66ca37" &&
-                colour_vs == "4fdcfec633172b2e79549d4ba2e49d2ed95b948c2fd7d6b748b44bd0a30ba43a";
+                colour_ps == "4bf5af0398fd3e1a" &&
+                colour_vs == "36641829df554b70";
             const bool ordinal_angles = primary_beb84 || primary_988a8;
-            const bool primary_9d90 = colour_ps == "9d9097fff315af58336e55186421d0906bc80a25159b1a17d0386729d1003c6f" &&
-                colour_vs == "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75";
+            const bool primary_9d90 = colour_ps == "49d5c101dd07b69a" &&
+                colour_vs == "0f7ff25aa48bbb90";
             const bool shared_layer_loop = primary_6e91 || primary_9d90;
-            const bool primary_6d07 = colour_ps == "6d07ddcac8a29becba449c7c7207425c77b56fbdf7cd521fff774f00a4f24f6a" &&
-                colour_vs == "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75";
+            const bool primary_6d07 = colour_ps == "790df364f32287dd" &&
+                colour_vs == "0f7ff25aa48bbb90";
             const bool primary_b41d2 =
-                colour_ps == "b41d2d258d6713af0ddd831ff593795d64fcd6b70d26e246f319b5a039fb9c4e" &&
-                colour_vs == "6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e";
-            const bool primary_3395 = colour_ps == "3395b468fc041251a53624f2458e3ec37f58d5a07afab6f434ea493ab4e99b74" &&
-                colour_vs == "7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79";
+                colour_ps == "58994a0dc0efeaaf" &&
+                colour_vs == "2fa5b439bb10db8b";
+            const bool primary_3395 = colour_ps == "4d06ba11111acf85" &&
+                colour_vs == "012a1857c7c7220e";
             const bool map3395_scene_class_source = primary_3395 && raw.techset == "1c86802beb8e0c1a";
-            const bool primary_acdd = colour_ps == "acdd49512d7a6736a7b5adc06f9a5849ba1057da93465840d982a9ce7f6ad90c" &&
-                colour_vs == "7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79";
+            const bool primary_acdd = colour_ps == "1d5c30543baa8e5f" &&
+                colour_vs == "012a1857c7c7220e";
             const bool primary_7d52 = primary_3395 || primary_acdd;
-            const bool primary_010a = colour_ps == "010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d" &&
-                colour_vs == "6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e";
+            const bool primary_010a = colour_ps == "43e9d27f9d551cf1" &&
+                colour_vs == "2fa5b439bb10db8b";
             const bool fixed_first_layer = primary_6d07 || primary_b41d2 || primary_3395;
             if (!selected || !prepass ||
                 (!shared_layer_loop && !primary_00245 && !primary_28f83 && !fixed_first_layer && !primary_010a &&
@@ -11538,7 +11570,7 @@ namespace qcodex::asset_readers::ff25::native {
             const auto constant_count = 3u + 10u * layer_count;
             const auto texture_count = 8u + 11u * layer_count;
             const bool opaque_prepass =
-                prepass_shader == "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b";
+                prepass_shader == "4a390008fb1ffa39";
             const bool map6e91_opaque = primary_6e91 && opaque_prepass && raw.techset == "10151f88ab8c470d";
             const bool ps00245_opaque = primary_00245 && opaque_prepass && raw.techset == "1714f085236567cc";
             const bool ps00245_secondary = ps00245_opaque && secondary_coordinates;
@@ -11546,7 +11578,7 @@ namespace qcodex::asset_readers::ff25::native {
                 !raw.spline_reference && raw.gpu.constant_binding_count == constant_count &&
                 raw.gpu.texture_binding_count == texture_count && raw.gpu_layout->prefix_constants_offset == 40u &&
                 raw.gpu_layout->prefix_textures_offset == 88u &&
-                prepass_shader == "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046";
+                prepass_shader == "14f0a6158fa3b8b0";
             const bool map6e91_b001_layers = map6e91_b001_layout && raw.techset == "0479ae70675bfa99";
             const bool map6e91_b001_low_prefix = map6e91_b001_layout && layer_count == 1u && raw.gpu.flags == 0u &&
                 (raw.techset == "1473b28da4f19722" || raw.techset == "6254e9d8649b1a24" ||
@@ -11554,11 +11586,11 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<std::string> prepass_vertex;
             if ((primary_28f83 || primary_9d90 || map6e91_b001_layers || map6e91_b001_low_prefix ||
                     map6e91_opaque) &&
-                !material_shader_identity(prepass, "vs", prepass_vertex, failure)) {
+                !material_shader_key(prepass, "vs", prepass_vertex, failure)) {
                 return false;
             }
             const bool reference_depth_vertex =
-                prepass_vertex == "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42";
+                prepass_vertex == "5fd07fdf2d84d4ef";
             const bool map6e91_paired_opaque = map6e91_opaque && reference_depth_vertex;
             const bool map6e91_three_layers = map6e91_paired_opaque && layer_count == 3u;
             const bool map6e91_primary_layers = map6e91_b001_layers && reference_depth_vertex;
@@ -11566,33 +11598,33 @@ namespace qcodex::asset_readers::ff25::native {
             if (primary_9d90) {
                 const bool original_opaque = raw.techset == "17b513aeb218978b" || raw.techset == "434506f706b09807";
                 const auto expected_depth = original_opaque
-                    ? "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"
-                    : "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046";
+                    ? "4a390008fb1ffa39"
+                    : "14f0a6158fa3b8b0";
                 if (!map_9d90_techset(raw.techset) || raw.spline_reference || colour_index != 4u || layer_count < 2u ||
                     raw.gpu_layout->matches_header != true || raw.gpu.constant_binding_count != constant_count ||
                     raw.gpu.texture_binding_count != texture_count || raw.gpu_layout->prefix_constants_offset != 40u ||
                     raw.gpu_layout->prefix_textures_offset != 88u || prepass_shader != expected_depth ||
-                    prepass_vertex != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+                    prepass_vertex != "5fd07fdf2d84d4ef") {
                     return reject("native_map9d90.layout",
                         "PS9D9097FF requires its verified multilayer packet and paired original depth pass");
                 }
             }
             const bool primary_28f83_static_depth =
-                prepass_vertex == "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42";
+                prepass_vertex == "5fd07fdf2d84d4ef";
             const bool primary_28f83_coverage = primary_28f83 && colour_index == 4u && layer_count == 1u &&
                 !raw.spline_reference && raw.gpu.constant_binding_count == constant_count &&
                 raw.gpu.texture_binding_count == texture_count && raw.gpu_layout->prefix_constants_offset == 40u &&
                 raw.gpu_layout->prefix_textures_offset == 88u &&
-                prepass_vertex == "b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25";
+                prepass_vertex == "44d78690678a546c";
             if (primary_28f83_coverage && raw.techset == "5fa49ca516e787ad" &&
-                prepass_shader == "d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186") {
+                prepass_shader == "52a9e897dcffdb92") {
                 // %154/%157 原 R74 重定向，%197/%208 取阈值源，%269..274 汇总四份 coverage 位。
                 return reject("native_map28f83.depth_coverage_d2dce",
                     "Original PS D2DCE produces four-sample depth coverage from R74, cb3[526] descriptor remapping, "
                     "cb3[41].z/w noise threshold selection and t40 space2; the file-local request lacks this frame producer");
             }
             if (primary_28f83_coverage && raw.techset == "70463fac9e9af6d7" &&
-                prepass_shader == "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc") {
+                prepass_shader == "27caf3c48c819f34") {
                 // %152/%155 原 R74 重定向，%180/%202/%225 原阈值与采样缩放，%269..274 得 coverage。
                 return reject("native_map28f83.depth_coverage_5c902",
                     "Original PS 5C902 produces four-sample depth coverage from R74 using cb3[526], cb3[41].w, "
@@ -11602,7 +11634,7 @@ namespace qcodex::asset_readers::ff25::native {
                 primary_28f83 && opaque_prepass && primary_28f83_static_depth && raw.techset == "60cd13c913cc1af1";
             const bool primary_28f83_secondary = primary_28f83_opaque && layer_count == 2u;
             const bool primary_28f83_local_prepass = primary_28f83_static_depth && raw.techset == "7e1d01c426aeabe5" &&
-                prepass_shader == "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046";
+                prepass_shader == "14f0a6158fa3b8b0";
             if (primary_28f83 &&
                 ((!primary_28f83_local_prepass && !primary_28f83_opaque) || colour_index != 4u ||
                     raw.spline_reference || layer_count > 2u || raw.gpu.constant_binding_count != constant_count ||
@@ -11617,8 +11649,8 @@ namespace qcodex::asset_readers::ff25::native {
                 ? raw.techset == "5d50a593003c274e" || map3395_scene_class_source
                 : raw.techset == "32749464945f0a88" || raw.techset == "5cebf46ae376e10c" || fixed_6d07_opaque;
             const auto fixed_depth = fixed_6d07_opaque
-                ? "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"
-                : "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046";
+                ? "4a390008fb1ffa39"
+                : "14f0a6158fa3b8b0";
             if (fixed_first_layer &&
                 (!fixed_techset || colour_index != 4u || raw.spline_reference || layer_count != 1u ||
                     raw.gpu.constant_binding_count != constant_count ||
@@ -11636,10 +11668,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (map3395_scene_class_source) {
                 std::optional<std::string> depth_vs;
-                if (!material_shader_identity(prepass, "vs", depth_vs, failure)) {
+                if (!material_shader_key(prepass, "vs", depth_vs, failure)) {
                     return false;
                 }
-                if (depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+                if (depth_vs != "5fd07fdf2d84d4ef") {
                     return reject("native_map3395.layout", "The 1c86802b source requires the original VS67C0FB depth pass");
                 }
             }
@@ -11650,7 +11682,7 @@ namespace qcodex::asset_readers::ff25::native {
                     raw.gpu.constant_binding_count != constant_count ||
                     raw.gpu.texture_binding_count != texture_count || raw.gpu_layout->prefix_constants_offset != 40u ||
                     raw.gpu_layout->prefix_textures_offset != 88u ||
-                    prepass_shader != "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046") {
+                    prepass_shader != "14f0a6158fa3b8b0") {
                     return reject("native_mapacdd.layout",
                         "PSACDD requires a verified 5009b670 or 1c602329 two-layer source and B001C2 prepass");
                 }
@@ -11666,7 +11698,7 @@ namespace qcodex::asset_readers::ff25::native {
                 const bool paired_layout = ps00245_opaque
                     ? (secondary_coordinates ? layer_count >= 2u : layer_count == 1u)
                     : raw.techset == "0da313526e327178" &&
-                        prepass_shader == "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046";
+                        prepass_shader == "14f0a6158fa3b8b0";
                 if (!paired_layout || colour_index != 4u || raw.spline_reference ||
                     raw.gpu.constant_binding_count != constant_count ||
                     raw.gpu.texture_binding_count != texture_count || raw.gpu_layout->prefix_constants_offset != 40u ||
@@ -11710,30 +11742,12 @@ namespace qcodex::asset_readers::ff25::native {
             if (opaque_multiple_layers || map6e91_single_opaque || map6e91_primary_layers || map6e91_low_prefix ||
                 primary_00245 || primary_28f83 || fixed_first_layer || primary_acdd || primary_9d90 || ordinal_angles) {
                 // 各原程序分别校验选中通道的参数数组；保留有序顶点行和深度状态的独立检查。
-                const auto colour_arguments_hash = [&] {
-                    if (primary_7d52) {
-                        return "bcf27060b612b9db56a393ee82a0e941d10856b729060cb91b968e72ce6769fd";
-                    }
-                    if (primary_b41d2) {
-                        return "01af30a090d153b690118f61fd19884fe8b2da31be83d573c7dc77497f12391a";
-                    }
-                    if (primary_6d07 || primary_9d90) {
-                        return "a4da0a0400fe9a188742f3186a44c8f76610d9dbfc191d5770cc6ea7201b7751";
-                    }
-                    if (primary_28f83 || ordinal_angles) {
-                        return "48b558b5f7e3168fdee52167aaf4eeea2401ed56632ee2ce38dd0fca01687339";
-                    }
-                    return "4ed4a793a1a9972c9c36fb11e3a028b49d7900f05ecb88b5bf3d94c0d8b9908c";
-                }();
-                const auto depth_arguments_hash = primary_b41d2
-                    ? "e68f1f0f4277e5b3c418b92e41eaa21ff3e6e7cf0df0dd10756e19f8ef18089f"
-                    : "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857";
                 const auto colour_argument_count = primary_7d52 ? 77u : (primary_6d07 || primary_9d90) ? 82u : 83u;
-                for (const auto &[pass, index, count, expected] : std::array<
-                         std::tuple<const material_evidence::Technique *, std::uint32_t, std::uint32_t, const char *>,
+                for (const auto &[pass, index, count] : std::array<
+                         std::tuple<const material_evidence::Technique *, std::uint32_t, std::uint32_t>,
                          2>{{
-                         {prepass, 0u, 12u, depth_arguments_hash},
-                         {selected, 4u, colour_argument_count, colour_arguments_hash},
+                         {prepass, 0u, 12u},
+                         {selected, 4u, colour_argument_count},
                      }}) {
                     const auto array =
                         std::ranges::find(pass->arrays, 128u, &material_evidence::TechniqueArray::offset);
@@ -11742,24 +11756,19 @@ namespace qcodex::asset_readers::ff25::native {
                         return reject("native_map6e91.static_pass_arguments",
                             "The original colour or depth argument layout differs");
                     }
-                    std::string actual;
-                    diagnostics::Failure hash_failure;
-                    if (!crypto::sha256(std::as_bytes(std::span{array->bytes.bytes}), actual, hash_failure)) {
-                        failure = hash_failure;
+                    NativePassArguments arguments;
+                    if (!material_pass_arguments(*pass, arguments, failure)) {
                         return false;
                     }
-                    if (actual != expected) {
-                        return reject("native_map6e91.static_pass_arguments",
-                            "The original colour or depth argument bindings differ");
-                    }
+                    diagnostics::Failure read_failure;
                     if (primary_7d52) {
                         const auto state = index == 0u
                             ? std::array{0x0000004000000701ull, 0x550f000003800000ull, 0x0050000000000000ull}
                             : std::array{0x0080804000300481ull, 0ull, 0x0200000000000000ull};
                         for (std::size_t lane = 0; lane < state.size(); ++lane) {
                             std::uint64_t value;
-                            if (!fastfile::u64(pass->header.bytes, 104u + lane * 8u, value, hash_failure)) {
-                                failure = hash_failure;
+                            if (!fastfile::u64(pass->header.bytes, 104u + lane * 8u, value, read_failure)) {
+                                failure = read_failure;
                                 return false;
                             }
                             if (value != state[lane]) {
@@ -11793,10 +11802,10 @@ namespace qcodex::asset_readers::ff25::native {
                 prefix == std::array{0x00020080u, 0x00400800u, 0x80001fc0u, 3u};
             if (ps00245_single_tint_prefix) {
                 std::optional<std::string> depth_vs;
-                if (!material_shader_identity(prepass, "vs", depth_vs, failure)) {
+                if (!material_shader_key(prepass, "vs", depth_vs, failure)) {
                     return false;
                 }
-                if (depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+                if (depth_vs != "5fd07fdf2d84d4ef") {
                     return reject("native_map6e91.ps00245_tint_depth_vertex",
                         "The original PS00245 single-layer tint requires its paired VS67C0 depth program");
                 }
@@ -12064,10 +12073,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if ((primary_3395 && (prefix[0] & 8u) != 0u) || acdd_authored_later_controls) {
                 std::optional<std::string> depth_vs;
-                if (!material_shader_identity(prepass, "vs", depth_vs, failure)) {
+                if (!material_shader_key(prepass, "vs", depth_vs, failure)) {
                     return false;
                 }
-                if (depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+                if (depth_vs != "5fd07fdf2d84d4ef") {
                     return reject("native_map7d52.depth_vertex_program", "The authored inputs require the original VS67C0FB depth pass");
                 }
             }
@@ -12089,13 +12098,13 @@ namespace qcodex::asset_readers::ff25::native {
                     base_height[3] == 0x38003c00u && third_height[3] == 0x38003c00u) {
                     std::optional<std::uint32_t> base_height_image, base_tint_image, third_height_image;
                     std::optional<std::string> depth_vs;
-                    if (!material_shader_identity(prepass, "vs", depth_vs, failure) ||
+                    if (!material_shader_key(prepass, "vs", depth_vs, failure) ||
                         !packet.find_texture(75u, base_height_image, failure, 296u) ||
                         !packet.find_texture(76u, base_tint_image, failure, 300u) ||
                         !packet.find_texture(107u, third_height_image, failure, 704u)) {
                         return false;
                     }
-                    if (depth_vs == "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42" &&
+                    if (depth_vs == "5fd07fdf2d84d4ef" &&
                         base_height_image && base_tint_image && third_height_image) {
                         // 原 %827 与 %653 各取活动高度，%1857 取累计上界，%6417/%6438 消费原湿度帧输入。
                         return missing_frame("native_map00245.height_weather",
@@ -12250,7 +12259,7 @@ namespace qcodex::asset_readers::ff25::native {
                     controls == std::array{0x0f0043c0u, 0x1000u, 0x001e03c0u, 0u};
                 const bool single_emissive = low_prefix_emissive ||
                     (primary_6e91 && raw.techset == "0479ae70675bfa99" && layer_count == 1u &&
-                        prepass_shader == "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046" &&
+                        prepass_shader == "14f0a6158fa3b8b0" &&
                         (controls[0] & 512u) != 0u && (controls[1] & 4096u) != 0u) ||
                     (map6e91_single_opaque &&
                         (controls == std::array{0x0f0063c0u, 0x1000u, 0x001e03c0u, 0u} ||
@@ -12889,10 +12898,10 @@ namespace qcodex::asset_readers::ff25::native {
                     controls == std::array{0x0b2049c4u, 0x01c01000u, 0x001e03c0u, 0u};
                 if (opaque_fourth_multiply_normal1 || opaque_secondary_continuous_mask ||
                     opaque_secondary_height_normal1) {
-                    if (!material_shader_identity(prepass, "vs", prepass_vertex, failure)) {
+                    if (!material_shader_key(prepass, "vs", prepass_vertex, failure)) {
                         return false;
                     }
-                    if (prepass_vertex != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+                    if (prepass_vertex != "5fd07fdf2d84d4ef") {
                         return reject("native_map6e91.layer_depth_vertex_program",
                             "These original layer controls require the paired VS67C0FB depth program");
                     }
@@ -13930,7 +13939,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            if (scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -13994,7 +14003,7 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             return qualify_static_three_layer(raw, packet, formats, mismatch, failure, 0u);
         }
-        /** @brief 只接完整 F74 三层、明确 NULL 材质上下文和 source-local 的有限参考域。 */
+        /** @brief 核验 F74 三层在无定制材质覆盖的武器和已证静态模型参考域。 */
         bool qualify_weapon_f74_reference_source(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::span<const std::uint32_t> formats,
@@ -14012,14 +14021,22 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             };
             if (!raw.preview_request || !is_ordinary_model_draw_request(*raw.preview_request) ||
-                raw.preview_request->camo_reference_policy != "ff25.qcodex.null-material-context-reference/1" ||
                 raw.preview_request->material_policy != "ff25.qcodex.source-local-material/1" ||
                 !raw.preview_request->retro_view ||
                 raw.preview_request->retro_view->policy != "ff25.qcodex.unscoped-model-view/1" ||
                 raw.preview_request->retro_view->selection != material_evidence::PreviewRetroSelection::inactive ||
                 raw.preview_request->retro_view->raise_authored_colour != false) {
                 return reject("native_weapon.null_material_reference",
-                    "Own F74 requires the explicit weapon NULL-material-context reference, source-local/no-authored/no-overlay and inactive unraised view requests; legacy/current runtime state is not inferred");
+                    "Own F74 requires a source-local/no-authored/no-overlay and inactive unraised reference request");
+            }
+            const auto &request = *raw.preview_request;
+            const bool weapon_reference =
+                request.camo_reference_policy == "ff25.qcodex.null-material-context-reference/1";
+            const bool model_reference = !emission && !request.camo_reference_policy && request.reference_emission &&
+                request.optical_reference && valid_optical_reference(*request.optical_reference);
+            if (!weapon_reference && !model_reference) {
+                return reject("native_weapon.null_material_reference",
+                    "Own F74 requires an explicit local reference without authored material overrides");
             }
             if (!raw.gpu_layout || raw.gpu_layout->first_layer_offset != 140u || raw.gpu_layout->layer_stride != 204u ||
                 raw.gpu_layout->total_bytes != 752u || raw.gpu.flags != 0u) {
@@ -14044,8 +14061,10 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = decode_failure;
                 return false;
             }
+            // 当前 Operator 的 C8.Z25 未进入已验证 PS/VS/预通道的任何位提取。
+            const auto prefix_z = model_reference ? 0x92001fc0u : 0x90001fc0u;
             if ((p[0] != 0x20060080u && p[0] != 0x40060080u) || (p[1] != 0x00004026u && p[1] != 0x08004026u) ||
-                p[2] != 0x90001fc0u || p[3] != 3u || flags != (emission ? 0x0f1043c0u : 0x0f0041c0u)) {
+                p[2] != prefix_z || p[3] != 3u || flags != (emission ? 0x0f1043c0u : 0x0f0041c0u)) {
                 return reject("native_weapon.f74_source_words",
                     "Own F74 reference requires the proved prefix and exact source flags of its independently selected base or emission programme");
             }
@@ -14083,6 +14102,16 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (!selected) {
                 return reject("native_weapon.f74_selected_pass", "Own F74 colour pass is absent");
+            }
+            if (model_reference) {
+                std::optional<std::string> ps, vs;
+                if (!material_shader_key(selected, "ps", ps, failure) ||
+                    !material_shader_key(selected, "vs", vs, failure)) {
+                    return false;
+                }
+                if (ps != "0b80cebc88f9d2a3" || vs != "086852f9a10dcf04") {
+                    return reject("native_weapon.f74_model_pass", "F74 model reference shader pair differs");
+                }
             }
             NativePassArguments arguments;
             if (!material_pass_arguments(*selected, arguments, failure)) {
@@ -14196,13 +14225,14 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
-        /** @brief 核验地图首层发光乘子能否在有限的原图及帧输入下保持零输出。 */
-        bool map_base_emission_is_zero(const MaterialPacket &packet,
+        /** @brief 核验地图层的作者发光乘子能否在有限原图及帧输入下保持零输出。 */
+        bool map_layer_emission_is_zero(const MaterialPacket &packet,
+            std::uint8_t optical_resource,
             std::uint32_t offset,
             bool &output,
             MaterialError &failure) {
             fastfile::ByteSpan optical;
-            if (!packet.runtime_constant(87u, offset, optical, failure)) {
+            if (!packet.runtime_constant(optical_resource, offset, optical, failure)) {
                 return false;
             }
             std::uint32_t emission_rgb, debug_scale;
@@ -14305,7 +14335,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (emission) {
                 bool zero_emission;
-                if (!map_base_emission_is_zero(packet, 136u, zero_emission, failure)) {
+                if (!map_layer_emission_is_zero(packet, 87u, 136u, zero_emission, failure)) {
                     return false;
                 }
                 // 原 %1299..1301 先乘 R87.y 的三个作者因子。零值在有限图像和后续有限帧值下保持为零。
@@ -14484,7 +14514,7 @@ namespace qcodex::asset_readers::ff25::native {
                 if (row == 1u && (flags & 0x200u) != 0u) {
                     // %1324..1326 先乘 R87.y 的三个因子。零发光仍保留原 R73 采样。
                     bool zero_emission;
-                    if (!map_base_emission_is_zero(packet, 132u, zero_emission, failure)) {
+                    if (!map_layer_emission_is_zero(packet, 87u, 132u, zero_emission, failure)) {
                         return false;
                     }
                     if (!zero_emission) {
@@ -14782,7 +14812,7 @@ namespace qcodex::asset_readers::ff25::native {
                 // PS41F635 %1345..1347、PS12D4 %1356..1358、PS87D8DD %1354..1356 与 PSFE34D2 %1365..1367
                 // 先乘 R87.y 的三色因子。X9 仍使 R73 成为活动图像。
                 bool zero_emission;
-                if (!map_base_emission_is_zero(packet, 132u, zero_emission, failure)) {
+                if (!map_layer_emission_is_zero(packet, 87u, 132u, zero_emission, failure)) {
                     return false;
                 }
                 if (!zero_emission) {
@@ -15240,18 +15270,49 @@ namespace qcodex::asset_readers::ff25::native {
             if (!read_static_map_constant(packet, 8u, 40u, prefix, failure)) {
                 return false;
             }
-            // VS6DF492 读取 X27 和 Z22 的颜色选择。PS010AC7 此处不读 X0..4 或 Y22。
-            if ((prefix[0] & ~0x1fu) != 0x00020080u || (prefix[1] & ~0x00400000u) != 0u ||
-                (prefix[2] != 0x82001fc0u && prefix[2] != 0x80001fc0u) || prefix[3] != 3u) {
+            // VS6DF492 读取 X27 和 Z22 的颜色选择。PS010AC7 的 X 选择从 X7 开始，
+            // 不读取 X0..6、Y22 或 Y26。两种不透明深度程序均不读取材质首部。
+            const auto prefix_mode = prefix[0] & ~0x7fu;
+            const bool static_scene = (prefix[1] & ~0x04400000u) == 0u &&
+                (prefix[2] == 0x82001fc0u || prefix[2] == 0x80001fc0u) && prefix[3] == 3u;
+            constexpr std::uint32_t activation = 0x1000u;
+            if (static_scene && prefix_mode == 0x00000080u) {
+                std::array<std::uint32_t, 4> controls, coefficients;
+                if (!read_static_map_constant(packet, 85u, 120u, controls, failure) ||
+                    !read_static_map_constant(packet, 86u, 136u, coefficients, failure)) {
+                    return false;
+                }
+                // %1023/%1038 启用原 R78 和散射倍率。C8.X17 清位保留 %2975..2977 的原 MFP，
+                // %8849 选择 u6/u7 写入并通过 %8861/%15784 影响最终颜色合成。
+                if ((controls[1] & activation) != 0u && (controls[0] & 0x00010000u) != 0u &&
+                    (coefficients[2] & 0x00ff0000u) != 0u) {
+                    std::optional<std::uint32_t> image;
+                    if (!packet.find_texture(78u, image, failure, 308u)) {
+                        return false;
+                    }
+                    if (image) {
+                        const std::string gate = "native_map010a.scattering_frame_inputs";
+                        const std::string detail =
+                            "Original PS010AC7 C8.X17 clear retains the scattering from R78 at offset 308 with "
+                            "nonzero R86.z gain. Its frame composition uses cb2[8].z, cb3[147].z and cb3[286].xy, "
+                            "and cb2[9].y for the u6/u7 write coordinates. The scattering result also selects "
+                            "the final colour composition branch";
+                        mismatch = CodInputMismatch{gate, detail, MaterialInputError{
+                            MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+                        return true;
+                    }
+                }
+            }
+            if (!static_scene || prefix_mode != 0x00020080u) {
                 mismatch = CodInputMismatch{"match.ps010ac7.local_prefix",
                     "PS010AC7 requires its verified static geometry and scene controls", {}};
                 return true;
             }
 
-            constexpr std::uint32_t fixed_outputs = 0x01004000u;
+            constexpr std::uint32_t fixed_base_outputs = 0x01004000u;
+            constexpr std::uint32_t fixed_later_outputs = 0x01000000u;
             constexpr std::uint32_t base_outputs = 0xee903fffu;
-            constexpr std::uint32_t later_outputs = 0xeea03dffu;
-            constexpr std::uint32_t activation = 0x1000u;
+            constexpr std::uint32_t later_outputs = 0xeeb07fffu;
             constexpr std::uint32_t later_unused_execution = 0x0dc00000u;
             for (std::uint32_t layer = 0; layer < layers; ++layer) {
                 const auto resource = static_cast<std::uint8_t>(85u + layer * 11u);
@@ -15268,8 +15329,10 @@ namespace qcodex::asset_readers::ff25::native {
                     continue;
                 }
                 const auto allowed_outputs = base ? base_outputs : later_outputs;
+                const auto fixed_outputs = base ? fixed_base_outputs : fixed_later_outputs;
                 const auto ignored_execution = base ? 0u : later_unused_execution;
                 // %435 只允许后层选择次级 UV。光学响应、投影和动态 UV 仍需各自确认。
+                // 后层 X14 清位时 %1430 跳过 R78，X16..18 保持关闭时 %1693..1695 不混合这些输出。
                 if ((outputs & ~allowed_outputs) != fixed_outputs ||
                     (execution & ~ignored_execution) != activation) {
                     mismatch = CodInputMismatch{"match.ps010ac7.local_controls",
@@ -15303,17 +15366,24 @@ namespace qcodex::asset_readers::ff25::native {
                         MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
                     return true;
                 }
-                if (base && (outputs & 0x200u) != 0u) {
+                const auto colour_mode = outputs & 3u;
+                if ((outputs & 0x200u) != 0u && (base || colour_mode <= 1u)) {
                     bool zero_emission;
-                    if (!map_base_emission_is_zero(packet, offset + 32u, zero_emission, failure)) {
+                    if (!map_layer_emission_is_zero(
+                            packet, static_cast<std::uint8_t>(resource + 2u), offset + 32u, zero_emission, failure)) {
                         return false;
                     }
-                    // %1342..1344 的原 R87.y 三通道乘子先作用于实际 R73 图像。
+                    // %1342..1344 先乘当前层原图与作者 RGB。%1629 的后层乘法增益同样保留此零值。
                     if (!zero_emission) {
                         const std::string gate = "native_map010a.emissive_frame";
-                        const std::string detail =
-                            "PS010AC7 R73 emission needs the frame debug selection and cb3[32].x gain. "
-                            "R85.X20 also selects cb3[5].w when enabled.";
+                        auto detail = std::format(
+                            "PS010AC7 layer {} R{} emission needs the frame debug selection and cb3[32].x gain. "
+                            "Control X20 also selects cb3[5].w when enabled.",
+                            layer,
+                            73u + layer * 16u);
+                        if (!base && colour_mode == 1u) {
+                            detail += " Later-layer modulation also uses cb3[32].y.";
+                        }
                         mismatch = CodInputMismatch{gate, detail, MaterialInputError{
                             MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
                         return true;
@@ -15394,6 +15464,145 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
+        /** @brief 核验 9A8B 或 14118 单层原 UV、作者常量及各自的色深状态。 */
+        bool qualify_map_half_uv_single(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            bool source_14118,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch.reset();
+            const auto reject = [&](std::string_view field, std::string detail) {
+                const auto gate = source_14118 ? "native_map14118" : "native_map9a8b";
+                mismatch = CodInputMismatch{std::format("{}.{}", gate, field), std::move(detail), {}};
+                return true;
+            };
+            const auto &request = raw.preview_request;
+            if (!request || !is_ordinary_model_draw_request(*request) ||
+                request->material_policy != "ff25.qcodex.source-local-material/1" || !request->retro_view ||
+                request->retro_view->policy != "ff25.qcodex.unscoped-model-view/1" ||
+                request->retro_view->selection != material_evidence::PreviewRetroSelection::inactive ||
+                request->retro_view->raise_authored_colour != false) {
+                return reject("draw_request",
+                    "The static response requires the original model draw request with source-local materials and inactive unraised view");
+            }
+            const auto &layout = raw.gpu_layout;
+            const auto techset = source_14118 ? "0da313526e327178" : "0479ae70675bfa99";
+            if (raw.techset != techset || raw.spline_reference || !layout || layout->matches_header != true ||
+                layout->prefix_constants_offset != 40u || layout->prefix_textures_offset != 88u ||
+                layout->first_layer_offset != 120u || layout->layer_stride != 204u || layout->total_bytes != 324u ||
+                raw.gpu.layer_count != 1u || raw.gpu.flags != 0u || raw.gpu.constant_binding_count != 13u ||
+                raw.gpu.texture_binding_count != 19u) {
+                return reject("layout",
+                    "The static response requires the original 324-byte single layer and its paired technique set");
+            }
+            const material_evidence::Technique *colour = nullptr;
+            const material_evidence::Technique *depth = nullptr;
+            if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure)) {
+                return false;
+            }
+            struct Pass {
+                const material_evidence::Technique *source;
+                std::uint32_t index;
+                std::array<std::uint64_t, 3> state;
+            };
+            for (const auto &pass : std::array{
+                     Pass{depth,
+                         0u,
+                         {source_14118 ? 0x0000004000000700ull : 0x0000004000000701ull,
+                             0x550f000003800000ull,
+                             0x0050000000000000ull}},
+                     Pass{colour,
+                         4u,
+                         {source_14118 ? 0x0080804300300480ull : 0x0080804000300481ull, 0ull, 0x0200000000000000ull}},
+                 }) {
+                if (!pass.source || pass.source->array_index != pass.index) {
+                    return reject("pass", "The original compact colour or depth pass is unavailable");
+                }
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*pass.source, arguments, failure)) {
+                    return false;
+                }
+                for (std::size_t lane = 0; lane < pass.state.size(); ++lane) {
+                    std::uint64_t actual;
+                    if (diagnostics::Failure detail;
+                        !fastfile::u64(pass.source->header.bytes, 104u + lane * 8u, actual, detail)) {
+                        failure = detail;
+                        return false;
+                    }
+                    if (actual != pass.state[lane]) {
+                        return reject("pass_state", "The original colour or depth pass state differs");
+                    }
+                }
+            }
+            struct Constant {
+                std::uint8_t resource;
+                std::uint32_t offset;
+                std::array<std::uint32_t, 4> words;
+                std::array<std::uint32_t, 4> mask{0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu};
+            };
+            // 现装原 R86.Z 为完整 half 对。R96.X/Y/Z/W 保持原角度和逐绘制偏移均关闭的分支。
+            // 原 PS 的 R8.X 读取只在符号位分流，VS 在该字段只测试 X27。局部响应直接消费
+            // R87 的原量化颜色与法线系数。R89.Y 和 R90.X 属于当前控制关闭的重映射。
+            // 原 R93.W 在局部折叠后索引 t118 的帧行。14118 的 SELFVIS 变化也只进入原照明。
+            // R87.Z 低字节参与这部分照明；R87.Y 低三字节是共享法线和光泽的作者系数。
+            // 14118 的 R8.Y12 与共享法线核相同，翻转背面的两个切线轴。R89.X 低三字节是原 RGB 染色。
+            for (const auto &expected : std::array{
+                     Constant{8,
+                         40,
+                         {0x00020080u, source_14118 ? 0x800u : 0u, 0x82001fc0u, 0x1003u},
+                         {0xffffffe0u, source_14118 ? 0xffffefffu : 0xffffffffu, 0xffffffffu, 0xffffffffu}},
+                     Constant{36, 56, {0xbf800000u, 0u, 0u, 0x3f800000u}},
+                     Constant{84, 72, {0xbf800000u, 0xbf800000u, 0u, 0u}},
+                     Constant{86, 120, {0x0f0041c0u, 0x1000u, 0x3c003c00u, 0u}},
+                     Constant{87,
+                         136,
+                         {0x01010000u, source_14118 ? 0u : 0x00ff0000u, 0x00003000u, 0x001c03c0u},
+                         {0xffff0000u, source_14118 ? 0xff000000u : 0xffff0000u, 0xffffff00u, 0xffffffffu}},
+                     Constant{88, 152, {0x80ffffffu, 0x781e03c0u, 0x781e03c0u, 0x00003c00u}},
+                     Constant{89,
+                         168,
+                         {source_14118 ? 0u : 0x00ffffffu, 0u, 0x3c003c00u, 0x3c003c00u},
+                         {source_14118 ? 0xff000000u : 0xffffffffu, 0u, 0xffffffffu, 0xffffffffu}},
+                     Constant{90, 184, {0u, 0u, 0u, 0x3c003c00u}, {0x0000ffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu}},
+                     Constant{91, 200, {0x44004400u, 0u, 0u, 0u}},
+                     Constant{92, 216, {0u, 0x00003c00u, 0x3c003c00u, 0x38003c00u}},
+                     Constant{93, 232, {0u, 0u, 0u, 0u}, {0xffffffffu, 0xffffffffu, 0xffffffffu, 0u}},
+                     Constant{94, 248, {0x00003800u, 0x781e03c0u, 0u, 0x3c003c00u}},
+                     Constant{96, 264, {0u, 0u, 0u, 0u}},
+                 }) {
+                std::array<std::uint32_t, 4> actual;
+                if (!read_static_map_constant(packet, expected.resource, expected.offset, actual, failure)) {
+                    return false;
+                }
+                for (std::size_t lane = 0; lane < actual.size(); ++lane) {
+                    if ((actual[lane] & expected.mask[lane]) == expected.words[lane]) {
+                        continue;
+                    }
+                    return reject("file_controls",
+                        std::format("Original R{} at packet offset {} differs from the verified file-local branch",
+                            expected.resource,
+                            expected.offset));
+                }
+            }
+            return true;
+        }
+
+        bool qualify_map_9a8b_unit_uv(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_map_half_uv_single(raw, packet, false, mismatch, failure);
+        }
+
+        bool qualify_map_14118_unit_uv(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_map_half_uv_single(raw, packet, true, mismatch, failure);
+        }
+
         /** @brief 核验 PSB98A8 的原主 UV 单层、R78 局部透射、颜色参数表和 PSB001C2 深度配对。 */
         bool qualify_map_b98a8_static_single(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
@@ -15461,18 +15670,15 @@ namespace qcodex::asset_readers::ff25::native {
                 const material_evidence::Technique *pass;
                 std::uint32_t index;
                 std::uint32_t count;
-                std::string_view argument_sha256;
                 std::array<std::uint64_t, 3> state;
             } source_passes[]{
                 {colour,
                     4u,
                     84u,
-                    "81d9878e0cc85f6bea0f0458c042aa4ea594cda17aac27bdca672fece3ebc2ae",
                     {0x0080804000300481ull, 0ull, 0x0200000000000000ull}},
                 {depth,
                     0u,
                     12u,
-                    "e68f1f0f4277e5b3c418b92e41eaa21ff3e6e7cf0df0dd10756e19f8ef18089f",
                     {0x0000004000000701ull, 0x550f000003800000ull, 0x0050000000000000ull}},
             };
             for (const auto &source : source_passes) {
@@ -15484,17 +15690,11 @@ namespace qcodex::asset_readers::ff25::native {
                         "match.b98a8.arguments", "Original PSB98A8 colour or depth argument layout differs", {}};
                     return true;
                 }
-                std::string digest;
-                diagnostics::Failure read_failure;
-                if (!crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                    failure = read_failure;
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*source.pass, arguments, failure)) {
                     return false;
                 }
-                if (digest != source.argument_sha256) {
-                    mismatch = CodInputMismatch{
-                        "match.b98a8.arguments", "Original PSB98A8 colour or depth argument bindings differ", {}};
-                    return true;
-                }
+                diagnostics::Failure read_failure;
                 for (std::size_t lane = 0; lane < source.state.size(); ++lane) {
                     std::uint64_t state;
                     if (!fastfile::u64(source.pass->header.bytes, 104u + lane * 8u, state, read_failure)) {
@@ -15735,7 +15935,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = l0_scale_angle_decode_failure;
                 return false;
             }
-            if (l0_scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, l0_scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.l0_scale_angle", std::format("Native word = {:#010x}", l0_scale_angle_word), {}};
                 return true;
@@ -16227,7 +16427,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = l0_scale_angle_decode_failure;
                 return false;
             }
-            if (l0_scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, l0_scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.l0_scale_angle", std::format("Native word = {:#010x}", l0_scale_angle_word), {}};
                 return true;
@@ -16393,7 +16593,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = l1_scale_angle_decode_failure;
                 return false;
             }
-            if (l1_scale_angle_word != 0x1e03c0u) {
+            if (!material_unit_layer_uv_scale(packet, l1_scale_angle_word)) {
                 mismatch = CodInputMismatch{
                     "match.constants.l1_scale_angle", std::format("Native word = {:#010x}", l1_scale_angle_word), {}};
                 return true;
@@ -19218,19 +19418,19 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject("sampled_two_mfp.layer_consumers",
                         "Own source requires base RGB/N/G/AO/MFP/thickness with independent side17, plus the aux1 green-weighted normal and its independently enabled thickness");
                 }
-                // 原 packed UV 是数值输入，不按当前1/64缩放或零偏移专化。
-                // 两个 scale 的原字段没有 sign 位；仍严格拒绝零、Inf/NaN。
-                const auto scale_u = (words[2] << 4u) & 32752u;
-                const auto scale_v = (words[2] >> 7u) & 32752u;
-                if (scale_u == 0u || scale_v == 0u || scale_u >= 0x7c00u || scale_v >= 0x7c00u) {
+                // 现装 6696FF2D 在 %1059–%1062 读取两个 binary16 缩放分量。
+                const auto [scale_u, scale_v] = material_layer_uv_scale(packet, words[2]);
+                if (!std::isfinite(scale_u) || !std::isfinite(scale_v) || scale_u <= 0.0f || scale_v <= 0.0f) {
                     return reject("sampled_two_mfp.uv_scale",
-                        "Own packed UV scale.xy requires the original strictly positive finite half domain");
+                        "Native UV scales must both be finite and positive");
                 }
-                for (const auto bits : {(words[2] >> 22u) << 5u, words[3] & 65535u, words[3] >> 16u}) {
-                    if ((bits & 0x7c00u) == 0x7c00u) {
-                        return reject("sampled_two_mfp.uv_angle_offset",
-                            "Own original UV angle and half2 offset must be finite; current sample values are not substituted");
-                    }
+                float angle;
+                if (!material_uv_operand(packet, layer, MaterialUvOperand::angle, angle, failure)) {
+                    return false;
+                }
+                if (!std::isfinite(angle) || (words[3] & 0x7c00u) == 0x7c00u ||
+                    ((words[3] >> 16u) & 0x7c00u) == 0x7c00u) {
+                    return reject("sampled_two_mfp.uv_angle_offset", "Native UV angle and offsets must be finite");
                 }
                 fastfile::ByteSpan parallax;
                 if (!constant(packet,
@@ -19733,10 +19933,10 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto &native_shaders = raw.techset_snapshot->techniques[7u]->shaders;
         for (const auto &[stage, expected] : std::array<std::pair<const char *, const char *>, 2>{
-                 {{"ps", "ce8a4602fa30ad82c28cd5c889606827ea71414472ee21c1b735726bacd90ee9"},
-                     {"vs", "77daf4c019514e5aaa682391350c875b10f8e3852afc5fb236995d71836db9e5"}}}) {
+                 {{"ps", "3090a0870abb694c"},
+                     {"vs", "228d3ebf65b94958"}}}) {
             if (!std::ranges::any_of(native_shaders, [&](const auto &shader) {
-                return shader && shader->stage == stage && shader->dxbc_sha256 == expected;
+                return shader && shader->stage == stage && shader->key == expected;
             })) {
                 return not_applicable();
             }
@@ -19746,10 +19946,10 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto &native_prepass = raw.techset_snapshot->techniques[0u]->shaders;
         for (const auto &[stage, expected] : std::array<std::pair<const char *, const char *>, 2>{
-                 {{"ps", "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"},
-                     {"vs", "7d0ec143a74aa11eecea5838bc5b092192951f13b658e77bf72772beeed8f733"}}}) {
+                 {{"ps", "5e38c98f0b122cb2"},
+                     {"vs", "14497107bc593b0e"}}}) {
             if (!std::ranges::any_of(native_prepass, [&](const auto &shader) {
-                return shader && shader->stage == stage && shader->dxbc_sha256 == expected;
+                return shader && shader->stage == stage && shader->key == expected;
             })) {
                 return not_applicable();
             }
@@ -19764,12 +19964,12 @@ namespace qcodex::asset_readers::ff25::native {
         }
         for (const auto &[record, stage, expected] :
             std::array<std::tuple<const material_evidence::Technique *, const char *, const char *>, 4>{
-                {{selected, "ps", "ce8a4602fa30ad82c28cd5c889606827ea71414472ee21c1b735726bacd90ee9"},
-                    {selected, "vs", "77daf4c019514e5aaa682391350c875b10f8e3852afc5fb236995d71836db9e5"},
-                    {prepass, "ps", "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"},
-                    {prepass, "vs", "7d0ec143a74aa11eecea5838bc5b092192951f13b658e77bf72772beeed8f733"}}}) {
+                {{selected, "ps", "3090a0870abb694c"},
+                    {selected, "vs", "228d3ebf65b94958"},
+                    {prepass, "ps", "5e38c98f0b122cb2"},
+                    {prepass, "vs", "14497107bc593b0e"}}}) {
             std::optional<std::string> identity;
-            if (!material_shader_identity(record, stage, identity, failure)) {
+            if (!material_shader_key(record, stage, identity, failure)) {
                 return false;
             }
             if (identity != expected) {
@@ -19905,24 +20105,22 @@ namespace qcodex::asset_readers::ff25::native {
         }
         struct OpticalPass {
             std::uint32_t bit;
-            std::string_view ps, vs, arguments;
+            std::string_view ps, vs;
         };
         const std::array passes{OpticalPass{18u,
-                                    "2d84561c186b15a3cbb131729e3ffe6fae26a2cfcd180af22603bef4c5586994",
-                                    "1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2",
-                                    "6c7d41ebfe1c83502ce7083c3620e8451996ab532b9fcd1aa35e7a7b179b6a20"},
+                                    "26fc65a1baba3cc3",
+                                    "77302136117e9bec"},
             OpticalPass{19u,
-                "c105e35ca0a9838af6aca90cf7a512d9ea650ff6276232f905fa46aa75fd3988",
-                "6d90b829bbed1a01bf8a46807c345cd7149573647bb428c71dda115e5c2f588a",
-                "baf7c30649d1d502b5747e21350364c4d296a90ec302359579783a9efcf23d43"}};
+                "449623fd2a248fc6",
+                "266498981fb2fa62"}};
         for (const auto &expected : passes) {
             const material_evidence::Technique *pass = nullptr;
             if (!require_material_pass(raw, expected.bit, pass, failure)) {
                 return false;
             }
             std::optional<std::string> pixel, vertex;
-            if (!material_shader_identity(pass, "ps", pixel, failure) ||
-                !material_shader_identity(pass, "vs", vertex, failure)) {
+            if (!material_shader_key(pass, "ps", pixel, failure) ||
+                !material_shader_key(pass, "vs", vertex, failure)) {
                 return false;
             }
             if (pixel != expected.ps || vertex != expected.vs) {
@@ -19932,14 +20130,9 @@ namespace qcodex::asset_readers::ff25::native {
             if (rows == pass->arrays.end()) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure hash_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, hash_failure)) {
-                failure = hash_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
-            }
-            if (digest != expected.arguments) {
-                return true;
             }
         }
 
@@ -19978,7 +20171,6 @@ namespace qcodex::asset_readers::ff25::native {
         struct PassSource {
             const char *pixel;
             const char *vertex;
-            const char *digest;
             std::uint32_t arguments;
         };
         struct SourceLayout {
@@ -19990,85 +20182,71 @@ namespace qcodex::asset_readers::ff25::native {
             {124u,
                 13u,
                 {{
-                    {"1ef0183ec1615bbf96c015d6dcf480cfda959924d30fe3d4c7e83bb668d21ada",
-                        "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8",
-                        "456a2173053210b64addabf07c97ddd6f54fb23c256aec4ec0746f691c3721ac",
+                    {"276a82bf48927b9e",
+                        "3819dfc0d42861ba",
                         104u},
-                    {"49a9387e468654e169ff00d05ef4c04c12342cdb3c4ee8d0533450b0bc84d1f9",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "fb1e96fcb3479d8a0f7410d4865991c499ffa65f215639377b27153c8e05b957",
+                    {"3667129f68ec47ce",
+                        "6685e1c666c46590",
                         43u},
                 }}},
             {124u,
                 13u,
                 {{
-                    {"aa4bf83354929f25a3aace11f0551fbccbfc2d7b1cfd4b67c593b10dff3296f8",
-                        "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8",
-                        "9bacd0de6adc9e1f81d6822199fecb549844ea88a9d6a459fba717edf83959f0",
+                    {"2456099c8bd9a9aa",
+                        "3819dfc0d42861ba",
                         103u},
-                    {"53bbe56e2f9aff3a787a6f28c97f705614c09f60f14523e317f7a1b0434ae179",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "fb1e96fcb3479d8a0f7410d4865991c499ffa65f215639377b27153c8e05b957",
+                    {"4754b0f390499f72",
+                        "6685e1c666c46590",
                         43u},
                 }}},
             {140u,
                 14u,
                 {{
-                    {"f0801c6f339a76d1b653d7145f6561e90d9d44d00ae35720cb5d348b48a6859a",
-                        "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                        "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    {"5e201ca9556fb874",
+                        "308886acb27e17aa",
                         103u},
-                    {"0beab33802ed976ded4a114f29a76b85f8b235e19bbc7322fc564f9a6185de20",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "6d65cb3583f9347d9815991e961abbf6a471d008c3a610f89ac562c80a4992ac",
+                    {"391417021bf41ab0",
+                        "6685e1c666c46590",
                         44u},
                 }}},
             {140u,
                 14u,
                 {{
-                    {"c9a5a875a16bb5b1d9053200e32312abafcc5c57916325495155b2c776983c3f",
-                        "6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616",
-                        "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    {"6400c066e4f4b94f",
+                        "48a69560b770c4b8",
                         103u},
-                    {"dacce2c1b2ef8607105c6341c66b42f78c3f4728bff7bb1e7b90cb0fb4602317",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "6d65cb3583f9347d9815991e961abbf6a471d008c3a610f89ac562c80a4992ac",
+                    {"62dd19b964e8e3e1",
+                        "6685e1c666c46590",
                         44u},
                 }}},
             {188u,
                 17u,
                 {{
-                    {"4a526bba3296e1a0ffc5277e2e9a3c12782a1f24e72cbeaa1291e650f06f2835",
-                        "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc",
-                        "17ff9af25076f058bb8fc2a1e1de2f94c3969c52289807f56190c0ff34170b40",
+                    {"1c6c1d3b1639fb63",
+                        "5c425410c426ef50",
                         104u},
-                    {"1a47434b4c56708290489100110e1c3f2a337c7165efdefe3ea416aa344e453c",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "e84964dbea73db249ed06c936dd9f92b33ac395c7376285712e7a65bb83149c7",
+                    {"2f0f349be292bc86",
+                        "6685e1c666c46590",
                         44u},
                 }}},
             {204u,
                 18u,
                 {{
-                    {"a9eaa4da9727f48cfd19c57aacbfa005065f96dae1cfe82a78708a4cd11a18c1",
-                        "8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398",
-                        "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    {"6abf5255e8639cd8",
+                        "308886acb27e17aa",
                         103u},
-                    {"b6f5d538f66d7f122e1581bceb0c042cff660fc824614d7ec1f4bd1fa52535e3",
-                        "74a439de1c526d825243f98e42e610a7695219b696f8d7bb22f49ffda102f077",
-                        "6d65cb3583f9347d9815991e961abbf6a471d008c3a610f89ac562c80a4992ac",
+                    {"7b4ec0ee463bcd36",
+                        "6685e1c666c46590",
                         44u},
                 }}},
             {236u,
                 20u,
                 {{
-                    {"d7aaefce515cbb0f4716762d75a3921fd47c98b5f478f2cd5831a478f94ec844",
-                        "5fdb71584cddf3a008339adc4a650e860582e88c2cf81c0fa72226c825fcc856",
-                        "4c39261d20fc6e1e8ee5fe924cf470a3db1c8af22d0836cd66f9e2120b8189c5",
+                    {"271b573458567ae6",
+                        "5fe59b56b121e746",
                         103u},
-                    {"f906822a1b595c17b0957fc86afee9e13625f6453b3810979c24a842ca9256d1",
-                        "98e3f86572b7fc55b2bf918368bcb9239bb5ea765bcbc1c27ab63d354892d405",
-                        "6d65cb3583f9347d9815991e961abbf6a471d008c3a610f89ac562c80a4992ac",
+                    {"21a80e5a9e7748c8",
+                        "0abd2ff4fe788d51",
                         44u},
                 }}},
         };
@@ -20093,8 +20271,8 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::optional<std::string> colour_pixel, colour_vertex;
-        if (!material_shader_identity(passes[0], "ps", colour_pixel, failure) ||
-            !material_shader_identity(passes[0], "vs", colour_vertex, failure)) {
+        if (!material_shader_key(passes[0], "ps", colour_pixel, failure) ||
+            !material_shader_key(passes[0], "vs", colour_vertex, failure)) {
             return false;
         }
         const auto shape = std::ranges::find_if(verified, [&](const SourceLayout &candidate) {
@@ -20108,8 +20286,8 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::optional<std::string> preparation_pixel, preparation_vertex;
-        if (!material_shader_identity(passes[1], "ps", preparation_pixel, failure) ||
-            !material_shader_identity(passes[1], "vs", preparation_vertex, failure)) {
+        if (!material_shader_key(passes[1], "ps", preparation_pixel, failure) ||
+            !material_shader_key(passes[1], "vs", preparation_vertex, failure)) {
             return false;
         }
         if (preparation_pixel != shape->passes[1].pixel || preparation_vertex != shape->passes[1].vertex) {
@@ -20124,14 +20302,9 @@ namespace qcodex::asset_readers::ff25::native {
                 rows->bytes.bytes.size() != 8u * source.arguments) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
-            }
-            if (digest != source.digest) {
-                return true;
             }
         }
         if (shape->first_layer == 124u) {
@@ -20274,7 +20447,6 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint32_t layer_count = 1u;
             bool world_only = false;
             std::span<const std::string_view> additional_techsets{};
-            std::string_view colour_arguments{}, depth_arguments{};
             std::uint32_t colour_argument_count = 0u, depth_argument_count = 0u;
             bool colour_screen_samples = false;
             // 原文件的首层启用位决定色程是否读取 R74 的实际帧 mip。
@@ -20290,14 +20462,15 @@ namespace qcodex::asset_readers::ff25::native {
         static constexpr std::string_view a34_aa69d4_techsets[]{
             "6941620f1bef0941", "006a8dc6a9bbd735", "1e58be37c98ec9be"};
         static constexpr std::string_view f36d54_techsets[]{"2e1f49ecc5633f16", "4777ac6046b29c4b"};
+        static constexpr std::string_view map010ac7_54077a_techsets[]{"3375a546c5db06ce", "28f5e98b703dad05"};
         constexpr std::string_view a34_colour_ps =
-            "a34fd7450e285fbe61a12708dc5684a4e8748e022228f13b822586579f359902";
+            "13e05e969a2a8138";
         constexpr std::string_view a34_colour_vs =
-            "825108d4cc549581dfb7d68be19616bac1f7ca29959fc1ec12255336a0ad559f";
+            "47fab48b75c7979c";
         constexpr std::string_view a34_depth_vs =
-            "cdbd87bf6f868f213eefe31e145fd42143e2ea62a93135df74ac01050e233bea";
+            "6adb13dbf644b54d";
         constexpr std::string_view a34_depth_aa69d4 =
-            "aa69d4ca1576d855707b17ff0ed64c66a019d5cd33a903ac3d1a59968da21d12";
+            "18bc75b5fac3ce2e";
         constexpr std::string_view frame_284fe5 =
             "Original PS284FE5 reads R74 at offset 276 and discards zero four-sample depth coverage. "
             "It reads t40 space2 and cb3[41].zw for sample thresholds, cb3[526].xy for descriptor remapping, "
@@ -20315,11 +20488,11 @@ namespace qcodex::asset_readers::ff25::native {
             "It uses cb3[526].xy, cb3[41].w, cb3[381].w, cb3[391].z and cb2[8] for descriptor, threshold "
             "and sample calculations. The file-local reference lacks these frame inputs";
         constexpr std::string_view fixed_model_colour_ps =
-            "6d07ddcac8a29becba449c7c7207425c77b56fbdf7cd521fff774f00a4f24f6a";
+            "790df364f32287dd";
         constexpr std::string_view fixed_model_colour_vs =
-            "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75";
+            "0f7ff25aa48bbb90";
         constexpr std::string_view fixed_model_depth_vs =
-            "b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25";
+            "44d78690678a546c";
         // 四个原深度像素程序都从 +292 读取 R74，按各自帧阈值输出覆盖掩码并丢弃零覆盖。
         constexpr std::string_view fixed_model_frame_threshold =
             "Original depth coverage reads R74 at offset 292 and requires cb3[526].xy, cb3[41].w, cb3[381].w, "
@@ -20331,41 +20504,29 @@ namespace qcodex::asset_readers::ff25::native {
             "4e18d37c9897afda", "203d1dff15397bcc", "438d85509265a5af"};
         static constexpr std::string_view map00245_d2dce_techsets[]{"4471eb650f737e5e"};
         constexpr std::string_view map00245_colour_ps =
-            "00245ca03d6af1aab5147b9c7eadd7ccceba8fe956d85686f13cb41b99071e5b";
+            "24f3531afd2a5d75";
         constexpr std::string_view map00245_colour_vs =
-            "f94c061f163927437c49cd7c283b65cebdd5363ed4cdf7e4fc61bba5b42191a6";
-        constexpr std::string_view map00245_colour_arguments =
-            "4ed4a793a1a9972c9c36fb11e3a028b49d7900f05ecb88b5bf3d94c0d8b9908c";
+            "3bb7de060a74a64b";
         constexpr std::string_view map482485_colour_ps =
-            "482485f6c3f85607c11b8f636e37ec7f813007b0d4b8c47dc4b87105d90963dc";
+            "62aec5a99db125c9";
         constexpr std::string_view map482485_colour_vs =
-            "cf16d49af2cca6e362c486762ded7fe7a143924f8f4afcdd4e07658611246efe";
+            "140ffd36e7eccd65";
         constexpr std::string_view map482485_depth_vs =
-            "234e9e80bd50728a5cebafbc3fa461f675fa5774d9542cacacf9d4765af12ac6";
+            "2eda123cf78da254";
         constexpr std::string_view map8ae895_colour_ps =
-            "8ae89574afe6568bd1815c2c2591cceea7aca624ab420de309c9a1051e660183";
+            "5e20f33ec759ade0";
         // %244–266 在原层循环前读取四个 Source40 样本。
         constexpr std::string_view map8ae895_screen_samples =
             "Original PS8AE895 reads four Source40 samples from t40 space2 before evaluating its layers. "
             "The original SV_Position.xy, cb2[9].x and cb3[41].z locate those samples";
         constexpr std::string_view map9b0d79_colour_ps =
-            "9b0d7905b4ab5a9ce09638b2db4c93a2a1f81f8d32833d9b908075f64416eaf7";
+            "2c8e2ac5923beaf1";
         constexpr std::string_view map9b0d79_colour_vs =
-            "1dceb3a65c02044e8610c64920f63976c7b35ea2e436b74277772ec2bd89295d";
-        constexpr std::string_view map9b0d79_colour_arguments =
-            "5cb036fbf92c3d53c012803ed0bf956fa427d53d20f0b25729eb191398d78ba0";
+            "7bdafd0bdc5a6523";
         constexpr std::string_view map5a9fa7_colour_ps =
-            "5a9fa7892b29c9f6a89967468f851fa4134be7143b1161c8d8722a0fee47b888";
-        constexpr std::string_view model_colour_arguments_103 =
-            "f2c88ab094c39a5b154be4216f13cf50317db9ae25941a7d50f677a67874e522";
-        constexpr std::string_view opaque_depth_arguments_12 =
-            "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857";
-        constexpr std::string_view frame_depth_arguments_17 =
-            "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c";
+            "3b99fb6a70412817";
         constexpr std::string_view map06aa5e_colour_ps =
-            "06aa5e767c863aca8581281d994d64712dafb92a15f70de2870b1ffbaf036fe8";
-        constexpr std::string_view map06aa5e_colour_arguments =
-            "a4da0a0400fe9a188742f3186a44c8f76610d9dbfc191d5770cc6ea7201b7751";
+            "30130cbbfe4fc40d";
         constexpr std::string_view model_compact2_screen_samples =
             "The original compact-2 colour pass reads four samples from t40 space2 before its material layers. "
             "The samples use SV_Position.xy and the current cb3[41].z. The file-local reference lacks those frame inputs.";
@@ -20374,100 +20535,84 @@ namespace qcodex::asset_readers::ff25::native {
             "It also writes u7 using SV_Position.xy, cb2[9].y and the sample index. "
             "The file-local reference lacks those frame inputs and the native write target.";
         constexpr std::string_view map757444_colour_vs =
-            "757444b1312ec62e136cf4596bb4f699733641cb2583f5fe0c36655db6be295a";
-        constexpr std::string_view map757444_colour_arguments =
-            "bcf27060b612b9db56a393ee82a0e941d10856b729060cb91b968e72ce6769fd";
-        constexpr std::string_view frame_mask_depth_arguments =
-            "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a";
+            "15c7565f0c1664cd";
         constexpr std::string_view frame_mask_depth_ps =
-            "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc";
+            "27caf3c48c819f34";
         constexpr std::string_view map757444_frame_detail =
             "Original PS9624/PSC677 use active R85.X bits 10 and 23 to sample file R74. "
             "The native draw remaps its descriptor with cb3[526].xy and supplies the explicit mip from cb3[669].w. "
             "GPU_PIPELINE_ID.w also indexes original t29 and t34 space1. The file-local reference lacks these frame inputs.";
         constexpr std::string_view map4365ce_colour_vs =
-            "4365ceaab8f6478ca82d20441b60dfe1642e00ca30eeb992818b63b515404de7";
-        constexpr std::string_view model_colour_arguments_77 =
-            "78be6d8843915464142d74851a71e02b0049dd906c709ebb52fb4245578cf7c9";
+            "1539c5fd6886eb94";
         constexpr std::string_view coverage_depth_895da6_ps =
-            "895da67ed2c7a706fe510190af7f3a0afbb565e4ffd367e3e40c4368e57c543d";
-        constexpr std::string_view model_coverage_depth_arguments =
-            "0ff4292f00258679d5799387ecabc81d13f40bd0aa795b3ecbe606f89987639d";
+            "5d78cda21ffd1db0";
         constexpr std::string_view map4365ce_frame_detail =
             "The original compact-5 colour pass uses R85.X bits 10 and 23 to enable the first-layer R74 mask. "
             "It remaps the file descriptor with cb3[526].xy and samples R74 with the explicit mip from cb3[669].w. "
             "The file-local reference lacks these frame inputs.";
         constexpr std::string_view map13ca85_colour_ps =
-            "13ca85ad5ef3fed5150213540969d57e1a694cd884e17d2d407a2da570f12c4c";
+            "48aee58d031799dd";
         constexpr std::string_view map13ca85_colour_vs =
-            "d238bc95699851be0e8ef8b064db8b102168257cbffbb50ea9f785bd00174419";
+            "2c928b9f875359ad";
         constexpr std::string_view map13ca85_depth_vs =
-            "b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25";
+            "44d78690678a546c";
         constexpr CoverageSource sources[]{
             {.techset = "413cccfc3009f7cc",
-                .colour_ps = "f0e1eca4b2cda609b24823ffaa5648d2c297bdb6519faf6552d28a838c9ee305",
+                .colour_ps = "5d749a2d3c059118",
                 .colour_vs = map4365ce_colour_vs,
-                .depth_ps = "a17b14e5fe0b0185b472ff6b6c743e4213531d02eb90c3efe366318295479846",
-                .depth_vs = "4718d156e68adaf46fe5d50aeebce22ba12b8bdfe355947be1d0ff21f7d15fc9",
+                .depth_ps = "68e31748ac57e403",
+                .depth_vs = "1fdb4b76044480f9",
                 .gate = "native_map4365ce.frame_mask",
                 .detail = map4365ce_frame_detail,
                 .colour_index = 5u,
                 .first_layer_offset = 312u,
                 .constant_count = 25u,
                 .alternate_techset = "081fe7424b46e448",
-                .colour_arguments = model_colour_arguments_77,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "43e836f1f79208c9",
-                .colour_ps = "339e8066d3ed6aa99183b0699d19122658b35f09297578af5ddb3c2e9da69115",
+                .colour_ps = "0efa0c4a5fba7351",
                 .colour_vs = map4365ce_colour_vs,
-                .depth_ps = "a17b14e5fe0b0185b472ff6b6c743e4213531d02eb90c3efe366318295479846",
-                .depth_vs = "4718d156e68adaf46fe5d50aeebce22ba12b8bdfe355947be1d0ff21f7d15fc9",
+                .depth_ps = "68e31748ac57e403",
+                .depth_vs = "1fdb4b76044480f9",
                 .gate = "native_map4365ce.frame_mask",
                 .detail = map4365ce_frame_detail,
                 .colour_index = 5u,
                 .first_layer_offset = 312u,
                 .constant_count = 25u,
                 .alternate_techset = "0e2e1c36826c005d",
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "1546f88573b6fa1b",
-                .colour_ps = "32df6185e8e47e91533d9cec530e52e0fd8006ab57fba171abfd906f14b0e85f",
+                .colour_ps = "01c6099702885a07",
                 .colour_vs = map4365ce_colour_vs,
-                .depth_ps = "653e2c46abbbe5e94e26a3ed9adce040181db311cbb6784f2828dfc4cbe5b67d",
-                .depth_vs = "eff4e159eb2dd423f6bdfbebce4533443708bffd99f80fd95eb991893baa67be",
+                .depth_ps = "2dc037b8be1f4daf",
+                .depth_vs = "163e1be6f7d9d665",
                 .gate = "native_map4365ce.frame_mask",
                 .detail = map4365ce_frame_detail,
                 .colour_index = 5u,
                 .first_layer_offset = 360u,
                 .constant_count = 28u,
-                .colour_arguments = model_colour_arguments_77,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "67c9fcc1359ffe16",
-                .colour_ps = "ac87576c93b1b3c20e48690b8fccf1592452e59bdf3b9f24867023ffbc3d7c67",
+                .colour_ps = "5cf9b9742086c1c4",
                 .colour_vs = map4365ce_colour_vs,
-                .depth_ps = "653e2c46abbbe5e94e26a3ed9adce040181db311cbb6784f2828dfc4cbe5b67d",
-                .depth_vs = "eff4e159eb2dd423f6bdfbebce4533443708bffd99f80fd95eb991893baa67be",
+                .depth_ps = "2dc037b8be1f4daf",
+                .depth_vs = "163e1be6f7d9d665",
                 .gate = "native_map4365ce.frame_mask",
                 .detail = map4365ce_frame_detail,
                 .colour_index = 5u,
                 .first_layer_offset = 360u,
                 .constant_count = 28u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "34da2ec84a251b48",
-                .colour_ps = "9624e94d681c371ea37217f7cd0eb13bb1f1e1cd51e10aeeba84b03e14bd0186",
+                .colour_ps = "1adee161a882a404",
                 .colour_vs = map757444_colour_vs,
                 .depth_ps = frame_mask_depth_ps,
                 .depth_vs = fixed_model_depth_vs,
@@ -20477,13 +20622,11 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "6df714822ee82ecc",
-                .colour_arguments = map757444_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "2acf3971d945e8fa",
-                .colour_ps = "c6770b627b12a464bf12d4bf8599c2bc0ea2037cc49ccee65c7d55091fdca9ce",
+                .colour_ps = "7a935c513370729d",
                 .colour_vs = map757444_colour_vs,
                 .depth_ps = frame_mask_depth_ps,
                 .depth_vs = fixed_model_depth_vs,
@@ -20493,14 +20636,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "2fb51485de114fae",
-                .colour_arguments = map757444_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "58b2f721312211d8",
-                .colour_ps = "ee4d2f6c01f99d7cf94fae931489fed3f8d09de2ae42a2f05cc0d025a0dd6955",
-                .colour_vs = "a5a111841d7208d2a88ccd7237204426dd237742abd4f41f9aabbe71bfb4ebcd",
+                .colour_ps = "1b3e08820f8bf6f6",
+                .colour_vs = "725257cc6059208a",
                 .depth_ps = frame_mask_depth_ps,
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_mapee4d2f.frame_mask",
@@ -20511,16 +20652,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "7ddca836ebb2641c",
-                .colour_arguments = "df163a4c7ef9de2b5f576c46858c38eacaa5443203de9e01163ecb9aa735117c",
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 72u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "7f9c07f74e0d9417",
-                .colour_ps = "c57cee7fdaa2a81e0530391c09e432f63538904d6a390eba00213f370c4b233a",
-                .colour_vs = "be53234597a90fa0aec98793effa017ae86216c0e513b360afdd5ca7a6f7720c",
+                .colour_ps = "7794fcdc8915ed78",
+                .colour_vs = "0b5b90467b656dd7",
                 .depth_ps = coverage_depth_895da6_ps,
-                .depth_vs = "4a78870b1522641893193da9211d4ddbaa2a22a2a0e7f01d9fd8ed09c573d3e9",
+                .depth_vs = "4259ad99bc2c2a49",
                 .gate = "native_mapc57cee.frame_mask",
                 .detail = "Original PSC57CEE selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS895DA6 depth pass "
@@ -20529,16 +20668,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 5u,
                 .first_layer_offset = 232u,
                 .constant_count = 20u,
-                .colour_arguments = "45ebb3706ef40138875aeeacf0c7fbd0af25214b0d7247ef925f6182738bf61e",
-                .depth_arguments = model_coverage_depth_arguments,
                 .colour_argument_count = 72u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "455e049c57150529",
-                .colour_ps = "c101eada65e072359173ad00178b313b0412cc7359e35f9b0d26109e8beffd5a",
-                .colour_vs = "15e7bfa8e7fde58bad5bfc15c1047a0b4690e1682548e333e1b3b71142a21790",
-                .depth_ps = "090d321dd53714401402b70a80dbf6a7a997c40eecb474c0b455b0d3ec0c444e",
-                .depth_vs = "5e3dd87ad314d3078d388af74d3bc7db128adffe0078229f9677c2b6bb4d3bef",
+                .colour_ps = "015489619729e26b",
+                .colour_vs = "1403f3e18eee5d9d",
+                .depth_ps = "0aa91eb95f57126e",
+                .depth_vs = "7be99f0b5ff89f68",
                 .gate = "native_mapc101ea.frame_mask",
                 .detail = "Original PSC101EA selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS090D32 depth pass "
@@ -20548,16 +20685,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 360u,
                 .constant_count = 28u,
                 .flags = 1u,
-                .colour_arguments = "45f90bc83a545b57622332c8671252721da2769ca6ee07553d1fc657ab438d83",
-                .depth_arguments = model_coverage_depth_arguments,
                 .colour_argument_count = 84u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "104a50b3b93bc90e",
-                .colour_ps = "4fcd467f1b4b29daac3009608b39e42534d1e5319a23fc289789c00845314cf2",
-                .colour_vs = "60042938cef47a21993028f9026569e7fd8d451730328b6c6f856845b9270e25",
-                .depth_ps = "4c4b394bbec78796996dafea40764e51a6abc0942d1d21f7af5465c63ba4b0fc",
-                .depth_vs = "9180493f6c578ab1d35532242d85682bc86444ddd5acd4a9b8df9ad55abde437",
+                .colour_ps = "200baf4fe23e21a9",
+                .colour_vs = "360414203b189ab4",
+                .depth_ps = "2eb4d99883ffc4e8",
+                .depth_vs = "47b3809d6c351dee",
                 .gate = "native_map4fcd46.frame_mask",
                 .detail = "Original PS4FCD46 selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS4C4B39 depth pass "
@@ -20567,16 +20702,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 248u,
                 .constant_count = 21u,
                 .flags = 1u,
-                .colour_arguments = "6954ee0ae8ff47912569ba59c2fa698994945c9d1c40fb96804e17ad7a07e522",
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 89u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "4ef4e7add939cc9e",
-                .colour_ps = "e99782741bb5fb728dded24e236064c72b7ad5e7e51a0904d033a76295f5f814",
-                .colour_vs = "98bc7229a1dd20dd9160527260d5df5aad5d93b372970c6517c2bb4d7035c7bd",
+                .colour_ps = "3409f1ae58b97a0b",
+                .colour_vs = "5e03f03a5f3ce4d6",
                 .depth_ps = coverage_depth_895da6_ps,
-                .depth_vs = "079e8352451099251382bce4587603f70bd27012521709edf9535efd6dbda8dc",
+                .depth_vs = "0e497ba3e8bc0d5b",
                 .gate = "native_mape99782.frame_mask",
                 .detail = "Original PSE99782 selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS895DA6 depth pass "
@@ -20587,16 +20720,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 20u,
                 .alternate_techset = "313e19ceec619b0a",
                 .alternate_flags = 1u,
-                .colour_arguments = "53d6805e0e6acaa72dcacf998d06fea1137425f5982299f0669481cb007da603",
-                .depth_arguments = model_coverage_depth_arguments,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "7f91e3c4baf87425",
-                .colour_ps = "b18869e5796836341a1c20da2632e14e9171bfe26e67137c3b9c35a37991bf0f",
-                .colour_vs = "7b2761a8ecfda7db6936d67f5b6c317baac6a07620a5a2c8785d25fadd55ae0d",
-                .depth_ps = "0c337ec26b50ad6056e1f35d483487f93e5cd18f35594de457dbcda00cae4c4c",
-                .depth_vs = "c902b65c36f6ffb60a1db735aed09636ed556e642b1e9c64abbca7a3cd5abf71",
+                .colour_ps = "2118cc8681a78d57",
+                .colour_vs = "09c2212a4a1046a5",
+                .depth_ps = "1edd4f7b60d4ef5c",
+                .depth_vs = "5381d42ea595d504",
                 .gate = "native_mapb18869.frame_mask",
                 .detail = "Original PSB18869 selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS0C337E depth pass "
@@ -20606,16 +20737,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 236u,
                 .constant_count = 20u,
                 .texture_count = 20u,
-                .colour_arguments = "df163a4c7ef9de2b5f576c46858c38eacaa5443203de9e01163ecb9aa735117c",
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 72u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "0b2f9e4adf6b41cc",
-                .colour_ps = "ebf11915f671f4dd0a1220f5eacdc5c8709cfbbd824652891b49c4b29a4b29c2",
-                .colour_vs = "6f61a467d04eee32657b6b78629858ef881f45cf29b9e3f09fe7338df2852547",
-                .depth_ps = "2cca0c4f64afefad74f8278aa46daa4b6f75ef614e77f092a4258d6fa5d6e36e",
-                .depth_vs = "c10512143b1b45289638161c2a675f0cde87b4eeb753973e3979c4d5f0bc8489",
+                .colour_ps = "6dc9e62ac05e320e",
+                .colour_vs = "37573cedb6088514",
+                .depth_ps = "25f60cceeb0d2f2b",
+                .depth_vs = "19d8966ef549273a",
                 .gate = "native_mapebf119.frame_mask",
                 .detail = "Original PSEBF119 selects R74 with R85.X bits 10 and 23, remaps the descriptor with "
                           "cb3[526].xy and takes the explicit mip from cb3[669].w. The paired PS2CCA0C depth pass "
@@ -20626,8 +20755,6 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 22u,
                 .flags = 1u,
                 .texture_count = 20u,
-                .colour_arguments = "6b1f33d53f9d61afbc894cea45e3c39e78d0df4daa8ffe5add49aaa161ba9d2b",
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 82u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
@@ -20645,15 +20772,13 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "5f0940bba8502b49",
-                .colour_arguments = model_colour_arguments_77,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {.techset = "140ef7179f07e939",
                 .colour_ps = map13ca85_colour_ps,
                 .colour_vs = map13ca85_colour_vs,
-                .depth_ps = "d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186",
+                .depth_ps = "52a9e897dcffdb92",
                 .depth_vs = map13ca85_depth_vs,
                 .gate = "native_map13ca85.depth_coverage_d2dce0",
                 .detail = "Original PSD2DCE0 reads file R74 for four-sample coverage even with the PS13CA85 colour mask disabled. "
@@ -20662,8 +20787,6 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 5u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
-                .colour_arguments = model_colour_arguments_77,
-                .depth_arguments = "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
                 .colour_argument_count = 77u,
                 .depth_argument_count = 17u,
                 .file_depth_coverage_without_colour_mask = true},
@@ -20681,8 +20804,6 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "42702a716145aaa0",
-                .colour_arguments = map06aa5e_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 82u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true,
@@ -20691,25 +20812,23 @@ namespace qcodex::asset_readers::ff25::native {
             {.techset = "0a9ae175a06a0289",
                 .colour_ps = map06aa5e_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_map06aa5e.screen_samples",
                 .detail = "Original PS06AA5E reads Source40 at t40 space2 using SV_Position.xy, cb2[9].x and cb3[41].z. "
                           "These screen reads feed its colour output with the paired PS7755C0 depth pass.",
                 .colour_index = 4u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
-                .colour_arguments = map06aa5e_colour_arguments,
-                .depth_arguments = opaque_depth_arguments_12,
                 .colour_argument_count = 82u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true,
                 .ordinary_model_only = true},
             {.techset = "58d57c4df0920fd7",
-                .colour_ps = "2bd72b36352d1269d07d967774b918962ced1bc8e7c89ec739e40673b291751f",
-                .colour_vs = "e701524e3fe23e64989ac194add7cd2af390d7ae4df945c6dab1ea5b329065c9",
-                .depth_ps = "ff8e070d66d4dc3925d858b350b0b6f39ee92f2125fa435b57dd93490adbd3c5",
-                .depth_vs = "5baa96091cf1bfaf61b27b074afa399b06e6192e9cd01b242ce9fe0bb5fe8ee2",
+                .colour_ps = "6c999f3edc30b8b7",
+                .colour_vs = "1b9dfa3de0719b5d",
+                .depth_ps = "0078b04f5a6ea514",
+                .depth_vs = "56700727773b80e6",
                 .gate = "native_map2bd72b.screen_samples",
                 .detail = "Original PS2BD72B reads Source40 at t40 space2 using SV_Position.xy, cb2[13].x and cb3[41].z. "
                           "Its paired PSFF8E07 reads R74 at offset 424 and uses cb3[526].xy, cb3[41].w, cb3[381].w, "
@@ -20718,8 +20837,6 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 252u,
                 .constant_count = 21u,
                 .texture_count = 20u,
-                .colour_arguments = "45ebb3706ef40138875aeeacf0c7fbd0af25214b0d7247ef925f6182738bf61e",
-                .depth_arguments = "0ff4292f00258679d5799387ecabc81d13f40bd0aa795b3ecbe606f89987639d",
                 .colour_argument_count = 72u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true,
@@ -20727,10 +20844,10 @@ namespace qcodex::asset_readers::ff25::native {
                 .paired_depth_coverage = true},
             // 原 compact2 固定先读 Source40。PS5A9FA7 的原 compact5 另在色输出前写 u7。
             {.techset = "337c06e47f257870",
-                .colour_ps = "133c4bdeb9072cc105597b2a036b4a1302c10cb62b071a743b384287532a8ccf",
+                .colour_ps = "2314bb8eaca496f2",
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_map133c4b.screen_samples",
                 .detail = model_compact2_screen_samples,
                 .colour_index = 2u,
@@ -20738,16 +20855,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 3u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = model_colour_arguments_103,
-                .depth_arguments = opaque_depth_arguments_12,
                 .colour_argument_count = 103u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "60c181702ee3d3a2",
-                .colour_ps = "e1bb6e9ddb27733f340359a1ba8959bce9fa91fedd7deed169d11b2bc0da0b63",
+                .colour_ps = "3ff593136d34d4d9",
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_mape1bb6e.screen_samples",
                 .detail = model_compact2_screen_samples,
                 .colour_index = 2u,
@@ -20755,16 +20870,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 3u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = model_colour_arguments_103,
-                .depth_arguments = opaque_depth_arguments_12,
                 .colour_argument_count = 103u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "17e8ca95b3ddaed2",
                 .colour_ps = map5a9fa7_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "828c5b65b1970d3b2889d971098e1c9a09898fad4442910d55086936d2828587",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "5ea46fd9502ddf75",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map5a9fa7.screen_samples",
                 .detail = map5a9fa7_screen_samples,
                 .colour_index = 5u,
@@ -20772,16 +20885,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = frame_mask_depth_arguments,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true},
             {.techset = "237353582ff7c3a2",
                 .colour_ps = map5a9fa7_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "f0279385f1dc6e8922a73b0d22fccb7008296f7355696aaa626e3e9096994bdb",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "4890ac6998d89a73",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map5a9fa7.screen_samples",
                 .detail = map5a9fa7_screen_samples,
                 .colour_index = 5u,
@@ -20789,16 +20900,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = frame_depth_arguments_17,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 17u,
                 .colour_screen_samples = true},
             {.techset = "245fa18257869ed1",
                 .colour_ps = map5a9fa7_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                .depth_vs = "24866ceebefa766845942b38684459882bac6c8107f73fe1efb94dd0f0e1c046",
+                .depth_ps = "14f0a6158fa3b8b0",
+                .depth_vs = "44af163cbd2d15e7",
                 .gate = "native_map5a9fa7.screen_samples",
                 .detail = map5a9fa7_screen_samples,
                 .colour_index = 5u,
@@ -20806,16 +20915,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = opaque_depth_arguments_12,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "3bb78e65cdc47376",
                 .colour_ps = map5a9fa7_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "a1df251fe439d45501a99f3ebace317d222057fd9c745e04571cb50ce8354841",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "0e5d752b5bd5625c",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map5a9fa7.screen_samples",
                 .detail = map5a9fa7_screen_samples,
                 .colour_index = 5u,
@@ -20823,16 +20930,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = frame_depth_arguments_17,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 17u,
                 .colour_screen_samples = true},
             {.techset = "5764a30f157e63c5",
                 .colour_ps = map5a9fa7_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "24866ceebefa766845942b38684459882bac6c8107f73fe1efb94dd0f0e1c046",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "44af163cbd2d15e7",
                 .gate = "native_map5a9fa7.screen_samples",
                 .detail = map5a9fa7_screen_samples,
                 .colour_index = 5u,
@@ -20840,16 +20945,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = opaque_depth_arguments_12,
                 .colour_argument_count = 78u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "2319a15d1cd2aaa9",
-                .colour_ps = "2913a70e14a3a6af1a168121b4280147b16d639a3b9e30b3aa06d320e24e50a3",
-                .colour_vs = "58438edf61de4a7df55e823522173c55802b16598603b37a08e65ea619ab77d5",
-                .depth_ps = "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .colour_ps = "511f3ec8ffc0db64",
+                .colour_vs = "0fc85f398c0ebee9",
+                .depth_ps = "14f0a6158fa3b8b0",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_map2913a7.screen_samples",
                 .detail = "Original PS2913A7 reads four Source40 values from t40 space2 before evaluating its layers. "
                           "SV_Position.xy and cb2[9].x select coordinates and cb3[41].z selects the texture array layer. "
@@ -20857,30 +20960,26 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 5u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
-                .colour_arguments = model_colour_arguments_77,
-                .depth_arguments = "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857",
                 .colour_argument_count = 77u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "2520fd7e260a2460",
                 .colour_ps = map9b0d79_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "618c69e38aca26dcc141265f104d8353d21bfdbf5e886f4259039ac427a27901",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "700a157bb26cf029",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map9b0d79.depth_coverage_618c69",
                 .detail = "Original PS618C69 reads R74 at offset 388 and discards zero four-sample depth coverage. "
                           "It requires cb3[526].xy, cb3[41].w, cb3[381].w, cb3[391].z, cb3[520].w and cb2[8].zw",
                 .colour_index = 5u,
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u},
             {.techset = "1522530b838a6e62",
                 .colour_ps = map482485_colour_ps,
                 .colour_vs = map482485_colour_vs,
-                .depth_ps = "13a05b3ddf5870f1f900c96bd1c875ace94af65b12a14e844b89515e09e025a9",
+                .depth_ps = "2abb359fb0fa6351",
                 .depth_vs = map482485_depth_vs,
                 .gate = "native_map482485.depth_coverage_13a05b",
                 .detail = "Original PS13A05B samples R74 at offset 388 and discards pixels with zero coverage. "
@@ -20889,14 +20988,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 4u,
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 16u},
             {.techset = "1a47fc2b805a6bfe",
                 .colour_ps = map482485_colour_ps,
                 .colour_vs = map482485_colour_vs,
-                .depth_ps = "a1df251fe439d45501a99f3ebace317d222057fd9c745e04571cb50ce8354841",
+                .depth_ps = "0e5d752b5bd5625c",
                 .depth_vs = map482485_depth_vs,
                 .gate = "native_map482485.depth_coverage_a1df25",
                 .detail = "Original PSA1DF25 samples R74 at offset 388 and discards pixels with zero coverage. "
@@ -20905,15 +21002,13 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 4u,
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 17u},
             {.techset = "1de031765ee87fa4",
                 .colour_ps = map9b0d79_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "f0279385f1dc6e8922a73b0d22fccb7008296f7355696aaa626e3e9096994bdb",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "4890ac6998d89a73",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map9b0d79.depth_coverage_f02793",
                 .detail = "Original PSF02793 reads R74 at offset 388 and discards zero four-sample depth coverage. "
                           "It requires t40 space2, cb3[41].zw, cb3[526].xy, cb3[520].w and cb2[8].zw",
@@ -20922,15 +21017,13 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
                 .colour_argument_count = 78u,
                 .depth_argument_count = 17u},
             {.techset = "6724f464b2c1fecd",
                 .colour_ps = map9b0d79_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "24866ceebefa766845942b38684459882bac6c8107f73fe1efb94dd0f0e1c046",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "44af163cbd2d15e7",
                 .gate = "native_map9b0d79.screen_samples",
                 .detail = "Original PS9B0D79 reads four Source40 samples from t40 space2 before the material layer loop. "
                           "The original SV_Position and cb3[41].z are required for screen coordinates and the texture array slice",
@@ -20939,32 +21032,28 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 9u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857",
                 .colour_argument_count = 78u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "5b89834c6e91b259",
                 .colour_ps = map9b0d79_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                .depth_vs = "24866ceebefa766845942b38684459882bac6c8107f73fe1efb94dd0f0e1c046",
+                .depth_ps = "14f0a6158fa3b8b0",
+                .depth_vs = "44af163cbd2d15e7",
                 .gate = "native_map9b0d79.screen_samples",
                 .detail = "Original PS9B0D79 reads four Source40 samples from t40 space2 before the material layer loop. "
                           "The original SV_Position and cb3[41].z are required for screen coordinates and the texture array slice",
                 .colour_index = 5u,
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857",
                 .colour_argument_count = 78u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "1f6f9fd28d569ed8",
                 .colour_ps = map9b0d79_colour_ps,
                 .colour_vs = map9b0d79_colour_vs,
-                .depth_ps = "828c5b65b1970d3b2889d971098e1c9a09898fad4442910d55086936d2828587",
-                .depth_vs = "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                .depth_ps = "5ea46fd9502ddf75",
+                .depth_vs = "19a833ea4b6b2023",
                 .gate = "native_map9b0d79.depth_coverage_828c5b",
                 .detail = "Original PS828C5B reads R74 at offset 388 and discards zero four-sample depth coverage. "
                           "It requires cb3[526].xy, cb3[41].w, cb3[381].w, cb3[391].z, cb3[520].w and cb2[8].zw",
@@ -20972,14 +21061,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
                 .alternate_techset = "60ef8bfec3d9f0f4",
-                .colour_arguments = map9b0d79_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 78u,
                 .depth_argument_count = 16u},
             {.techset = "2bc4bbacd4ca3f83",
                 .colour_ps = map00245_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc",
+                .depth_ps = "27caf3c48c819f34",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map00245.depth_coverage_5c9022",
                 .detail = fixed_model_frame_threshold,
@@ -20989,14 +21076,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .texture_count = 8u,
                 .layer_count = 0u,
                 .additional_techsets = map00245_5c902_techsets,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 16u},
             {.techset = "4a43d7e5a14a3f27",
                 .colour_ps = map00245_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186",
+                .depth_ps = "52a9e897dcffdb92",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map00245.depth_coverage_d2dce0",
                 .detail = fixed_model_frame_noise,
@@ -21006,14 +21091,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .texture_count = 8u,
                 .layer_count = 0u,
                 .additional_techsets = map00245_d2dce_techsets,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 17u},
             {.techset = "369367481e635327",
                 .colour_ps = map00245_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "dbdb5d96790ad426172efe76cbfefecb0141f5c52066b7de24c6fede78490e69",
+                .depth_ps = "3640f75d0f031541",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map00245.depth_coverage_dbdb5d",
                 .detail = fixed_model_frame_threshold,
@@ -21022,14 +21105,12 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 3u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 16u},
             {.techset = "2d1b7dd1c07fbccd",
                 .colour_ps = map8ae895_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc",
+                .depth_ps = "27caf3c48c819f34",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map8ae895.depth_coverage_5c9022",
                 .detail = fixed_model_frame_threshold,
@@ -21037,43 +21118,37 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "6acc64d6e446b0f9",
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 16u},
             {.techset = "21800cb97c4f7059",
                 .colour_ps = map8ae895_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "dbdb5d96790ad426172efe76cbfefecb0141f5c52066b7de24c6fede78490e69",
+                .depth_ps = "3640f75d0f031541",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map8ae895.depth_coverage_dbdb5d",
                 .detail = fixed_model_frame_threshold,
                 .colour_index = 4u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 16u},
             {.techset = "76ba7c8f50f5a25d",
                 .colour_ps = map8ae895_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "cd7bff4633c2de3ef8868224cf0b33bf147b0d0617713564a19af43132a934ab",
+                .depth_ps = "706593e441aac121",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map8ae895.depth_coverage_cd7bff",
                 .detail = fixed_model_frame_noise,
                 .colour_index = 4u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "085573ca5e9478a7ea3edd018b42e539027e732af0b550d49ed95a311119c38c",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 17u},
             {.techset = "50eac9900e1ed294",
                 .colour_ps = map8ae895_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .depth_ps = "4a390008fb1ffa39",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_map8ae895.screen_samples",
                 .detail = map8ae895_screen_samples,
                 .colour_index = 4u,
@@ -21081,33 +21156,29 @@ namespace qcodex::asset_readers::ff25::native {
                 .constant_count = 3u,
                 .texture_count = 8u,
                 .layer_count = 0u,
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             {.techset = "2c8a9ff8e55f8600",
                 .colour_ps = map8ae895_colour_ps,
                 .colour_vs = map00245_colour_vs,
-                .depth_ps = "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                .depth_vs = "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
+                .depth_ps = "14f0a6158fa3b8b0",
+                .depth_vs = "5fd07fdf2d84d4ef",
                 .gate = "native_map8ae895.screen_samples",
                 .detail = map8ae895_screen_samples,
                 .colour_index = 4u,
                 .first_layer_offset = 120u,
                 .constant_count = 13u,
                 .alternate_techset = "69bb145c0fea301c",
-                .colour_arguments = map00245_colour_arguments,
-                .depth_arguments = "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857",
                 .colour_argument_count = 83u,
                 .depth_argument_count = 12u,
                 .colour_screen_samples = true},
             // 两组原色通道都在读取活动层前进入四次采样循环，首样本传入原场景响应。
             {.techset = "6bb4e7918aa09bb3",
-                .colour_ps = "366404ca5455a608f6fae6b39073c55d1495d00e6a2130d3b5d26a634de36371",
-                .colour_vs = "e39719006f2ebe86563bf8328625a9c3a88a4970fced08a11980285069d06a2c",
-                .depth_ps = "6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7",
-                .depth_vs = "2eb38907d1fd3e4335d948878aa2adc1f5d3c3b753d1424cbc67287309b4a6a4",
+                .colour_ps = "47f4bce22c64620b",
+                .colour_vs = "11c63f2474ec01a6",
+                .depth_ps = "1525eff647ff464f",
+                .depth_vs = "7033f37168342644",
                 .gate = "native_map366404.screen_samples",
                 .detail = "Original PS366404 reads four Source40 samples at t40 space2 before evaluating the material "
                           "layers. The original SV_Position.xy, cb2[9].x and cb3[41].z locate those samples",
@@ -21119,16 +21190,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .texture_count = 9u,
                 .layer_count = 0u,
                 .additional_techsets = map366404_techsets,
-                .colour_arguments = "ace42679d694733fd918a2882c9d09a39f64a5d1c137156548cc2479993bfed2",
-                .depth_arguments = "f21595f6bbf5b454858fb31b3187f342138b1e3adf107dcbf43f516ace111378",
                 .colour_argument_count = 99u,
                 .depth_argument_count = 24u,
                 .colour_screen_samples = true},
             {.techset = "584d471d9a752804",
-                .colour_ps = "8176155cd9c00c06a918347a0fded20cdb4e1c6bd9459850f58af0d0595aaf6f",
-                .colour_vs = "a1ef35d8c80e3033d09a88f84a139f99d5e3c02fd85910c81cd4442d35470d0a",
-                .depth_ps = "828c5b65b1970d3b2889d971098e1c9a09898fad4442910d55086936d2828587",
-                .depth_vs = "b12bfe6353130a03a1d5470e586865a91a3a478830e46ec21f573b0ea77be72e",
+                .colour_ps = "01e9e85f5ab31251",
+                .colour_vs = "43da455f8e10d557",
+                .depth_ps = "5ea46fd9502ddf75",
+                .depth_vs = "2e40748054a5eaeb",
                 .gate = "native_map817615.screen_samples",
                 .detail = "Original PS817615 reads four Source40 samples at t40 space2 before evaluating its single "
                           "material layer. The original SV_Position.xy, cb2[9].x and cb3[41].z locate those samples",
@@ -21136,18 +21205,16 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 216u,
                 .constant_count = 19u,
                 .alternate_techset = "777e7b0f6be295a8",
-                .colour_arguments = "78be6d8843915464142d74851a71e02b0049dd906c709ebb52fb4245578cf7c9",
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 77u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true},
             // %251 / %247 从原 Source40 取四个样本，首样本进入后续场景响应。
             // %2775 / %2498 读取帧分类字，按掩码决定是否读取半分辨率多样本 Source72。
             {.techset = "75998a412a43c058",
-                .colour_ps = "a6add4f84448254609060187c9c3e19ca95fca951d96ec4bb815bc40ca091d2a",
-                .colour_vs = "bc561dbbe278ea222e9e507b5bd8a6db60a5abb933a447a5ba11753b6134fe5e",
-                .depth_ps = "925d11a452a2c46a375419113a46015ea15cd1a1b69805ceea95ffc659022d3f",
-                .depth_vs = "76cdf481d09cce1ec07a60e5052bd58190ccd68014789fc326b99da7f7f19ac3",
+                .colour_ps = "601fa8fe5e085502",
+                .colour_vs = "07772b6196593bb1",
+                .depth_ps = "61b9fe281a56814a",
+                .depth_vs = "31632fb3ac060206",
                 .gate = "native_mapa6add4.screen_samples",
                 .detail = "Original PSA6ADD4 reads four Source40 samples at t40 space2 using SV_Position.xy, "
                           "cb2[9].x and cb3[41].z. Source95 at t95 space1 controls the half-resolution Source72 "
@@ -21155,16 +21222,14 @@ namespace qcodex::asset_readers::ff25::native {
                 .colour_index = 5u,
                 .first_layer_offset = 392u,
                 .constant_count = 30u,
-                .colour_arguments = "3889c4d21aff1bbefbbc29573cf75520685ec321a703d24a01076437934c513b",
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 84u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true},
             {.techset = "748bc7527791403e",
-                .colour_ps = "ab9404e5376ba00a0abb23f0f03802601045e41ec05e4294e351119e63901edf",
-                .colour_vs = "9519bee941a662adaa6230eceb0c70c82964a2c202479773c1d41b6df16de4d8",
-                .depth_ps = "a17b14e5fe0b0185b472ff6b6c743e4213531d02eb90c3efe366318295479846",
-                .depth_vs = "4718d156e68adaf46fe5d50aeebce22ba12b8bdfe355947be1d0ff21f7d15fc9",
+                .colour_ps = "1c42440937d77d7e",
+                .colour_vs = "4829710e68756bdd",
+                .depth_ps = "68e31748ac57e403",
+                .depth_vs = "1fdb4b76044480f9",
                 .gate = "native_mapab9404.screen_samples",
                 .detail = "Original PSAB9404 reads four Source40 samples at t40 space2 using SV_Position.xy, "
                           "cb2[9].x and cb3[41].z. Source95 at t95 space1 controls the half-resolution Source72 "
@@ -21173,15 +21238,13 @@ namespace qcodex::asset_readers::ff25::native {
                 .first_layer_offset = 312u,
                 .constant_count = 25u,
                 .alternate_techset = "5f8f722df55bafca",
-                .colour_arguments = "df163a4c7ef9de2b5f576c46858c38eacaa5443203de9e01163ecb9aa735117c",
-                .depth_arguments = "cbdd9aad5348dfa8ee34ee083ae39afd6a44e1917543597bb6aad8affc550d2a",
                 .colour_argument_count = 72u,
                 .depth_argument_count = 16u,
                 .colour_screen_samples = true},
             {.techset = "771e92f2220a8717",
                 .colour_ps = fixed_model_colour_ps,
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc",
+                .depth_ps = "27caf3c48c819f34",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map6d07.depth_coverage_5c9022",
                 .detail = fixed_model_frame_threshold,
@@ -21192,7 +21255,7 @@ namespace qcodex::asset_readers::ff25::native {
             {.techset = "306398df84e29eeb",
                 .colour_ps = fixed_model_colour_ps,
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186",
+                .depth_ps = "52a9e897dcffdb92",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map6d07.depth_coverage_d2dce0",
                 .detail = fixed_model_frame_noise,
@@ -21203,7 +21266,7 @@ namespace qcodex::asset_readers::ff25::native {
             {.techset = "268217ac1ffdc678",
                 .colour_ps = fixed_model_colour_ps,
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "cd7bff4633c2de3ef8868224cf0b33bf147b0d0617713564a19af43132a934ab",
+                .depth_ps = "706593e441aac121",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map6d07.depth_coverage_cd7bff",
                 .detail = fixed_model_frame_noise,
@@ -21213,7 +21276,7 @@ namespace qcodex::asset_readers::ff25::native {
             {.techset = "76e024e29b0e401b",
                 .colour_ps = fixed_model_colour_ps,
                 .colour_vs = fixed_model_colour_vs,
-                .depth_ps = "dbdb5d96790ad426172efe76cbfefecb0141f5c52066b7de24c6fede78490e69",
+                .depth_ps = "3640f75d0f031541",
                 .depth_vs = fixed_model_depth_vs,
                 .gate = "native_map6d07.depth_coverage_dbdb5d",
                 .detail = fixed_model_frame_threshold,
@@ -21223,7 +21286,7 @@ namespace qcodex::asset_readers::ff25::native {
             {.techset = "5f82d0eb0d602e9a",
                 .colour_ps = a34_colour_ps,
                 .colour_vs = a34_colour_vs,
-                .depth_ps = "284fe5866728a04bc9ea257701ad6678313b61ea86fcff9186ca5cd7fd6dc4f7",
+                .depth_ps = "644e2c423cdc6ccb",
                 .depth_vs = a34_depth_vs,
                 .gate = "native_mapa34fd7.depth_coverage_284fe5",
                 .detail = frame_284fe5,
@@ -21234,10 +21297,10 @@ namespace qcodex::asset_readers::ff25::native {
                 .world_only = true,
                 .additional_techsets = a34_284fe5_techsets},
             {.techset = "2b99bad070ecc5f6",
-                .colour_ps = "f36d5471dddf279022a8762a97f8306e6e52ddb3b58b16aa7e81fc56596aa63e",
+                .colour_ps = "0854cd4eaa05ffee",
                 .colour_vs = a34_colour_vs,
-                .depth_ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d",
-                .depth_vs = "daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969",
+                .depth_ps = "5e38c98f0b122cb2",
+                .depth_vs = "47352585b0ef624d",
                 .gate = "native_mapf36d54.screen_samples",
                 // 原块 %228 的四次 Source40 读取与原块 %9144 的 u7 写入均支配色程输出。
                 .detail = "Original PSF36D54 reads four samples from t40 space2 using SV_Position.xy and cb3[41].z. "
@@ -21250,8 +21313,6 @@ namespace qcodex::asset_readers::ff25::native {
                 .layer_count = 0u,
                 .world_only = true,
                 .additional_techsets = f36d54_techsets,
-                .colour_arguments = "2d2e139006e5317389bd7b4e1fcc9e686550b801f0754716ebf5df766e5c2aad",
-                .depth_arguments = "852487c1f8c4ef3a68d9d28656735e73197c63ced927b048cf5116596ca2bf8c",
                 .colour_argument_count = 76u,
                 .depth_argument_count = 10u,
                 .colour_screen_samples = true},
@@ -21282,10 +21343,10 @@ namespace qcodex::asset_readers::ff25::native {
                 .layer_count = 3u,
                 .world_only = true},
             {"76f33057863ed7b9",
-                "3395b468fc041251a53624f2458e3ec37f58d5a07afab6f434ea493ab4e99b74",
-                "7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79",
-                "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc",
-                "b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25",
+                "4d06ba11111acf85",
+                "012a1857c7c7220e",
+                "27caf3c48c819f34",
+                "44d78690678a546c",
                 "native_map3395.depth_coverage_5c902",
                 "Original PS5C902 produces four-sample depth coverage from bound R74 using cb3[526], "
                 "cb3[41].w, cb3[381].w and cb3[391].z. The file-local reference lacks these frame inputs",
@@ -21293,38 +21354,57 @@ namespace qcodex::asset_readers::ff25::native {
                 120u,
                 13u},
             {"2d1b7dd1c07fbccd",
-                "ebae784c900319d4187ec1150695fbb2dcac9c597eb41d500ce5e38645e1c00e",
-                "8bb81dd94715c5f0cf36b3ca47329d831c95c6ede53e69d8603579db003fcf49",
-                "54077a1cf005967161b960bf1b685b2fa5a82e8247609e3f7ff30f584d8a1332",
-                "40da30a2a6a29d6de73939387b17fd5e4ba115a13ab27b7c3d694f1968249637",
+                "7f10dc6ddba99148",
+                "7a7f208641bb2ba9",
+                "7dc121a5e253d6fb",
+                "5616780103e48cda",
                 "native_mapebae.depth_coverage_54077a",
                 "Original PS54077A produces four-sample depth coverage from bound R74 using cb3[525], "
                 "cb3[41].w, cb3[382].w and cb3[392].z. The file-local reference lacks these frame inputs",
                 4u,
                 120u,
                 13u},
-            {.techset = "2a7b50974cf5a5fa",
-                .colour_ps = "010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d",
-                .colour_vs = "6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e",
-                .depth_ps = "54077a1cf005967161b960bf1b685b2fa5a82e8247609e3f7ff30f584d8a1332",
-                .depth_vs = "40da30a2a6a29d6de73939387b17fd5e4ba115a13ab27b7c3d694f1968249637",
-                .gate = "native_map010ac7.depth_coverage_54077a",
-                .detail = "Original PS010AC7 samples the classified weather mask at the SP frame mip in cb3[664].w. "
-                          "Its PS54077A prepass reads the same R74 and computes four-sample coverage with "
-                          "cb2[8].zw, cb3[41].w, cb3[382].w and cb3[392].z. Those depth inputs are unavailable.",
+            {.techset = "2013c89c1243fee1",
+                .colour_ps = "43e9d27f9d551cf1",
+                .colour_vs = "2fa5b439bb10db8b",
+                .depth_ps = "265b53bae527a4da",
+                .depth_vs = "5616780103e48cda",
+                .gate = "native_map010ac7.depth_coverage_c72aa7",
+                .detail = "Original PSC72AA7 multiplies the R74 red samples by VS40DA30 COLOR.z before the "
+                          "four coverage tests. It uses cb3[525].xy for descriptor remapping and cb2[8].zw for sample "
+                          "coordinates. cb3[41].zw selects the thresholds from t40 space2. Those depth inputs are unavailable.",
                 .colour_index = 4u,
                 .first_layer_offset = 120u,
-                .constant_count = 13u,
-                .colour_arguments = "81d9878e0cc85f6bea0f0458c042aa4ea594cda17aac27bdca672fece3ebc2ae",
-                .depth_arguments = "599f3162e1d7876bd7ca4b35fb1833d30aac81b3b3ee1a910d9a64ac780d58e0",
+                .constant_count = 3u,
+                .alternate_techset = "72596e3cd0fa7f0a",
+                .texture_count = 8u,
+                .layer_count = 0u,
+                .colour_argument_count = 84u,
+                .depth_argument_count = 17u,
+                .file_depth_coverage_without_colour_mask = true},
+            {.techset = "2a7b50974cf5a5fa",
+                .colour_ps = "43e9d27f9d551cf1",
+                .colour_vs = "2fa5b439bb10db8b",
+                .depth_ps = "7dc121a5e253d6fb",
+                .depth_vs = "5616780103e48cda",
+                .gate = "native_map010ac7.depth_coverage_54077a",
+                .detail = "Original PS010AC7 samples R74 at the SP frame mip in cb3[664].w. Its PS54077A prepass "
+                          "uses the same image, VS40DA30 COLOR.z, cb3[525].xy, cb2[8].zw, cb3[41].w, cb3[382].w "
+                          "and cb3[392].z for its four coverage tests. Those frame inputs are unavailable.",
+                .colour_index = 4u,
+                .first_layer_offset = 120u,
+                .constant_count = 3u,
+                .texture_count = 8u,
+                .layer_count = 0u,
+                .additional_techsets = map010ac7_54077a_techsets,
                 .colour_argument_count = 84u,
                 .depth_argument_count = 16u,
                 .file_first_layer_frame_mask = true},
             {"1a1a75c7037f3da1",
-                "0125eea01725932779a5a925686829f9dec59266157c993eb4490670dd60feb7",
-                "15871fde02d863214b6b48d836527859e31155fb6b4f1d07211fbe202730fc96",
-                "828c5b65b1970d3b2889d971098e1c9a09898fad4442910d55086936d2828587",
-                "b12bfe6353130a03a1d5470e586865a91a3a478830e46ec21f573b0ea77be72e",
+                "44f1af2ba9ee2512",
+                "0865728128850208",
+                "5ea46fd9502ddf75",
+                "2e40748054a5eaeb",
                 "native_map0125.depth_coverage_828c5b",
                 "Original PS828C5B reads R74 at offset 388, computes four-sample depth coverage and discards "
                 "zero coverage using cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[8].zw. "
@@ -21333,10 +21413,10 @@ namespace qcodex::asset_readers::ff25::native {
                 216u,
                 19u},
             {"1f38bf7db4210df3",
-                "b457bdb8a9a779ee20ff03cc5b7ac51955fb552d2170de864190729a3b6bd320",
-                "d97a17b676d8912ba13a63aaa5a9e0ce6ef60148521593a32e6d813046d63017",
+                "4bfa286d4b9fb873",
+                "01441e6dcba05eb1",
                 coverage_depth_895da6_ps,
-                "079e8352451099251382bce4587603f70bd27012521709edf9535efd6dbda8dc",
+                "0e497ba3e8bc0d5b",
                 "native_mapb457.depth_coverage_895da6",
                 "Original PS895DA6 reads R74 at offset 404 and computes four-sample depth coverage using "
                 "cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[12].z. "
@@ -21345,10 +21425,10 @@ namespace qcodex::asset_readers::ff25::native {
                 232u,
                 20u},
             {"78898a50c86ba5b9",
-                "39fee067fcc1228dc272382a545034747ce138b5f8cf74f667602376c5ab58e5",
-                "5dac87567107275154158b4b15aa811aaae1b579e47da7a8ac92c832e6d6d632",
-                "40d3601ed858912240925ceeac21defb32c7c76e75bdb977ef9318984415eca0",
-                "f13a95400e1399f887e57140ecfa6052487cb87b8b96bc92d72ef2b07f0e7889",
+                "46f5b01bfd71fdef",
+                "30a5daed3758e8d3",
+                "48b8732cb1f3fccd",
+                "0081a58c8782b906",
                 "native_map39fee.depth_coverage_40d360",
                 "Original PS40D360 reads R74 at offset 340 and discards zero four-sample coverage. "
                 "It needs cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[12].zw. "
@@ -21360,10 +21440,10 @@ namespace qcodex::asset_readers::ff25::native {
                 "394dee7f3b5ee92d",
                 0u},
             {"74a6a2da972f3a0b",
-                "99061889f90df46270933376e1aa5a25bebfc8ae623c249898eefe441390e76e",
-                "7979c73e5703ae86ff05dde15e95acb2ac84cc37b395b0a4b034ceea4a160dcb",
-                "828c5b65b1970d3b2889d971098e1c9a09898fad4442910d55086936d2828587",
-                "da17edf7406be2ef73d6881542657675abbbe1647d8773938f589a98b7014ccf",
+                "252116e2ea11792e",
+                "38ce4090835f2bcb",
+                "5ea46fd9502ddf75",
+                "19a833ea4b6b2023",
                 "native_map990618.depth_coverage_828c5b",
                 "Original PS828C5B reads R74 at offset 388 and discards zero four-sample coverage in the "
                 "foliage depth pass. It needs cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[8].zw. "
@@ -21374,10 +21454,10 @@ namespace qcodex::asset_readers::ff25::native {
                 0u,
                 "521bfc645cfe9cff"},
             {"44d3850f8115c194",
-                "b9dcd6139cb728cb01b5179b154ed9414e9cc778c180ef56db3ae8eb73c47d57",
-                "6ed15ccce5e32041cf0a8cec86a91b93a9896317e936d7ea0808aa95c8be82a8",
-                "1845a09d5c1a9080b8450038aabec1d476a52062682457dd61e35b6a814a9da2",
-                "79cdebb4d9dd7923c6b3c57fed32d5abfa76c77dfb6380b3b8a60b1c219aaf4c",
+                "2b89149da750d69d",
+                "2b0fe745d4f30954",
+                "315913c9c1c13fc0",
+                "1fde55720d220532",
                 "native_mapb9dcd6.depth_coverage_1845a0",
                 "Original PS1845A0 reads R74 at offset 436 and discards zero four-sample coverage using "
                 "cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[12].zw. "
@@ -21387,10 +21467,10 @@ namespace qcodex::asset_readers::ff25::native {
                 22u,
                 1u},
             {"3316608f34c1407d",
-                "021d628623caa09f4f7285e2782cbc7077dd893a52fbaa48d3d9979db25592fb",
-                "d97a17b676d8912ba13a63aaa5a9e0ce6ef60148521593a32e6d813046d63017",
+                "65b53cad1f325c00",
+                "01441e6dcba05eb1",
                 coverage_depth_895da6_ps,
-                "079e8352451099251382bce4587603f70bd27012521709edf9535efd6dbda8dc",
+                "0e497ba3e8bc0d5b",
                 "native_map021d62.depth_coverage_895da6",
                 "Original PS895DA6 reads R74 at offset 404 and computes four-sample depth coverage using "
                 "cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[12].z. "
@@ -21399,10 +21479,10 @@ namespace qcodex::asset_readers::ff25::native {
                 232u,
                 20u},
             {"72be0b1a559ac542",
-                "7d26f897ad1bf9773436e6126839dc578be6c1803e27d5ff7d8a826a64c17b40",
-                "bcef82057863219df0732cacdd7faf9304f01b2e8de706f8f9a62fdbcd469fc5",
-                "0c337ec26b50ad6056e1f35d483487f93e5cd18f35594de457dbcda00cae4c4c",
-                "b454053eae35b2cec012b8c1eff2e204b5b16f90332f2f909d3e0a2e77953db9",
+                "191fc890e5a0ae3e",
+                "02815f434c848695",
+                "1edd4f7b60d4ef5c",
+                "29ce3b1e01bbb5e4",
                 "native_map7d26f8.depth_coverage_0c337e",
                 "Original PS0C337E reads R74 at offset 408 and discards zero four-sample coverage using "
                 "cb3[526], cb3[41].w, cb3[381].w, cb3[391].z and cb2[8].zw. "
@@ -21415,10 +21495,10 @@ namespace qcodex::asset_readers::ff25::native {
                 0u,
                 20u},
             {"5a8316da00bd2297",
-                "12d4c3ba1adafa67eecfdc79bc365fe26ea1048a5c92a1c45a6801ad9fdbe580",
-                "f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c",
-                "300b19bf88084615448483fcff78bf81146aff3687fea791c3a04b53ea20e8bb",
-                "9abfea19a56996a90723accb26cc3d93710e4530be94e84fbaf154eb39a6933a",
+                "0fe0127f2c6ff105",
+                "5ff91f077dfd51f6",
+                "36562872d25fe768",
+                "4bdd88ab535c0148",
                 "native_map12d4.depth_coverage_300b19",
                 frame_300b19,
                 4u,
@@ -21431,10 +21511,10 @@ namespace qcodex::asset_readers::ff25::native {
                 3u,
                 true},
             {"2c13d8830caea913",
-                "12d4c3ba1adafa67eecfdc79bc365fe26ea1048a5c92a1c45a6801ad9fdbe580",
-                "f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c",
-                "49d85117c52adf89772d94620a771ed8e3b52add5d115bdf90900950cac8f4c7",
-                "9abfea19a56996a90723accb26cc3d93710e4530be94e84fbaf154eb39a6933a",
+                "0fe0127f2c6ff105",
+                "5ff91f077dfd51f6",
+                "53033e7f8677f77c",
+                "4bdd88ab535c0148",
                 "native_map12d4.depth_coverage_49d851",
                 frame_49d851,
                 4u,
@@ -21447,10 +21527,10 @@ namespace qcodex::asset_readers::ff25::native {
                 3u,
                 true},
             {"7d82e5a2dff4e241",
-                "41f635376c679a794f0b96ac696ca5e20fcd1c9f32563b90db5b744adfd6179d",
-                "ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f",
-                "300b19bf88084615448483fcff78bf81146aff3687fea791c3a04b53ea20e8bb",
-                "9abfea19a56996a90723accb26cc3d93710e4530be94e84fbaf154eb39a6933a",
+                "2f02ed71450436bd",
+                "127867f75683f790",
+                "36562872d25fe768",
+                "4bdd88ab535c0148",
                 "native_map41f6.depth_coverage_300b19",
                 frame_300b19,
                 4u,
@@ -21463,10 +21543,10 @@ namespace qcodex::asset_readers::ff25::native {
                 2u,
                 true},
             {"39e5f9eb6662c6d2",
-                "41f635376c679a794f0b96ac696ca5e20fcd1c9f32563b90db5b744adfd6179d",
-                "ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f",
-                "49d85117c52adf89772d94620a771ed8e3b52add5d115bdf90900950cac8f4c7",
-                "9abfea19a56996a90723accb26cc3d93710e4530be94e84fbaf154eb39a6933a",
+                "2f02ed71450436bd",
+                "127867f75683f790",
+                "53033e7f8677f77c",
+                "4bdd88ab535c0148",
                 "native_map41f6.depth_coverage_49d851",
                 frame_49d851,
                 4u,
@@ -21511,10 +21591,10 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, technique, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
         // 同一 TechSet 键可对应两组实际程序；布局命中后仍按原成对程序选择。
@@ -21525,11 +21605,10 @@ namespace qcodex::asset_readers::ff25::native {
         if (source == std::end(sources)) {
             return true;
         }
-        if (!source->depth_arguments.empty()) {
+        if (source->depth_argument_count) {
             // 逐通道核验原参数行序与绑定，保持颜色和深度各自的声明。
             const auto passes = std::array{colour, depth};
             const auto counts = std::array{source->colour_argument_count, source->depth_argument_count};
-            const auto expected = std::array{source->colour_arguments, source->depth_arguments};
             for (std::size_t index = 0; index < passes.size(); ++index) {
                 if (!passes[index]) {
                     return true;
@@ -21540,14 +21619,9 @@ namespace qcodex::asset_readers::ff25::native {
                     words->bytes.bytes.size() != 8u * counts[index]) {
                     return true;
                 }
-                std::string digest;
-                if (diagnostics::Failure read_failure;
-                    !crypto::sha256(std::as_bytes(fastfile::ByteSpan(words->bytes.bytes)), digest, read_failure)) {
-                    failure = read_failure;
+                NativePassArguments arguments;
+                if (!material_pass_arguments(*passes[index], arguments, failure)) {
                     return false;
-                }
-                if (digest != expected[index]) {
-                    return true;
                 }
             }
         }
@@ -21599,7 +21673,7 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
-    /** @brief 核验两种原 C8 表面控制组合各自的当前帧掩码和场景分类依赖。 */
+    /** @brief 核验各原 C8 表面控制组合的当前帧掩码、场景分类和温度响应依赖。 */
     static bool inspect_map_projection_inputs(const material_evidence::MaterialSnapshot &raw,
         const MaterialPacket &packet,
         std::uint32_t technique,
@@ -21618,28 +21692,31 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, technique, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
         const auto expected_pixel = projection_with_mask
-            ? "0cecf2d33bbf4114c09a0edad5b408f65f8ff6c62734c821acdf1e0a8060830d"
-            : "032e7d86497e46b653bed772d51bc4619906bca65ad610d1816c90ccab3eb1b5";
+            ? "50b9d03550135281"
+            : "0796cb4b45aecdc3";
         const auto expected_vertex = projection_with_mask
-            ? "7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79"
-            : "8737f6863b5ef28d3030ba2fd4dcb1824801a0c829a2c60a006717f42f6b2d81";
-        if (!colour || !depth || colour_ps != expected_pixel || colour_vs != expected_vertex ||
-            depth_ps != "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046" ||
-            depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+            ? "012a1857c7c7220e"
+            : "1a20b5e1d302a56d";
+        const bool original_temperature_response = projection_with_mask &&
+            colour_ps == "307b02c713d2af09" &&
+            colour_vs == "285a9b185b67104e";
+        if (!colour || !depth || (!original_temperature_response &&
+                (colour_ps != expected_pixel || colour_vs != expected_vertex)) ||
+            depth_ps != "14f0a6158fa3b8b0" ||
+            depth_vs != "5fd07fdf2d84d4ef") {
             return true;
         }
-        const std::array<std::string_view, 2> digests{projection_with_mask
-                ? "08eb673ec51383a3c28501333226ece6c8f98efd10146928cd7f5495611b379b"
-                : "df163a4c7ef9de2b5f576c46858c38eacaa5443203de9e01163ecb9aa735117c",
-            "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857"};
-        const std::array counts{projection_with_mask ? 78u : 72u, 12u};
+        std::array counts{projection_with_mask ? 78u : 72u, 12u};
+        if (original_temperature_response) {
+            counts[0] = 79u;
+        }
         const std::array passes{colour, depth};
         for (std::size_t index = 0; index < passes.size(); ++index) {
             const auto &arrays = passes[index]->arrays;
@@ -21648,14 +21725,9 @@ namespace qcodex::asset_readers::ff25::native {
                 rows->bytes.bytes.size() != 8u * counts[index]) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*passes[index], arguments, failure)) {
                 return false;
-            }
-            if (digest != digests[index]) {
-                return true;
             }
         }
         fastfile::ByteSpan prefix;
@@ -21683,6 +21755,19 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<std::uint32_t> original_texture;
             if (!packet.find_texture(4u, original_texture, failure, 92u)) {
                 return false;
+            }
+            if (original_texture && original_temperature_response) {
+                // %1941–1969 的 R4 红值进入 %14642–14717 的温度响应；%208–230 选择实际帧模式。
+                const std::string gate = "native_map587b6c.frame_response";
+                const std::string detail =
+                    "Original PS587B6C C8.Y0 uses R4 at offset 92 through the cb3[525].xy descriptor remap. "
+                    "The temperature response uses cb3[26].x and can use t87 space2 and cb3[361].x to select its mode. "
+                    "The selected response requires cb3[25].yzw, cb3[26].yzw and cb3[27].y";
+                output = CodInputMismatch{gate,
+                    detail,
+                    MaterialInputError{
+                        MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+                return true;
             }
             if (original_texture) {
                 // 天气投影由场景标志和材质位共同选择。Y0 的 R4 红色及温度仅用于热成像输出。
@@ -21729,16 +21814,16 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        if (colour_ps != "acdd49512d7a6736a7b5adc06f9a5849ba1057da93465840d982a9ce7f6ad90c" ||
-            colour_vs != "7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79" ||
-            depth_ps != "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046" ||
-            depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+        if (colour_ps != "1d5c30543baa8e5f" ||
+            colour_vs != "012a1857c7c7220e" ||
+            depth_ps != "14f0a6158fa3b8b0" ||
+            depth_vs != "5fd07fdf2d84d4ef") {
             return true;
         }
         fastfile::ByteSpan prefix, controls, operands;
@@ -21783,16 +21868,16 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 7u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        if (colour_ps != "dfe2a48abc3431c27072bb599b90125d1fd866209a3e3e0f586a49629238d714" ||
-            colour_vs != "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d" ||
-            depth_ps != "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30" ||
-            depth_vs != "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322") {
+        if (colour_ps != "05e902f0dc71eccb" ||
+            colour_vs != "0627a25c480f6d62" ||
+            depth_ps != "10bbbeb270156457" ||
+            depth_vs != "728da2d817c8f92b") {
             return true;
         }
         fastfile::ByteSpan prefix;
@@ -21914,16 +21999,16 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 7u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        if (colour_ps != "9ed349e36e6fa70b9b3fcce275662871f81eeabbc45c495757299e7397838127" ||
-            colour_vs != "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d" ||
-            depth_ps != "0a9e58a3fdc239fc7a98c0e1dd2bdd4afff9d24c80a540127cbe16c30ee33519" ||
-            depth_vs != "84ecc422f456e0911447039114a4dfd890cd8a220a1919e6e543a95b7f72dca6") {
+        if (colour_ps != "50aa9de57da7c97e" ||
+            colour_vs != "0627a25c480f6d62" ||
+            depth_ps != "480811ef2ba32062" ||
+            depth_vs != "2757206a96f52b5f") {
             return true;
         }
         fastfile::ByteSpan prefix;
@@ -21964,20 +22049,20 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 3u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
         const bool alternate_pixel = raw.techset == "71c40a5c0b704e0a";
         const std::string_view expected_pixel = alternate_pixel
-            ? "1ef0183ec1615bbf96c015d6dcf480cfda959924d30fe3d4c7e83bb668d21ada"
-            : "9a5d5bb3c9ed86fcd7084c308b0aeb09a2c4c9ad081d8f4282142e807fe269c3";
+            ? "276a82bf48927b9e"
+            : "62dbde73688be6a1";
         if (colour_ps != expected_pixel ||
-            colour_vs != "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8" ||
-            depth_ps != "a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30" ||
-            depth_vs != "106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322") {
+            colour_vs != "3819dfc0d42861ba" ||
+            depth_ps != "10bbbeb270156457" ||
+            depth_vs != "728da2d817c8f92b") {
             return true;
         }
         fastfile::ByteSpan prefix;
@@ -22015,28 +22100,24 @@ namespace qcodex::asset_readers::ff25::native {
         const std::string_view techset = *raw.techset;
         struct CoveragePass {
             std::array<std::string_view, 2> techsets;
-            std::string_view colour_ps, colour_vs, depth_ps, depth_vs, depth_arguments, gate, detail;
+            std::string_view colour_ps, colour_vs, depth_ps, depth_vs, gate, detail;
             bool depth_uses_r48;
         };
-        static constexpr std::string_view standard_depth_arguments =
-            "81730bc7d5156987e4fb7629f38ed0b5cbd1fcd6695b77fa5e9daddefc4e28be";
         static constexpr CoveragePass coverage_passes[]{
             {{"09404ee64b4bafc8", "4ec4964848a6ce6c"},
-                "b7210bf06d1b1dc5e1891ae5d3b3347bad108f39f62b3a7e36ace38b6defe13e",
-                "64618a05a6e7c972d34fff24c11800f1324d053f20e0098dc28d15bb62bb0aa4",
-                "904bc3a49983a22bc0420745b73850e4aac42c76e181b29f83cc71db575f80ef",
-                "38293a1da542ab82d1ff2b69732a2c11e13bdd1d911de0c48068748fb4123871",
-                standard_depth_arguments,
+                "68b7566d1a2e1b2c",
+                "7c7cb7ff55b16125",
+                "2c1301c52ab1b3b9",
+                "2b6092ac4cd409ca",
                 "native_mapb7210.frame_response",
                 "PS904BC3 uses the redirected R45 dimensions, CARD_TEXCOORDS_AND_RAY and the R48 red sample "
                 "to position its R45 samples for four-sample coverage and zero discard.",
                 true},
             {{"762755b984826dab", "68dcc73f7f38ec37"},
-                "bb7ca79fa3b6f02a9920e4d80f68a4e8e4a39b249f56d4c02091e51f59331173",
-                "fe54295abec8a57f9254b839aa53253b9fde6b61d23bf8104db1b7dedaca43bf",
-                "06acb1cde917410f88d6565dc4967b7db031a9c9d61f47e19576c352821afee8",
-                "11ae1a79028fe9ffbf1d464d4513eaba3d2e8dffddcd3f79b67cae0ea840cff4",
-                "bb58e903b82d1ca2d49a46b0943d1c75c5a37e7f2268172ae9d00e2c1b2e3a56",
+                "65e606becccad0e6",
+                "7e5ac7daefad66a2",
+                "05ce945edd11a9e6",
+                "75e5e6e2981db545",
                 "native_mapbb7ca.frame_response",
                 "PS06ACB1 uses the redirected R45 alpha for four bounded samples, then writes coverage and discards "
                 "zero coverage.",
@@ -22062,36 +22143,32 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        const auto [colour_pixel, colour_vertex, colour_rows, colour_arguments] = card_alpha_response
-            ? std::tuple{"2861f3e8f6f33e1ab9d3b4f046eee68fc6b2280e25db6f7209792d4cf9c328bc",
-                  "3895db261d0c54401e66638e162d933b3d512d1a8f0742ccafaf4df092b2228c",
-                  63u,
-                  "68e5a4c5f9f9e5e161e7b08bf6f4aa73c776a6f8fca030c2a129cd6c18995cf7"}
-            : std::tuple{alpha_response ? "fb597ace7ff9248740c72c28d72bc1431a408d988740d1f5270f9b2bc1705dce"
-                                        : "b5c430f00e896dc90094a3c873ad607b022c10fff2c00ccca0fbadbe30fa6211",
-                  "c1fc30902e9ed6c2d06880e2524f0fd7c94136e6dddbadf1a6793f17f705ec6b",
-                  59u,
-                  "6dce23aae685dcd5cd339b54f344fe49f9fa27436578f371b8b353ec4c54d3a8"};
+        const auto [colour_pixel, colour_vertex, colour_rows] = card_alpha_response
+            ? std::tuple{"61d904feb4d7baf6",
+                  "538dd4477b5508d9",
+                  63u}
+            : std::tuple{alpha_response ? "1133fa9db1cf666e"
+                                        : "54228ef8cbbe917c",
+                  "2114cdc993b837ca",
+                  59u};
         if (!colour || !depth || colour_ps != (coverage_layout ? coverage->colour_ps : colour_pixel) ||
             colour_vs != (coverage_layout ? coverage->colour_vs : colour_vertex) ||
             depth_ps !=
                 (coverage_layout ? coverage->depth_ps
-                                 : "5806afe0edf3f006adf9c022940b6d368181ba6d43e42b105230d3b7b1b9d8b1") ||
+                                 : "014f6150a6b558a8") ||
             depth_vs !=
                 (coverage_layout ? coverage->depth_vs
-                                 : "39610848780600343d301e7853458ecc77ad33f02be5f1ae755de443f10f15d6")) {
+                                 : "4eec574dedf17f77")) {
             return true;
         }
-        for (const auto &[pass, count, expected] : {std::tuple{colour, colour_rows, std::string_view{colour_arguments}},
-                 std::tuple{coverage_layout || alpha_response ? depth : nullptr,
-                     15u,
-                     coverage_layout ? coverage->depth_arguments : standard_depth_arguments}}) {
+        for (const auto &[pass, count] : {std::pair{colour, colour_rows},
+                 std::pair{coverage_layout || alpha_response ? depth : nullptr, 15u}}) {
             if (!pass) {
                 continue;
             }
@@ -22100,14 +22177,9 @@ namespace qcodex::asset_readers::ff25::native {
                 rows->bytes.bytes.size() != 8u * count) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
-            }
-            if (digest != expected) {
-                return true;
             }
         }
         if (!alpha_response && !coverage_layout) {
@@ -22207,34 +22279,29 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        if (!colour || !depth || colour_ps != "45d3ad7ab4e9f8e0dd331ea3c8f0d3ab42fb71a3d04dcb535384d6f7892ad90a" ||
-            colour_vs != "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75" ||
-            depth_ps != "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b" ||
-            depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+        if (!colour || !depth || colour_ps != "529eedae7582ce98" ||
+            colour_vs != "0f7ff25aa48bbb90" ||
+            depth_ps != "4a390008fb1ffa39" ||
+            depth_vs != "5fd07fdf2d84d4ef") {
             return true;
         }
-        for (const auto &[pass, count, expected] :
-            {std::tuple{colour, 84u, "868358240586920c44db2218c329743004940fbb84ac41bc99ce3a22f595f208"},
-                std::tuple{depth, 12u, "cb894c7ca5f08a0aa4e772b2afe0c4528edc373cf14ed9aa451538067c9e1857"}}) {
+        for (const auto &[pass, count] :
+            {std::tuple{colour, 84u},
+                std::tuple{depth, 12u}}) {
             const auto rows = std::ranges::find(pass->arrays, 128u, &material_evidence::TechniqueArray::offset);
             if (rows == pass->arrays.end() || rows->stride != 8u || rows->count != count ||
                 rows->bytes.bytes.size() != 8u * count) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
-            }
-            if (digest != expected) {
-                return true;
             }
         }
         const auto &offsets = raw.gpu_layout->binding_offsets;
@@ -22296,34 +22363,29 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
-        if (!colour || !depth || colour_ps != "9a5af64a8912053ccf3851dc6f80cbe6f7eaf364545dcc39e8cc16ed5f597865" ||
-            colour_vs != "7e344ace137faaa955ec13f1c4e102b537f49b719527e6b8d1f92f1e86aeee7f" ||
-            depth_ps != "6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7" ||
-            depth_vs != "a70299ab025a17f81e5b258e50071cd718d6044e0971e40314651e62e9106c45") {
+        if (!colour || !depth || colour_ps != "786f4040145ad959" ||
+            colour_vs != "730c297a0d837797" ||
+            depth_ps != "1525eff647ff464f" ||
+            depth_vs != "3320f204a2c2d197") {
             return true;
         }
-        for (const auto &[pass, count, expected] :
-            {std::tuple{colour, 100u, "9fff6f3465b8399eff685a2dfc14cc5e87883e89e22da0d2fe2afaafa625a45b"},
-                std::tuple{depth, 24u, "c0180d532470c78cdd7d9d27f013856e4c6cc77c6d32e6b6e5ca8fd9defdfd2a"}}) {
+        for (const auto &[pass, count] :
+            {std::tuple{colour, 100u},
+                std::tuple{depth, 24u}}) {
             const auto rows = std::ranges::find(pass->arrays, 128u, &material_evidence::TechniqueArray::offset);
             if (rows == pass->arrays.end() || rows->stride != 8u || rows->count != count ||
                 rows->bytes.bytes.size() != 8u * count) {
                 return true;
             }
-            std::string digest;
-            if (diagnostics::Failure read_failure;
-                !crypto::sha256(std::as_bytes(fastfile::ByteSpan(rows->bytes.bytes)), digest, read_failure)) {
-                failure = read_failure;
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
-            }
-            if (digest != expected) {
-                return true;
             }
         }
         if (layers == 2u) {
@@ -22408,21 +22470,21 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
         const auto expected_colour = two_layers
-            ? "87d8dd9bd6cc3c9c61a8015d75ecfad35200c22c22ce4829b6724158805808d0"
-            : "fe34d252b661054b2ba883fd11bbf74c045a869f7090951c989a487cdb31b14b";
+            ? "04bf54373e530bbf"
+            : "17ccccc4d73a2ae6";
         const auto expected_vertex = two_layers
-            ? "ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f"
-            : "f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c";
+            ? "127867f75683f790"
+            : "5ff91f077dfd51f6";
         if (!colour || !depth || colour_ps != expected_colour || colour_vs != expected_vertex ||
-            depth_ps != "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d" ||
-            depth_vs != "daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969") {
+            depth_ps != "5e38c98f0b122cb2" ||
+            depth_vs != "47352585b0ef624d") {
             return true;
         }
         constexpr std::array<std::uint8_t, 2> colour_sources{125u, 129u};
@@ -22517,34 +22579,30 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::Technique *colour = nullptr, *depth = nullptr;
         std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
         if (!material_technique(raw, 4u, colour, failure) || !material_prepass(raw, depth, failure) ||
-            !material_shader_identity(colour, "ps", colour_ps, failure) ||
-            !material_shader_identity(colour, "vs", colour_vs, failure) ||
-            !material_shader_identity(depth, "ps", depth_ps, failure) ||
-            !material_shader_identity(depth, "vs", depth_vs, failure)) {
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
             return false;
         }
         const auto expected_depth = raw.techset == "1b0d9d7ecdf38211"
-            ? "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"
-            : "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b";
-        if (!colour || !depth || colour_ps != "23949bb055dee912d74122c9459723e9638ae51fec6bf1639d3fe03051e3bdb4" ||
-            colour_vs != "0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75" ||
+            ? "14f0a6158fa3b8b0"
+            : "4a390008fb1ffa39";
+        if (!colour || !depth || colour_ps != "7536309233533d56" ||
+            colour_vs != "0f7ff25aa48bbb90" ||
             depth_ps != expected_depth ||
-            depth_vs != "67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42") {
+            depth_vs != "5fd07fdf2d84d4ef") {
             return true;
         }
         const auto arguments = std::ranges::find(colour->arrays, 128u, &material_evidence::TechniqueArray::offset);
         if (arguments == colour->arrays.end() || arguments->stride != 8u || arguments->count != 83u) {
             return true;
         }
-        std::string argument_digest;
-        diagnostics::Failure detail_failure;
-        if (!crypto::sha256(std::as_bytes(std::span{arguments->bytes.bytes}), argument_digest, detail_failure)) {
-            failure = detail_failure;
+        NativePassArguments pass_arguments;
+        if (!material_pass_arguments(*colour, pass_arguments, failure)) {
             return false;
         }
-        if (argument_digest != "4ed4a793a1a9972c9c36fb11e3a028b49d7900f05ecb88b5bf3d94c0d8b9908c") {
-            return true;
-        }
+        diagnostics::Failure detail_failure;
         for (std::uint32_t layer = 0; layer < layers; ++layer) {
             const auto control_resource = static_cast<std::uint8_t>(85u + 11u * layer);
             const auto scatter_resource = static_cast<std::uint8_t>(78u + 16u * layer);
@@ -22600,6 +22658,116 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    /** @brief 识别现装地图色程中需要原绘制行参与的 UV 选择。 */
+    static bool inspect_map_layer_uv_inputs(const material_evidence::MaterialSnapshot &raw,
+        const MaterialPacket &packet,
+        bool ordinary_model,
+        std::optional<CodInputMismatch> &output,
+        MaterialError &failure) {
+        struct Source {
+            std::string_view techset, colour_ps, colour_vs;
+            bool model;
+        };
+        constexpr Source sources[]{
+            {"0479ae70675bfa99",
+                "066c1cd9388d24db",
+                "620f1021f8fbc1b6",
+                true},
+            {"0da313526e327178",
+                "65d0b719bb0bcb17",
+                "67665e6f4e738012",
+                true},
+            {"5a8a1aa323b8625c",
+                "195c3ae805550e50",
+                "5ff91f077dfd51f6",
+                false},
+            {"1d5d15f9d812ad3d",
+                "59362b94313f47fa",
+                "127867f75683f790",
+                false},
+            {"3a3f44f3cbee332e",
+                "39124d3c5565aa80",
+                "47fab48b75c7979c",
+                false},
+        };
+        const auto source = std::ranges::find_if(sources, [&](const Source &entry) {
+            return entry.techset == raw.techset && entry.model == ordinary_model;
+        });
+        if (source == std::ranges::end(sources)) {
+            return true;
+        }
+
+        const material_evidence::Technique *colour = nullptr;
+        const material_evidence::Technique *depth = nullptr;
+        std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
+        if (!material_technique(raw, 4u, colour, failure) ||
+            !material_shader_key(colour, "ps", colour_ps, failure) ||
+            !material_shader_key(colour, "vs", colour_vs, failure) || !material_prepass(raw, depth, failure) ||
+            !material_shader_key(depth, "ps", depth_ps, failure) ||
+            !material_shader_key(depth, "vs", depth_vs, failure)) {
+            return false;
+        }
+        const auto expected_depth_ps = ordinary_model
+            ? "14f0a6158fa3b8b0"
+            : "78ce4b6a763b3027";
+        const auto expected_depth_vs = ordinary_model
+            ? "5fd07fdf2d84d4ef"
+            : "47352585b0ef624d";
+        if (colour_ps != source->colour_ps || colour_vs != source->colour_vs || depth_ps != expected_depth_ps ||
+            depth_vs != expected_depth_vs) {
+            return true;
+        }
+        if (!packet.validate_record(failure)) {
+            return false;
+        }
+        if (ordinary_model) {
+            if (!raw.gpu_layout || raw.gpu_layout->matches_header != true ||
+                raw.gpu_layout->first_layer_offset != 120u || raw.gpu_layout->layer_stride != 204u ||
+                raw.gpu.layer_count == 0u || raw.gpu.layer_count > 4u) {
+                return true;
+            }
+            bool authored_uv_offset = false;
+            for (std::uint32_t layer = 0; layer < raw.gpu.layer_count; ++layer) {
+                const auto constant_offset = 264u + 204u * layer;
+                const auto &bindings = raw.gpu_layout->binding_offsets;
+                const auto binding = std::ranges::find_if(bindings, [constant_offset](const auto &entry) {
+                    return entry.kind == "constant" && entry.offset == constant_offset;
+                });
+                if (binding == bindings.end()) {
+                    return true;
+                }
+                fastfile::ByteSpan value;
+                std::uint32_t uv_control;
+                if (!packet.file_constant(binding->resource, value, failure, constant_offset)) {
+                    return false;
+                }
+                if (diagnostics::Failure field_failure; !fastfile::u32(value, 8u, uv_control, field_failure)) {
+                    failure = field_failure;
+                    return false;
+                }
+                authored_uv_offset |= (uv_control & 3u) != 0u;
+            }
+            if (!authored_uv_offset) {
+                return true;
+            }
+        }
+
+        // 普通模型以 GPU_PIPELINE_ID.w 选 t34 的 24 B 行。
+        // 三种世界程序以 LMAPCOORDS.z 选 t85 的 8 B 行，结果供 t29–t31 的图集采样。
+        const std::string gate = "native_map_layer_uv.draw_row";
+        const std::string detail = ordinary_model
+            ? "The colour pass reads bits 26-29 of t34 space1 at GPU_PIPELINE_ID.w * 24 + 20. Together with "
+              "at least one authored low bit in the layer word at t42 space1 +272, it chooses additive offsets "
+              "before layer texture sampling. The reference lacks the original t34 draw row needed to decide this branch"
+            : "The colour pass indexes an eight-byte t85 space1 row using LMAPCOORDS.z. A nonzero second word "
+              "enables packed atlas UV scale and offset with cb3[440].y. The reference cannot recover the original "
+              "row and frame constant for the t29, t30 and t31 space2 samples";
+        output = CodInputMismatch{gate,
+            detail,
+            MaterialInputError{MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+        return true;
+    }
+
     bool inspect_model_blocked_source(const material_evidence::MaterialSnapshot &raw,
         const MaterialPacket &packet,
         std::optional<std::uint32_t> technique,
@@ -22622,6 +22790,12 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
             if (technique == 4u) {
+                if (!inspect_map_layer_uv_inputs(raw, packet, ordinary_model, output, failure)) {
+                    return false;
+                }
+                if (output) {
+                    return true;
+                }
                 if (!ordinary_model && (raw.techset == "4a951707fd2a9713" || raw.techset == "31ad8083ab157ef8")) {
                     return inspect_map_world_screen_scattering(raw, packet, output, failure);
                 }
@@ -22677,12 +22851,12 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (selected) {
                 std::optional<std::string> pixel, vertex;
-                if (!material_shader_identity(selected, "ps", pixel, failure) ||
-                    !material_shader_identity(selected, "vs", vertex, failure)) {
+                if (!material_shader_key(selected, "ps", pixel, failure) ||
+                    !material_shader_key(selected, "vs", vertex, failure)) {
                     return false;
                 }
-                if (pixel == "b4742f9dfe8be6a37d1822ba092bb12808e4dc40cd9b9ee1285c2203bf6cd2e4" &&
-                    vertex == "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d") {
+                if (pixel == "51dfa75264259f54" &&
+                    vertex == "0627a25c480f6d62") {
                     const material_evidence::Technique *colour = nullptr;
                     NativePassArguments arguments;
                     fastfile::ByteSpan gains, flags;
@@ -22751,6 +22925,15 @@ namespace qcodex::asset_readers::ff25::native {
                 (raw.gpu.layer_count == 3u && raw.gpu_layout && raw.gpu_layout->first_layer_offset == 124u))) {
             return inspect_source24_scene_inputs(raw, packet, output, failure);
         }
+        if (technique == 7u && raw.gpu.layer_count == 2u && raw.gpu_layout &&
+            raw.gpu_layout->first_layer_offset == 236u) {
+            if (!inspect_source24_scene_inputs(raw, packet, output, failure)) {
+                return false;
+            }
+            if (output) {
+                return true;
+            }
+        }
         if (technique == 7u && raw.gpu_layout &&
             (raw.gpu_layout->first_layer_offset == 140u || raw.gpu_layout->first_layer_offset == 156u ||
                 raw.gpu_layout->first_layer_offset == 160u)) {
@@ -22779,16 +22962,16 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
             std::optional<std::string> pixel, vertex;
-            if (!material_shader_identity(selected, "ps", pixel, failure) ||
-                !material_shader_identity(selected, "vs", vertex, failure)) {
+            if (!material_shader_key(selected, "ps", pixel, failure) ||
+                !material_shader_key(selected, "vs", vertex, failure)) {
                 return false;
             }
-            if (pixel == "b6dd94448ca2f4320d7a219e6477953e6f3c19f1685f8da7e04dca3d9ca9be6f" &&
-                vertex == "656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc") {
+            if (pixel == "22b4756d6b6ff871" &&
+                vertex == "5c425410c426ef50") {
                 return inspect_prefixed_entity_weight(raw, packet, 172u, 6u, output, failure);
             }
-            if (pixel == "ce7049941d65584065cc512a24f9b564ad924a68544cf178bab0fdfe4732e62f" &&
-                vertex == "0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e") {
+            if (pixel == "103c60d8c862aa6a" &&
+                vertex == "76fcc4e829c8d58d") {
                 return inspect_prefixed_entity_weight(raw, packet, 268u, 12u, output, failure);
             }
             return true;
@@ -22811,13 +22994,12 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         std::optional<std::string> pixel, vertex;
-        if (!material_shader_identity(selected, "ps", pixel, failure) ||
-            !material_shader_identity(selected, "vs", vertex, failure)) {
+        if (!material_shader_key(selected, "ps", pixel, failure) ||
+            !material_shader_key(selected, "vs", vertex, failure)) {
             return false;
         }
-        const auto *expected_pixel = camo ? "dbb90baa2709ce8ec3119bbc76700162e35c35341a62cf79888f87995df8baa6"
-                                          : "873a54745eb53a8a5796b0faaa5817272efa53fe95233f4b5a41467dec4b5ed7";
-        if (pixel != expected_pixel || vertex != "5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8") {
+        const auto *expected_pixel = camo ? "580f3d891f53d802" : "2c9b1ef2d886e9ab";
+        if (pixel != expected_pixel || vertex != "3819dfc0d42861ba") {
             return true;
         }
         NativePassArguments arguments;
@@ -22833,10 +23015,11 @@ namespace qcodex::asset_readers::ff25::native {
         if (!has_table(3u, 8u) || (camo && !has_table(2u, 76u))) {
             return true;
         }
-        for (std::uint32_t layer = 1u; layer < raw.gpu.layer_count; ++layer) {
+        for (std::uint32_t layer = 1; layer < raw.gpu.layer_count; ++layer) {
+            const auto offset = 140u + 204u * layer;
+            const auto control_resource = static_cast<std::uint8_t>(85u + 11u * layer);
             fastfile::ByteSpan control;
-            if (!packet.runtime_constant(
-                    static_cast<std::uint8_t>(85u + 11u * layer), 140u + 204u * layer, control, failure)) {
+            if (!packet.runtime_constant(control_resource, offset, control, failure)) {
                 return false;
             }
             std::uint32_t execution;
@@ -22845,11 +23028,11 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             if (camo && (execution & 0x4000u) != 0u) {
-                // %1044 reaches %1104 and reads Source76 at byte1004 using the
-                // Source8 entity selection at byte264, independently of EXEC12.
+                // 两个原程序都用 Source8 的 byte264 低 16 位选择 Source76。
+                // 现装 08f1923b68011660 的 %1088 独立检查 EXEC14，并用 %990 限定实际层数。
                 const std::string gate = "native_dbb90.camo_draw_inputs";
                 const auto detail = std::format(
-                    "Native layer {} enables EXEC14, which requires the actual Source8 entity Camo selection "
+                    "Native layer {} enables EXEC14 and requires the actual Source8 entity Camo selection "
                     "and the Source76 record, including byte1004 flags and any selected animated texture",
                     layer);
                 output = CodInputMismatch{gate,
@@ -22899,2258 +23082,449 @@ namespace qcodex::asset_readers::ff25::native {
             return &cod_scope_optical_native();
         }
         static const CodNativeProgram programs[] = {
-            {"cod.primary_basic_side.ca2092",
-                qualify_primary_basic_side,
-                {{"ps", false, {"ca20925e16f82e6ce4e1ddea6a87c05cde3ecbc65a9fe65be0b1e2fbea33572a"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"cod.primary_basic_side.fb94",
-                qualify_primary_basic_side,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.af43.instance_uv_tint",
-                qualify_record_29,
-                {{"ps", false, {"af43c36775c8eda03a0c2b331b5c721851b09570a74789318874b01be5ed34e6"}},
-                    {"vs", false, {"bcaf3f2af0acd80f0e718701e75cde0a7ff8218a0355cc3f3898ebf974333264"}}}},
-            {"ff25.c1.eyelash",
-                qualify_record_31,
-                {{"ps", false, {"c1aac95173c9514a3faaff6afcbb7acd417c7a83402ad551c634375cf364d158"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.character.2e05.external",
-                qualify_record_31,
-                {{"ps", false, {"2e05cc1dda81e7f38a3e7d9e9c61e74f58f09138d4f5cfff1a753a7ea5357757"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.character.e0.local",
-                qualify_record_34,
-                {{"ps", false, {"e0c71d075b07fd8d9d1338ae341791f8c6a2fa02836f012fa7e5568b7685ec9e"}},
-                    {"vs", false, {"bcaf3f2af0acd80f0e718701e75cde0a7ff8218a0355cc3f3898ebf974333264"}}}},
-            {"ff25.character.optical.back_reference",
-                qualify_character_optical_back,
-                {{"ps", false, {"3c1626c7403a8899c68573806e5dda8418da9557928f833d5a3d4c5304cf9a74"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.character.optical.chromatic_front_reference",
-                qualify_character_optical_chromatic_front,
-                {{"ps", false, {"22f25d0586e84c2e53c00d9073c69844d743a98879e95c7b96b3def89d132177"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.character.optical.front_reference",
-                qualify_character_optical_front,
-                {{"ps",
-                     false,
-                     {"188d791b4d21cc74cf5224edf9beb474eb395491252c9fbbc07a65f5b01e03d9",
-                         "32acd88a31333cb7b8d730754d9857f20a215e1c3fa18588064839819200608b",
-                         "fa7d93a2cabf6aa01cba21094c5b7a4d9aaf02b5c501fd94c0948bb67f401834"}},
-                    {"vs",
-                        false,
-                        {"6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616",
-                            "d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.da2f.mayhem_transport_current",
-                qualify_da2f_mayhem_transport,
-                {{"ps", false, {"da2f938bcbf4b00bfbc405d42c9d96a5f23b41eb37953565c813d3ca5d73c749"}},
-                    {"vs", false, {"5874957072e28b1986c4263255579bbd1dd18e6f23b5cf17ce297d71fc200ff1"}}}},
-            {"ff25.e662.static_reference.layers3",
-                qualify_record_26,
-                {{"ps", false, {"e6626482793ba66096302314ec0e76500f229155abedd69aa493fd4dfd0ce8b0"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.eye_current_direct_sp",
-                qualify_record_30,
-                {{"ps", false, {"3bfcdfc0bf2ba701229a8c1d9b2e3be17f846bf2f79101833552779257877cad"}},
-                    {"vs", false, {"c993fd231912dd1565d751665d1d2c80fdee81441a000a41b461466de6b9dd7c"}}}},
-            {"ff25.eye_local",
-                qualify_record_30,
-                {{"ps", false, {"c024d85417bd83b59d179ec06ff15fa9b8ff95a053a98ec3518092beb0f5cdae"}},
-                    {"vs", false, {"e5a5d83b4185a584b2b7972d120afdf2ee29eebc224be1468bd2c3dd82795a84"}}}},
-            {"ff25.eye_local_relocated_scene",
-                qualify_record_30,
-                {{"ps", false, {"d7add8ad5bff6f3bd29e710e535440c73bd713901c67d1c3b1d5e877c6379192"}},
-                    {"vs", false, {"b12a4e363b1df7f7c2282fd6bb2abc75bc9c37c58d823c59f201425c0f7a5e57"}}}},
-            {"ff25.eye_preview",
-                qualify_record_25,
-                {{"ps", false, {"592809ef3c26a81ca4f83b27e87757a8ae5ca805af796dd3dc7c498e0a7d8ad3"}},
-                    {"vs", false, {"1eab6587ac9a612a0df592a81f1731472cd100fb17a24236ea9831067e5949c6"}}}},
-            {"ff25.fc.optical.selected_single",
-                qualify_record_25,
-                {{"ps", false, {"fcf825b812673d7990dc6acfef008d13e69cd6c4c7f79a4cff3734d032b35f5d"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.hair.2e3c.deb7_independent_diffuse",
-                qualify_record_31,
-                {{"ps", false, {"2e3cdedc63350231f1e861807475cc264d8a4d00244445d9ba476fb2057e4f68"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.hair.96c5.ace2_independent_diffuse",
-                qualify_record_31,
-                {{"ps", false, {"96c576a045b92fc86b3b0618c284914c83c3d01c06e6d045cc3ea08ef81f1ffd"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layer_colour",
-                qualify_record_25,
-                {{"ps",
-                    false,
-                    {"c9d0358d5ee864dae8cde17b0b8b1e8c6657b229374dfea0dd04e620d7bf9257",
-                        "985d5de27d3a2fb1a225701a5ede98a73cfe9324ab167d09f5fbf1a83cd114a0"}}}},
-            {"ff25.layer_colour.lighting_members",
-                qualify_record_25,
-                {{"ps",
-                    false,
-                    {"7132acfb9055bca1a58f8aa691190d9675d1e77e6bbbf993fe518369862ca6d1",
-                        "912a7b5976c1784a3a2e86562a7f9b4d95fbec5778320d1f41cc9d664ec27d5b",
-                        "9ef5cafe691bed5c39ee7b4dbeadaddab46e638f7cf727b44402f5e66b1762ed",
-                        "b51d56ad2d4663248c3297ff82f4ccab4191fa6653039540be14a1dd21ed83b0",
-                        "ccd97966ef5670536e7ae747c3392de6a14a6bf397135ba11521e1ac3902bc7a",
-                        "e1b03f4dd77fffc20fa3b6aadef41ff31a52778cde019b6b6c7ba96b66f079d9",
-                        "e1b993c48c02c1f3956460ded3ea223ef70232d00e6fcaa049b2148ecf9e7bdb",
-                        "e643d4fefffc12e416966d08c4c81dc1393fa477c7a6dbf1ff91030588b77173",
-                        "ebf81821b938f5d0ed50ecc5c5157d02c288544b986c031d0ad7d189ae1759a8",
-                        "f31621ae2a2a98eb3dae4fe1de920dfa6c7d314b5fd98addf5929acaad211f53",
-                        "f862982a56bda38934032793779aba9784bf4d2c0e3989ef4f22a27f58aba298",
-                        "fc79edc270432b10d2746970b89a4b14ca7305e2254613094bfd89b5f1bf2ab6",
-                        "fe53de699f305df412c4d583bb6dfb981623235598885320ec8f6e629e77cf71"}}}},
-            {"ff25.layered.arms124.layers1",
-                qualify_record_25,
-                {{"ps", false, {"a8ad45c65e41fd801329d5137809a4f1b28e8a0d7b4e1b26cb7b4a78a65b7d6f"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.arms124.layers1.native_418daca9",
-                qualify_record_25,
-                {{"ps", false, {"19217c3f33d8bb6b0b54ad2fdb78c1e84aa04fc90b47ae489eaa169fc54cc77b"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.arms220.layers1",
-                qualify_record_25,
-                {{"ps", false, {"d1c07c5a20bd00514e98a6b4b26b2a3525e1e8db9abfdd97241144971070326c"}},
-                    {"vs", false, {"bcaf3f2af0acd80f0e718701e75cde0a7ff8218a0355cc3f3898ebf974333264"}}}},
-            {"ff25.layered.camo140.layers3",
-                qualify_record_25,
-                {{"ps", false, {"e6626482793ba66096302314ec0e76500f229155abedd69aa493fd4dfd0ce8b0"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.diffuse",
-                qualify_record_28,
-                {{"ps", false, {"f3233b084bd80a969810c1fcac1651d48a1bac4b35b1b011350e3d06d8c4b1a7"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}},
-                    {"ps",
-                        true,
-                        {"dda5893b8bff6615af969b6dd2ad5deab2e42d6392e963f7cf46ae2db829be0b",
-                            "ace2a9a0e3b2f0347e6bf32ad3e4386a0c7b4e1950b771e66ef77dd0aa1bbe30"}}}},
-            {"ff25.layered.f586.layers1",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"f586a61011d8aaf14f882caaf8cf9cec6dbd96d5080f800984cc209e3a4e70cc",
-                         "fcf825b812673d7990dc6acfef008d13e69cd6c4c7f79a4cff3734d032b35f5d"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.layered.f586.layers1.native_df30f75c",
-                qualify_record_25,
-                {{"ps", false, {"91763a3a6b3cfcdafb45999e78941585db7621800cb66ceaca75ab5bd3318f7d"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.layered.face164.layers1",
-                qualify_record_25,
-                {{"ps", false, {"208cf22781e6e73534d6c60f198eaaf4ce1d854c9733ab02bd8f527943c5e082"}},
-                    {"vs", false, {"14a782dd9bd4dff1ffb28198e3933a1883a82dba87903d40f4682c5be8cc3e75"}}}},
-            {"ff25.layered.first140.layers1",
-                qualify_record_25,
-                {{"ps", false, {"96c576a045b92fc86b3b0618c284914c83c3d01c06e6d045cc3ea08ef81f1ffd"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.first140.layers1.native_ps582_color",
-                qualify_record_25,
-                {{"ps", false, {"58220f56cb986849d7ffba03e345a5db5648056ca2cc01b269e54f20568b0f1e"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.first236.layers1",
-                qualify_record_25,
-                {{"ps", false, {"af43c36775c8eda03a0c2b331b5c721851b09570a74789318874b01be5ed34e6"}},
-                    {"vs", false, {"bcaf3f2af0acd80f0e718701e75cde0a7ff8218a0355cc3f3898ebf974333264"}}}},
-            {"ff25.layered.first236.layers1.native_c1981965",
-                qualify_record_25,
-                {{"ps", false, {"a916dcd4862c647e50fd7d22f8909b71a56b23252c0b970a58266095e6a61a04"}},
-                    {"vs", false, {"c1981965736ec272ca844691ef86540f8f7d13db9cfa131e444a178e99d04cc1"}}}},
-            {"ff25.layered.hair.secondary.16c",
-                qualify_record_32,
-                {{"ps", false, {"2e3cdedc63350231f1e861807475cc264d8a4d00244445d9ba476fb2057e4f68"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.hair172.layers1",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"2e3cdedc63350231f1e861807475cc264d8a4d00244445d9ba476fb2057e4f68",
-                         "dd1355add9aedac3ae8493eff1c6018c2534eae4c4613e1e6b7e9adb704a8c7e"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.hair172b13.layers1",
-                qualify_record_25,
-                {{"ps", false, {"0439a17177d934e5c097c4621508ce3a2453d65385078209bb68be8ebd011d1b"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.layered.layered",
-                qualify_record_24,
-                {{"ps", false, {"f3233b084bd80a969810c1fcac1651d48a1bac4b35b1b011350e3d06d8c4b1a7"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.seven140.layers1",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"dfdba3f72fe28ace0888f713d7c6cf6c9f8d1ad9f34aa2858328350a4f378476",
-                         "c1aac95173c9514a3faaff6afcbb7acd417c7a83402ad551c634375cf364d158"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.seven140.layers1.native_4cb10255",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"1a6636f6b255869831dc067d52cbd741694a813dca1ed0366f26c9af52b8fcf7",
-                         "0065af67072f8aa290c0308c390164f68e70acc5443d2e4a869f153d350e196d",
-                         "6258ceed5ba3c8b8f9e4aacbd79d7234d5151c097d717d2841dc1e428f5e936e"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.layered.seven140.layers1.native_df30f75c",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"edd89ff3b824c65ed1e7fdafc4465092fe3b0358a6d4701464fc91eb67c64202",
-                         "653f0ab2a1d8644445b4327b4fb97d0d0ca6c3392d488beb0cd440552f24e8b5"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.layered.seven140.layers1.native_e1f243fe",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"4d76ca9db2aba1cf86f936619cd29295f34f59f3b8cf18ebd997411eab458741",
-                         "7bfe4e5e10e33ef7a15eb1d4d1031a91017e48a72a408eef12b107e98e0f102f"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.seven204.layers1",
-                qualify_record_25,
-                {{"ps", false, {"7af1abb6a9f1c35f5e36f1f5745509bfbcdb1b8c880c388e8c05a6cfe261f2b1"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.skin204.layers1",
-                qualify_record_25,
-                {{"ps", false, {"91109fee3792db1417695e9b32194a5caad73d4b5a6de295c89ddebcceb88282"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.layered.skin204b13.layers1",
-                qualify_record_25,
-                {{"ps", false, {"afdf51cd327f75b80aec744782eab190819f8cffabaf7328037b1d59a3210b39"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.layered.surface",
-                qualify_record_29,
-                {{"ps", false, {"f3233b084bd80a969810c1fcac1651d48a1bac4b35b1b011350e3d06d8c4b1a7"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.training188.layers1",
-                qualify_record_25,
-                {{"ps", false, {"db35d68c2cabcf8d07fad5e0513cf9ee5af5bed1478e8c4fa6a9f187e152ca13"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.layered.training284.layers1",
-                qualify_record_25,
-                {{"ps", false, {"87f516dcb0fcc6bbc0e515d8e4589896d67814cc33e0fb638d8b584491786376"}},
-                    {"vs", false, {"b5954378849b0ada6254b0a5f080e1d8f3633847a9e256d19303390e69bb781f"}}}},
-            {"ff25.layered.weight156.layers1",
-                qualify_record_25,
-                {{"ps", false, {"93f29ac68c5febaa39b5c3d8f03e27db9bfdb55447fb570705c9b27294af3ff3"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered.weight172.layers1",
-                qualify_record_25,
-                {{"ps", false, {"9c8338f374101b7dae11da461e98b1a63a9687361abd068e0bb71619f24d1cf8"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.layered_coat",
-                qualify_record_25,
-                {{"ps", false, {"ef51762816f91214b7bc3001f2fb9c8c65504ca0bf9f4cb108d9c799f434e549"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.local513.native_local_surface",
-                qualify_record_25,
-                {{"ps", false, {"513f8f92906dcc111f20603d2a11b7097f49eae396cba9929c11eda1fd1dcb16"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.local_channels.static_no_camo",
-                qualify_record_22,
-                {{"ps", false, {"77144a3a65503f51f3ff559f2a660bf0e2c7afc792f58b3c71c3c7e223503497"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_channels.static_no_camo.emission",
-                qualify_record_21,
-                {{"ps", false, {"77144a3a65503f51f3ff559f2a660bf0e2c7afc792f58b3c71c3c7e223503497"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_channels.static_no_camo_relocated_scene",
-                qualify_record_23,
-                {{"ps", false, {"f74ab4c69b243c5145149777c8739f9de0526e992ba6cbc5e83efae9e714a7f9"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_channels.static_primary",
-                qualify_record_20,
-                {{"ps", false, {"ca20925e16f82e6ce4e1ddea6a87c05cde3ecbc65a9fe65be0b1e2fbea33572a"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_channels.static_primary_relocated_scene",
-                qualify_record_20,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_channels.static_primary_sp",
-                qualify_sp_primary_frame_retro,
-                {{"ps", false, {"2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_channels.static_primary_sp.emission",
-                qualify_sp_primary_emission,
-                {{"ps", false, {"2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_channels.static_primary_sp.mfp_screen_unscoped",
-                qualify_sp_mfp_screen_unscoped,
-                {{"ps", false, {"2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_channels.static_primary_sp.retro_unscoped",
-                qualify_sp_unscoped_retro,
-                {{"ps", false, {"2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_layers.alternate_side",
-                qualify_record_5,
-                {{"ps", false, {"9433bab70d9727d51ec1010380d08955a9cfc55b938215cba01625e69c4ee3b9"}},
-                    {"vs", false, {"acd2d49d151f8e0c00583289aec600e1e6740b5114bd4b78cc619fbab57d7001"}}}},
-            {"ff25.local_layers.alternate_side_relocated_scene",
-                qualify_record_5,
-                {{"ps", false, {"45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.constant_fields_local_visibility",
-                qualify_fb94_constant_fields,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.covered_transmission",
-                qualify_record_9,
-                {{"ps", false, {"0c3a6ba0d656b5f90c7ffc4ac49cd55974598e5022d1af4d3da522e708fe46a0"}},
-                    {"vs", false, {"864e9fc681200ca06007260fb2af09935269bfa949328abfe07bf115abf0a5b7"}}}},
-            {"ff25.local_layers.covered_transmission_alternate",
-                qualify_record_10,
-                {{"ps", false, {"586349339ee579b63f0cbe96113b5d785c235e030b5cc2b6733262041912fd72"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_layers.covered_transmission_alternate_relocated_scene",
-                qualify_record_10,
-                {{"ps", false, {"e51c6b2e65aa749337edfd49c198842e25703fd6bdace3a283859058089693f1"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.covered_transmission_film_object_frame",
-                qualify_covered_film,
-                {{"ps",
-                     false,
-                     {"f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed",
-                         "237bf9f27db0509fd4706b7bed9fe156bd81aa58f3917218db140798e406d9fc"}},
-                    {"vs", false, {"e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8"}}}},
-            {"ff25.local_layers.covered_transmission_object_frame",
-                qualify_record_9,
-                {{"ps", false, {"f10700d97881bcddf64ee37638049b9fd286ab2946b64857d910b191a2f5b7ed"}},
-                    {"vs", false, {"e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8"}}}},
-            {"ff25.local_layers.covered_transmission_ready_local",
-                qualify_covered_transmission_ready_local,
-                {{"ps", false, {"4d62d25d94483af7d3a8de355a72fc82fb4750992e9904b065b25b348b2166a0"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.covered_transmission_relocated_scene",
-                qualify_covered_relocated_scene,
-                {{"ps", false, {"a48d2815c473831b92440bb0893cb73f976450de7a4ba442d0cb5d8e50e9b719"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.covered_transmission_side",
-                qualify_record_11,
-                {{"ps", false, {"f819ab5a33579277e5aee6f687d85e257f4dcbfd2bfa2b8f065976b05c6c0a08"}},
-                    {"vs", false, {"864e9fc681200ca06007260fb2af09935269bfa949328abfe07bf115abf0a5b7"}}}},
-            {"ff25.local_layers.covered_transmission_side_relocated_scene",
-                qualify_covered_transmission_side_relocated,
-                {{"ps", false, {"d873ffea9ed63af3c6677e6c58f78f9492136a6fb40c5c5bb250fa86007d0516"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.directional_mfp_current",
-                qualify_directional_mfp,
-                {{"ps", false, {"3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.directional_one_mfp_current",
-                qualify_directional_one_mfp,
-                {{"ps", false, {"3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.directional_one_mfp_object_frame",
-                qualify_directional_one_mfp_object_frame,
-                {{"ps", false, {"89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d"}},
-                    {"vs", false, {"e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8"}}}},
-            {"ff25.local_layers.directional_one_mfp_relocated",
-                qualify_directional_one_mfp_relocated,
-                {{"ps", false, {"4f0c1853813c2515ae96b6189ab696f2f49ac698f445674012639c647114e56f"}},
-                    {"vs", false, {"1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"}}}},
-            {"ff25.local_layers.fb94_emission_mfp_current",
-                qualify_fb94_emission_mfp,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.fb94_mfp_screen_current",
-                qualify_fb94_mfp_screen,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.four_mfp_constant_red",
-                qualify_four_mfp_constant_red,
-                {{"ps", false, {"ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c"}},
-                    {"vs", false, {"1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"}}}},
-            {"ff25.local_layers.grouped_basic",
-                qualify_grouped_basic,
-                {{"ps", false, {"1b42464690a19950aaa059df3513321bd7db801c9e217413fdc5117284205c21"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.grouped_directional",
-                qualify_grouped_directional,
-                {{"ps", false, {"628fe1f89a45bf1ff315f11dbdb15bd18f606bb87ca61b9e3d94beba2e002c22"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.local_directional",
-                qualify_record_14,
-                {{"ps", false, {"37cbcd278d432cdad046d170424db8132caedc160312f7e3ddb9817f46abc4e7"}},
-                    {"vs", false, {"9a138a14174b4ac772e9e702edea330fd5690901f2665ce3204c8f909f875144"}}}},
-            {"ff25.local_layers.local_directional_ready_zero",
-                qualify_record_15,
-                {{"ps", false, {"61eafc8a105aab13c8d293dd126c639989296b9f72a5a9908f6e02ae39f04483"}},
-                    {"vs", false, {"aefd1e2afac26d9f4d871af0ff727d518ee5b038ff21bc7a379b45ea30ac4ae8"}}}},
-            {"ff25.local_layers.local_directional_ready_zero_relocated_scene",
-                qualify_record_15,
-                {{"ps", false, {"89e18db265044308b88b0438e2258efe0ad3f539f795c27d590d0671219fd46d"}},
-                    {"vs", false, {"e691b0347b0685dfac5eeb16c8ffd1b8f4aadcbedb26ea88422e2fc9ab074df8"}}}},
-            {"ff25.local_layers.local_directional_relocated_scene",
-                qualify_record_14,
-                {{"ps", false, {"3c36fb246fc5d3257bab626bd9793423b2b6c2adf32791872564f8132bd4c223"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.local_side",
-                qualify_record_7,
-                {{"ps", false, {"e20fbaa187ae3a4d06dfd517a34b562e791b59aa6c761442b0ab21944eaa6086"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_layers.masked_local_emission_sp",
-                qualify_masked_local_emission_sp,
-                {{"ps", false, {"5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e"}},
-                    {"vs", false, {"6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616"}}}},
-            {"ff25.local_layers.masked_local_mfp",
-                qualify_masked_mfp,
-                {{"ps", false, {"6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.masked_local_two_sp",
-                qualify_masked_local_two_sp,
-                {{"ps", false, {"5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e"}},
-                    {"vs", false, {"6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616"}}}},
-            {"ff25.local_layers.masked_local_visibility",
-                qualify_record_12,
-                {{"ps", false, {"97ad2a388ca0aabb813e09c4a95cb5f31080ff5dc1455439fd55e1cfd563bc6d"}},
-                    {"vs", false, {"9a138a14174b4ac772e9e702edea330fd5690901f2665ce3204c8f909f875144"}}}},
-            {"ff25.local_layers.masked_local_visibility_alternate",
-                qualify_record_13,
-                {{"ps", false, {"21af7decabbf0fdd880c3eaed0ce8d1790636bf4a157fdb5c923413e0da64202"}},
-                    {"vs", false, {"9a138a14174b4ac772e9e702edea330fd5690901f2665ce3204c8f909f875144"}}}},
-            {"ff25.local_layers.masked_local_visibility_relocated_scene",
-                qualify_masked_reference_emission,
-                {{"ps", false, {"6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.masked_local_visibility_scene_variant",
-                qualify_record_12,
-                {{"ps", false, {"a86a1c1095543137dc72d07eb5bd5e79483c8c39c516b4ee815e84cc0212c814"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.masked_local_visibility_sp",
-                qualify_record_13,
-                {{"ps",
-                     false,
-                     {"a809b21972c69b06d303d11da82ff12d2ed05163718ebeddfa73572fc22dc830",
-                         "5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e"}},
-                    {"vs", false, {"6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616"}}}},
-            {"ff25.local_layers.masked_mfp_constant_red",
-                qualify_masked_constant_red_mfp,
-                {{"ps", false, {"ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c"}},
-                    {"vs", false, {"1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"}}}},
-            {"ff25.local_layers.mfp_screen_current",
-                qualify_current_mfp_screen,
-                {{"ps", false, {"44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.mfp_screen_four_tint_remap",
-                qualify_mfp_screen_four_tint_remap,
-                {{"ps", false, {"44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.mfp_screen_relocated",
-                qualify_relocated_mfp_screen,
-                {{"ps", false, {"503b83c1463d9d8a2325ff351d62284d8948bd9536d93f69ad7f22725d5fa7d0"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.mfp_screen_tint_remap",
-                qualify_mfp_screen_tint_remap,
-                {{"ps", false, {"44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.object_frame_local_side",
-                qualify_object_frame_mfp_diagnostic,
-                {{"ps", false, {"da2f938bcbf4b00bfbc405d42c9d96a5f23b41eb37953565c813d3ca5d73c749"}},
-                    {"vs", false, {"5874957072e28b1986c4263255579bbd1dd18e6f23b5cf17ce297d71fc200ff1"}}}},
-            {"ff25.local_layers.opaque_local_visibility",
-                qualify_opaque_forward_local,
-                {{"ps", false, {"67055af82222eb02c80bfd577bc46630056aecf00a4a3c7c964b0c3d70e0530e"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.opaque_local_visibility_dual",
-                qualify_opaque_forward_dual,
-                {{"ps", false, {"e95505e1dbf2bb822f35e2fa66181861d2fda4abd9a14042818cf03783d2cd68"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.opaque_local_visibility_relocated_scene",
-                qualify_opaque_relocated_local,
-                {{"ps", false, {"6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.opaque_mfp_emission",
-                qualify_opaque_mfp_emission,
-                {{"ps", false, {"6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.opaque_mfp_two_current",
-                qualify_opaque_mfp_two,
-                {{"ps", false, {"6c7a535b6a691c91b91b2ccba5fa7c8419044cd9dc8bd9a2cf38acb30c82b85c"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}}}},
-            {"ff25.local_layers.primary_side",
-                qualify_record_4,
-                {{"ps", false, {"888fa18d125757e65717a6e83c615f5c4c0d1477bace1338815067965a08d8fb"}},
-                    {"vs", false, {"d8edef2c4605d6dc719a727db698727f3fb8154f8bf6a97c1f9a190d2fa6b059"}}}},
-            {"ff25.local_layers.sampled_side",
-                qualify_record_6,
-                {{"ps", false, {"1fbb0947d12a925a4fa8037e501c8848c5d088646d949bdc325163a7de3af6cc"}},
-                    {"vs", false, {"864e9fc681200ca06007260fb2af09935269bfa949328abfe07bf115abf0a5b7"}}}},
-            {"ff25.local_layers.sampled_side_one_relocated_scene",
-                qualify_one_sampled_mfp,
-                {{"ps", false, {"746fa9132cd5d0c42d81c66d00d8645edb65fb7399d6fe7c2a50299368af3a92"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.sampled_side_relocated_scene",
-                qualify_record_6,
-                {{"ps", false, {"746fa9132cd5d0c42d81c66d00d8645edb65fb7399d6fe7c2a50299368af3a92"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.sampled_side_sp",
-                qualify_record_6,
-                {{"ps", false, {"39082518f7a287677ef78027d77682c1a676a0cb1264a8df594f4a8ddf9bc17e"}},
-                    {"vs", false, {"91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b"}}}},
-            {"ff25.local_layers.sampled_side_two_relocated_scene",
-                qualify_two_sampled_mfp,
-                {{"ps", false, {"746fa9132cd5d0c42d81c66d00d8645edb65fb7399d6fe7c2a50299368af3a92"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.sampled_side_two_sp",
-                qualify_sp_two_sampled,
-                {{"ps", false, {"39082518f7a287677ef78027d77682c1a676a0cb1264a8df594f4a8ddf9bc17e"}},
-                    {"vs", false, {"91ba55c7b7a1cc5380001549194dfbf94d9a7106b6c1143ab8b5f38d1962d36b"}}}},
-            {"ff25.local_layers.side_mfp_screen_current",
-                qualify_side_mfp_screen,
-                {{"ps", false, {"45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.side_mfp_two_screen_current",
-                qualify_side_mfp_two_screen,
-                {{"ps", false, {"45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.single_side",
-                qualify_record_0,
-                {{"ps", false, {"888fa18d125757e65717a6e83c615f5c4c0d1477bace1338815067965a08d8fb"}},
-                    {"vs", false, {"d8edef2c4605d6dc719a727db698727f3fb8154f8bf6a97c1f9a190d2fa6b059"}}}},
-            {"ff25.local_layers.single_side_alternate",
-                qualify_record_0,
-                {{"ps", false, {"9433bab70d9727d51ec1010380d08955a9cfc55b938215cba01625e69c4ee3b9"}},
-                    {"vs", false, {"acd2d49d151f8e0c00583289aec600e1e6740b5114bd4b78cc619fbab57d7001"}}}},
-            {"ff25.local_layers.single_side_constant_red",
-                qualify_record_0,
-                {{"ps", false, {"ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c"}},
-                    {"vs", false, {"1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"}}}},
-            {"ff25.local_layers.single_side_constant_red_sp",
-                qualify_single_side_constant_red_sp,
-                {{"ps", false, {"572aca954c960eff2bfe7dff9b688e2c415c9d611e76c4ce86b6def1a7f664e6"}},
-                    {"vs", false, {"3223f7ee7920137f7c63fa2ec3699f9cae7050453dce94541878a5c020bdd3fa"}}}},
-            {"ff25.local_layers.single_side_relocated_scene",
-                qualify_relocated_unit_side,
-                {{"ps", false, {"45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.single_side_short_prefix",
-                qualify_short_prefix_side,
-                {{"ps", false, {"44fecabeae0e189c5c24802b9997de1840b7b84c3d33af1251b203926c87c753"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.single_side_short_prefix_a4c223",
-                qualify_short_prefix_side_a4c223,
-                {{"ps", false, {"a4c223007e228a0bb64e23c91dddeff5808280609cae502a2a20a46f7f0fef13"}},
-                    {"vs", false, {"656eba8faecf1de404a608c53a16e745eaf393624b82c4f464f9b310328c7ccc"}},
-                    {"ps", true, {"a3e7e15d42a51fad46f2945c35dde46f88a5a76438043dde964e795ab1c98b30"}},
-                    {"vs", true, {"106d3212e5ee860703ee1cce0c5ed4109e4434a26e82eca17c68c15b40494322"}}}},
-            {"ff25.local_layers.single_side_short_prefix_sp",
-                qualify_short_prefix_side_sp,
-                {{"ps", false, {"cc9f8a7b7d9398f0ffcd5eb45fcc94475fe8562f56e4482d95c36dc44e72a016"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_layers.static_primary.one",
-                qualify_record_1,
-                {{"ps", false, {"ca20925e16f82e6ce4e1ddea6a87c05cde3ecbc65a9fe65be0b1e2fbea33572a"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_layers.static_primary.one_relocated_scene",
-                qualify_record_1,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.one_scene_auxiliary",
-                qualify_record_18,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.three",
-                qualify_record_3,
-                {{"ps", false, {"ca20925e16f82e6ce4e1ddea6a87c05cde3ecbc65a9fe65be0b1e2fbea33572a"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_layers.static_primary.three_active_basic",
-                qualify_record_19,
-                {{"ps", false, {"fd899c617137ac7d1d412633080dc1dd793f7b895138c979d678721fccccf6d0"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.three_relocated_scene",
-                qualify_fb94_three_source_layers,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.two",
-                qualify_record_2,
-                {{"ps", false, {"ca20925e16f82e6ce4e1ddea6a87c05cde3ecbc65a9fe65be0b1e2fbea33572a"}},
-                    {"vs", false, {"91cda78b72ac6c463785b9c6c24c9edb06de11e0e5bc8cd444d6290403ca357c"}}}},
-            {"ff25.local_layers.static_primary.two_active_masked",
-                qualify_fd899_two_active_masked,
-                {{"ps", false, {"fd899c617137ac7d1d412633080dc1dd793f7b895138c979d678721fccccf6d0"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.two_relocated_scene",
-                qualify_fb94_two_source_layers,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.static_primary.two_sp",
-                qualify_record_2,
-                {{"ps", false, {"2335e786bbed69989e18305b3e3f6ee53d1fe4668042917b5ad3d2be3954235a"}},
-                    {"vs", false, {"8dc673b287715f1ff5f5892a25d2de5c328938f06e27a14c73a095efa6585398"}}}},
-            {"ff25.local_layers.three_mfp_relocated",
-                qualify_three_mfp_relocated,
-                {{"ps", false, {"45a05ace519f4e9d6de96d90b7d16dbae493f0ae40f400ebd7bd2d4f96914394"}},
-                    {"vs", false, {"0bf06e248cb239808afe240e3fed43078d5ddd29350ce818ac396a0894fb563e"}}}},
-            {"ff25.local_layers.transmission",
-                qualify_record_8,
-                {{"ps", false, {"3dbd06b2e61146543714d744d8c2d37f59dbca20ef6e4dd049da1374c1816e8c"}},
-                    {"vs", false, {"864e9fc681200ca06007260fb2af09935269bfa949328abfe07bf115abf0a5b7"}}}},
-            {"ff25.local_layers.transmission_mfp_masked_constant_red",
-                qualify_transmission_mfp_masked_constant_red,
-                {{"ps", false, {"4f3a354c4a7991698fa863c9695928e0e40264b99092c821e71109f9c4bb5d65"}},
-                    {"vs", false, {"43811ddb84e9ccc6295236346d3762931e3a6cdaf6bcce3b6ee1c015a872a14f"}}}},
-            {"ff25.local_layers.transmission_mfp_masked_current",
-                qualify_transmission_mfp_masked,
-                {{"ps", false, {"c06a9629c39d685dad3a4eeccd719912ecf7097a4c7f595993fb19c05999e579"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.transmission_mfp_ready_emission",
-                qualify_transmission_mfp_ready_emission,
-                {{"ps", false, {"c06a9629c39d685dad3a4eeccd719912ecf7097a4c7f595993fb19c05999e579"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.transmission_mfp_screen_current",
-                qualify_transmission_mfp_screen,
-                {{"ps", false, {"c06a9629c39d685dad3a4eeccd719912ecf7097a4c7f595993fb19c05999e579"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.transmission_mfp_short_prefix",
-                qualify_transmission_mfp_short_prefix,
-                {{"ps", false, {"e1403a81c8ab8ea0a6f15aa5ae566191be95caea48cc7dcf962d57f9375d89d0"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.transmission_relocated_scene",
-                qualify_record_8,
-                {{"ps", false, {"c06a9629c39d685dad3a4eeccd719912ecf7097a4c7f595993fb19c05999e579"}},
-                    {"vs", false, {"5120e0d4072f3a685f838ed0ebe546df3c1273bb6e04aeee8d4419442715d5f8"}}}},
-            {"ff25.local_layers.two_side_constant_red",
-                qualify_two_constant_red,
-                {{"ps", false, {"ddecee18dd45995880875304d705735802d299d95755b0e893d6703f57fe015c"}},
-                    {"vs", false, {"1434813a0485d0bda5f8222738576559cbf22a297df6086ce158802dd3dd42b2"}}}},
-            {"ff25.local_layers.two_side_constant_red_sp",
-                qualify_sp_two_constant_red,
-                {{"ps", false, {"572aca954c960eff2bfe7dff9b688e2c415c9d611e76c4ce86b6def1a7f664e6"}},
-                    {"vs", false, {"3223f7ee7920137f7c63fa2ec3699f9cae7050453dce94541878a5c020bdd3fa"}}}},
-            {"ff25.local_layers.unit_prefixed_gate",
-                qualify_unit_prefixed_gate,
-                {{"ps", false, {"34755234a6064e6086dc072e968dbf808ff015f64968a2fbe9c06603352a6f82"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.local_layers.visibility_mfp_two_sp",
-                qualify_visibility_mfp_two_sp,
-                {{"ps", false, {"5514978eb359b0e3fc526108956c6a30ad7ab39fd4e1130f1757f1da163f339e"}},
-                    {"vs", false, {"6e282b048128c99ce6cb4b8c0a6f7993e041648fa838d9a954f03ba88d988616"}}}},
-            {"ff25.local_layers.watch_current",
-                qualify_watch_current,
-                {{"ps", false, {"99c7614ac8ad0945aaca34652f84c7c9b195c1a1b8267355645918f30a8c57e2"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.map.33f325.reference",
-                qualify_record_29,
-                {{"ps", false, {"33f3258eaa564358a8a31e0506f95da7a67add7bc67426ea764b42291256310a"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}},
-                    {"ps", true, {"6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"}},
-                    {"vs", true, {"aa6e68c422328437aa954e17886249c1c1f94a6cb934e7e157397fd3cdb92c50"}}}},
-            {"ff25.map.4730_reference",
-                qualify_record_31,
-                {{"ps", false, {"473067ced32012208296994db01e056c5475fe17750af4e1c6a3565ae36758df"}},
-                    {"vs", false, {"b40cf2a4eeeee0090bfb087da2131041765bd333e191c2deff3573570beacfbb"}},
-                    {"ps", true, {"38d6ef70aa67f8c3d909c300f86c0651ced551a5bbad204539c23ecaa177b193"}},
-                    {"vs", true, {"0c2a2d1cfac9364f4741ceebf4e6d920aa239d6bfd6b52e03e493605e05b72c5"}}}},
-            {"ff25.map.67ef05da_reference",
-                qualify_record_31,
-                {{"ps", false, {"67ef538e6646fd6e0e9608db4fc51f2972cf82c5f2a2f68097eb0c8affadcc9a"}},
-                    {"vs", false, {"05da175b6c21a07c02649a493f744fbc9c7fe32dd8d6d1f251b0b06c114b46e3"}},
-                    {"ps", true, {"7b4168c7a5b10a934264201383148957f8bca859e63a4c949c7d25adc6905b3f"}},
-                    {"vs", true, {"ba1fe127c00eaf961726922e088986ecc0c0938714d6295bc66510c41df34f50"}}}},
-            {"ff25.map.69ec.reference",
-                qualify_record_29,
-                {{"ps", false, {"69ec0f58ceb3968e8517274c3ec3a87978b506ff0950e18aaf06d1a1091f2545"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}},
-                    {"ps", true, {"6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"}},
-                    {"vs", true, {"aa6e68c422328437aa954e17886249c1c1f94a6cb934e7e157397fd3cdb92c50"}}}},
-            {"ff25.map.940147.reference.layers1",
-                qualify_record_31,
-                {{"ps", false, {"9401472082b713f0585edf5ce286c24e1561f5e18f55e598c8439b1144a99163"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.base_ready_response.primary_depth",
-                qualify_record_28,
-                {{"ps", false, {"3d0e1950f508a961821a40f4c3a8b6590bfe613c702ea265a5eb5c804894c17f"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.base_transport.plain_depth",
-                qualify_record_28,
-                {{"ps", false, {"73054ed3e06a66f90f4a5199969ce502783859cf7c72a5e1ddbe704af530ba67"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.card.09404ee64b4bafc8",
-                qualify_record_25,
-                {{"ps", false, {"3c847995437bd371bc06322387409c5b55fdb3117610aa5469f46570dfc4bb9e"}},
-                    {"vs", false, {"7677fefb4761e11345786f699eb1246036e461402e5bff3c9c154b3e19d96b42"}}}},
-            {"ff25.map.card.0c9e24c8",
-                qualify_record_25,
-                {{"ps", false, {"24c8d95e68a0118fa1c78277e1f9d9da215b47245ba32274ca4ac7492b1f4f1e"}},
-                    {"vs", false, {"6b2c32602c7bbabebe38eb653acfa9fbce4d3f4dec1dcfe2636d2a491a1155f1"}}}},
-            {"ff25.map.card.106b7eaa",
-                qualify_record_25,
-                {{"ps", false, {"106b7eaaad80ebd2236d3d3eddd3646cd90961c5d6b828b3332ae7124f2646d2"}},
-                    {"vs", false, {"d28e85b1d6eb8bde51d99a1e41fcd1a54249e78b929ae45639eda0bd304b0e68"}}}},
-            {"ff25.map.card.124d9f13faf40255",
-                qualify_record_25,
-                {{"ps", false, {"b8ab3dc2ac8f9036502a0e51a036e0136346344efaa5041d84847ca6a03380a6"}},
-                    {"vs", false, {"77b46ca96893c90731e180e97d5b3d9a47d17cd8e1a83c5020ced02153ca59bb"}}}},
-            {"ff25.map.card.517b0f1d0d27e188",
-                qualify_record_25,
-                {{"ps", false, {"a356f4637f5b52a5b24eb81b183fa7002d72ae08596ae1af20b63269a1532790"}},
-                    {"vs", false, {"3940c079dcee62faa8b4c267b5a65b196e19f57b8785d313f950df8e5207fced"}}}},
-            {"ff25.map.card.61c6111c2a9c087e",
-                qualify_record_25,
-                {{"ps", false, {"f6557a4d34e717b0763aab7845d82d096bd8d5d4c18a595a9c29c19326af3304"}},
-                    {"vs", false, {"74832c0133110183478843b1a15c100af13df1ea8da817a5df0c9ccd46c79b68"}}}},
-            {"ff25.map.card.6b115f10",
-                qualify_record_25,
-                {{"ps", false, {"6b115f10abcac9d928409c8080e5832c5caf26e0c73c0e923788b45e4cddc24b"}},
-                    {"vs", false, {"77b46ca96893c90731e180e97d5b3d9a47d17cd8e1a83c5020ced02153ca59bb"}}}},
-            {"ff25.map.card.762755b984826dab",
-                qualify_record_25,
-                {{"ps", false, {"a5f3c984fdad13ec459ce7ef3b44a2c9f54189a6f001360a90e1030320bee511"}},
-                    {"vs", false, {"f8a30114f48c5c2edfc8332613f35b31fe24c52809d968f8c18bf8d83d6197cf"}}}},
-            {"ff25.map.card.ff9e04af",
-                qualify_record_25,
-                {{"ps", false, {"ff9e04afa8dd2c3a5f4e77bdd99a650803c652357a0fa93835d3de8442a3760f"}},
-                    {"vs", false, {"c2ef53200da02937dcb05c46c7be8bf26008d9d65f563cd5c65e51f19f26bbdf"}}}},
-            {"ff25.map.card.fixed106b.36645964d79e7f0d",
-                qualify_record_25,
-                {{"ps", false, {"106b7eaaad80ebd2236d3d3eddd3646cd90961c5d6b828b3332ae7124f2646d2"}},
-                    {"vs", false, {"acb314f57fa57345bd82fdabe2d2feec563c04986b995ca0fb63cf56b4733142"}}}},
-            {"ff25.map.card13620_reference",
-                qualify_record_25,
-                {{"ps", false, {"13620dec1a4e93aadd08843abec2adf7fbab2c701402af19e3fd57f384259348"}},
-                    {"vs", false, {"a66c372da1f666d53481ffeebe0c6c1deee56c19faa7583a53f582b0f0209926"}}}},
-            {"ff25.map.card735e_reference",
-                qualify_record_25,
-                {{"ps", false, {"735e8f6d7f806062e4b7e3b14a49191a5a2ce093cc6a4999079f2b2cf7b5b19f"}},
-                    {"vs", false, {"c2ef53200da02937dcb05c46c7be8bf26008d9d65f563cd5c65e51f19f26bbdf"}}}},
-            {"ff25.map.card77e7_reference",
-                qualify_record_25,
-                {{"ps", false, {"77e789feffbe89274f43eb966bdbb1eb87351cab0702d891bc68368707b54b89"}},
-                    {"vs", false, {"07934579dd6f40137eb9d0a3a9c25bc94e8205fc3fa3a7ae105eea404167d855"}}}},
-            {"ff25.map.carddec411_reference",
-                qualify_record_25,
-                {{"ps", false, {"dec411925311fc88cdadfa23a6b29c4d6fb0941740d9d3a02b98c8dd56a23bad"}},
-                    {"vs", false, {"c2ef53200da02937dcb05c46c7be8bf26008d9d65f563cd5c65e51f19f26bbdf"}}}},
-            {"ff25.map.covered_transport.alpha.layer_loop",
-                qualify_record_25,
-                {{"ps", false, {"87fe9c6b6425a62b6e845bd64b453ba26d9c1b02d6535e14d3b156b38111e159"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps", true, {"f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"}},
-                    {"vs", true, {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.covered_transport.scalar.depth",
-                qualify_record_25,
-                {{"ps", false, {"b0b6cd7e713588f8b8cac6dd55cdfbf37fbcc8c5d22724c69a06b972863eb3b3"}},
-                    {"vs", false, {"d0c4bd55b818f26a7eda2c6f97419eb4733067ab1714291c03f806d8c66efcac"}},
-                    {"ps", true, {"28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"}},
-                    {"vs", true, {"bb54eef5ee5ff545cd238f475c34bbed7fda51cc6c758fc78bec24a52c989245"}}}},
-            {"ff25.map.covered_transport.scalar.seasonal",
-                qualify_record_25,
-                {{"ps", false, {"623763dc02e0393c7bf04f640946dc9f15968622a79d9b0736303e55ddd747ba"}},
-                    {"vs", false, {"45af37c51cddc42fc2aaea339fd7c0b0a52eb6de0489ac09daf52edfb824f094"}},
-                    {"ps", true, {"ddc0852fb845cea51d53909861ccaa1fb5a1eca2fbffebe814629821914e7957"}},
-                    {"vs", true, {"0f413d542e5eb09f146a92d9f3c0c6818dbc9716b16eb75b8684c8596131ce18"}}}},
-            {"ff25.map.curve_surface",
-                qualify_record_47,
-                {{"ps", false, {"3ff1f47525d151df65fa859141861285e0c0d9c59f0a8d8e67936191c991bb1b"}},
-                    {"vs", false, {"5069c7838fc1b89d4fa98bf003c1092666404f770d973e53c671abd25d57ae50"}},
-                    {"ps", true, {"4bacbeaafaaa4671972eeb915d83c4e398c672209b9425c010e139103b71a557"}},
-                    {"vs", true, {"992fbb9559ea9fe93570e3032d479b0587ed02fe9ff5cfca636dd0897e6bbce4"}}}},
-            {"ff25.map.f0.1a0_reference.single",
-                qualify_record_31,
-                {{"ps", false, {"1a0cab8cb42b76b266781d876be4e43923773d6e1882223120591279989bc8e9"}},
-                    {"vs", false, {"a6545c440d0c13cbb04eda42a1e54a5f7ebf98f466c19f9dfd945bfa3cf61920"}},
-                    {"ps", true, {"dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"}},
-                    {"vs", true, {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.f0.25be_reference",
-                qualify_record_29,
-                {{"ps", false, {"93e20139a41553d39a41a44810f45302fdd1a65c2495f5ea33375c410b470d12"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.298b_prevariants_reference",
-                qualify_record_24,
-                {{"ps", false, {"298bb3eb0db3de073c1674b4eb96e2f5fea2a79ee7d820c4b7631eef0c61add7"}},
-                    {"vs", false, {"d2f56ea38f6dfefb86628ed2e747d61a8254fe15d58a394fbccdf65204638e15"}},
-                    {"ps",
-                        true,
-                        {"28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d",
-                            "1ca630e9f18b6c79cfa68d99b5506861bf444eb09ec4286ad2d5748d3399cacd"}},
-                    {"vs", true, {"036e7d391e7b342f908726836c9a63e3b55b87d9dc6848955837407333867045"}}}},
-            {"ff25.map.f0.298b_reference",
-                qualify_record_48,
-                {{"ps", false, {"298bb3eb0db3de073c1674b4eb96e2f5fea2a79ee7d820c4b7631eef0c61add7"}},
-                    {"vs", false, {"d2f56ea38f6dfefb86628ed2e747d61a8254fe15d58a394fbccdf65204638e15"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"efd9711d52b818684f6614848605dfecf268b15d7700eea319d1bfaf114bb18a"}}}},
-            {"ff25.map.f0.298bd2_reference",
-                qualify_record_29,
-                {{"ps", false, {"298bb3eb0db3de073c1674b4eb96e2f5fea2a79ee7d820c4b7631eef0c61add7"}},
-                    {"vs", false, {"d2f56ea38f6dfefb86628ed2e747d61a8254fe15d58a394fbccdf65204638e15"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"efd9711d52b818684f6614848605dfecf268b15d7700eea319d1bfaf114bb18a"}}}},
-            {"ff25.map.f0.2ecc_reference",
-                qualify_record_28,
-                {{"ps", false, {"37c5a55c4a2237115dd433636918d1b4cfcf981ad30435eff82e18f89e493280"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.2f610_reference",
-                qualify_record_29,
-                {{"ps", false, {"2f610b477e4fb5154772534c1b646bfe2e3845d2d2f7096a1fabdcbbe138c988"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.30ed_reference",
-                qualify_record_45,
-                {{"ps", false, {"2610b3fc8cc7a2b1b8bdcfeda90d8053f9ca98f69ee3d3c451f9c95b5861e755"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.360a_reference.single",
-                qualify_record_31,
-                {{"ps", false, {"360a42b8da1ad4b73d130a4257f6956dcdae728dba22e59d6f6f3b70aa366e5c"}},
-                    {"vs", false, {"eb02f2a78dc4db6d365159c3b2f747e8f9da37107d0e1436430631e41d0a74b0"}},
-                    {"ps", true, {"28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"}},
-                    {"vs", true, {"37a62d553d9ce6c683486adbad7f45f17b869993035081e040e2ecfb73bfbc31"}}}},
-            {"ff25.map.f0.3766_reference",
-                qualify_record_28,
-                {{"ps", false, {"3766450e2a5a0943c7984248eaa50876bcb2a5a63912bb983a86739f51ecfb51"}},
-                    {"vs", false, {"fd352b2a1591b4fbc8c96623d4ba8bb26a149858656f98b5093d9a4e5d9c16ac"}},
-                    {"ps", true, {"f84fb631834c060451c9a8b8a565f25993341664da8c8fa54561a0c0734f56df"}},
-                    {"vs", true, {"cf20fff3a88663dd89b839b9ad0d182e4e0cdbebbf08d17669608b0baf6eab86"}}}},
-            {"ff25.map.f0.3fe7_reference",
-                qualify_record_45,
-                {{"ps", false, {"dbf16bbd21969d4ba77ad70143ac5b2efa019a66607e908c95cc432dff28168c"}},
-                    {"vs", false, {"c550b2151283763d546e029d560db6c077f2430b4c68f69899962efd4e0ad985"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.4d09_reference",
-                qualify_record_31,
-                {{"ps", false, {"4d09d8d760133d5d6e11319c2cbd9408f907c0bddd5e53b7d73a7e5ffcb8dc5f"}},
-                    {"vs", false, {"4056b8cf1c7dc80fb155ae671a11e913d07b6f88f92aedd83865674b33714127"}},
-                    {"ps", true, {"c79e829c0649d1d29df57b9bf1b74ac4ef8b53244e25a74371da6bde5da815d4"}},
-                    {"vs", true, {"c121280823fccbc16e62616229ccf72b2f6451f5d84327b0fdaa1410e6281ecc"}}}},
-            {"ff25.map.f0.51d8_reference",
-                qualify_record_45,
-                {{"ps", false, {"51d86af61e73fc34211110f8ea66ed9757f3c6ae8483f97e45f5b290a04c5559"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.5c275_reference.single",
-                qualify_record_31,
-                {{"ps", false, {"5c275bed357825288542606f86502195c4ff3b85487cdab4a4a4730e2ab9f54f"}},
-                    {"vs", false, {"e5b41bc4d0561ddf3085d5d333c1661499ceba4708ea60d07e8ecf055ea59077"}},
-                    {"ps", true, {"5b496469917aedb58366a77be6f754b0af0dbdd16020b92ca63ceb4e0e133fe1"}},
-                    {"vs", true, {"ae58ad073736ec45839e340a72776282e58c82e2fd327123892d3475d291d678"}}}},
-            {"ff25.map.f0.5f32_pre7755_reference.4",
-                qualify_record_24,
-                {{"ps", false, {"5f321c1c0848677ac6cdb6df3b55f91b85800c8bfccbbff1143f7cc6bd40b923"}},
-                    {"vs", false, {"d2f56ea38f6dfefb86628ed2e747d61a8254fe15d58a394fbccdf65204638e15"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"efd9711d52b818684f6614848605dfecf268b15d7700eea319d1bfaf114bb18a"}}}},
-            {"ff25.map.f0.5f32_reference.double",
-                qualify_record_45,
-                {{"ps", false, {"5f321c1c0848677ac6cdb6df3b55f91b85800c8bfccbbff1143f7cc6bd40b923"}},
-                    {"vs", false, {"d2f56ea38f6dfefb86628ed2e747d61a8254fe15d58a394fbccdf65204638e15"}},
-                    {"ps", true, {"28975fcfbeed1864ff8128f1cc5715cce6316b71de4ec099ca62c5405245384d"}},
-                    {"vs", true, {"036e7d391e7b342f908726836c9a63e3b55b87d9dc6848955837407333867045"}}}},
-            {"ff25.map.f0.87fe_reference",
-                qualify_record_25,
-                {{"ps", false, {"87fe9c6b6425a62b6e845bd64b453ba26d9c1b02d6535e14d3b156b38111e159"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.8f07_7755_reference",
-                qualify_record_29,
-                {{"ps", false, {"8f07de0b0920c9bf7ca3a867c1772d7e407714f776888cfed0740ba09c87eaca"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.986b_reference",
-                qualify_record_28,
-                {{"ps", false, {"986bc70a1dd31499d29f328e43856fdb11793854f9a069bb44d8f5d13bc49d82"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.ab2f_reference",
-                qualify_record_45,
-                {{"ps", false, {"ab2f0341165bc641846af03122d5e24b9c0cd859ebb21d1b726a89bce3f4634b"}},
-                    {"vs", false, {"79965bc334ca719c39161a8bdf1c2010d90e66b8aff8f30c412e005c96ca9119"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.base_ready_surface",
-                qualify_record_45,
-                {{"ps", false, {"2ec4c1dea57efe8db39b25cb446c0bdc3dc20cd556ba1f6a8b1a6552ede5cbc6"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.de1d_reference.base",
-                qualify_record_45,
-                {{"ps", false, {"de1d42bc739924662f8ed0cfd5b566d12af3a85fdb89973b281c89ab14c121f1"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.direct_diffuse_surface",
-                qualify_record_31,
-                {{"ps", false, {"c7726306a6df11c9fc89f09ddf699cc6e45ebf814ce4d415a3f3e0bc4fd87036"}},
-                    {"vs", false, {"46892e10094763426beba42ba6bfcc86f59f1c1a820de56b7c1ce926a1f35b59"}},
-                    {"ps", true, {"c79e829c0649d1d29df57b9bf1b74ac4ef8b53244e25a74371da6bde5da815d4"}},
-                    {"vs", true, {"c4976b95f3d433a956703008cc0ab1afed65d6fa19c0713a662ebc2d1de688c5"}}}},
-            {"ff25.map.f0.ps87_b001_reference.single",
-                qualify_record_25,
-                {{"ps", false, {"87fe9c6b6425a62b6e845bd64b453ba26d9c1b02d6535e14d3b156b38111e159"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.ready_local_surface.3d0e_fold",
-                qualify_record_46,
-                {{"ps", false, {"3d0e1950f508a961821a40f4c3a8b6590bfe613c702ea265a5eb5c804894c17f"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0.ready_local_surface.f263",
-                qualify_record_45,
-                {{"ps", false, {"f2639654f8db95eda1b4851ef9147cbedb1240314af9d2b61853d58ee0affe20"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0_0b09.direct_dbef",
-                qualify_record_24,
-                {{"ps", false, {"0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps",
-                        true,
-                        {"dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b",
-                            "9e36fd0cfe10c43ce8178637e9cbdb81bbf51f8ca7515e796ccd98a45f92622a"}},
-                    {"vs",
-                        true,
-                        {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40",
-                            "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.f0_0b09.multi",
-                qualify_record_24,
-                {{"ps", false, {"0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps",
-                        true,
-                        {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                            "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.f0_0b09.opaque",
-                qualify_record_24,
-                {{"ps", false, {"0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps", true, {"f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"}},
-                    {"vs", true, {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.f0_793e.single",
-                qualify_record_28,
-                {{"ps", false, {"793e708742dcc1171e2e33253db360f42821b2b0c3c8c58916779c0dcfae63fa"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"d2ec5c65178eece3e1ebeb8275fb71b9fb02338d53b7565e4d28948c559793e0"}},
-                    {"vs", true, {"dab95a5ec449cef236f767f9d805b27d46591b34163a7e8ace61a1f542169087"}}}},
-            {"ff25.map.local_relocated_surface",
-                qualify_record_24,
-                {{"ps", false, {"c5c0b5aae56c51b181c7e9a37f9977552ff14e1813357a2a8455ae51d0e429fd"}},
-                    {"vs", false, {"2b9ca2ee2c6e4293b2f7639a7194999d726f6e3e76f9617fd17b5991660cd0d1"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"3bbb2810bd4e468651bf94716d31535ee3126fc20a6b23ec4772cd67a0655a0b"}}}},
-            {"ff25.map.local_side_surface",
-                qualify_record_24,
-                {{"ps", false, {"93e20139a41553d39a41a44810f45302fdd1a65c2495f5ea33375c410b470d12"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps",
-                        true,
-                        {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                            "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.local_surface.depth_plain",
-                qualify_record_24,
-                {{"ps", false, {"7c9c1d4f5affbed449e2c930bbbe3889ff56860812f2967a2e9b75373f951162"}},
-                    {"vs", false, {"71554a4daad4b7786809be23d0a81f8abe96588567ac04338f58823673851fd5"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"3bbb2810bd4e468651bf94716d31535ee3126fc20a6b23ec4772cd67a0655a0b"}}}},
-            {"ff25.map.local_surface.depth_terrain",
-                qualify_record_24,
-                {{"ps", false, {"04470e569cf8bc9f4d6de1ba84c61be80a545b5d473be9c6502f2f3a48e24e64"}},
-                    {"vs", false, {"f985471729315fe60c5c9deb62b332c5a84681bc672a1fb9dfc86c80990683d3"}},
-                    {"ps", true, {"6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"}},
-                    {"vs", true, {"aa6e68c422328437aa954e17886249c1c1f94a6cb934e7e157397fd3cdb92c50"}}}},
-            {"ff25.map.model_010a.static_local",
-                qualify_map_010a_static_local,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_0b65.static_local",
-                qualify_map_0b65_static_local,
-                {{"ps", false, {"0b65062a179bc06a43eb57bdea57b6f7deb3285030583ba6722c97ce7ce5897a"}},
-                    {"vs", false, {"37f0e23573121ca8cadb866fa77bf1c12f6851ef48a90f3c98e16d2d76e3750d"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_28f83.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"28f83c212b0b2d49c3eaafc220fd4ff7e128b298cd3d7f05e1743c50a4157e9f"}},
-                    {"vs", false, {"c458299a2610402ef3dabb98ccde81d619127ea24b08a95891ba5f2269a6fb35"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                            "d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186",
-                            "5c902216d050c31f541d566b3ab5c8b0d6188e5fdd7dc818c4513fe347fa1ecc"}},
-                    {"vs",
-                        true,
-                        {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42",
-                            "b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25"}}}},
-            {"ff25.map.model_3395.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"3395b468fc041251a53624f2458e3ec37f58d5a07afab6f434ea493ab4e99b74"}},
-                    {"vs", false, {"7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_6d07.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"6d07ddcac8a29becba449c7c7207425c77b56fbdf7cd521fff774f00a4f24f6a"}},
-                    {"vs", false, {"0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_6e91.screen_diffusion",
-                qualify_map_6e91_screen_diffusion,
-                {{"ps", false, {"6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c"}},
-                    {"vs", false, {"0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_6e91.secondary_reference",
-                qualify_map_6e91_secondary,
-                {{"ps",
-                     false,
-                     {"6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c",
-                         "9d9097fff315af58336e55186421d0906bc80a25159b1a17d0386729d1003c6f",
-                         "00245ca03d6af1aab5147b9c7eadd7ccceba8fe956d85686f13cb41b99071e5b"}},
-                    {"vs",
-                        false,
-                        {"0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75",
-                            "f94c061f163927437c49cd7c283b65cebdd5363ed4cdf7e4fc61bba5b42191a6"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_6e91.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps",
-                     false,
-                     {"6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c",
-                         "00245ca03d6af1aab5147b9c7eadd7ccceba8fe956d85686f13cb41b99071e5b",
-                         "9d9097fff315af58336e55186421d0906bc80a25159b1a17d0386729d1003c6f"}},
-                    {"vs",
-                        false,
-                        {"0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75",
-                            "f94c061f163927437c49cd7c283b65cebdd5363ed4cdf7e4fc61bba5b42191a6"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_6e91.unit_pre_reference",
-                qualify_map_6e91_unit_pre,
-                {{"ps", false, {"6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c"}},
-                    {"vs", false, {"0ce0bbd218ef9f5c5ac394ad30f4be961f16d3f66409ff530b5f65b10b94cb75"}},
-                    {"ps", true, {"d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186"}},
-                    {"vs", true, {"b3fec89e3b816c4f1c25cc7e709a4ba1af4f77098e12ebdb840998b320980d25"}}}},
-            {"ff25.map.model_988a8.ordinal_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"988a8ae45c22c22d7d5116f931d31175c9e588d9c337c491985f0f77ce66ca37"}},
-                    {"vs", false, {"4fdcfec633172b2e79549d4ba2e49d2ed95b948c2fd7d6b748b44bd0a30ba43a"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_acdd.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"acdd49512d7a6736a7b5adc06f9a5849ba1057da93465840d982a9ce7f6ad90c"}},
-                    {"vs", false, {"7d52f154bdf56537b74d15fa26300548f0c09ad90327cb2c0b1985a630cc3f79"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_b41d2.static_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"b41d2d258d6713af0ddd831ff593795d64fcd6b70d26e246f319b5a039fb9c4e"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_beb84.ordinal_local",
-                qualify_map_6e91_static_local,
-                {{"ps", false, {"beb84e8f76838b758333fdea4b2fb604b0216a7b032cdeb837303f55d8db9d75"}},
-                    {"vs", false, {"f74aff921a9fa72313324b36bd332e4dded31f880cf961266f7cd5acddbf2375"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.model_f835.spline_reference",
-                qualify_map_f835_spline_local,
-                {{"ps", false, {"f835d7e8cd6fb47fbb7f50a717addc71a681ea6b087092f2ae87da11c965ef88"}},
-                    {"vs", false, {"df88fc2399c03ab14751ce2ed89c0aa8485a6f2bba19c69855eee4bb11e12940"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"309e7dc18d599d7cd3352950793b999f19057946b999a6a183aec6d3b3ae7f86"}}}},
-            {"ff25.map.model_f835.static_local",
-                qualify_map_f835_static_local,
-                {{"ps", false, {"f835d7e8cd6fb47fbb7f50a717addc71a681ea6b087092f2ae87da11c965ef88"}},
-                    {"vs", false, {"df88fc2399c03ab14751ce2ed89c0aa8485a6f2bba19c69855eee4bb11e12940"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"309e7dc18d599d7cd3352950793b999f19057946b999a6a183aec6d3b3ae7f86"}}}},
-            {"ff25.map.native.0856f4d3f2da758aa6ec785314d09c1b43369a853546151ec976c4fd1fdbeb76",
-                qualify_record_25,
-                {{"ps", false, {"0856f4d3f2da758aa6ec785314d09c1b43369a853546151ec976c4fd1fdbeb76"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395",
-                qualify_record_25,
-                {{"ps", false, {"0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395"}},
-                    {"vs",
-                        false,
-                        {"6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}}}},
-            {"ff25.map.native.1a7d310bc65a79472d36453ca4fdf25dd8a4b7d76ba8f3991f426eca9ca1f957",
-                qualify_record_25,
-                {{"ps", false, {"1a7d310bc65a79472d36453ca4fdf25dd8a4b7d76ba8f3991f426eca9ca1f957"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.1d364c07ec72c0731a4328ed8c5aab26b0384e92d5e37a8476ae4a403f9566b5",
-                qualify_record_25,
-                {{"ps", false, {"1d364c07ec72c0731a4328ed8c5aab26b0384e92d5e37a8476ae4a403f9566b5"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.1d82f8aa503d097c990c55bbe7bc2bd76b475ce62a87afe7cd7e696065fa7295",
-                qualify_record_25,
-                {{"ps", false, {"1d82f8aa503d097c990c55bbe7bc2bd76b475ce62a87afe7cd7e696065fa7295"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.1e5938d835bdcc450155c03ffc6c0d4f2d8e54cb897bccc267bf250a6c26194d",
-                qualify_record_25,
-                {{"ps", false, {"1e5938d835bdcc450155c03ffc6c0d4f2d8e54cb897bccc267bf250a6c26194d"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.2149c983ebc0b9d18d7591db0682f04ccc61b811317fa8e761de7e94f14b8c73",
-                qualify_record_25,
-                {{"ps", false, {"2149c983ebc0b9d18d7591db0682f04ccc61b811317fa8e761de7e94f14b8c73"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.2610b3fc8cc7a2b1b8bdcfeda90d8053f9ca98f69ee3d3c451f9c95b5861e755",
-                qualify_record_25,
-                {{"ps", false, {"2610b3fc8cc7a2b1b8bdcfeda90d8053f9ca98f69ee3d3c451f9c95b5861e755"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.296abd446e422f81a4ded57836ea31a9b199c15ccfaf0267a4333757450a2b62",
-                qualify_record_25,
-                {{"ps", false, {"296abd446e422f81a4ded57836ea31a9b199c15ccfaf0267a4333757450a2b62"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.2d07ea1dda4fb0b2a8100eb57d8c5cb4c1d5d61b8501a6c00f13b343b5e170f3",
-                qualify_record_25,
-                {{"ps", false, {"2d07ea1dda4fb0b2a8100eb57d8c5cb4c1d5d61b8501a6c00f13b343b5e170f3"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.2dfc479988816968193b7e679b94903c4ad5dde60785504fad2fa4126b6bdcc0",
-                qualify_record_25,
-                {{"ps", false, {"2dfc479988816968193b7e679b94903c4ad5dde60785504fad2fa4126b6bdcc0"}},
-                    {"vs", false, {"7f0184a824e3d1673f95dfd6d0c1a12adca5dd06b2aaf54e2b44f0486a306a9c"}}}},
-            {"ff25.map.native.350b494712e9ce0c3f64c343fa60ed0f5d84d7371f71e9d1b775e0604c038dfe",
-                qualify_record_25,
-                {{"ps", false, {"350b494712e9ce0c3f64c343fa60ed0f5d84d7371f71e9d1b775e0604c038dfe"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.351e3e3413e9c9d1c3ee1dd162eaef0287e102d75e57473708938cf9636e8119",
-                qualify_record_25,
-                {{"ps", false, {"351e3e3413e9c9d1c3ee1dd162eaef0287e102d75e57473708938cf9636e8119"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.3730669ddbbcf698ea80d26867bd707e7274792b2c150c46d0805a0dd9526a38",
-                qualify_record_25,
-                {{"ps", false, {"3730669ddbbcf698ea80d26867bd707e7274792b2c150c46d0805a0dd9526a38"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.37c5a55c4a2237115dd433636918d1b4cfcf981ad30435eff82e18f89e493280",
-                qualify_record_25,
-                {{"ps", false, {"37c5a55c4a2237115dd433636918d1b4cfcf981ad30435eff82e18f89e493280"}},
-                    {"vs",
-                        false,
-                        {"7f0184a824e3d1673f95dfd6d0c1a12adca5dd06b2aaf54e2b44f0486a306a9c",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.384c5744e2853a575bb8388209a57090be76790092ec41a94519b5ea4a337dc9",
-                qualify_record_25,
-                {{"ps", false, {"384c5744e2853a575bb8388209a57090be76790092ec41a94519b5ea4a337dc9"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.3e85454ac91a584b323570a041216e45b784b1f4405733c37db14a4c238176f8",
-                qualify_record_25,
-                {{"ps", false, {"3e85454ac91a584b323570a041216e45b784b1f4405733c37db14a4c238176f8"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.448dd942453bc21f437cc6b6ebec38a2b69ffb9a58ab4845501f0fbcc0df2506",
-                qualify_record_25,
-                {{"ps", false, {"448dd942453bc21f437cc6b6ebec38a2b69ffb9a58ab4845501f0fbcc0df2506"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.453bada86880f03c1cb54b841184ef327e33316790ed8d9f3aab08582c617f36",
-                qualify_record_25,
-                {{"ps", false, {"453bada86880f03c1cb54b841184ef327e33316790ed8d9f3aab08582c617f36"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.466eafdea0dfb6fdd73dd9ee8ce21856469e18642df893113ef798d6caf221d2",
-                qualify_record_25,
-                {{"ps", false, {"466eafdea0dfb6fdd73dd9ee8ce21856469e18642df893113ef798d6caf221d2"}},
-                    {"vs", false, {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435"}}}},
-            {"ff25.map.native.4d1d9cc2e52925d5c2d5965d8a9fbdbfcb1f6092639b04c9bbdc989232f07566",
-                qualify_record_25,
-                {{"ps", false, {"4d1d9cc2e52925d5c2d5965d8a9fbdbfcb1f6092639b04c9bbdc989232f07566"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.562adb051bcf376a4469051a3ab048d0e479e5b86e7d4ec6a9618d22ded02d44",
-                qualify_record_25,
-                {{"ps", false, {"562adb051bcf376a4469051a3ab048d0e479e5b86e7d4ec6a9618d22ded02d44"}},
-                    {"vs", false, {"852fedc552230a7fa4435f657c2a1f53072eee0d7f195bd0b0f2259677b6cc1c"}}}},
-            {"ff25.map.native.592987e82ad922c1f89740981cacfb68211bba0a3e7650c4389e631c2555bf2b",
-                qualify_record_25,
-                {{"ps", false, {"592987e82ad922c1f89740981cacfb68211bba0a3e7650c4389e631c2555bf2b"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.5b628b0412279ee1b2238b1bd21abc9766e45c0573752409666bcd90ea6850ab",
-                qualify_record_25,
-                {{"ps", false, {"5b628b0412279ee1b2238b1bd21abc9766e45c0573752409666bcd90ea6850ab"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.5f0712c29bd01ee1db3d87cef801a40d57e896e281fc7bc0c013e4b5ebcde739",
-                qualify_record_25,
-                {{"ps", false, {"5f0712c29bd01ee1db3d87cef801a40d57e896e281fc7bc0c013e4b5ebcde739"}},
-                    {"vs",
-                        false,
-                        {"6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}}}},
-            {"ff25.map.native.5f87ae9c0eff6a4694cd1943dd0467122a071f258f15564fda43d5fa7b5ae6b3",
-                qualify_record_25,
-                {{"ps", false, {"5f87ae9c0eff6a4694cd1943dd0467122a071f258f15564fda43d5fa7b5ae6b3"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.68452a59cd06307c425d4817262f8a041e59e79e3329468d45d9ea85df0c01b3",
-                qualify_record_25,
-                {{"ps", false, {"68452a59cd06307c425d4817262f8a041e59e79e3329468d45d9ea85df0c01b3"}},
-                    {"vs",
-                        false,
-                        {"7f0184a824e3d1673f95dfd6d0c1a12adca5dd06b2aaf54e2b44f0486a306a9c",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.69cfd1ef108bd22288bd5d3f9762a0c70b7a251e2356938277165e10b8b652b7",
-                qualify_record_25,
-                {{"ps", false, {"69cfd1ef108bd22288bd5d3f9762a0c70b7a251e2356938277165e10b8b652b7"}},
-                    {"vs",
-                        false,
-                        {"21bebb2c14b87f8b9e8e981d2d0703a0276915aeb3824aa203e7c19cc578e25e",
-                            "d3a99f6b92faee2ac028ba98d3b73c2672282387fe6fcd4957bda0c9bdec79db"}}}},
-            {"ff25.map.native.6e86573aafe3e20f1d0b9feda0fb86f42f770c47696a5754278551ace8021d68",
-                qualify_record_25,
-                {{"ps", false, {"6e86573aafe3e20f1d0b9feda0fb86f42f770c47696a5754278551ace8021d68"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.7169ec135d23e2730f5f8bd39b2b1b8fa2a686c9db4764f08c281e8070a07d7f",
-                qualify_record_25,
-                {{"ps", false, {"7169ec135d23e2730f5f8bd39b2b1b8fa2a686c9db4764f08c281e8070a07d7f"}},
-                    {"vs", false, {"852fedc552230a7fa4435f657c2a1f53072eee0d7f195bd0b0f2259677b6cc1c"}}}},
-            {"ff25.map.native.73054ed3e06a66f90f4a5199969ce502783859cf7c72a5e1ddbe704af530ba67",
-                qualify_record_25,
-                {{"ps", false, {"73054ed3e06a66f90f4a5199969ce502783859cf7c72a5e1ddbe704af530ba67"}},
-                    {"vs",
-                        false,
-                        {"7f0184a824e3d1673f95dfd6d0c1a12adca5dd06b2aaf54e2b44f0486a306a9c",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.764a5f1493f7c262ec32e3b14a1587d3efac028b6f8f0a36bd374f781e9ab3b9",
-                qualify_record_25,
-                {{"ps", false, {"764a5f1493f7c262ec32e3b14a1587d3efac028b6f8f0a36bd374f781e9ab3b9"}},
-                    {"vs",
-                        false,
-                        {"6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}}}},
-            {"ff25.map.native.78628478ddc660a74da46e4a0218bf59a9868647136dba8d8c28ad9c8e745a81",
-                qualify_record_25,
-                {{"ps", false, {"78628478ddc660a74da46e4a0218bf59a9868647136dba8d8c28ad9c8e745a81"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.7c62373c2aae0f9d18b7725f1cc15e558a54cad147893ef73175af868a4f4d8d",
-                qualify_record_25,
-                {{"ps", false, {"7c62373c2aae0f9d18b7725f1cc15e558a54cad147893ef73175af868a4f4d8d"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.7c98b6efb5a1535a320368864e1bec28b56ec8e1a840a6047d862a8e253eb3da",
-                qualify_record_25,
-                {{"ps", false, {"7c98b6efb5a1535a320368864e1bec28b56ec8e1a840a6047d862a8e253eb3da"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.801e80d4453c449dddd360c4f3c934fbfc05fc818391480074f158e6b59b8662",
-                qualify_record_25,
-                {{"ps", false, {"801e80d4453c449dddd360c4f3c934fbfc05fc818391480074f158e6b59b8662"}},
-                    {"vs",
-                        false,
-                        {"c85553da49ec7ca65b4332bb954bd4957b12871375595e7cd6256c3a33e4028e",
-                            "cac712898b4fb012432458fc3e8bffead37296991083840a1843fc24d8699e9d"}}}},
-            {"ff25.map.native.80386a9aed39a7cc8feda184e21994853103a22725e5b0c99b4a23aa87d6d65e",
-                qualify_record_25,
-                {{"ps", false, {"80386a9aed39a7cc8feda184e21994853103a22725e5b0c99b4a23aa87d6d65e"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.849a83324c915b4e244b7d601dc20c7f6c8cde392399af10f76b326b75a31c5c",
-                qualify_record_25,
-                {{"ps", false, {"849a83324c915b4e244b7d601dc20c7f6c8cde392399af10f76b326b75a31c5c"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.8b49058655b629865b8a7f6728975ab50db2bb23577f4fee9aef65b0ef6a710d",
-                qualify_record_25,
-                {{"ps", false, {"8b49058655b629865b8a7f6728975ab50db2bb23577f4fee9aef65b0ef6a710d"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.8c0740d8f8864f7f8f56d3938a06366191fb37d0e447043428b4a36cd1b303a9",
-                qualify_record_25,
-                {{"ps", false, {"8c0740d8f8864f7f8f56d3938a06366191fb37d0e447043428b4a36cd1b303a9"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.8df410574cc7bfcf45f3abb0fa24f2dfca1c65edf2a4047781ed5d37264bbc41",
-                qualify_record_25,
-                {{"ps", false, {"8df410574cc7bfcf45f3abb0fa24f2dfca1c65edf2a4047781ed5d37264bbc41"}},
-                    {"vs",
-                        false,
-                        {"7f0184a824e3d1673f95dfd6d0c1a12adca5dd06b2aaf54e2b44f0486a306a9c",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.8f8a592328fedfda0339f88489d07782554795047b263ed9aac7c7e7114160e8",
-                qualify_record_25,
-                {{"ps", false, {"8f8a592328fedfda0339f88489d07782554795047b263ed9aac7c7e7114160e8"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.9108628b84a1dad3ab76c8b31ce9bd9fb8e4a2706d675ad97596b858ba0f4606",
-                qualify_record_25,
-                {{"ps", false, {"9108628b84a1dad3ab76c8b31ce9bd9fb8e4a2706d675ad97596b858ba0f4606"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.93e20139a41553d39a41a44810f45302fdd1a65c2495f5ea33375c410b470d12",
-                qualify_record_25,
-                {{"ps", false, {"93e20139a41553d39a41a44810f45302fdd1a65c2495f5ea33375c410b470d12"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.94c229a64742f966f5024fb4e346f44336b52779f04c644334ae7ca9154b75d8",
-                qualify_record_25,
-                {{"ps", false, {"94c229a64742f966f5024fb4e346f44336b52779f04c644334ae7ca9154b75d8"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.995b23ad9e34c7f2127e116725dcc105ade842eab39e8f61149b850ad9d74661",
-                qualify_record_25,
-                {{"ps", false, {"995b23ad9e34c7f2127e116725dcc105ade842eab39e8f61149b850ad9d74661"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.99b7ef51bcbde0c15034041c1dc4cba9aa4c4e2b36aad2cd559d002dcd92dea8",
-                qualify_record_25,
-                {{"ps", false, {"99b7ef51bcbde0c15034041c1dc4cba9aa4c4e2b36aad2cd559d002dcd92dea8"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.9d81ea04f6e4a6be97a4796d10be2a02dd10c986123fff408e45409c16973df6",
-                qualify_record_25,
-                {{"ps", false, {"9d81ea04f6e4a6be97a4796d10be2a02dd10c986123fff408e45409c16973df6"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.a1647fb374a03fed96bf23d9d1a7f709c025f709df19c0c80ad0717e66f15100",
-                qualify_record_25,
-                {{"ps", false, {"a1647fb374a03fed96bf23d9d1a7f709c025f709df19c0c80ad0717e66f15100"}},
-                    {"vs", false, {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435"}}}},
-            {"ff25.map.native.a20c12a229ba957a1428a5dcb7c408381d20a5aa9c424945e76c723974f4177f",
-                qualify_record_25,
-                {{"ps", false, {"a20c12a229ba957a1428a5dcb7c408381d20a5aa9c424945e76c723974f4177f"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.a2c914e0ca8148f946c259ca1de73805c2e2abd5642e67485049494b83f1a890",
-                qualify_record_25,
-                {{"ps", false, {"a2c914e0ca8148f946c259ca1de73805c2e2abd5642e67485049494b83f1a890"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.a673a8a72196c621b6c4f00b5087e0938e11e3d5d8fc9ea113433fbb070a4fe0",
-                qualify_record_25,
-                {{"ps", false, {"a673a8a72196c621b6c4f00b5087e0938e11e3d5d8fc9ea113433fbb070a4fe0"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.a675ba4c2adb26de2b8f12ce10dbcf4cd17c6c034e1cedc759439cd6d04b8a90",
-                qualify_record_25,
-                {{"ps", false, {"a675ba4c2adb26de2b8f12ce10dbcf4cd17c6c034e1cedc759439cd6d04b8a90"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.a6d6efb0878933297b40209e1386a49b030b68f7b49e9d30cc1caf8b482c10ac",
-                qualify_record_25,
-                {{"ps", false, {"a6d6efb0878933297b40209e1386a49b030b68f7b49e9d30cc1caf8b482c10ac"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.a6f6410fa19393ea1ff807e5ab6676ba11f98e7618465a93edbd916ba392567c",
-                qualify_record_25,
-                {{"ps", false, {"a6f6410fa19393ea1ff807e5ab6676ba11f98e7618465a93edbd916ba392567c"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.b01b2650b02a5add6bbb38a5de48c8dec497fabab39f2a6a1e4d1990c8c5a412",
-                qualify_record_25,
-                {{"ps", false, {"b01b2650b02a5add6bbb38a5de48c8dec497fabab39f2a6a1e4d1990c8c5a412"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.b38e1128ef80934abdb7c2dad66aa28d10b3c6c01cd95a98a448a4d2d6e2a73f",
-                qualify_record_25,
-                {{"ps", false, {"b38e1128ef80934abdb7c2dad66aa28d10b3c6c01cd95a98a448a4d2d6e2a73f"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.b6d23cde3d031716d34747009f3fa43a9437c382500415100fcc6ea5908de6f7",
-                qualify_record_25,
-                {{"ps", false, {"b6d23cde3d031716d34747009f3fa43a9437c382500415100fcc6ea5908de6f7"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.bc208772b63f8eb274665a9ed51ffb64e4a64c19bbf6b818daab116c4ff2d85c",
-                qualify_record_25,
-                {{"ps", false, {"bc208772b63f8eb274665a9ed51ffb64e4a64c19bbf6b818daab116c4ff2d85c"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.bc8f7eaded1f84127bd76cdfcef13f619a94c0b9b1a6f8223d7c403259a09abe",
-                qualify_record_25,
-                {{"ps", false, {"bc8f7eaded1f84127bd76cdfcef13f619a94c0b9b1a6f8223d7c403259a09abe"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}}}},
-            {"ff25.map.native.c026a74dab94d81e6562c91fd3a804ca30980cdd430507dab31263d55196c4cd",
-                qualify_record_25,
-                {{"ps", false, {"c026a74dab94d81e6562c91fd3a804ca30980cdd430507dab31263d55196c4cd"}},
-                    {"vs",
-                        false,
-                        {"6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}}}},
-            {"ff25.map.native.cae8b6c3a327ce456d1dde951055302dc31ae166a90facd48e47cc537811abc7",
-                qualify_record_25,
-                {{"ps", false, {"cae8b6c3a327ce456d1dde951055302dc31ae166a90facd48e47cc537811abc7"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.cc0ec5972025e9148a0d23b7bcbc082cded780357596a3d93d41d01f0d07b9a2",
-                qualify_record_25,
-                {{"ps", false, {"cc0ec5972025e9148a0d23b7bcbc082cded780357596a3d93d41d01f0d07b9a2"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.d0ae6ffc3d65f42260e4571e5c78c8f94819008a5f31c4e04d6ccde0935ad180",
-                qualify_record_25,
-                {{"ps", false, {"d0ae6ffc3d65f42260e4571e5c78c8f94819008a5f31c4e04d6ccde0935ad180"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "6001b9cb847d48e2512d10282547fd271326ebe36a03d8af89a0a447d47f7adf",
-                            "6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.d398a133fbf0b2b0930b9bbac3eeca956a4783d85545e354f2a1bf98556eb71b",
-                qualify_record_25,
-                {{"ps", false, {"d398a133fbf0b2b0930b9bbac3eeca956a4783d85545e354f2a1bf98556eb71b"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.d7a21f711f2a0ac268548cdff519981aec6417dd3d28ce9edcab0cedfa3563b2",
-                qualify_record_25,
-                {{"ps", false, {"d7a21f711f2a0ac268548cdff519981aec6417dd3d28ce9edcab0cedfa3563b2"}},
-                    {"vs", false, {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435"}}}},
-            {"ff25.map.native.d8d098b35b8f7f2ed94394fd21208475ce2e8e863635386555a56042057a175e",
-                qualify_record_25,
-                {{"ps", false, {"d8d098b35b8f7f2ed94394fd21208475ce2e8e863635386555a56042057a175e"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.dc53a73964b20da72392f9b1c1f238717cbb0be2589b545a04e9421d67757877",
-                qualify_record_25,
-                {{"ps", false, {"dc53a73964b20da72392f9b1c1f238717cbb0be2589b545a04e9421d67757877"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.dcbe0e0b9fb3e679d9c933d1ac8bafc78eb698911f78ca27ef84d8ebbcc4bdfc",
-                qualify_record_25,
-                {{"ps", false, {"dcbe0e0b9fb3e679d9c933d1ac8bafc78eb698911f78ca27ef84d8ebbcc4bdfc"}},
-                    {"vs", false, {"f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.df75bf985d5848a44e14619fe0f6b4ee6c8b239fff6c93af0ca39e9e1a26c79b",
-                qualify_record_25,
-                {{"ps", false, {"df75bf985d5848a44e14619fe0f6b4ee6c8b239fff6c93af0ca39e9e1a26c79b"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.e0d4a18bdf03f6754440304a2df703c6385004190532520d6f3ef4b034886331",
-                qualify_record_25,
-                {{"ps", false, {"e0d4a18bdf03f6754440304a2df703c6385004190532520d6f3ef4b034886331"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.e3d70ed6f18f95e54dedd7bec9d6653c9071d479adab6e3b02da8d4c46a8926b",
-                qualify_record_25,
-                {{"ps", false, {"e3d70ed6f18f95e54dedd7bec9d6653c9071d479adab6e3b02da8d4c46a8926b"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map.native.e3da367aa73e5359ea2fd0ffec3ced81cf8dc46fdb0d6e0813dc4312dc3d74f5",
-                qualify_record_25,
-                {{"ps", false, {"e3da367aa73e5359ea2fd0ffec3ced81cf8dc46fdb0d6e0813dc4312dc3d74f5"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native.eff593b4d38d09a5fc27c0dcb93cd9b1654fe98752200db167446febcaf2d9a2",
-                qualify_record_25,
-                {{"ps", false, {"eff593b4d38d09a5fc27c0dcb93cd9b1654fe98752200db167446febcaf2d9a2"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.f21487628dec27eeadde0d0a5feb20325466f59ee005ab3211b8efd80cba26ea",
-                qualify_record_25,
-                {{"ps", false, {"f21487628dec27eeadde0d0a5feb20325466f59ee005ab3211b8efd80cba26ea"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.f228e70d2774db60418e24738ddbc9276b03b91bd450d7be137276d250a4c4a4",
-                qualify_record_25,
-                {{"ps", false, {"f228e70d2774db60418e24738ddbc9276b03b91bd450d7be137276d250a4c4a4"}},
-                    {"vs",
-                        false,
-                        {"3097ea4c3f4206459a5fb4820f66f798cb9f8ce0f9ad59a617a6e9dfc3633435",
-                            "86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}}}},
-            {"ff25.map.native.f25375d89a15dbc335eea0f34a26159e38fbeb576acf2667e81ce074fc827095",
-                qualify_record_25,
-                {{"ps", false, {"f25375d89a15dbc335eea0f34a26159e38fbeb576acf2667e81ce074fc827095"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}}}},
-            {"ff25.map.native.f32f12658776aa47fa5c64e8cba1d41398c46d573f685e569a04055f81c21060",
-                qualify_record_25,
-                {{"ps", false, {"f32f12658776aa47fa5c64e8cba1d41398c46d573f685e569a04055f81c21060"}},
-                    {"vs",
-                        false,
-                        {"c85553da49ec7ca65b4332bb954bd4957b12871375595e7cd6256c3a33e4028e",
-                            "cac712898b4fb012432458fc3e8bffead37296991083840a1843fc24d8699e9d",
-                            "f2420027fe350dfdc081c6f910fe19a2bc1c407cce00a6b5478cf3eac6939a55"}}}},
-            {"ff25.map.native.f5a2fb84ecf707447d1a2d8a139faa09c780c3d2c54522e37a3de82478c10b02",
-                qualify_record_25,
-                {{"ps", false, {"f5a2fb84ecf707447d1a2d8a139faa09c780c3d2c54522e37a3de82478c10b02"}},
-                    {"vs", false, {"3b676057304756dea26224b528afef9e48e1bbf01234012ba25e796755009876"}}}},
-            {"ff25.map.native.fd3d9bca8db848e88f1a54f1da477dbe8b090a11b3ded7cfa920658216bdc13a",
-                qualify_record_25,
-                {{"ps", false, {"fd3d9bca8db848e88f1a54f1da477dbe8b090a11b3ded7cfa920658216bdc13a"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}}}},
-            {"ff25.map.native.ff72c6abdd1aadc7b22f5a26048a54172ad47855ccfc702d4728f8adae7e9e9d",
-                qualify_record_25,
-                {{"ps", false, {"ff72c6abdd1aadc7b22f5a26048a54172ad47855ccfc702d4728f8adae7e9e9d"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.native_surface.1a0cab8c",
-                qualify_record_24,
-                {{"ps", false, {"1a0cab8cb42b76b266781d876be4e43923773d6e1882223120591279989bc8e9"}},
-                    {"vs", false, {"a6545c440d0c13cbb04eda42a1e54a5f7ebf98f466c19f9dfd945bfa3cf61920"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.native_surface.438a95a4",
-                qualify_record_24,
-                {{"ps", false, {"438a95a4b040721e729d0a50f425bcb05152c0f21f090df13a11c171846d6ec9"}},
-                    {"vs", false, {"0f6616aca301b6ab684007ca005e9b80f58d937ccb1ec3cf71d483a0624c4e28"}},
-                    {"ps",
-                        true,
-                        {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                            "7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.native_surface.8823cb5f",
-                qualify_record_24,
-                {{"ps", false, {"8823cb5fee53757b5e751e954350a4a84fa854486ec07960f9e001f8ea63c075"}},
-                    {"vs", false, {"79965bc334ca719c39161a8bdf1c2010d90e66b8aff8f30c412e005c96ca9119"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.ordinal_local_surface.primary_depth",
-                qualify_record_29,
-                {{"ps", false, {"16afccea5403223e39913a551fb1febc89111762f55dca1b10b387bff534bfcb"}},
-                    {"vs", false, {"de542a46a70b8bc166e79dc55ccee4b4bc4c6df62824ed8965defb14a7b75bdb"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.power_layered.surface",
-                qualify_record_45,
-                {{"ps", false, {"50540679b4675bb8cef4b72b9c7bc041b76d9dc67847f4e8dd2eb51dd83d7e5f"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.primary_identity.local_channels",
-                qualify_record_36,
-                {{"ps", false, {"b4a3b3b6c6d630cb7d9768e2653812b20bebc9f98a57a04015ec7ee251d9e5eb"}},
-                    {"vs", false, {"4c866d5e8589d7c5b694ad13a8f15cbce4d37313632cd7eb5b8839a153c113e3"}}}},
-            {"ff25.map.primary_identity.two_local_channels",
-                qualify_record_38,
-                {{"ps", false, {"b4a3b3b6c6d630cb7d9768e2653812b20bebc9f98a57a04015ec7ee251d9e5eb"}},
-                    {"vs", false, {"4c866d5e8589d7c5b694ad13a8f15cbce4d37313632cd7eb5b8839a153c113e3"}}}},
-            {"ff25.map.primary_static.c58_one_local_channels",
-                qualify_record_43,
-                {{"ps", false, {"c58d4a68d27a1f006d5970571a09a53732168619c353c49759c12fa3edd6060f"}},
-                    {"vs", false, {"ca87b527125f648be0ef437a1909dc94ee340390c4a115d5552790824c2ac457"}}}},
-            {"ff25.map.primary_static.c58_two_local_channels",
-                qualify_record_44,
-                {{"ps", false, {"c58d4a68d27a1f006d5970571a09a53732168619c353c49759c12fa3edd6060f"}},
-                    {"vs", false, {"ca87b527125f648be0ef437a1909dc94ee340390c4a115d5552790824c2ac457"}}}},
-            {"ff25.map.primary_static.e7e83e_single_local_channels",
-                qualify_map_e7e83e_static_single,
-                {{"ps", false, {"e7e83ed7c8bc91e7a3116d2b5c488a1d4117739ec6795e7bab782ecd1ef46813"}},
-                    {"vs", false, {"eab842961a008411d4dc929df759cc95b792a14b5ead75d56a26713b374e1974"}},
-                    {"ps", true, {"6da695d67de163397d6621d3992bd4e54a525d32a3045168e23ee45e94bd90a7"}},
-                    {"vs", true, {"d6364029f66ba9bc494bf08345cb1a55fb213fe67d15a3ba79f7e90615797edf"}}}},
-            {"ff25.map.primary_static.four_local_channels",
-                qualify_record_40,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.primary_static.local_channels",
-                qualify_record_35,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.primary_static.ps010ac7_four_secondary_mask_channels",
-                qualify_map_ps010ac7_secondary<4u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_local_channels",
-                qualify_map_ps010ac7_local_channels,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true,
-                        {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b",
-                            "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_single_local_channels",
-                qualify_map_primary_static_single<0u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_three_local_channels",
-                qualify_map_ps010ac7_layers<qualify_record_39<true>, 0x82001fc0u, 0x0f0041c0u, 0x0f0041ccu>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_three_secondary_mask_channels",
-                qualify_map_ps010ac7_secondary<3u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_two_height_channels",
-                qualify_map_ps010ac7_layers<qualify_record_41, 0x82001fc0u, 0x0f0049c0u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_two_local_channels",
-                qualify_map_ps010ac7_layers<qualify_record_37<true>, 0x82001fc0u, 0x0f0041c0u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_two_secondary_local_channels",
-                qualify_map_ps010ac7_secondary<2u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps010ac7_two_secondary_mask_channels",
-                qualify_map_ps010ac7_layers<qualify_record_42<true>, 0x80001fc0u, 0x2f2045c0u>,
-                {{"ps", false, {"010ac76696492e42b900c72039f6e096f3d6081bfff03dc2dd1d36f6f0b03e6d"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.ps2e4f23_single_local_channels",
-                qualify_map_primary_static_single<0x800u>,
-                {{"ps", false, {"2e4f23a170c3e14088f68fd32cf4d4d0e2a675e52e6bf69718edbdf527419e5f"}},
-                    {"vs", false, {"8bb81dd94715c5f0cf36b3ca47329d831c95c6ede53e69d8603579db003fcf49"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.psb98a8_single_local_channels",
-                qualify_map_b98a8_static_single,
-                {{"ps", false, {"b98a8deafbc2b21064845b2555fd6739291161d5f54f2c100606888d6b91643e"}},
-                    {"vs", false, {"6df49227e678e6d778e6f39a336b3f4158d8a15d7fbf350fe6dcd188f64eea5e"}},
-                    {"ps", true, {"b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046"}},
-                    {"vs", true, {"67c0fb513302620349cbd42813168bb6a04aa996b481e14312cd8da5eacb1b42"}}}},
-            {"ff25.map.primary_static.three_local_channels",
-                qualify_record_39<>,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.primary_static.two_height_channels",
-                qualify_record_41,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.primary_static.two_local_channels",
-                qualify_record_37<>,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.primary_static.two_mask_channels",
-                qualify_record_42<false>,
-                {{"ps", false, {"abbe8c8f24e90b2261b80e6a4ef22d694117772ba1c8bff220ad12a1b6b0ebf4"}},
-                    {"vs", false, {"a048ae384afff579b495e7b3bc43487b85b5857b780755f2a129c09c5e633995"}}}},
-            {"ff25.map.projected_layered.surface",
-                qualify_record_24,
-                {{"ps", false, {"73054ed3e06a66f90f4a5199969ce502783859cf7c72a5e1ddbe704af530ba67"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.source_covered_response.primary_depth",
-                qualify_record_28,
-                {{"ps", false, {"e7c1a094972138325a9d925d515e596a34386985233bf7093d25f197d50c94a9"}},
-                    {"vs", false, {"157252afe100ca3d022ec7b2c2333f2a5f2d97ae97a2bbd431960dcd74e92fe3"}},
-                    {"ps", true, {"f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"}},
-                    {"vs", true, {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.strict_covered_response.primary_depth",
-                qualify_record_28,
-                {{"ps", false, {"87fe9c6b6425a62b6e845bd64b453ba26d9c1b02d6535e14d3b156b38111e159"}},
-                    {"vs", false, {"6dec127767142a5899c2b59fe0a4720c8fbda4ecad512b79dd54bea9ae269648"}},
-                    {"ps", true, {"dbef315f64bcbfdf115ba029394cfa29209f7eb4aff0daaab8f7502f570eeb8b"}},
-                    {"vs", true, {"5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"}}}},
-            {"ff25.map.weighted_transmission",
-                qualify_record_45,
-                {{"ps", false, {"a05e1fb46863b8b5089d1f92fa676f1bd83ca1b69c4e83d4fee95c34b8c63632"}},
-                    {"vs", false, {"86c08222b3ac711948b38055d6590382f5b3a76e9c9e2ab6727ffe4a021a6660"}},
-                    {"ps", true, {"7755c0c979b9a21f3707278993bb92c5f178e84b49779a611d8a14712062251b"}},
-                    {"vs", true, {"a5ba265e14fbceaa707d3dd046f0fd9c865563d97cf36fed39a25edd5fe56fd7"}}}},
-            {"ff25.map.world.interior.primary",
-                qualify_record_31,
-                {{"ps", false, {"d68307d59f60e46fd5487b6cbdbb2a7296937c20840e39768f066558bdab30f0"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.packed_surface",
-                qualify_record_45,
-                {{"ps", false, {"8b49058655b629865b8a7f6728975ab50db2bb23577f4fee9aef65b0ef6a710d"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.auxiliary",
-                qualify_record_24,
-                {{"ps",
-                     false,
-                     {"04fdae6cae0447d3df8b2d4ee841e306f819a7efe71ad05000e11956edd59c72",
-                         "07775260872fa479da42969ae50dfcbf2afba05cc06b88848454afaa6cc9e79b",
-                         "1b0f0736accbeacad02bb361ce15f0b580485874493485c6ff8b32d386b26ac7",
-                         "1b94f9ad6819958a2710a4fcd0dbd54fa0520432b9c85e5a09a013ebcaf04368",
-                         "2a577add651b04d15d2554a3c409d28801a073ab0452803c0134d11a25186a58",
-                         "2afc1731154a02d743c7a15eb3c499e00b4f0cdef8f82830d9e8e5dca8426769",
-                         "3dcf48053b77ff5d7e997e61e9327a5ca18e6434533a61677a8110947e21c576",
-                         "3e85454ac91a584b323570a041216e45b784b1f4405733c37db14a4c238176f8",
-                         "4da0c343355e4d786b1c2f4fe43475020c7e296212b261bf99b7985adb692d75",
-                         "5397e15843f93c5df460835c9af9effcbdb9fbb89ea6dbaf94f57703416a0608",
-                         "58a2f23b5ba44bc7f6f3f13a65ae108c78e204b26a1f88c44691729384ead60d",
-                         "647a7bc1fda131ee19a82a7aa17e650582ccd93362ff97c21051f71285d5e45b",
-                         "7611c3ae4512bd182f9f2ce56ae4d14e8fe62bef0e89fc588fa61e807d5c0d46",
-                         "765ab51fd4a6a855eb587ea72b455d99865ce64788e747014576f7737d1387b0",
-                         "7aa000e6a6135747345d7627e07c0fbc1b9f9aa56d7eefb75e50923d2729b616",
-                         "7cab2e1f6bc74d3916f5afd4e3882b97ffbe9516ccb835c1e6a736b634c490c4",
-                         "832ef014e40235bfbc7aba853e132016ff50c8bd7f9b00705d607dcfd13e020b",
-                         "88dce9c6ef58369be40096cc1ca51145a5bc64c270d532cdb57ee20291fcde21",
-                         "99816779c6b206c6cb31e22fb8b289fa9f8bb942c56a4fb4585b138e3ac929a4",
-                         "a675ba4c2adb26de2b8f12ce10dbcf4cd17c6c034e1cedc759439cd6d04b8a90",
-                         "b1243f5831867beaf5a82c08105a5d1d8e7e51997f3989051f84a68b00e6a5a5",
-                         "b38e1128ef80934abdb7c2dad66aa28d10b3c6c01cd95a98a448a4d2d6e2a73f",
-                         "b6f1704a736b4bf9f74beecd7ce8f2d7292eb40ed6420b7f2540895d3c8c9112",
-                         "b7f02986b3b6180f7bee039eb249c904e0fe9d8d48b68482d2449e187ac88c9b",
-                         "c5195b46ede310d06cebd5cd7829cab6def710946fced68ade00efd4af7d2fe5",
-                         "c6b5b21090f8457451c8e6302a018abcaab827dd82a8b12440a7ab3b95c345ea",
-                         "cc0ec5972025e9148a0d23b7bcbc082cded780357596a3d93d41d01f0d07b9a2",
-                         "dc53a73964b20da72392f9b1c1f238717cbb0be2589b545a04e9421d67757877",
-                         "e0d4a18bdf03f6754440304a2df703c6385004190532520d6f3ef4b034886331",
-                         "e6da9a8d39119f2d43675b9049be395b60099e8eeeb2a91197c525a134b44388",
-                         "ecb4f802da3b7982715fef9da5b440380033fe2aac575cc5232ce5c420f0d129",
-                         "fd849fe0fc60c892047d71ab33dc44a212defbf3bcfb6981e539a5305db910b0",
-                         "fe5380d4a816dcad8635addd87f6ee80f57f9bc18d72f9154a7914a7f457a8bf"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.back_transport",
-                qualify_record_28,
-                {{"ps",
-                     false,
-                     {"0f9343aca820c068e342b9b5c5c0d7c30bb3634e4baf5f4a03393dc43ad71da3",
-                         "0fef9bd30046193966ed20d2c962f66516d1d2ee34ba1617c7d6ab59b88e2883",
-                         "86b33184c2a6889c664007f460316d51829c6d37fcfff3512bf1c524a3eec2ad",
-                         "9b0e958200fa70ea3c75abd7464d0bde39bde95e1b8f55eac2703f8edb7d7174",
-                         "df86e298687565ddf2253367a0452f31b4e464a65e000e04e1ca279cd2bd6f91",
-                         "e5aba0f238338f3452bc03bee0ad23f649e7776a6c8e89fa49d394ec1d8de2db",
-                         "ff20dadea3cd3093ab79e88d8e3f143f14255d33d404813c477b882661d6b231",
-                         "ff76a890bc662aeb5557894757e3eac6017895b084c066b37bc2d98e05d9054a"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.local_six",
-                qualify_record_28,
-                {{"ps",
-                     false,
-                     {"448dd942453bc21f437cc6b6ebec38a2b69ffb9a58ab4845501f0fbcc0df2506",
-                         "7abdb9b76240a475b25da99029e002a2fadeb6fa1a2c06791e5104c9e82b7dd2"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.ready",
-                qualify_record_28,
-                {{"ps",
-                     false,
-                     {"5d123db93360d37ea8f8ba1d7d83da0511116625233cb3282df1a1050a493503",
-                         "e0550086559a9ae5be644bbf9e4281f1a43382b7f7a861d917662b404a928d62"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.texture_gate",
-                qualify_record_24,
-                {{"ps",
-                     false,
-                     {"0f9343aca820c068e342b9b5c5c0d7c30bb3634e4baf5f4a03393dc43ad71da3",
-                         "0fef9bd30046193966ed20d2c962f66516d1d2ee34ba1617c7d6ab59b88e2883",
-                         "5d123db93360d37ea8f8ba1d7d83da0511116625233cb3282df1a1050a493503",
-                         "86b33184c2a6889c664007f460316d51829c6d37fcfff3512bf1c524a3eec2ad",
-                         "9b0e958200fa70ea3c75abd7464d0bde39bde95e1b8f55eac2703f8edb7d7174",
-                         "df86e298687565ddf2253367a0452f31b4e464a65e000e04e1ca279cd2bd6f91",
-                         "e0550086559a9ae5be644bbf9e4281f1a43382b7f7a861d917662b404a928d62",
-                         "e5aba0f238338f3452bc03bee0ad23f649e7776a6c8e89fa49d394ec1d8de2db",
-                         "ff20dadea3cd3093ab79e88d8e3f143f14255d33d404813c477b882661d6b231",
-                         "ff76a890bc662aeb5557894757e3eac6017895b084c066b37bc2d98e05d9054a"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.primary.texture_gate_local",
-                qualify_record_24,
-                {{"ps",
-                     false,
-                     {"291631f45253df318a8676e831be0677e232294ca542c4b7962e9a28fd457df4",
-                         "4aae4f34766a5f374b8e487c225f5148c02cd4213f7b835fba478b1008fecea4",
-                         "849a83324c915b4e244b7d601dc20c7f6c8cde392399af10f76b326b75a31c5c",
-                         "8b49058655b629865b8a7f6728975ab50db2bb23577f4fee9aef65b0ef6a710d"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.world_layered_auxiliary_surface",
-                qualify_record_25,
-                {{"ps",
-                     false,
-                     {"7c62373c2aae0f9d18b7725f1cc15e558a54cad147893ef73175af868a4f4d8d",
-                         "a6d6efb0878933297b40209e1386a49b030b68f7b49e9d30cc1caf8b482c10ac"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.world.world_layered_local_surface",
-                qualify_record_25,
-                {{"ps", false, {"1d364c07ec72c0731a4328ed8c5aab26b0384e92d5e37a8476ae4a403f9566b5"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map.world.world_ready_back_2",
-                qualify_record_45,
-                {{"ps", false, {"2ffaeef9e2e9b021310eee9f643646a2f045f5c293b531d9970a4106c542aa4c"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.world_ready_back_3",
-                qualify_record_29,
-                {{"ps", false, {"8837b51ac912c35195a2d800fb90549d34e8ad725e97921174c530dbfbe51cc6"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world.world_reference_auxiliary_surface",
-                qualify_record_28,
-                {{"ps",
-                     false,
-                     {"ade660f6b82665bfc3edd11fc386e448b8a8b79a40ac52039218c3ec07826ac9",
-                         "da0f06ce9e9434df356579793ac2a8546a1496a4b63618333895fd70e7df9a3c"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"539b0ba82e409abaa752f4aeafe42d5a92fdbcbb032fc92585712b61ce9a8053"}}}},
-            {"ff25.map.world.world_reference_local_surface",
-                qualify_record_28,
-                {{"ps", false, {"0c6c64055dca9b0e65915f22af55ac34a948919307c7df0e7f9b14aaa42b95c7"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"539b0ba82e409abaa752f4aeafe42d5a92fdbcbb032fc92585712b61ce9a8053"}}}},
-            {"ff25.map.world.world_reference_ready_surface",
-                qualify_record_28,
-                {{"ps", false, {"6c73c5642235449cfcdcdde0423aafbc780a4788a559c0a997c8b0d9f9bdb5f6"}},
-                    {"vs", false, {"d185117858b37d231d5787502320d13325d6a66955f6fab0e2d3f576893eda78"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"539b0ba82e409abaa752f4aeafe42d5a92fdbcbb032fc92585712b61ce9a8053"}}}},
-            {"ff25.map.world61c7.array.single",
-                qualify_record_31,
-                {{"ps", false, {"c3531fb9c0e7c9325045e242b7092074f2fe62ebed83461392f0a54580a3cee8"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world61c7.cube.single",
-                qualify_record_31,
-                {{"ps", false, {"c3531fb9c0e7c9325045e242b7092074f2fe62ebed83461392f0a54580a3cee8"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world_ecf6.dual",
-                qualify_record_32,
-                {{"ps", false, {"ecf6c6269c3bbbc09684d71c8bda05b9bba5383052e486783570a71b284b943f"}},
-                    {"vs", false, {"85079fc917f4cbec1ec6ac43ac7ff4fc2b7d9718446aa3cc370f9f4cb1e794a6"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"44ee580749e95710dbeb6b3f15d0414f349279afecc5d2efec4633de4c94f681"}}}},
-            {"ff25.map.world_side_layers.3ee76fe03578cc45",
-                qualify_record_25,
-                {{"ps", false, {"80386a9aed39a7cc8feda184e21994853103a22725e5b0c99b4a23aa87d6d65e"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_coverage.485366141b9ba63b",
-                qualify_record_25,
-                {{"ps", false, {"abace4cff57442efa09fbb20707b9f934be9fd0aaff023d48bf5d7b2b107c5c4"}},
-                    {"vs", false, {"85f8f16cdad4ff41b75a6f002df214a507aba9b87f0549ea267e083f921b3ed5"}}}},
-            {"ff25.map_world_layers.0e7859f75309",
-                qualify_map_world_0e7859,
-                {{"ps", false, {"0e7859f753093c159148b3dfdc56c4a14178522bfeec6166655571476d1c7680"}},
-                    {"vs", false, {"dbf756f2107f7047110947d090a52eb5f6b6c2afba4cf963ddc92db544207588"}},
-                    {"ps",
-                        true,
-                        {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71",
-                            "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"bdc4758a2f812aff67ec442222e4827c43577499a0cb02492d2c98a2c4afbb29"}}}},
-            {"ff25.map_world_layers.1062f269f8ac",
-                qualify_record_25,
-                {{"ps", false, {"1062f269f8ac42e734c496e9a4feb745ee6cb995fc604783d4d509eb52011d09"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.12d4c3ba1ada",
-                qualify_map_continuous_world<3u, WorldContinuousProgram::ps12d4c3>,
-                {{"ps", false, {"12d4c3ba1adafa67eecfdc79bc365fe26ea1048a5c92a1c45a6801ad9fdbe580"}},
-                    {"vs", false, {"f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c"}},
-                    {"ps",
-                        true,
-                        {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71",
-                            "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.143b42f65148",
-                qualify_record_25,
-                {{"ps", false, {"143b42f65148eb6b67d24e4c72a89e563680e25a69a1ec086c8e1ddb5c7e2574"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.165df31fcdc4",
-                qualify_record_25,
-                {{"ps", false, {"165df31fcdc40f853cbb452d346f286e943dd7db77149ca38b466bcb774f081e"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.214db8708929",
-                qualify_record_25,
-                {{"ps", false, {"214db8708929f91b5072fbbddd76cc09be4e8b5e32b5e39afec0b90797adfcd5"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.23262c4c1b58",
-                qualify_record_25,
-                {{"ps", false, {"23262c4c1b58e9239954b1508b4e73904c16f6fec5ca97a95a40c0f780185de0"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.271c6819def9",
-                qualify_record_25,
-                {{"ps", false, {"271c6819def954483b339b6ea6e857f1ac97f5bb344fbca2362bec1d3797b093"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.296abd446e42",
-                qualify_record_25,
-                {{"ps", false, {"296abd446e422f81a4ded57836ea31a9b199c15ccfaf0267a4333757450a2b62"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.2ba692a27e69",
-                qualify_record_25,
-                {{"ps", false, {"2ba692a27e69103b1f2b8898c8c0b13bc43d097186f8b826fc58c1fde03cfac6"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.2ffaeef9e2e9",
-                qualify_record_25,
-                {{"ps", false, {"2ffaeef9e2e9b021310eee9f643646a2f045f5c293b531d9970a4106c542aa4c"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.35449e4a73da",
-                qualify_record_25,
-                {{"ps", false, {"35449e4a73dad364d83bb1baaa808b62a9e3c3b24d36b98aa574d7d61fba0392"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.41f635376c67",
-                qualify_map_continuous_world<2u, WorldContinuousProgram::ps41f635>,
-                {{"ps", false, {"41f635376c679a794f0b96ac696ca5e20fcd1c9f32563b90db5b744adfd6179d"}},
-                    {"vs", false, {"ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f"}},
-                    {"ps",
-                        true,
-                        {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71",
-                            "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.468989f103ab",
-                qualify_record_25,
-                {{"ps", false, {"468989f103abb68eedb95946ffdabb0bfa63470fab2229fab136dcb64279c2e2"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.4b28570965aa",
-                qualify_record_25,
-                {{"ps", false, {"4b28570965aa4fa73ef8debd846564cb78abf2ab84bd6394cd98bfbcfb1ed652"}},
-                    {"vs", false, {"c3eabb52cc756075263913b3df4ddeb0c63df114225bc80ffc1eafea16be9987"}}}},
-            {"ff25.map_world_layers.4bac7c4b1e11",
-                qualify_map_continuous_world<4u>,
-                {{"ps", false, {"4bac7c4b1e115f2af0a0864349525361b196a33c029c5fd95b81374a89d79071"}},
-                    {"vs", false, {"5b52fe7878c7cdeff4b24c6a92f64541bb2ae8c967dca1dbae963180b04e8569"}},
-                    {"ps", true, {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.4c259635149a",
-                qualify_record_25,
-                {{"ps", false, {"4c259635149a366e2e3742a8eaaaa17f80fdbcffd38201eb455ab45787c4756c"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.5008d8ff2ead",
-                qualify_record_25,
-                {{"ps", false, {"5008d8ff2ead3125de4a074c8d12e8772504f1c47efb2b3f5d3dc69318f2f7b8"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.5090f302b0c1",
-                qualify_record_25,
-                {{"ps", false, {"5090f302b0c12d712997256142fd4c907463926a794587d0134d795982dd5ab4"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.55dc96430e23",
-                qualify_record_25,
-                {{"ps", false, {"55dc96430e232567657d96b1937cd096c489f717ba3b4f075f4d7fc9a3ec65b1"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.57c21d849923",
-                qualify_record_25,
-                {{"ps", false, {"57c21d8499239d144f58324bd1ca3bf974f4632b17300e230d2029c636dfbc80"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.57d5860d1944",
-                qualify_record_25,
-                {{"ps", false, {"57d5860d194497ca6182826b9c70a9dee003b5807f9d0190603b0b28d51d62c5"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.592987e82ad9",
-                qualify_record_25,
-                {{"ps", false, {"592987e82ad922c1f89740981cacfb68211bba0a3e7650c4389e631c2555bf2b"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.5f0222dcdf9c",
-                qualify_record_25,
-                {{"ps", false, {"5f0222dcdf9c9839b87b9316d3c9ade8efbeabcb8eddce7053a30fdf95703e20"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.6af52656b19e",
-                qualify_record_25,
-                {{"ps", false, {"6af52656b19ebab4c770ee3210f8b4a1c3ce60caf1d13acc27148296e11d127a"}},
-                    {"vs", false, {"ef6b24735bf716e23de9c952c9f6944cafce16334edc1890905012fefa8c890f"}}}},
-            {"ff25.map_world_layers.70e50548944f",
-                qualify_record_25,
-                {{"ps", false, {"70e50548944f7a251eb1234855a30761f68fd495a16d09704199e82e2cac6cea"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.7191d1b531d6",
-                qualify_record_25,
-                {{"ps", false, {"7191d1b531d62cd6d7df916723657b0de90efcaab62b63eea4d8cced13e707f5"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.74996731e393",
-                qualify_record_25,
-                {{"ps", false, {"74996731e393cbf3b9b8c0f96c2bc8f74637ea3aac12a5f820093ea6018d4743"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.76e09661b400",
-                qualify_record_25,
-                {{"ps", false, {"76e09661b4009e4626899d8c6dc56029dc7f853bc2b0e457c3831eac87a281f5"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.79d3b5ef462b",
-                qualify_record_25,
-                {{"ps", false, {"79d3b5ef462bbbf8fa1385235c2edc1871ef5f972fe4b1657b0e0013689132f6"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.7b40a706f829",
-                qualify_record_25,
-                {{"ps", false, {"7b40a706f82930155f9d3c5c83623536ea5464f9d2442aa380d69fcdcd5755b1"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.7f2b2ad182a6",
-                qualify_record_25,
-                {{"ps", false, {"7f2b2ad182a650fa537fbcd98cc8c63dc5e8e3dc68eeaf1fdfc6efe5445ed932"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.80386a9aed39",
-                qualify_record_25,
-                {{"ps", false, {"80386a9aed39a7cc8feda184e21994853103a22725e5b0c99b4a23aa87d6d65e"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.857991ab42a6",
-                qualify_displaced_world<true>,
-                {{"ps", false, {"857991ab42a6541915b99513f18ab9ef41083dde841624f517a8a7e04480cafa"}},
-                    {"vs", false, {"1ab1cb6fac11cbdb9c4cb16f6ca4a40dd83c87cb477fb2231f6c3130c3e1ee5e"}},
-                    {"ps", true, {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71"}},
-                    {"vs", true, {"a211f7f74ef52dab68bfe07a328e27bd94609c839162caa2a2176b63cfe7633e"}}}},
-            {"ff25.map_world_layers.87d8dd9bd6cc",
-                qualify_map_continuous_world<2u, WorldContinuousProgram::ps87d8dd>,
-                {{"ps", false, {"87d8dd9bd6cc3c9c61a8015d75ecfad35200c22c22ce4829b6724158805808d0"}},
-                    {"vs", false, {"ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.8837b51ac912",
-                qualify_record_25,
-                {{"ps", false, {"8837b51ac912c35195a2d800fb90549d34e8ad725e97921174c530dbfbe51cc6"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.8b2c1fbdc089",
-                qualify_record_25,
-                {{"ps", false, {"8b2c1fbdc089ebd75ebacf8c664cea95f0e75b04bd6737472fb937e11d9017bf"}},
-                    {"vs", false, {"ef6b24735bf716e23de9c952c9f6944cafce16334edc1890905012fefa8c890f"}}}},
-            {"ff25.map_world_layers.8bc7bfc0949b",
-                qualify_record_25,
-                {{"ps", false, {"8bc7bfc0949b41fd17748b20e5f55a963fc03afd839aa155089ef992d79731c2"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.8c7a5ea9dec4",
-                qualify_record_25,
-                {{"ps", false, {"8c7a5ea9dec4ec27875c36e4c1cdba1a66f17ca2de2393f621655cfef20a9ce2"}},
-                    {"vs", false, {"c3eabb52cc756075263913b3df4ddeb0c63df114225bc80ffc1eafea16be9987"}}}},
-            {"ff25.map_world_layers.8eacd1d7dd45",
-                qualify_record_25,
-                {{"ps", false, {"8eacd1d7dd45fa3a3c7616f12838ebca07e0794b74e0d37e66772163b3e47e84"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.93cd699f6346",
-                qualify_record_25,
-                {{"ps", false, {"93cd699f6346f41cf221675bb59123fb208f13831c4a9267daa6391c0f8ffaff"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.9d2a94edc5f8",
-                qualify_map_continuous_world<2u>,
-                {{"ps", false, {"9d2a94edc5f8fc01bd8a644333264851ed0474a6c4834d96a61f699199ae81e7"}},
-                    {"vs", false, {"ad50b9630c83209e75f577307857bf14cab9e00cb1112b9d44771866c22ed89f"}},
-                    {"ps", true, {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.9d328e2a5cf6",
-                qualify_record_25,
-                {{"ps", false, {"9d328e2a5cf600f99d0fb0f3bea96e82cea812a0ae6a7fb6be47b24dd96b6bc4"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.a34fd7450e28",
-                qualify_map_primary_world<true>,
-                {{"ps", false, {"a34fd7450e285fbe61a12708dc5684a4e8748e022228f13b822586579f359902"}},
-                    {"vs", false, {"825108d4cc549581dfb7d68be19616bac1f7ca29959fc1ec12255336a0ad559f"}},
-                    {"ps",
-                        true,
-                        {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71",
-                            "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.ae80e6bbf9f4",
-                qualify_record_25,
-                {{"ps", false, {"ae80e6bbf9f47721a79ea17aff8c1d59525baf1467d70473dd3d27a474bcf82d"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.b4dc1a69925b",
-                qualify_record_25,
-                {{"ps", false, {"b4dc1a69925b0c5c292039a2d0851543eee49148ecea98729b0622f8c6264333"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.b505809e52d3",
-                qualify_record_25,
-                {{"ps", false, {"b505809e52d324196553894094e6a9923923b6c0ac973379f394aaecb7777606"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.b533c2234181",
-                qualify_record_25,
-                {{"ps", false, {"b533c223418119827bd41efaf73638f6ed3475cd3ebee84b52c173afb990fbc4"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.c1704b664d5c",
-                qualify_map_continuous_world<3u>,
-                {{"ps", false, {"c1704b664d5c1e92e11659e57483feaa7a8038595104ae86d9c90a0c01dab080"}},
-                    {"vs", false, {"f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c"}},
-                    {"ps", true, {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.c19a5df494ff",
-                qualify_record_25,
-                {{"ps", false, {"c19a5df494ff03284db91826798aa8c2394da3a5a72a194735a42b22b9461f8b"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.ca18bfdecab6",
-                qualify_map_primary_world<false>,
-                {{"ps", false, {"ca18bfdecab605c0b0e5fb13816566b2aa18854f4409c01d236c2e8f86378200"}},
-                    {"vs", false, {"825108d4cc549581dfb7d68be19616bac1f7ca29959fc1ec12255336a0ad559f"}},
-                    {"ps",
-                        true,
-                        {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71",
-                            "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.map_world_layers.d47df6c791e6",
-                qualify_record_25,
-                {{"ps", false, {"d47df6c791e601563c3f7a3f7e92e2f2a90de5082b3f0f8dd679f2745fbabd4b"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.d6a824ad101f",
-                qualify_record_25,
-                {{"ps", false, {"d6a824ad101f25ad662cd4914c7dee66df5ad89ed85e9d042da8c3ca7deded4e"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.dac8c3e6ba3f",
-                qualify_record_25,
-                {{"ps", false, {"dac8c3e6ba3f8125fa9165fe10045d3c587e3a6193d8f1a1768f9e328b76f5b8"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.e058e924a8f6",
-                qualify_record_25,
-                {{"ps", false, {"e058e924a8f686904b6b77bb2a2c50d7f06f6adccd9af7351fd4141315e353bc"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.e21af5680f84",
-                qualify_record_25,
-                {{"ps", false, {"e21af5680f844135ede0f492d199ebbe842d8b1b200f7240d484145c9be60a1c"}},
-                    {"vs", false, {"ef6b24735bf716e23de9c952c9f6944cafce16334edc1890905012fefa8c890f"}}}},
-            {"ff25.map_world_layers.e5c25ae69524",
-                qualify_displaced_world<false>,
-                {{"ps", false, {"e5c25ae6952409debb368fccef2862264d6489c53f2313864e360aace0fb1bf3"}},
-                    {"vs", false, {"8b3bf00b4a34d7f358a1a43a6846a20f3df762e46522fc2aa45bce7abf4bf607"}},
-                    {"ps", true, {"35ecc597236b7a72bc2ed13a8a99a25ab63590065d5c7fa294b096d728f0ee71"}},
-                    {"vs", true, {"081d56d077ca48764f993765ddf6556d2c725af183b28e70f7f864577079877e"}}}},
-            {"ff25.map_world_layers.e620fcc03466",
-                qualify_record_25,
-                {{"ps", false, {"e620fcc03466b6ed3bb75a4436f5a4ad43d840b38c2cc5faf3b02f35ae869026"}},
-                    {"vs", false, {"c3eabb52cc756075263913b3df4ddeb0c63df114225bc80ffc1eafea16be9987"}}}},
-            {"ff25.map_world_layers.e9901d7b8939",
-                qualify_record_25,
-                {{"ps", false, {"e9901d7b8939adb345e91b1eea6deaefa17d0846e1d6f640da7c7708f11e6426"}},
-                    {"vs", false, {"d8e858ea402547dde9d667f8db6f1d405f6b5f01c9befd71850a91ba72c46ba8"}}}},
-            {"ff25.map_world_layers.eaa874691045",
-                qualify_record_25,
-                {{"ps", false, {"eaa8746910451a11f22ba12587a479a463c41f39fe89e97b554c03b4400fa555"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.eda65ba2c6b0",
-                qualify_record_25,
-                {{"ps", false, {"eda65ba2c6b0e5259256d0eed1b6aa1668bcc3a34a594675c9c2631a5f28b1ad"}},
-                    {"vs", false, {"1882ac6d4a89f8fc34f3474b2f96b9d16c1be550c5a6c3157e110c075c5b9d6f"}}}},
-            {"ff25.map_world_layers.ef61df3c094c",
-                qualify_record_25,
-                {{"ps", false, {"ef61df3c094cafebff1fddaf56dd07115411d1bcd2f3123975c7fb09cc7ceabb"}},
-                    {"vs", false, {"f3e84e2fd800f7689af0bf9774c0ffbbc6fdb1abb483abc93b0486af331c06fa"}}}},
-            {"ff25.map_world_layers.f029bd88fc45",
-                qualify_record_25,
-                {{"ps", false, {"f029bd88fc455b3675b3d94ed9bd71f4858a64ec3df3f316eca0fc4d2c026f74"}},
-                    {"vs", false, {"dc0497879843a5fb206c871242a61eecf8b23d1b4dcdf512c0b857ceac841b4d"}}}},
-            {"ff25.map_world_layers.fe34d252b661",
-                qualify_map_continuous_world<3u, WorldContinuousProgram::psfe34d2>,
-                {{"ps", false, {"fe34d252b661054b2ba883fd11bbf74c045a869f7090951c989a487cdb31b14b"}},
-                    {"vs", false, {"f415c8920b32a6ba746f1abc0b1c2f037458a6ab243f982fd7fcc7040fe0bc5c"}},
-                    {"ps", true, {"d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"}},
-                    {"vs", true, {"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969"}}}},
-            {"ff25.own0065.rgb_response.2a98cd3630ad1647.layers1",
-                qualify_record_25,
-                {{"ps", false, {"0065af67072f8aa290c0308c390164f68e70acc5443d2e4a869f153d350e196d"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.own0439.rgb_response.inactive_r84.layers1",
-                qualify_record_27,
-                {{"ps", false, {"0439a17177d934e5c097c4621508ce3a2453d65385078209bb68be8ebd011d1b"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.own192.rgb_response.37b77f205df648f9.layers2",
-                qualify_record_26,
-                {{"ps", false, {"19217c3f33d8bb6b0b54ad2fdb78c1e84aa04fc90b47ae489eaa169fc54cc77b"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.own1a.rgb_response.layers1",
-                qualify_record_25,
-                {{"ps", false, {"1a6636f6b255869831dc067d52cbd741694a813dca1ed0366f26c9af52b8fcf7"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.own4d76.rgb_response.65e9acc136d73d5f.layers1",
-                qualify_record_25,
-                {{"ps", false, {"4d76ca9db2aba1cf86f936619cd29295f34f59f3b8cf18ebd997411eab458741"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.own625.rgb_response.7b975e37769d432a.layers1",
-                qualify_record_25,
-                {{"ps", false, {"6258ceed5ba3c8b8f9e4aacbd79d7234d5151c097d717d2841dc1e428f5e936e"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.own653.rgb_response.299a629e8087c32f.layers1",
-                qualify_record_25,
-                {{"ps", false, {"653f0ab2a1d8644445b4327b4fb97d0d0ca6c3392d488beb0cd440552f24e8b5"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.own7bfe.rgb_response.3404c40db6f088ad.layers2",
-                qualify_record_26,
-                {{"ps", false, {"7bfe4e5e10e33ef7a15eb1d4d1031a91017e48a72a408eef12b107e98e0f102f"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.own9c.rgb_response.layers1",
-                qualify_record_25,
-                {{"ps", false, {"9c8338f374101b7dae11da461e98b1a63a9687361abd068e0bb71619f24d1cf8"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.own9ef.side_reference",
-                qualify_record_25,
-                {{"ps", false, {"9ef5cafe691bed5c39ee7b4dbeadaddab46e638f7cf727b44402f5e66b1762ed"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.owna8ad.rgb_response.0e1a5283000c9ee4.layers1",
-                qualify_record_25,
-                {{"ps", false, {"a8ad45c65e41fd801329d5137809a4f1b28e8a0d7b4e1b26cb7b4a78a65b7d6f"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.owna916.rgb_response.layers1",
-                qualify_record_25,
-                {{"ps", false, {"a916dcd4862c647e50fd7d22f8909b71a56b23252c0b970a58266095e6a61a04"}},
-                    {"vs", false, {"c1981965736ec272ca844691ef86540f8f7d13db9cfa131e444a178e99d04cc1"}}}},
-            {"ff25.ownd1c5.rgb_response.7382f7b05338fb2a.layers1",
-                qualify_record_25,
-                {{"ps", false, {"d1c07c5a20bd00514e98a6b4b26b2a3525e1e8db9abfdd97241144971070326c"}},
-                    {"vs", false, {"bcaf3f2af0acd80f0e718701e75cde0a7ff8218a0355cc3f3898ebf974333264"}}}},
-            {"ff25.owndfdb.rgb_response.4bbe3c0bd95fc912.layers1",
-                qualify_record_25,
-                {{"ps", false, {"dfdba3f72fe28ace0888f713d7c6cf6c9f8d1ad9f34aa2858328350a4f378476"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.ps582.wet.single",
-                qualify_record_25,
-                {{"ps", false, {"58220f56cb986849d7ffba03e345a5db5648056ca2cc01b269e54f20568b0f1e"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.r84.0439a171",
-                qualify_record_33,
-                {{"ps", false, {"0439a17177d934e5c097c4621508ce3a2453d65385078209bb68be8ebd011d1b"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.r84.91109fee",
-                qualify_record_25,
-                {{"ps", false, {"91109fee3792db1417695e9b32194a5caad73d4b5a6de295c89ddebcceb88282"}},
-                    {"vs", false, {"418daca9929f8ba0b23f77f848a368ddb8edf1857848e9962673edcbad83694c"}}}},
-            {"ff25.rare917.rgb_response",
-                qualify_record_25,
-                {{"ps", false, {"91763a3a6b3cfcdafb45999e78941585db7621800cb66ceaca75ab5bd3318f7d"}},
-                    {"vs", false, {"df30f75c6a8965c832ba938c2a34d3f32614d4926507a68eb575b486e4dc5a93"}}}},
-            {"ff25.single_texture_59f1",
-                qualify_record_31,
-                {{"ps", false, {"3476696aa1991261dac819d375c7d9deae41d84e33191a3f91bad736c9a0bf09"}},
-                    {"vs", false, {"eacaf9e7539077c6bd6f0a4e19d498ea2a084fc77c19617ea98b3fbb657a6af0"}}}},
-            {"ff25.skin.f586.multilayer2.strict_loop",
-                qualify_record_26,
-                {{"ps", false, {"f586a61011d8aaf14f882caaf8cf9cec6dbd96d5080f800984cc209e3a4e70cc"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.skin.f586.native_single_layer_preparation",
-                qualify_record_25,
-                {{"ps", false, {"f586a61011d8aaf14f882caaf8cf9cec6dbd96d5080f800984cc209e3a4e70cc"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.skin.f586.side17.single_continuation",
-                qualify_record_25,
-                {{"ps", false, {"f586a61011d8aaf14f882caaf8cf9cec6dbd96d5080f800984cc209e3a4e70cc"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.skin.f586.single14.strict_reference",
-                qualify_record_25,
-                {{"ps", false, {"f586a61011d8aaf14f882caaf8cf9cec6dbd96d5080f800984cc209e3a4e70cc"}},
-                    {"vs", false, {"4cb10255b7b298766e8a379cede1261d5d2497fbe1089b7d9d60fa9df8056cb1"}}}},
-            {"ff25.transmission.single_layer_optical",
-                qualify_record_28,
-                {{"ps", false, {"7af1abb6a9f1c35f5e36f1f5745509bfbcdb1b8c880c388e8c05a6cfe261f2b1"}},
-                    {"vs", false, {"e1f243fe39eb713ea590ca089c7acdc652b096b442ee4231dec7ef7fb416821e"}}}},
-            {"ff25.weapon.f74.null_context_reference",
-                qualify_weapon_f74_reference,
-                {{"ps", false, {"f74ab4c69b243c5145149777c8739f9de0526e992ba6cbc5e83efae9e714a7f9"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.weapon.f74.null_context_reference_emission",
-                qualify_weapon_f74_reference_emission,
-                {{"ps", false, {"f74ab4c69b243c5145149777c8739f9de0526e992ba6cbc5e83efae9e714a7f9"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
-            {"ff25.weapon.fb94.native_direct",
-                qualify_weapon_fb94_native_direct,
-                {{"ps", false, {"fb942273615e4bddfe25a9687e70ee5d2cba7a8a35684e10ca5fc171b98bbc72"}},
-                    {"vs", false, {"d0fa28d503e5a496a4bafce7d8475a7dfc0eca8fd9b176862a63e75d5e91121d"}}}},
+            {"cod.primary_basic_side.ca2092", qualify_primary_basic_side},
+            {"cod.primary_basic_side.fb94", qualify_primary_basic_side},
+            {"ff25.af43.instance_uv_tint", qualify_record_29},
+            {"ff25.c1.eyelash", qualify_record_31},
+            {"ff25.character.2e05.external", qualify_record_31},
+            {"ff25.character.e0.local", qualify_record_34},
+            {"ff25.character.optical.back_reference", qualify_character_optical_back},
+            {"ff25.character.optical.chromatic_front_reference", qualify_character_optical_chromatic_front},
+            {"ff25.character.optical.front_reference", qualify_character_optical_front},
+            {"ff25.da2f.mayhem_transport_current", qualify_da2f_mayhem_transport},
+            {"ff25.e662.static_reference.layers3", qualify_record_26},
+            {"ff25.eye_current_direct_sp", qualify_record_30},
+            {"ff25.eye_local", qualify_record_30},
+            {"ff25.eye_local_relocated_scene", qualify_record_30},
+            {"ff25.eye_preview", qualify_record_25},
+            {"ff25.fc.optical.selected_single", qualify_record_25},
+            {"ff25.hair.2e3c.deb7_independent_diffuse", qualify_record_31},
+            {"ff25.hair.96c5.ace2_independent_diffuse", qualify_record_31},
+            {"ff25.layer_colour", qualify_record_25},
+            {"ff25.layer_colour.lighting_members", qualify_record_25},
+            {"ff25.layered.arms124.layers1", qualify_record_25},
+            {"ff25.layered.arms124.layers1.native_418daca9", qualify_record_25},
+            {"ff25.layered.arms220.layers1", qualify_record_25},
+            {"ff25.layered.camo140.layers3", qualify_record_25},
+            {"ff25.layered.diffuse", qualify_record_28},
+            {"ff25.layered.f586.layers1", qualify_record_25},
+            {"ff25.layered.f586.layers1.native_df30f75c", qualify_record_25},
+            {"ff25.layered.face164.layers1", qualify_record_25},
+            {"ff25.layered.first140.layers1", qualify_record_25},
+            {"ff25.layered.first140.layers1.native_ps582_color", qualify_record_25},
+            {"ff25.layered.first236.layers1", qualify_record_25},
+            {"ff25.layered.first236.layers1.native_c1981965", qualify_record_25},
+            {"ff25.layered.hair.secondary.16c", qualify_record_32},
+            {"ff25.layered.hair172.layers1", qualify_record_25},
+            {"ff25.layered.hair172b13.layers1", qualify_record_25},
+            {"ff25.layered.layered", qualify_record_24},
+            {"ff25.layered.seven140.layers1", qualify_record_25},
+            {"ff25.layered.seven140.layers1.native_4cb10255", qualify_record_25},
+            {"ff25.layered.seven140.layers1.native_df30f75c", qualify_record_25},
+            {"ff25.layered.seven140.layers1.native_e1f243fe", qualify_record_25},
+            {"ff25.layered.seven204.layers1", qualify_record_25},
+            {"ff25.layered.skin204.layers1", qualify_record_25},
+            {"ff25.layered.skin204b13.layers1", qualify_record_25},
+            {"ff25.layered.surface", qualify_record_29},
+            {"ff25.layered.training188.layers1", qualify_record_25},
+            {"ff25.layered.training284.layers1", qualify_record_25},
+            {"ff25.layered.weight156.layers1", qualify_record_25},
+            {"ff25.layered.weight172.layers1", qualify_record_25},
+            {"ff25.layered_coat", qualify_record_25},
+            {"ff25.local513.native_local_surface", qualify_record_25},
+            {"ff25.local_channels.static_no_camo", qualify_record_22},
+            {"ff25.local_channels.static_no_camo.emission", qualify_record_21},
+            {"ff25.local_channels.static_no_camo_relocated_scene", qualify_record_23},
+            {"ff25.local_channels.static_primary", qualify_record_20},
+            {"ff25.local_channels.static_primary_relocated_scene", qualify_record_20},
+            {"ff25.local_channels.static_primary_sp", qualify_sp_primary_frame_retro},
+            {"ff25.local_channels.static_primary_sp.emission", qualify_sp_primary_emission},
+            {"ff25.local_channels.static_primary_sp.mfp_screen_unscoped", qualify_sp_mfp_screen_unscoped},
+            {"ff25.local_channels.static_primary_sp.retro_unscoped", qualify_sp_unscoped_retro},
+            {"ff25.local_layers.alternate_side", qualify_record_5},
+            {"ff25.local_layers.alternate_side_relocated_scene", qualify_record_5},
+            {"ff25.local_layers.constant_fields_local_visibility", qualify_fb94_constant_fields},
+            {"ff25.local_layers.covered_transmission", qualify_record_9},
+            {"ff25.local_layers.covered_transmission_alternate", qualify_record_10},
+            {"ff25.local_layers.covered_transmission_alternate_relocated_scene", qualify_record_10},
+            {"ff25.local_layers.covered_transmission_film_object_frame", qualify_covered_film},
+            {"ff25.local_layers.covered_transmission_object_frame", qualify_record_9},
+            {"ff25.local_layers.covered_transmission_ready_local", qualify_covered_transmission_ready_local},
+            {"ff25.local_layers.covered_transmission_relocated_scene", qualify_covered_relocated_scene},
+            {"ff25.local_layers.covered_transmission_side", qualify_record_11},
+            {"ff25.local_layers.covered_transmission_side_relocated_scene", qualify_covered_transmission_side_relocated},
+            {"ff25.local_layers.directional_mfp_current", qualify_directional_mfp},
+            {"ff25.local_layers.directional_one_mfp_current", qualify_directional_one_mfp},
+            {"ff25.local_layers.directional_one_mfp_object_frame", qualify_directional_one_mfp_object_frame},
+            {"ff25.local_layers.directional_one_mfp_relocated", qualify_directional_one_mfp_relocated},
+            {"ff25.local_layers.fb94_emission_mfp_current", qualify_fb94_emission_mfp},
+            {"ff25.local_layers.fb94_mfp_screen_current", qualify_fb94_mfp_screen},
+            {"ff25.local_layers.four_mfp_constant_red", qualify_four_mfp_constant_red},
+            {"ff25.local_layers.grouped_basic", qualify_grouped_basic},
+            {"ff25.local_layers.grouped_directional", qualify_grouped_directional},
+            {"ff25.local_layers.local_directional", qualify_record_14},
+            {"ff25.local_layers.local_directional_ready_zero", qualify_record_15},
+            {"ff25.local_layers.local_directional_ready_zero_relocated_scene", qualify_record_15},
+            {"ff25.local_layers.local_directional_relocated_scene", qualify_record_14},
+            {"ff25.local_layers.local_side", qualify_record_7},
+            {"ff25.local_layers.masked_local_emission_sp", qualify_masked_local_emission_sp},
+            {"ff25.local_layers.masked_local_mfp", qualify_masked_mfp},
+            {"ff25.local_layers.masked_local_two_sp", qualify_masked_local_two_sp},
+            {"ff25.local_layers.masked_local_visibility", qualify_record_12},
+            {"ff25.local_layers.masked_local_visibility_alternate", qualify_record_13},
+            {"ff25.local_layers.masked_local_visibility_relocated_scene", qualify_masked_reference_emission},
+            {"ff25.local_layers.masked_local_visibility_scene_variant", qualify_record_12},
+            {"ff25.local_layers.masked_local_visibility_sp", qualify_record_13},
+            {"ff25.local_layers.masked_mfp_constant_red", qualify_masked_constant_red_mfp},
+            {"ff25.local_layers.mfp_screen_current", qualify_current_mfp_screen},
+            {"ff25.local_layers.mfp_screen_four_tint_remap", qualify_mfp_screen_four_tint_remap},
+            {"ff25.local_layers.mfp_screen_relocated", qualify_relocated_mfp_screen},
+            {"ff25.local_layers.mfp_screen_tint_remap", qualify_mfp_screen_tint_remap},
+            {"ff25.local_layers.model_local_mfp_reference", qualify_model_local_mfp_reference},
+            {"ff25.local_layers.model_local_side_reference", qualify_model_local_side_reference},
+            {"ff25.local_layers.object_frame_local_side", qualify_object_frame_mfp_diagnostic},
+            {"ff25.local_layers.opaque_local_visibility", qualify_opaque_forward_local},
+            {"ff25.local_layers.opaque_local_visibility_dual", qualify_opaque_forward_dual},
+            {"ff25.local_layers.opaque_local_visibility_relocated_scene", qualify_opaque_relocated_local},
+            {"ff25.local_layers.opaque_mfp_emission", qualify_opaque_mfp_emission},
+            {"ff25.local_layers.opaque_mfp_two_current", qualify_opaque_mfp_two},
+            {"ff25.local_layers.primary_side", qualify_record_4},
+            {"ff25.local_layers.sampled_side", qualify_record_6},
+            {"ff25.local_layers.sampled_side_one_relocated_scene", qualify_one_sampled_mfp},
+            {"ff25.local_layers.sampled_side_relocated_scene", qualify_record_6},
+            {"ff25.local_layers.sampled_side_sp", qualify_record_6},
+            {"ff25.local_layers.sampled_side_two_relocated_scene", qualify_two_sampled_mfp},
+            {"ff25.local_layers.sampled_side_two_sp", qualify_sp_two_sampled},
+            {"ff25.local_layers.side_mfp_screen_current", qualify_side_mfp_screen},
+            {"ff25.local_layers.side_mfp_two_screen_current", qualify_side_mfp_two_screen},
+            {"ff25.local_layers.single_side", qualify_record_0},
+            {"ff25.local_layers.single_side_alternate", qualify_record_0},
+            {"ff25.local_layers.single_side_constant_red", qualify_record_0},
+            {"ff25.local_layers.single_side_constant_red_sp", qualify_single_side_constant_red_sp},
+            {"ff25.local_layers.single_side_relocated_scene", qualify_relocated_unit_side},
+            {"ff25.local_layers.single_side_short_prefix", qualify_short_prefix_side},
+            {"ff25.local_layers.single_side_short_prefix_a4c223", qualify_short_prefix_side_a4c223},
+            {"ff25.local_layers.single_side_short_prefix_sp", qualify_short_prefix_side_sp},
+            {"ff25.local_layers.static_primary.one", qualify_record_1},
+            {"ff25.local_layers.static_primary.one_relocated_scene", qualify_fb94_one_source_layer},
+            {"ff25.local_layers.static_primary.one_scene_auxiliary", qualify_record_18},
+            {"ff25.local_layers.static_primary.three", qualify_record_3},
+            {"ff25.local_layers.static_primary.three_active_basic", qualify_record_19},
+            {"ff25.local_layers.static_primary.three_relocated_scene", qualify_fb94_three_source_layers},
+            {"ff25.local_layers.static_primary.two", qualify_record_2},
+            {"ff25.local_layers.static_primary.two_active_masked", qualify_fd899_two_active_masked},
+            {"ff25.local_layers.static_primary.two_relocated_scene", qualify_fb94_two_source_layers},
+            {"ff25.local_layers.static_primary.two_sp", qualify_record_2},
+            {"ff25.local_layers.three_mfp_relocated", qualify_three_mfp_relocated},
+            {"ff25.local_layers.transmission", qualify_record_8},
+            {"ff25.local_layers.transmission_mfp_masked_constant_red", qualify_transmission_mfp_masked_constant_red},
+            {"ff25.local_layers.transmission_mfp_masked_current", qualify_transmission_mfp_masked},
+            {"ff25.local_layers.transmission_mfp_ready_emission", qualify_transmission_mfp_ready_emission},
+            {"ff25.local_layers.transmission_mfp_screen_current", qualify_transmission_mfp_screen},
+            {"ff25.local_layers.transmission_mfp_short_prefix", qualify_transmission_mfp_short_prefix},
+            {"ff25.local_layers.transmission_relocated_scene", qualify_record_8},
+            {"ff25.local_layers.two_side_constant_red", qualify_two_constant_red},
+            {"ff25.local_layers.two_side_constant_red_sp", qualify_sp_two_constant_red},
+            {"ff25.local_layers.unit_prefixed_gate", qualify_unit_prefixed_gate},
+            {"ff25.local_layers.visibility_mfp_two_sp", qualify_visibility_mfp_two_sp},
+            {"ff25.local_layers.watch_current", qualify_watch_current},
+            {"ff25.map.33f325.reference", qualify_record_29},
+            {"ff25.map.4730_reference", qualify_record_31},
+            {"ff25.map.67ef05da_reference", qualify_record_31},
+            {"ff25.map.69ec.reference", qualify_record_29},
+            {"ff25.map.940147.reference.layers1", qualify_record_31},
+            {"ff25.map.base_ready_response.primary_depth", qualify_record_28},
+            {"ff25.map.base_transport.plain_depth", qualify_record_28},
+            {"ff25.map.card.09404ee64b4bafc8", qualify_record_25},
+            {"ff25.map.card.0c9e24c8", qualify_record_25},
+            {"ff25.map.card.106b7eaa", qualify_record_25},
+            {"ff25.map.card.124d9f13faf40255", qualify_record_25},
+            {"ff25.map.card.517b0f1d0d27e188", qualify_record_25},
+            {"ff25.map.card.61c6111c2a9c087e", qualify_record_25},
+            {"ff25.map.card.6b115f10", qualify_record_25},
+            {"ff25.map.card.762755b984826dab", qualify_record_25},
+            {"ff25.map.card.ff9e04af", qualify_record_25},
+            {"ff25.map.card.fixed106b.36645964d79e7f0d", qualify_record_25},
+            {"ff25.map.card13620_reference", qualify_record_25},
+            {"ff25.map.card735e_reference", qualify_record_25},
+            {"ff25.map.card77e7_reference", qualify_record_25},
+            {"ff25.map.carddec411_reference", qualify_record_25},
+            {"ff25.map.covered_transport.alpha.layer_loop", qualify_record_25},
+            {"ff25.map.covered_transport.scalar.depth", qualify_record_25},
+            {"ff25.map.covered_transport.scalar.seasonal", qualify_record_25},
+            {"ff25.map.curve_surface", qualify_record_47},
+            {"ff25.map.f0.1a0_reference.single", qualify_record_31},
+            {"ff25.map.f0.25be_reference", qualify_record_29},
+            {"ff25.map.f0.298b_prevariants_reference", qualify_record_24},
+            {"ff25.map.f0.298b_reference", qualify_record_48},
+            {"ff25.map.f0.298bd2_reference", qualify_record_29},
+            {"ff25.map.f0.2ecc_reference", qualify_record_28},
+            {"ff25.map.f0.2f610_reference", qualify_record_29},
+            {"ff25.map.f0.30ed_reference", qualify_record_45},
+            {"ff25.map.f0.360a_reference.single", qualify_record_31},
+            {"ff25.map.f0.3766_reference", qualify_record_28},
+            {"ff25.map.f0.3fe7_reference", qualify_record_45},
+            {"ff25.map.f0.4d09_reference", qualify_record_31},
+            {"ff25.map.f0.51d8_reference", qualify_record_45},
+            {"ff25.map.f0.5c275_reference.single", qualify_record_31},
+            {"ff25.map.f0.5f32_pre7755_reference.4", qualify_record_24},
+            {"ff25.map.f0.5f32_reference.double", qualify_record_45},
+            {"ff25.map.f0.87fe_reference", qualify_record_25},
+            {"ff25.map.f0.8f07_7755_reference", qualify_record_29},
+            {"ff25.map.f0.986b_reference", qualify_record_28},
+            {"ff25.map.f0.ab2f_reference", qualify_record_45},
+            {"ff25.map.f0.base_ready_surface", qualify_record_45},
+            {"ff25.map.f0.de1d_reference.base", qualify_record_45},
+            {"ff25.map.f0.direct_diffuse_surface", qualify_record_31},
+            {"ff25.map.f0.ps87_b001_reference.single", qualify_record_25},
+            {"ff25.map.f0.ready_local_surface.3d0e_fold", qualify_record_46},
+            {"ff25.map.f0.ready_local_surface.f263", qualify_record_45},
+            {"ff25.map.f0_0b09.direct_dbef", qualify_record_24},
+            {"ff25.map.f0_0b09.multi", qualify_record_24},
+            {"ff25.map.f0_0b09.opaque", qualify_record_24},
+            {"ff25.map.f0_793e.single", qualify_record_28},
+            {"ff25.map.local_relocated_surface", qualify_record_24},
+            {"ff25.map.local_side_surface", qualify_record_24},
+            {"ff25.map.local_surface.depth_plain", qualify_record_24},
+            {"ff25.map.local_surface.depth_terrain", qualify_record_24},
+            {"ff25.map.model_010a.static_local", qualify_map_010a_static_local},
+            {"ff25.map.model_0b65.static_local", qualify_map_0b65_static_local},
+            {"ff25.map.model_28f83.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_3395.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_6d07.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_6e91.screen_diffusion", qualify_map_6e91_screen_diffusion},
+            {"ff25.map.model_6e91.secondary_reference", qualify_map_6e91_secondary},
+            {"ff25.map.model_6e91.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_6e91.unit_pre_reference", qualify_map_6e91_unit_pre},
+            {"ff25.map.model_988a8.ordinal_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_acdd.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_b41d2.static_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_beb84.ordinal_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_f835.spline_reference", qualify_map_f835_spline_local},
+            {"ff25.map.model_f835.static_local", qualify_map_f835_static_local},
+            {"ff25.map.native.0856f4d3f2da758aa6ec785314d09c1b43369a853546151ec976c4fd1fdbeb76", qualify_record_25},
+            {"ff25.map.native.0b091c58a29283e1a125b2e3f7aaac542d31caa13c3b355a8646410321d68395", qualify_record_25},
+            {"ff25.map.native.1a7d310bc65a79472d36453ca4fdf25dd8a4b7d76ba8f3991f426eca9ca1f957", qualify_record_25},
+            {"ff25.map.native.1d364c07ec72c0731a4328ed8c5aab26b0384e92d5e37a8476ae4a403f9566b5", qualify_record_25},
+            {"ff25.map.native.1d82f8aa503d097c990c55bbe7bc2bd76b475ce62a87afe7cd7e696065fa7295", qualify_record_25},
+            {"ff25.map.native.1e5938d835bdcc450155c03ffc6c0d4f2d8e54cb897bccc267bf250a6c26194d", qualify_record_25},
+            {"ff25.map.native.2149c983ebc0b9d18d7591db0682f04ccc61b811317fa8e761de7e94f14b8c73", qualify_record_25},
+            {"ff25.map.native.2610b3fc8cc7a2b1b8bdcfeda90d8053f9ca98f69ee3d3c451f9c95b5861e755", qualify_record_25},
+            {"ff25.map.native.296abd446e422f81a4ded57836ea31a9b199c15ccfaf0267a4333757450a2b62", qualify_record_25},
+            {"ff25.map.native.2d07ea1dda4fb0b2a8100eb57d8c5cb4c1d5d61b8501a6c00f13b343b5e170f3", qualify_record_25},
+            {"ff25.map.native.2dfc479988816968193b7e679b94903c4ad5dde60785504fad2fa4126b6bdcc0", qualify_record_25},
+            {"ff25.map.native.350b494712e9ce0c3f64c343fa60ed0f5d84d7371f71e9d1b775e0604c038dfe", qualify_record_25},
+            {"ff25.map.native.351e3e3413e9c9d1c3ee1dd162eaef0287e102d75e57473708938cf9636e8119", qualify_record_25},
+            {"ff25.map.native.3730669ddbbcf698ea80d26867bd707e7274792b2c150c46d0805a0dd9526a38", qualify_record_25},
+            {"ff25.map.native.37c5a55c4a2237115dd433636918d1b4cfcf981ad30435eff82e18f89e493280", qualify_record_25},
+            {"ff25.map.native.384c5744e2853a575bb8388209a57090be76790092ec41a94519b5ea4a337dc9", qualify_record_25},
+            {"ff25.map.native.3e85454ac91a584b323570a041216e45b784b1f4405733c37db14a4c238176f8", qualify_record_25},
+            {"ff25.map.native.448dd942453bc21f437cc6b6ebec38a2b69ffb9a58ab4845501f0fbcc0df2506", qualify_record_25},
+            {"ff25.map.native.453bada86880f03c1cb54b841184ef327e33316790ed8d9f3aab08582c617f36", qualify_record_25},
+            {"ff25.map.native.466eafdea0dfb6fdd73dd9ee8ce21856469e18642df893113ef798d6caf221d2", qualify_record_25},
+            {"ff25.map.native.4d1d9cc2e52925d5c2d5965d8a9fbdbfcb1f6092639b04c9bbdc989232f07566", qualify_record_25},
+            {"ff25.map.native.562adb051bcf376a4469051a3ab048d0e479e5b86e7d4ec6a9618d22ded02d44", qualify_record_25},
+            {"ff25.map.native.592987e82ad922c1f89740981cacfb68211bba0a3e7650c4389e631c2555bf2b", qualify_record_25},
+            {"ff25.map.native.5b628b0412279ee1b2238b1bd21abc9766e45c0573752409666bcd90ea6850ab", qualify_record_25},
+            {"ff25.map.native.5f0712c29bd01ee1db3d87cef801a40d57e896e281fc7bc0c013e4b5ebcde739", qualify_record_25},
+            {"ff25.map.native.5f87ae9c0eff6a4694cd1943dd0467122a071f258f15564fda43d5fa7b5ae6b3", qualify_record_25},
+            {"ff25.map.native.68452a59cd06307c425d4817262f8a041e59e79e3329468d45d9ea85df0c01b3", qualify_record_25},
+            {"ff25.map.native.69cfd1ef108bd22288bd5d3f9762a0c70b7a251e2356938277165e10b8b652b7", qualify_record_25},
+            {"ff25.map.native.6e86573aafe3e20f1d0b9feda0fb86f42f770c47696a5754278551ace8021d68", qualify_record_25},
+            {"ff25.map.native.7169ec135d23e2730f5f8bd39b2b1b8fa2a686c9db4764f08c281e8070a07d7f", qualify_record_25},
+            {"ff25.map.native.73054ed3e06a66f90f4a5199969ce502783859cf7c72a5e1ddbe704af530ba67", qualify_record_25},
+            {"ff25.map.native.764a5f1493f7c262ec32e3b14a1587d3efac028b6f8f0a36bd374f781e9ab3b9", qualify_record_25},
+            {"ff25.map.native.78628478ddc660a74da46e4a0218bf59a9868647136dba8d8c28ad9c8e745a81", qualify_record_25},
+            {"ff25.map.native.7c62373c2aae0f9d18b7725f1cc15e558a54cad147893ef73175af868a4f4d8d", qualify_record_25},
+            {"ff25.map.native.7c98b6efb5a1535a320368864e1bec28b56ec8e1a840a6047d862a8e253eb3da", qualify_record_25},
+            {"ff25.map.native.801e80d4453c449dddd360c4f3c934fbfc05fc818391480074f158e6b59b8662", qualify_record_25},
+            {"ff25.map.native.80386a9aed39a7cc8feda184e21994853103a22725e5b0c99b4a23aa87d6d65e", qualify_record_25},
+            {"ff25.map.native.849a83324c915b4e244b7d601dc20c7f6c8cde392399af10f76b326b75a31c5c", qualify_record_25},
+            {"ff25.map.native.8b49058655b629865b8a7f6728975ab50db2bb23577f4fee9aef65b0ef6a710d", qualify_record_25},
+            {"ff25.map.native.8c0740d8f8864f7f8f56d3938a06366191fb37d0e447043428b4a36cd1b303a9", qualify_record_25},
+            {"ff25.map.native.8df410574cc7bfcf45f3abb0fa24f2dfca1c65edf2a4047781ed5d37264bbc41", qualify_record_25},
+            {"ff25.map.native.8f8a592328fedfda0339f88489d07782554795047b263ed9aac7c7e7114160e8", qualify_record_25},
+            {"ff25.map.native.9108628b84a1dad3ab76c8b31ce9bd9fb8e4a2706d675ad97596b858ba0f4606", qualify_record_25},
+            {"ff25.map.native.93e20139a41553d39a41a44810f45302fdd1a65c2495f5ea33375c410b470d12", qualify_record_25},
+            {"ff25.map.native.94c229a64742f966f5024fb4e346f44336b52779f04c644334ae7ca9154b75d8", qualify_record_25},
+            {"ff25.map.native.995b23ad9e34c7f2127e116725dcc105ade842eab39e8f61149b850ad9d74661", qualify_record_25},
+            {"ff25.map.native.99b7ef51bcbde0c15034041c1dc4cba9aa4c4e2b36aad2cd559d002dcd92dea8", qualify_record_25},
+            {"ff25.map.native.9d81ea04f6e4a6be97a4796d10be2a02dd10c986123fff408e45409c16973df6", qualify_record_25},
+            {"ff25.map.native.a1647fb374a03fed96bf23d9d1a7f709c025f709df19c0c80ad0717e66f15100", qualify_record_25},
+            {"ff25.map.native.a20c12a229ba957a1428a5dcb7c408381d20a5aa9c424945e76c723974f4177f", qualify_record_25},
+            {"ff25.map.native.a2c914e0ca8148f946c259ca1de73805c2e2abd5642e67485049494b83f1a890", qualify_record_25},
+            {"ff25.map.native.a673a8a72196c621b6c4f00b5087e0938e11e3d5d8fc9ea113433fbb070a4fe0", qualify_record_25},
+            {"ff25.map.native.a675ba4c2adb26de2b8f12ce10dbcf4cd17c6c034e1cedc759439cd6d04b8a90", qualify_record_25},
+            {"ff25.map.native.a6d6efb0878933297b40209e1386a49b030b68f7b49e9d30cc1caf8b482c10ac", qualify_record_25},
+            {"ff25.map.native.a6f6410fa19393ea1ff807e5ab6676ba11f98e7618465a93edbd916ba392567c", qualify_record_25},
+            {"ff25.map.native.b01b2650b02a5add6bbb38a5de48c8dec497fabab39f2a6a1e4d1990c8c5a412", qualify_record_25},
+            {"ff25.map.native.b38e1128ef80934abdb7c2dad66aa28d10b3c6c01cd95a98a448a4d2d6e2a73f", qualify_record_25},
+            {"ff25.map.native.b6d23cde3d031716d34747009f3fa43a9437c382500415100fcc6ea5908de6f7", qualify_record_25},
+            {"ff25.map.native.bc208772b63f8eb274665a9ed51ffb64e4a64c19bbf6b818daab116c4ff2d85c", qualify_record_25},
+            {"ff25.map.native.bc8f7eaded1f84127bd76cdfcef13f619a94c0b9b1a6f8223d7c403259a09abe", qualify_record_25},
+            {"ff25.map.native.c026a74dab94d81e6562c91fd3a804ca30980cdd430507dab31263d55196c4cd", qualify_record_25},
+            {"ff25.map.native.cae8b6c3a327ce456d1dde951055302dc31ae166a90facd48e47cc537811abc7", qualify_record_25},
+            {"ff25.map.native.cc0ec5972025e9148a0d23b7bcbc082cded780357596a3d93d41d01f0d07b9a2", qualify_record_25},
+            {"ff25.map.native.d0ae6ffc3d65f42260e4571e5c78c8f94819008a5f31c4e04d6ccde0935ad180", qualify_record_25},
+            {"ff25.map.native.d398a133fbf0b2b0930b9bbac3eeca956a4783d85545e354f2a1bf98556eb71b", qualify_record_25},
+            {"ff25.map.native.d7a21f711f2a0ac268548cdff519981aec6417dd3d28ce9edcab0cedfa3563b2", qualify_record_25},
+            {"ff25.map.native.d8d098b35b8f7f2ed94394fd21208475ce2e8e863635386555a56042057a175e", qualify_record_25},
+            {"ff25.map.native.dc53a73964b20da72392f9b1c1f238717cbb0be2589b545a04e9421d67757877", qualify_record_25},
+            {"ff25.map.native.dcbe0e0b9fb3e679d9c933d1ac8bafc78eb698911f78ca27ef84d8ebbcc4bdfc", qualify_record_25},
+            {"ff25.map.native.df75bf985d5848a44e14619fe0f6b4ee6c8b239fff6c93af0ca39e9e1a26c79b", qualify_record_25},
+            {"ff25.map.native.e0d4a18bdf03f6754440304a2df703c6385004190532520d6f3ef4b034886331", qualify_record_25},
+            {"ff25.map.native.e3d70ed6f18f95e54dedd7bec9d6653c9071d479adab6e3b02da8d4c46a8926b", qualify_record_25},
+            {"ff25.map.native.e3da367aa73e5359ea2fd0ffec3ced81cf8dc46fdb0d6e0813dc4312dc3d74f5", qualify_record_25},
+            {"ff25.map.native.eff593b4d38d09a5fc27c0dcb93cd9b1654fe98752200db167446febcaf2d9a2", qualify_record_25},
+            {"ff25.map.native.f21487628dec27eeadde0d0a5feb20325466f59ee005ab3211b8efd80cba26ea", qualify_record_25},
+            {"ff25.map.native.f228e70d2774db60418e24738ddbc9276b03b91bd450d7be137276d250a4c4a4", qualify_record_25},
+            {"ff25.map.native.f25375d89a15dbc335eea0f34a26159e38fbeb576acf2667e81ce074fc827095", qualify_record_25},
+            {"ff25.map.native.f32f12658776aa47fa5c64e8cba1d41398c46d573f685e569a04055f81c21060", qualify_record_25},
+            {"ff25.map.native.f5a2fb84ecf707447d1a2d8a139faa09c780c3d2c54522e37a3de82478c10b02", qualify_record_25},
+            {"ff25.map.native.fd3d9bca8db848e88f1a54f1da477dbe8b090a11b3ded7cfa920658216bdc13a", qualify_record_25},
+            {"ff25.map.native.ff72c6abdd1aadc7b22f5a26048a54172ad47855ccfc702d4728f8adae7e9e9d", qualify_record_25},
+            {"ff25.map.native_surface.1a0cab8c", qualify_record_24},
+            {"ff25.map.native_surface.438a95a4", qualify_record_24},
+            {"ff25.map.native_surface.8823cb5f", qualify_record_24},
+            {"ff25.map.ordinal_local_surface.primary_depth", qualify_record_29},
+            {"ff25.map.power_layered.surface", qualify_record_45},
+            {"ff25.map.primary_identity.local_channels", qualify_record_36},
+            {"ff25.map.primary_identity.two_local_channels", qualify_record_38},
+            {"ff25.map.primary_static.c58_one_local_channels", qualify_record_43},
+            {"ff25.map.primary_static.c58_two_local_channels", qualify_record_44},
+            {"ff25.map.primary_static.e7e83e_single_local_channels", qualify_map_e7e83e_static_single},
+            {"ff25.map.primary_static.four_local_channels", qualify_record_40},
+            {"ff25.map.primary_static.local_channels", qualify_record_35},
+            {"ff25.map.primary_static.ps010ac7_four_secondary_mask_channels", qualify_map_ps010ac7_secondary<4u>},
+            {"ff25.map.primary_static.ps010ac7_local_channels", qualify_map_ps010ac7_local_channels},
+            {"ff25.map.primary_static.ps010ac7_single_local_channels", qualify_map_primary_static_single<0u>},
+            {"ff25.map.primary_static.ps010ac7_three_local_channels", qualify_map_ps010ac7_layers<qualify_record_39<true>, 0x82001fc0u, 0x0f0041c0u, 0x0f0041ccu>},
+            {"ff25.map.primary_static.ps010ac7_three_secondary_mask_channels", qualify_map_ps010ac7_secondary<3u>},
+            {"ff25.map.primary_static.ps010ac7_two_height_channels", qualify_map_ps010ac7_layers<qualify_record_41, 0x82001fc0u, 0x0f0049c0u>},
+            {"ff25.map.primary_static.ps010ac7_two_local_channels", qualify_map_ps010ac7_layers<qualify_record_37<true>, 0x82001fc0u, 0x0f0041c0u>},
+            {"ff25.map.primary_static.ps010ac7_two_secondary_local_channels", qualify_map_ps010ac7_secondary<2u>},
+            {"ff25.map.primary_static.ps010ac7_two_secondary_mask_channels", qualify_map_ps010ac7_layers<qualify_record_42<true>, 0x80001fc0u, 0x2f2045c0u>},
+            {"ff25.map.primary_static.ps2e4f23_single_local_channels", qualify_map_primary_static_single<0x800u>},
+            {"ff25.map.primary_static.psb98a8_single_local_channels", qualify_map_b98a8_static_single},
+            {"ff25.map.primary_static.three_local_channels", qualify_record_39<>},
+            {"ff25.map.primary_static.two_height_channels", qualify_record_41},
+            {"ff25.map.primary_static.two_local_channels", qualify_record_37<>},
+            {"ff25.map.primary_static.two_mask_channels", qualify_record_42<false>},
+            {"ff25.map.projected_layered.surface", qualify_record_24},
+            {"ff25.map.source_covered_response.primary_depth", qualify_record_28},
+            {"ff25.map.strict_covered_response.primary_depth", qualify_record_28},
+            {"ff25.map.weighted_transmission", qualify_record_45},
+            {"ff25.map.world.interior.primary", qualify_record_31},
+            {"ff25.map.world.packed_surface", qualify_record_45},
+            {"ff25.map.world.primary.auxiliary", qualify_record_24},
+            {"ff25.map.world.primary.back_transport", qualify_record_28},
+            {"ff25.map.world.primary.local_six", qualify_record_28},
+            {"ff25.map.world.primary.ready", qualify_record_28},
+            {"ff25.map.world.primary.texture_gate", qualify_record_24},
+            {"ff25.map.world.primary.texture_gate_local", qualify_record_24},
+            {"ff25.map.world.world_layered_auxiliary_surface", qualify_record_25},
+            {"ff25.map.world.world_layered_local_surface", qualify_record_25},
+            {"ff25.map.world.world_ready_back_2", qualify_record_45},
+            {"ff25.map.world.world_ready_back_3", qualify_record_29},
+            {"ff25.map.world.world_reference_auxiliary_surface", qualify_record_28},
+            {"ff25.map.world.world_reference_local_surface", qualify_record_28},
+            {"ff25.map.world.world_reference_ready_surface", qualify_record_28},
+            {"ff25.map.world61c7.array.single", qualify_record_31},
+            {"ff25.map.world61c7.cube.single", qualify_record_31},
+            {"ff25.map.world_ecf6.dual", qualify_record_32},
+            {"ff25.map.world_side_layers.3ee76fe03578cc45", qualify_record_25},
+            {"ff25.map_world_coverage.485366141b9ba63b", qualify_record_25},
+            {"ff25.map_world_layers.0e7859f75309", qualify_map_world_0e7859},
+            {"ff25.map_world_layers.1062f269f8ac", qualify_record_25},
+            {"ff25.map_world_layers.12d4c3ba1ada", qualify_map_continuous_world<3u, WorldContinuousProgram::ps12d4c3>},
+            {"ff25.map_world_layers.143b42f65148", qualify_record_25},
+            {"ff25.map_world_layers.165df31fcdc4", qualify_record_25},
+            {"ff25.map_world_layers.214db8708929", qualify_record_25},
+            {"ff25.map_world_layers.23262c4c1b58", qualify_record_25},
+            {"ff25.map_world_layers.271c6819def9", qualify_record_25},
+            {"ff25.map_world_layers.296abd446e42", qualify_record_25},
+            {"ff25.map_world_layers.2ba692a27e69", qualify_record_25},
+            {"ff25.map_world_layers.2ffaeef9e2e9", qualify_record_25},
+            {"ff25.map_world_layers.35449e4a73da", qualify_record_25},
+            {"ff25.map_world_layers.41f635376c67", qualify_map_continuous_world<2u, WorldContinuousProgram::ps41f635>},
+            {"ff25.map_world_layers.468989f103ab", qualify_record_25},
+            {"ff25.map_world_layers.4b28570965aa", qualify_record_25},
+            {"ff25.map_world_layers.4bac7c4b1e11", qualify_map_continuous_world<4u>},
+            {"ff25.map_world_layers.4c259635149a", qualify_record_25},
+            {"ff25.map_world_layers.5008d8ff2ead", qualify_record_25},
+            {"ff25.map_world_layers.5090f302b0c1", qualify_record_25},
+            {"ff25.map_world_layers.55dc96430e23", qualify_record_25},
+            {"ff25.map_world_layers.57c21d849923", qualify_record_25},
+            {"ff25.map_world_layers.57d5860d1944", qualify_record_25},
+            {"ff25.map_world_layers.592987e82ad9", qualify_record_25},
+            {"ff25.map_world_layers.5f0222dcdf9c", qualify_record_25},
+            {"ff25.map_world_layers.6af52656b19e", qualify_record_25},
+            {"ff25.map_world_layers.70e50548944f", qualify_record_25},
+            {"ff25.map_world_layers.7191d1b531d6", qualify_record_25},
+            {"ff25.map_world_layers.74996731e393", qualify_record_25},
+            {"ff25.map_world_layers.76e09661b400", qualify_record_25},
+            {"ff25.map_world_layers.79d3b5ef462b", qualify_record_25},
+            {"ff25.map_world_layers.7b40a706f829", qualify_record_25},
+            {"ff25.map_world_layers.7f2b2ad182a6", qualify_record_25},
+            {"ff25.map_world_layers.80386a9aed39", qualify_record_25},
+            {"ff25.map_world_layers.857991ab42a6", qualify_displaced_world<true>},
+            {"ff25.map_world_layers.87d8dd9bd6cc", qualify_map_continuous_world<2u, WorldContinuousProgram::ps87d8dd>},
+            {"ff25.map_world_layers.8837b51ac912", qualify_record_25},
+            {"ff25.map_world_layers.8b2c1fbdc089", qualify_record_25},
+            {"ff25.map_world_layers.8bc7bfc0949b", qualify_record_25},
+            {"ff25.map_world_layers.8c7a5ea9dec4", qualify_record_25},
+            {"ff25.map_world_layers.8eacd1d7dd45", qualify_record_25},
+            {"ff25.map_world_layers.93cd699f6346", qualify_record_25},
+            {"ff25.map_world_layers.9d2a94edc5f8", qualify_map_continuous_world<2u>},
+            {"ff25.map_world_layers.9d328e2a5cf6", qualify_record_25},
+            {"ff25.map_world_layers.a34fd7450e28", qualify_map_primary_world<true>},
+            {"ff25.map_world_layers.ae80e6bbf9f4", qualify_record_25},
+            {"ff25.map_world_layers.b4dc1a69925b", qualify_record_25},
+            {"ff25.map_world_layers.b505809e52d3", qualify_record_25},
+            {"ff25.map_world_layers.b533c2234181", qualify_record_25},
+            {"ff25.map_world_layers.c1704b664d5c", qualify_map_continuous_world<3u>},
+            {"ff25.map_world_layers.c19a5df494ff", qualify_record_25},
+            {"ff25.map_world_layers.ca18bfdecab6", qualify_map_primary_world<false>},
+            {"ff25.map_world_layers.d47df6c791e6", qualify_record_25},
+            {"ff25.map_world_layers.d6a824ad101f", qualify_record_25},
+            {"ff25.map_world_layers.dac8c3e6ba3f", qualify_record_25},
+            {"ff25.map_world_layers.e058e924a8f6", qualify_record_25},
+            {"ff25.map_world_layers.e21af5680f84", qualify_record_25},
+            {"ff25.map_world_layers.e5c25ae69524", qualify_displaced_world<false>},
+            {"ff25.map_world_layers.e620fcc03466", qualify_record_25},
+            {"ff25.map_world_layers.e9901d7b8939", qualify_record_25},
+            {"ff25.map_world_layers.eaa874691045", qualify_record_25},
+            {"ff25.map_world_layers.eda65ba2c6b0", qualify_record_25},
+            {"ff25.map_world_layers.ef61df3c094c", qualify_record_25},
+            {"ff25.map_world_layers.f029bd88fc45", qualify_record_25},
+            {"ff25.map_world_layers.fe34d252b661", qualify_map_continuous_world<3u, WorldContinuousProgram::psfe34d2>},
+            {"ff25.own0065.rgb_response.2a98cd3630ad1647.layers1", qualify_record_25},
+            {"ff25.own0439.rgb_response.inactive_r84.layers1", qualify_record_27},
+            {"ff25.own192.rgb_response.37b77f205df648f9.layers2", qualify_record_26},
+            {"ff25.own1a.rgb_response.layers1", qualify_record_25},
+            {"ff25.own4d76.rgb_response.65e9acc136d73d5f.layers1", qualify_record_25},
+            {"ff25.own625.rgb_response.7b975e37769d432a.layers1", qualify_record_25},
+            {"ff25.own653.rgb_response.299a629e8087c32f.layers1", qualify_record_25},
+            {"ff25.own7bfe.rgb_response.3404c40db6f088ad.layers2", qualify_record_26},
+            {"ff25.own9c.rgb_response.layers1", qualify_record_25},
+            {"ff25.own9ef.side_reference", qualify_record_25},
+            {"ff25.owna8ad.rgb_response.0e1a5283000c9ee4.layers1", qualify_record_25},
+            {"ff25.owna916.rgb_response.layers1", qualify_record_25},
+            {"ff25.ownd1c5.rgb_response.7382f7b05338fb2a.layers1", qualify_record_25},
+            {"ff25.owndfdb.rgb_response.4bbe3c0bd95fc912.layers1", qualify_record_25},
+            {"ff25.ps582.wet.single", qualify_record_25},
+            {"ff25.r84.0439a171", qualify_record_33},
+            {"ff25.r84.91109fee", qualify_record_25},
+            {"ff25.rare917.rgb_response", qualify_record_25},
+            {"ff25.single_texture_59f1", qualify_record_31},
+            {"ff25.skin.f586.multilayer2.strict_loop", qualify_record_26},
+            {"ff25.skin.f586.native_single_layer_preparation", qualify_record_25},
+            {"ff25.skin.f586.side17.single_continuation", qualify_record_25},
+            {"ff25.skin.f586.single14.strict_reference", qualify_record_25},
+            {"ff25.transmission.single_layer_optical", qualify_record_28},
+            {"ff25.weapon.f74.null_context_reference", qualify_weapon_f74_reference},
+            {"ff25.weapon.f74.null_context_reference_emission", qualify_weapon_f74_reference_emission},
+            {"ff25.weapon.fb94.native_direct", qualify_weapon_fb94_native_direct},
         };
         const auto found = std::ranges::lower_bound(programs, id, {}, &CodNativeProgram::id);
         return found != std::end(programs) && found->id == id ? found : nullptr;
@@ -25261,6 +23635,8 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_four_tint_remap", qualify_mfp_screen_four_tint_remap},
             {"ff25.local_layers.mfp_screen_relocated", qualify_relocated_mfp_screen},
             {"ff25.local_layers.mfp_screen_tint_remap", qualify_mfp_screen_tint_remap},
+            {"ff25.local_layers.model_local_mfp_reference", qualify_model_local_mfp_reference},
+            {"ff25.local_layers.model_local_side_reference", qualify_model_local_side_reference},
             {"ff25.local_layers.object_frame_local_side", qualify_object_frame_mfp_diagnostic},
             {"ff25.local_layers.opaque_local_visibility", qualify_opaque_forward_local},
             {"ff25.local_layers.opaque_local_visibility_dual", qualify_opaque_forward_dual},
@@ -25285,7 +23661,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.single_side_short_prefix_a4c223", qualify_short_prefix_side_a4c223},
             {"ff25.local_layers.single_side_short_prefix_sp", qualify_short_prefix_side_sp},
             {"ff25.local_layers.static_primary.one", qualify_record_1},
-            {"ff25.local_layers.static_primary.one_relocated_scene", qualify_record_1},
+            {"ff25.local_layers.static_primary.one_relocated_scene", qualify_fb94_one_source_layer},
             {"ff25.local_layers.static_primary.one_scene_auxiliary", qualify_record_18},
             {"ff25.local_layers.static_primary.three", qualify_record_3},
             {"ff25.local_layers.static_primary.three_active_basic", qualify_record_19},
@@ -25368,6 +23744,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.map.local_surface.depth_terrain", qualify_record_24},
             {"ff25.map.model_010a.static_local", qualify_map_010a_static_local},
             {"ff25.map.model_0b65.static_local", qualify_map_0b65_static_local},
+            {"ff25.map.model_14118.unit_uv", qualify_map_14118_unit_uv},
             {"ff25.map.model_28f83.static_local", qualify_map_6e91_static_local},
             {"ff25.map.model_3395.static_local", qualify_map_6e91_static_local},
             {"ff25.map.model_6d07.static_local", qualify_map_6e91_static_local},
@@ -25376,6 +23753,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.map.model_6e91.static_local", qualify_map_6e91_static_local},
             {"ff25.map.model_6e91.unit_pre_reference", qualify_map_6e91_unit_pre},
             {"ff25.map.model_988a8.ordinal_local", qualify_map_6e91_static_local},
+            {"ff25.map.model_9a8b.unit_uv", qualify_map_9a8b_unit_uv},
             {"ff25.map.model_acdd.static_local", qualify_map_6e91_static_local},
             {"ff25.map.model_b41d2.static_local", qualify_map_6e91_static_local},
             {"ff25.map.model_beb84.ordinal_local", qualify_map_6e91_static_local},

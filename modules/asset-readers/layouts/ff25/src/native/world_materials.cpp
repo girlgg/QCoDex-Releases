@@ -14,10 +14,7 @@ namespace qcodex::asset_readers::ff25::native {
             serialization::Binary bytes;
         };
         struct Shader {
-            std::string stage, stream_state;
-            std::optional<std::string> dxbc_sha256;
-            std::uint32_t bytecode_size = 0;
-            std::optional<std::uint32_t> dxbc_size;
+            std::string stage, key;
         };
         struct Array {
             std::uint32_t offset = 0, stride = 0, count = 0;
@@ -91,19 +88,19 @@ namespace qcodex::asset_readers::ff25::native {
             return pass &&
                 std::ranges::any_of(pass->shaders,
                     [&](const auto &v) {
-                return v && v->stage == "ps" && v->dxbc_sha256 == ps;
+                return v && v->stage == "ps" && v->key == ps;
             }) &&
                 std::ranges::any_of(pass->shaders, [&](const auto &v) {
-                return v && v->stage == "vs" && v->dxbc_sha256 == vs;
+                return v && v->stage == "vs" && v->key == vs;
             });
         };
         // 此处只选真实帧 producer；字段、技术请求与全部图像仍由独立 programme 再资格。
         eligible = exact(4u,
-                       "f835d7e8cd6fb47fbb7f50a717addc71a681ea6b087092f2ae87da11c965ef88",
-                       "df88fc2399c03ab14751ce2ed89c0aa8485a6f2bba19c69855eee4bb11e12940") &&
+                       "6123ead3399c8402",
+                       "35f935b23177091a") &&
             exact(0u,
-                "b001c2c48ca3892f9a1eac7513c0efb3e6306de34f90d1801f9f5164f296e046",
-                "309e7dc18d599d7cd3352950793b999f19057946b999a6a183aec6d3b3ae7f86");
+                "14f0a6158fa3b8b0",
+                "2298106bb6a320e1");
         return true;
     }
     bool MaterialReader::bind_spline_reference(asset::MeshData &mesh,
@@ -316,18 +313,17 @@ namespace qcodex::asset_readers::ff25::native {
         if (shaders.size() != 5 || shaders[2] || shaders[3] || shaders[4]) {
             return true;
         }
-        const auto shader = [&](std::size_t index, const char *stage, const char *hash, std::uint32_t size) {
+        const auto shader = [&](std::size_t index, std::string_view stage, std::string_view key) {
             const auto &value = shaders[index];
-            return value && value->stage == stage && value->stream_state == "local" && value->dxbc_sha256 == hash &&
-                value->bytecode_size == size && value->dxbc_size == size;
+            return !key.empty() && value && value->stage == stage && value->key == key;
         };
         // 该片段只打包水面法线和 UV，供独立水面阶段读取。MP 和 SP 的原始
         // TechSet 还使用一种顶点变体，常量和顶点绑定指令随变体变化。
         const bool water_body_vertex =
-            shader(0, "vs", "f60dcf62a1689f3bb31dae39dc6c00b9ceeced3e233013262c901556522765d3", 4864);
+            shader(0, "vs", "4414a2b9ef3f90d7");
         if ((!water_body_vertex &&
-                !shader(0, "vs", "4234bede7506f5ada84e584bc904cfa397df7a2bd1afc42c13edb538432b1540", 4708)) ||
-            !shader(1, "ps", "3c44e69e48d00b6db6f06c924d90bbd7092caff734018e28698c56d32d368aee", 2444)) {
+                !shader(0, "vs", "")) ||
+            !shader(1, "ps", "0eae0dbb80f18467")) {
             return true;
         }
         constexpr std::array<std::uint8_t, 64> binders = {2,

@@ -6,9 +6,11 @@
 
 namespace qcodex::asset_readers::ff25::native {
     struct MaterialGlobalImageRequest {
-        std::string slot, shader;
+        std::string slot;
+        /// @brief 原生阶段键，或独立 resolve 使用的原生图像键（image: 命名空间）。
+        std::string owner_key;
         std::uint32_t resource;
-        /// @brief 精确原生 shader 所属的代码纹理编号域；空值保留原有输入声明。
+        /// @brief 代码纹理所属的原生来源配置；空值使用未分域的声明。
         std::string source_profile;
     };
     bool validate_material_image_plan(

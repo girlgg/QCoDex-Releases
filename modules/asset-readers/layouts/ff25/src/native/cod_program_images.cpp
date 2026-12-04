@@ -22455,6 +22455,8 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_four_tint_remap", textures_0, banks_0, {}, {}, false},
             {"ff25.local_layers.mfp_screen_relocated", textures_0, banks_0, {}, {}, false},
             {"ff25.local_layers.mfp_screen_tint_remap", textures_0, banks_0, {}, {}, false},
+            {"ff25.local_layers.model_local_mfp_reference", textures_0, banks_0, {}, {}, false},
+            {"ff25.local_layers.model_local_side_reference", textures_0, banks_0, {}, {}, false},
             {"ff25.local_layers.object_frame_local_side", textures_0, banks_0, {}, {}, false},
             {"ff25.local_layers.opaque_local_visibility", textures_0, banks_0, {}, {}, false},
             {"ff25.local_layers.opaque_local_visibility_dual", textures_0, banks_0, {}, {}, false},

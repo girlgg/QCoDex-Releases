@@ -1069,9 +1069,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     const auto size = static_cast<std::size_t>(ref.extra & 0xffffff);
                     const auto alignment = (ref.extra >> 48) & 0x3f;
                     if ((1ull << alignment) > alignments[logical_stream]) {
+                        // 材质根布局选择错误时，数组字节可能落在描述符位置。保留对齐门并否决本布局。
                         operation_failure = failure(0x1f31f50,
                             8,
-                            "invalid_input",
+                            kind == 10 ? "unsupported_layout" : "invalid_input",
                             qcodex::localization::message(
                                 "message.context.reference_alignment_exponent_is_unsupported") +
                                 std::format(

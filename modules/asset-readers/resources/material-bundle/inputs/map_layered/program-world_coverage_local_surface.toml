@@ -116,16 +116,16 @@ coverage_only = true
 required = true
 
 [[data.coverage]]
-shader = "25136b84730551a2779b330c620072536daf4a710eb65fa1c9de64165a9c9a30"
-vertex = "31e0035bde5bea898ef3402b93d00cc5b20344a6ef599702232638415df26a60"
+shader = ""
+vertex = ""
 kind = 1
 
 [[data.passes]]
 technique = 0
 
 [data.passes.shaders]
-ps = "25136b84730551a2779b330c620072536daf4a710eb65fa1c9de64165a9c9a30"
-vs = "31e0035bde5bea898ef3402b93d00cc5b20344a6ef599702232638415df26a60"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"

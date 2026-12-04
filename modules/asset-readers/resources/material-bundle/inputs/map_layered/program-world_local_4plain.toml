@@ -335,38 +335,38 @@ view = "native"
 required = true
 
 [[data.coverage]]
-shader = "0f1d68af68be240fedb1548c0188c1ad7bd10165ba4bb30b082ff54fe6abb946"
-vertex = "b4bb688330d7fc7634a62d31131ce5d0f98f8e2736d24d3d54b0a1de55a09884"
+shader = ""
+vertex = ""
 kind = 1
 
 [[data.coverage]]
-shader = "2342bdb84ccc5fc53ae1cda1d805e75ae8908d02c28d171418bf23235b0d54ad"
-vertex = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+shader = ""
+vertex = ""
 kind = 2
 
 [[data.coverage]]
-shader = "ab76485af99a1a12e2a3071e4502ff187200a8d456c5d99d2e1c1ac65dcf9213"
-vertex = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+shader = ""
+vertex = ""
 kind = 3
 
 [[data.passes]]
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "d755def1e3ed47e5be8c64d2e007fd83a30ea9bb065a07cf1de146353c65c40d"
-vs = "5890afa594f58cdba95e8258ee0109cb311f5a4252b23bf84aede24a73cd12ac"
+ps = "5e38c98f0b122cb2"
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "0f1d68af68be240fedb1548c0188c1ad7bd10165ba4bb30b082ff54fe6abb946"
-vs = "b4bb688330d7fc7634a62d31131ce5d0f98f8e2736d24d3d54b0a1de55a09884"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "2342bdb84ccc5fc53ae1cda1d805e75ae8908d02c28d171418bf23235b0d54ad"
-vs = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "ab76485af99a1a12e2a3071e4502ff187200a8d456c5d99d2e1c1ac65dcf9213"
-vs = "3df0aecdd0a6e08bf56843620369676d2a92eca70a63c346f42484009986cb17"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"

@@ -2,7 +2,7 @@
 SurfaceLitAttributes evaluate_material(Surface s) {
     SurfaceLitAttributes a = qcm_local_layers_evaluate(s);
     if ((params.l0_words.x & 0x8000u) != 0u) {
-        qcm_F323Uv uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s.uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
         float4 side = sample_l0_side(uv.value);
         precise float film_source = (params.l0_words.x & 0x01000000u) != 0u ? 1.0 : side.b;
         precise float scale = qcm_f323_half_lo(params.l0_r87.w);

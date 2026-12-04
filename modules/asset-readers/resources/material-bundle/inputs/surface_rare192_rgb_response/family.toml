@@ -114,14 +114,14 @@ coverage_only = true
 
 [[data.coverage]]
 
-shader = "b588dae16ed77f5bea48970f75e6a19c574c70cb9271b9def7548897996b6528"
-vertex = "f66d21efbe9939dc966449585cce06caf3d460a2b76644cc95a9a9ed86f77750"
+shader = ""
+vertex = "7e7d08a785205668"
 kind = 1
 
 [[data.coverage]]
 
-shader = "3a643f6f3da5314177f22cda6c3c1107e1a422b393c67e2b23fca48470886432"
-vertex = "f66d21efbe9939dc966449585cce06caf3d460a2b76644cc95a9a9ed86f77750"
+shader = "6f37b0f8e4f3c59e"
+vertex = "7e7d08a785205668"
 kind = 2
 
 [[data.local_images]]

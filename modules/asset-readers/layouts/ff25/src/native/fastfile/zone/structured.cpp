@@ -448,15 +448,65 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
             }
+            std::size_t modifier_offset = 0x30;
             if (v.size == 280) {
                 if (!c.asset_pointer(v, 0x28, 398, 0x1f2eb00, operation_failure)) {
                     return false;
                 }
+
+                std::uint64_t envelope_slot, compact_modifier_slot, expanded_modifier_slot;
+                if (!c.field<std::uint64_t>(v, 0x30, envelope_slot, operation_failure, 0x1d6f2a0) ||
+                    !c.field<std::uint64_t>(v, 0x38, compact_modifier_slot, operation_failure, 0x1eba280) ||
+                    !c.field<std::uint64_t>(v, 0x40, expanded_modifier_slot, operation_failure, 0x1d6f2a0)) {
+                    return false;
+                }
+                if (!envelope_slot && !compact_modifier_slot && !expanded_modifier_slot) {
+                    return true;
+                }
+
+                // 旧 MP 0x1f2dc1b / SP 0x1f0311b 从 +0x38 读取修饰器引用。
+                // 现装 MP 也会在两个旧槽均为空时从 +0x40 复用已登记的 16 字节修饰器项。
+                // 名称池分支只用原生低 60 位索引，串行标志位 61/62 不改变池键。
+                constexpr auto serialized_payload = (1ull << 63) | (1ull << 60);
+                const auto compact_modifier_key = compact_modifier_slot & token_mask;
+                const auto expanded_modifier_key = expanded_modifier_slot & token_mask;
+                std::uint64_t evidence_key = 0;
+                std::size_t evidence_offset = 0;
+                if (compact_modifier_key && !(compact_modifier_slot & serialized_payload) &&
+                    !c.data.name_pool.contains(compact_modifier_key)) {
+                    evidence_key = compact_modifier_key;
+                    evidence_offset = 0x38;
+                } else if (!envelope_slot && !compact_modifier_slot && expanded_modifier_key &&
+                    !(expanded_modifier_slot & serialized_payload)) {
+                    const auto modifier = c.data.name_pool.find(expanded_modifier_key);
+                    if (modifier != c.data.name_pool.end() && modifier->second.size == 16) {
+                        evidence_key = expanded_modifier_key;
+                        evidence_offset = 0x40;
+                    }
+                }
+                bool current_layout_verified = false;
+                if (evidence_key) {
+                    diagnostics::Failure visibility_failure;
+                    current_layout_verified =
+                        c.require_state("name_pool", evidence_key, visibility_failure, evidence_offset);
+                    if (!current_layout_verified && visibility_failure.code != "dependency_unresolved") {
+                        operation_failure = std::move(visibility_failure);
+                        return false;
+                    }
+                }
+
+                // 0x1d6f2a0 / 0x2104af0 在 +0x30 接入包络，并于 +0x40 读取修饰器。
+                const bool has_envelope =
+                    current_layout_verified || c.alternative(WireLayout::soundbank_envelope_properties);
+                if (has_envelope && !c.asset_pointer(v, 0x30, sound_hdr_envelope_kind, 0x1d70260, operation_failure)) {
+                    return false;
+                }
+                modifier_offset = has_envelope ? 0x40 : 0x38;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> operation_checked_value;
             return array(c,
                 v,
-                v.size == 280 ? 0x38 : 0x30,
+                modifier_offset,
                 1,
                 16,
                 true,
@@ -484,8 +534,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (!ref.inline_data) {
                 return true;
             }
+            const std::size_t size = c.alternative(WireLayout::soundbank_properties) ? 280 : 288;
             std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-            if (!c.read(c.alternative(WireLayout::soundbank_properties) ? 280 : 288, read_1, operation_failure)) {
+            if (!c.read(size, read_1, operation_failure)) {
                 return false;
             }
             const auto [data, recurse] = read_1;
@@ -681,7 +732,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
         bool modifier(Context &c, View v, diagnostics::Failure &operation_failure) {
-            for (std::size_t slot = 32; slot <= 112; slot += 16) {
+            // 当前 MP 两个加载入口 0x1d7c580、0x210df40 均读取 0xd8 字节根和七组参数。
+            const bool expanded_root = v.size == 216;
+            const std::size_t end_parameters = expanded_root ? 0x90 : 0x80;
+            for (std::size_t slot = 0x20; slot < end_parameters; slot += 0x10) {
                 qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
                 if (!c.subview(v, slot, 16, read_1, operation_failure, 0x1ec6740)) {
                     return false;
@@ -690,54 +744,60 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
             }
-            std::uint64_t v_field_136_value;
-            if (!c.field<std::uint64_t>(v, 136, v_field_136_value, operation_failure, 0x1ec6740)) {
+            const std::size_t table_offset = end_parameters + 8;
+            std::uint64_t table_pointer;
+            if (!c.field<std::uint64_t>(v, table_offset, table_pointer, operation_failure, 0x1ec6740)) {
                 return false;
             }
-            if (v_field_136_value) {
-                std::int32_t read_2;
-                if (!c.field<std::int32_t>(v, 128, read_2, operation_failure, 0x1ec6740)) {
+            if (table_pointer) {
+                std::int32_t table_count;
+                if (!c.field<std::int32_t>(v, end_parameters, table_count, operation_failure, 0x1ec6740)) {
                     return false;
                 }
-                const auto count = static_cast<std::size_t>(static_cast<std::int64_t>(read_2));
-                if (!data_reference(c, v, 136, count, 40, false, 0x1ec6740, operation_failure)) {
+                const auto count = static_cast<std::size_t>(static_cast<std::int64_t>(table_count));
+                if (!data_reference(c, v, table_offset, count, 40, false, 0x1ec6740, operation_failure)) {
                     return false;
                 }
             }
 
-            std::uint64_t read_4;
-            if (!c.field<std::uint64_t>(v, 184, read_4, operation_failure, 0x1ec6740)) {
+            const std::size_t group_offset = expanded_root ? 0xc8 : 0xb8;
+            std::uint64_t group_pointer;
+            if (!c.field<std::uint64_t>(v, group_offset, group_pointer, operation_failure, 0x1ec6740)) {
                 return false;
             }
-            if (read_4) {
-                if (!data_reference(c,
-                        v,
-                        184,
-                        1,
-                        c.alternative(WireLayout::modifier_tables) ? 224 : 208,
-                        false,
-                        0x1ec6740,
-                        operation_failure,
-                        modifier_group)) {
+            if (group_pointer) {
+                // 新版分组由原生读取入口 0x1d7b970、0x210d550 固定为 0x100 字节。
+                const std::size_t group_size =
+                    expanded_root ? 256 : (c.alternative(WireLayout::modifier_tables) ? 224 : 208);
+                if (!data_reference(
+                        c, v, group_offset, 1, group_size, false, 0x1ec6740, operation_failure, modifier_group)) {
                     return false;
                 }
             }
 
             return data_reference(c,
                 v,
-                192,
+                group_offset + 8,
                 1,
                 24,
                 false,
                 0x1ec6740,
                 operation_failure,
-                [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
+                [expanded_root](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
                 std::uint64_t read_1;
                 if (!c.field<std::uint64_t>(row, 16, read_1, operation_failure, 0x1ec6ef0)) {
                     return false;
                 }
                 if (!read_1) {
                     return true;
+                }
+
+                if (expanded_root) {
+                    std::uint8_t count;
+                    if (!c.field<std::uint8_t>(row, 0xf, count, operation_failure, 0x1d7cdd0)) {
+                        return false;
+                    }
+                    return data_reference(c, row, 16, count, 24, false, 0x1d7cdd0, operation_failure);
                 }
 
                 std::uint8_t read_2;
@@ -2996,12 +3056,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
             return true;
         }
-        bool weapon_tuning_row(Context &c, View row, diagnostics::Failure &operation_failure) {
-            if (!script_remap(c, row, 16, 0x1f01de0, operation_failure)) {
-                return false;
-            }
-
-            if (!script_remap(c, row, 20, 0x1f01de0, operation_failure)) {
+        bool weapon_tuning_row(Context &c, View row, bool remap_scripts, diagnostics::Failure &operation_failure) {
+            if (remap_scripts &&
+                (!script_remap(c, row, 16, 0x1f01de0, operation_failure) ||
+                    !script_remap(c, row, 20, 0x1f01de0, operation_failure))) {
                 return false;
             }
 
@@ -3011,13 +3069,34 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
             return c.asset_pointer(row, 8, 136, 0x1dd94d0, operation_failure);
         }
+
         bool weapon_tunables(Context &c, View v, diagnostics::Failure &operation_failure) {
+            // MP 01DC2400 直接读取 0x5568 B。该版本的原注册索引为 337。
+            const bool current_root = v.size == 0x5568;
             const bool expanded_root = v.size == 20384;
             const bool compact = v.size == 19432, alternate = v.size != 19368;
-            const auto rva = expanded_root ? 0x1d92530u : compact ? 0x1eb60c0u : 0x1f05880u;
-            const std::size_t tuning_stride = expanded_root ? 312 : 304;
-            const std::size_t middle_shift = expanded_root ? 8 : 0;
-            const std::size_t tail_shift = expanded_root ? 0x380 : 0;
+            const auto rva = current_root    ? 0x1dc2400u
+                : expanded_root              ? 0x1d92530u
+                : compact                    ? 0x1eb60c0u
+                                             : 0x1f05880u;
+            const auto array_rva = current_root ? 0x1dbec90u : 0x1f024e0u;
+            const std::size_t tuning_stride = current_root || expanded_root ? 312 : 304;
+            const std::size_t tuning_shift = current_root ? 0xb8 : 0;
+            const std::size_t middle_shift = current_root ? 0xc0 : expanded_root ? 8 : 0;
+            const std::size_t tail_shift = current_root ? 0x818 : expanded_root ? 0x380 : 0;
+            const std::size_t table_count_offset = current_root ? 0x53cc
+                : expanded_root                                ? 0x4e48
+                : compact                                      ? 0x4a94
+                : alternate                                    ? 0x4ab4
+                                                               : 0x4a64;
+            const std::size_t tuning_count_offset = current_root ? 0x5478
+                : expanded_root                                 ? 0x4ef4
+                : compact                                       ? 0x4b40
+                : alternate                                     ? 0x4b60
+                                                                : 0x4b0c;
+            const auto tuning_row = [current_root](Context &source, View row, diagnostics::Failure &issue) {
+                return weapon_tuning_row(source, row, !current_root, issue);
+            };
             /// @note 0x4fa0 根的原生校验例程 0x1dc8660 使用 u32@4e48、signed i32@4ef4，
             /// 指针表移至 +1c90，原生逐行校验步长为 0x138；不解释新增标量尾部。
             /// @note 19432B 根的两个计数字段分别为 u32@4A94 与 signed i32@4B40；
@@ -3047,14 +3126,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     0x1c88 + middle_shift,
                     [&](std::size_t &operation_output, diagnostics::Failure &operation_failure) -> bool {
                 std::uint32_t read_1;
-                if (!c.field<std::uint32_t>(v,
-                        expanded_root   ? 0x4e48
-                            : compact   ? 0x4a94
-                            : alternate ? 0x4ab4
-                                        : 0x4a64,
-                        read_1,
-                        operation_failure,
-                        rva)) {
+                if (!c.field<std::uint32_t>(v, table_count_offset, read_1, operation_failure, rva)) {
                     return false;
                 }
                 operation_output = read_1;
@@ -3069,83 +3141,87 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             for (const auto at : {0x1c78, 0x1c80}) {
-                if (!c.asset_pointer(v, at, 136, 0x1dd94d0, operation_failure)) {
+                if (!c.asset_pointer(v, at + tuning_shift, 136, 0x1dd94d0, operation_failure)) {
                     return false;
                 }
             }
             for (std::size_t block = 0; block < 19; ++block) {
+                const std::size_t block_offset = current_root ? 0xc78 + block * 0xb8 : 0xc58 + block * 0xb0;
                 for (std::size_t within = 0; within < 7; ++within) {
                     if (!c.check(operation_failure)) {
                         return false;
                     }
 
-                    if (!c.asset_pointer(v, 0xc58 + block * 0xb0 + within * 8, 136, 0x1dd94d0, operation_failure)) {
+                    if (!c.asset_pointer(v, block_offset + within * 8, 136, 0x1dd94d0, operation_failure)) {
                         return false;
                     }
                 }
             }
             for (const auto at : {0x1970, 0x19b0, 0x19f8, 0x1a38, 0x1a80, 0x1ac0, 0x1b08, 0x1b48}) {
                 qcodex::asset_readers::ff25::native::fastfile::zone::View body;
-                if (!c.subview(v, at, 64, body, operation_failure, rva)) {
+                if (!c.subview(v, at + tuning_shift, 64, body, operation_failure, rva)) {
                     return false;
                 }
                 std::uint32_t read_1;
-                if (!c.field<std::uint32_t>(body, 52, read_1, operation_failure, 0x1f024e0)) {
+                if (!c.field<std::uint32_t>(body, 52, read_1, operation_failure, array_rva)) {
                     return false;
                 }
-                if (!data_reference(c, body, 0, read_1, 4, true, 0x1f024e0, operation_failure)) {
+                if (!data_reference(c, body, 0, read_1, 4, true, array_rva, operation_failure)) {
                     return false;
                 }
 
                 std::uint32_t count;
-                if (!c.field<std::uint32_t>(body, 56, count, operation_failure, 0x1f024e0)) {
+                if (!c.field<std::uint32_t>(body, 56, count, operation_failure, array_rva)) {
                     return false;
                 }
                 for (const auto slot : {8, 16}) {
-                    if (!data_reference(c, body, slot, count, 4, true, 0x1f024e0, operation_failure)) {
+                    if (!data_reference(c, body, slot, count, 4, true, array_rva, operation_failure)) {
                         return false;
                     }
                 }
             }
-            if (!data_reference(c, v, 0x1b88, 38, tuning_stride, true, rva, operation_failure, weapon_tuning_row)) {
+            if (!data_reference(c, v, 0x1b88 + tuning_shift, 38, tuning_stride, true, rva, operation_failure, tuning_row)) {
                 return false;
             }
 
             if (std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validated_view;
-                !reference_array(
-                    c, v, 0x1b90, [&](std::size_t &operation_output, diagnostics::Failure &operation_failure) -> bool {
+                !reference_array(c,
+                    v,
+                    0x1b90 + tuning_shift,
+                    [&](std::size_t &operation_output, diagnostics::Failure &operation_failure) -> bool {
                 std::size_t read_1;
-                if (!signed_extent(c,
-                        v,
-                        expanded_root   ? 0x4ef4
-                            : compact   ? 0x4b40
-                            : alternate ? 0x4b60
-                                        : 0x4b0c,
-                        rva,
-                        read_1,
-                        operation_failure)) {
+                if (!signed_extent(c, v, tuning_count_offset, rva, read_1, operation_failure)) {
                     return false;
                 }
                 operation_output = read_1;
                 return true;
-            }, 8, true, rva, [tuning_stride](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return data_reference(
-                    c, row, 0, 1, tuning_stride, true, 0x1f01de0, operation_failure, weapon_tuning_row);
+            }, 8, true, rva, [&](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
+                return data_reference(c,
+                    row,
+                    0,
+                    1,
+                    tuning_stride,
+                    true,
+                    current_root ? 0x1dbe560u : 0x1f01de0u,
+                    operation_failure,
+                    tuning_row);
             }, validated_view, operation_failure)) {
                 return false;
             }
+            const auto legacy_companion_row = [](Context &source, View row, diagnostics::Failure &issue) {
+                return script_remap(source, row, 0, 0x24da830, issue);
+            };
+            const Child companion_row = current_root ? Child{} : Child{legacy_companion_row};
             for (const auto slot : {0x1b98, 0x1ba0, 0x1ba8, 0x1bb0}) {
                 if (!data_reference(c,
                         v,
-                        slot,
+                        slot + tuning_shift,
                         38,
                         32,
                         true,
                         rva,
                         operation_failure,
-                        [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                    return script_remap(c, row, 0, 0x24da830, operation_failure);
-                })) {
+                        companion_row)) {
                     return false;
                 }
             }
@@ -3197,7 +3273,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             kind == 295 || kind == 297 || kind == 300 || kind == 314 || kind == 331 || kind == 334 || kind == 340 ||
             kind == 349 || kind == 352 || kind == 402 || kind == 403 || kind == sound_tag_registry_kind ||
             kind == sound_tag_package_kind || kind == 162 || kind == 232 || kind == 379 || kind == 395 || kind == 130 ||
-            kind == 144;
+            kind == 144 || kind == sound_hdr_envelope_kind;
     }
     bool walk_structured(Context &ctx, diagnostics::Failure &operation_failure) {
         const auto kind = ctx.kind;
@@ -3259,6 +3335,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             size = ctx.alternative(WireLayout::threat_type72) ? 72 : ctx.alternative(WireLayout::threat_type) ? 80 : 64;
         }
         switch (kind) {
+        case sound_hdr_envelope_kind: {
+            size = ctx.alternative(WireLayout::sound_hdr_envelope_root32) ? 32 : 16;
+            break;
+        }
         case 147:
             size = 176;
             break;
@@ -3306,7 +3386,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             break;
         }
         case 156: {
-            size = 200;
+            size = ctx.alternative(WireLayout::modifier_root216) ? 216 : 200;
             break;
         }
         case 66: {
@@ -3407,14 +3487,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             break;
         }
         case 340: {
-            size = ctx.alternative(WireLayout::weapon_tunables_root20384) ? 20384
+            size = ctx.alternative(WireLayout::weapon_tunables_root21864) ? 0x5568
+                : ctx.alternative(WireLayout::weapon_tunables_root20384) ? 20384
                 : ctx.alternative(WireLayout::weapon_tunables)
                 ? (ctx.alternative(WireLayout::weapon_compact_tunables) ? 19432 : 19472)
                 : 19368;
             break;
         }
         case 83: {
-            size = ctx.alternative(WireLayout::camera_root1280) ? 1280
+            size = ctx.alternative(WireLayout::camera_root1472)   ? 1472
+                : ctx.alternative(WireLayout::camera_root1280) ? 1280
                 : ctx.alternative(WireLayout::camera) ? (ctx.alternative(WireLayout::camera_compact_tail) ? 984 : 992)
                                                       : 928;
             break;
@@ -3440,9 +3522,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             break;
         }
         case 52: {
-            size = ctx.alternative(WireLayout::postfx_root179f8) ? 0x179f8
-                : ctx.alternative(WireLayout::postfx_bundle)     ? 0x179f0
-                                                                 : 0x179e0;
+            size = ctx.alternative(WireLayout::postfx_root17a18) ? 0x17a18
+                : ctx.alternative(WireLayout::postfx_root179f8) ? 0x179f8
+                : ctx.alternative(WireLayout::postfx_bundle)    ? 0x179f0
+                                                                : 0x179e0;
             break;
         }
         }
@@ -3457,6 +3540,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         if (diagnostics::Failure validation_failure;
             !ctx.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
             switch (kind) {
+            case sound_hdr_envelope_kind: {
+                // 0x1d79f50 的两表共用 +0x18 的无符号计数。
+                return header.size == 16 ||
+                    (field_array(c, header, 8, Count::U16(0x18), 2, false, 0x1d7a03c, operation_failure) &&
+                        field_array(c, header, 16, Count::U16(0x18), 1, false, 0x1d7a0a0, operation_failure));
+            }
             case 107:
                 // MP 1C257E0 / SP 1D6CDD0：先处理类型 54 槽，随后处理根字符串。
                 return c.asset_pointer(header, 16, 54, 0x1d6cdd0, operation_failure) &&
@@ -3939,16 +4028,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 break;
             }
             case 83: {
-                // 当前 MP 1280B 根 1C73360 的后两处内嵌16B读取位于390/470；
-                // SP 984B 与既有992B/928B配方保留各自实际位置。
-                const auto first_tail = header.size == 1280 ? 0x390 : header.size >= 984 ? 0x290 : 0x270;
-                const auto second_tail = header.size == 1280 ? 0x470 : header.size >= 984 ? 0x350 : 0x328;
-                for (const auto at : {0x40, 0x58, 8, first_tail, second_tail}) {
-                    qcodex::asset_readers::ff25::native::fastfile::zone::View read_18;
-                    if (!c.subview(header, at, 16, read_18, operation_failure, 0x1e630a0)) {
+                // MP 01ca11e0–01ca12d5：0x5c0 根按原顺序读取七个 16 字节参数头。
+                constexpr std::array current_slots{0x40u, 0x58u, 8u, 0x3c0u, 0x3d0u, 0x4c8u, 0x4d8u};
+                const auto first_tail = header.size == 1280 ? 0x390u : header.size >= 984 ? 0x290u : 0x270u;
+                const auto second_tail = header.size == 1280 ? 0x470u : header.size >= 984 ? 0x350u : 0x328u;
+                const std::array previous_slots{0x40u, 0x58u, 8u, first_tail, second_tail};
+                const bool expanded = header.size == 1472;
+                const auto slots = expanded
+                    ? std::span<const unsigned>{current_slots} : std::span<const unsigned>{previous_slots};
+                const auto reader = expanded ? 0x1ca11e0u : 0x1e630a0u;
+                for (const auto at : slots) {
+                    View parameters;
+                    if (!c.subview(header, at, 16, parameters, operation_failure, reader)) {
                         return false;
                     }
-                    if (!modifier_parameters(c, read_18, operation_failure)) {
+                    if (!modifier_parameters(c, parameters, operation_failure)) {
                         return false;
                     }
                 }
@@ -4154,10 +4248,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                const auto shift = header.size >= 0x179f0 ? 0x10u : 0u;
-                for (const auto at : {0x179b8, 0x179c0, 0x179c8, 0x179d0}) {
-                    if (!c.asset_pointer(header, at + shift, 14, 0x1dc1680, operation_failure)) {
-                        return false;
+                if (header.size == 0x17a18) {
+                    // 1CE20D0 / 2096F80 的新版尾部按此顺序读取五个图像。
+                    for (const auto at : {0x179e8, 0x179f0, 0x179f8, 0x17a00, 0x17a08}) {
+                        if (!c.asset_pointer(header, at, 14, 0x1c66440, operation_failure)) {
+                            return false;
+                        }
+                    }
+                } else {
+                    const auto shift = header.size >= 0x179f0 ? 0x10u : 0u;
+                    for (const auto at : {0x179b8, 0x179c0, 0x179c8, 0x179d0}) {
+                        if (!c.asset_pointer(header, at + shift, 14, 0x1dc1680, operation_failure)) {
+                            return false;
+                        }
                     }
                 }
                 break;

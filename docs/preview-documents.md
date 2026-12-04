@@ -936,6 +936,8 @@ FF25 的具体原生程序实现分别核对原始 shader 身份、packet 布局
 
 ## 组合与材质扫描
 
+FF25 材质支持 112 与 120 字节的原生根。读取器按记录边界、原始键及引用状态核验布局，预览、材质检查和原始字段页按同一实际根长度读取参数与依赖。材质快照保留所读布局的原始头字节。
+
 ```powershell
 QCoDex-Cmd.exe roster --resource <安装ID> --asset <资产ID> --output <关系.json>
 QCoDex-Cmd.exe preview-compose --selection <选择.json> --inspect-materials --output <新组合.qcpv>

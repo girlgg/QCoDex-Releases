@@ -149,6 +149,7 @@ namespace qcodex::application {
                     asset::ModelReadOptions options;
                     options.materials = options.shaders = options.images = true;
                     if (const auto *model = std::get_if<sequence::ModelSource>(&object.source)) {
+                        options.allow_unresolved_preview_materials = true;
                         const source::SourceContext *read_2;
                         if (!installation(read_2, operation_failure)) {
                             return false;

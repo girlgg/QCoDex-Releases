@@ -39,6 +39,6 @@ color_transform = "multiply"
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["f74ab4c69b243c5145149777c8739f9de0526e992ba6cbc5e83efae9e714a7f9"]
+shader_keys = ["0f920499851ef3ce"]
 view = "linear"
 required = true

@@ -145,10 +145,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
         bool sight_row(Context &c, View v, bool expanded, diagnostics::Failure &operation_failure) {
-            const std::uint32_t rva = expanded ? 0x1f2b980 : 0x1eb82b0;
-            const std::uint32_t shape_rva = expanded ? 0x1e2e760 : 0x1dc6890;
+            const bool current_mp = v.size == 168;
+            const std::uint32_t rva = current_mp ? 0x1d6d0e0 : expanded ? 0x1f2b980 : 0x1eb82b0;
+            const std::uint32_t shape_rva = current_mp ? 0x1c6b660 : expanded ? 0x1e2e760 : 0x1dc6890;
+            const std::size_t shape_size = current_mp ? 56 : expanded ? 52 : 48;
+            const std::size_t selection_offset = current_mp ? 0x38 : expanded ? 0x34 : 0x30;
+            const std::size_t variant_offset = current_mp ? 0x40 : 0x38;
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-            if (!c.subview(v, 0, expanded ? 52 : 48, read_1, operation_failure, shape_rva)) {
+            if (!c.subview(v, 0, shape_size, read_1, operation_failure, shape_rva)) {
                 return false;
             }
             if (!shape_registration(c, read_1, shape_rva, operation_failure)) {
@@ -156,21 +160,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
 
             std::uint8_t read_2;
-            if (!c.field<std::uint8_t>(v, expanded ? 0x34 : 0x30, read_2, operation_failure, rva)) {
+            if (!c.field<std::uint8_t>(v, selection_offset, read_2, operation_failure, rva)) {
                 return false;
             }
             switch (read_2) {
             case 1: {
-                if (!shape_lookup(c, v, 0x38, rva, operation_failure)) {
+                if (!shape_lookup(c, v, variant_offset, rva, operation_failure)) {
                     return false;
                 }
 
                 break;
             }
             case 2: {
-                const std::uint32_t volume_rva = expanded ? 0x1e325c0 : 0x1dca480;
+                const std::uint32_t volume_rva = current_mp ? 0x1c6f4c0 : expanded ? 0x1e325c0 : 0x1dca480;
                 qcodex::asset_readers::ff25::native::fastfile::zone::View volume;
-                if (!c.subview(v, 0x38, 104, volume, operation_failure, volume_rva)) {
+                if (!c.subview(v, variant_offset, 104, volume, operation_failure, volume_rva)) {
                     return false;
                 }
                 if (!shape_lookup(c, volume, 0, volume_rva, operation_failure)) {
@@ -192,14 +196,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         bool sight(Context &c, View v, diagnostics::Failure &operation_failure) {
             const bool expanded = v.size == 64;
+            bool current_mp = false;
+            if (expanded) {
+                // 01D6D1C4–01D6D22E 从相同的 64 字节根选择分部更宽的行。
+                std::uint64_t rows;
+                std::int32_t count;
+                if (!c.field<std::uint64_t>(v, 0x28, rows, operation_failure, 0x1d6d0e0) ||
+                    !c.field<std::int32_t>(v, 0x30, count, operation_failure, 0x1d6d0e0)) {
+                    return false;
+                }
+                current_mp = rows && count > 0 && c.alternative(WireLayout::sight_shape_row168);
+            }
             return ai_array(c,
                 v,
                 0x28,
                 0x30,
                 Count::signed32,
-                160,
+                current_mp ? 168 : 160,
                 false,
-                expanded ? 0x1f2b980 : 0x1eb82b0,
+                current_mp ? 0x1d6d0e0 : expanded ? 0x1f2b980 : 0x1eb82b0,
                 operation_failure,
                 [expanded](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
                 return sight_row(c, row, expanded, operation_failure);

@@ -278,8 +278,8 @@ depth_write = false
 technique = 0
 
 [[data.passes.alternatives]]
-ps = "f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"
-vs = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+ps = ""
+vs = ""
 
 [data.passes.state]
 blend = "opaque"
@@ -291,8 +291,8 @@ depth_write = true
 constant_registers = [85, 86, 87, 88, 89, 90, 93, 96, 97, 98, 99, 100, 101, 104, 107, 108, 109, 110, 111, 112, 115, 118, 119, 120, 121, 122, 123, 126]
 
 [[data.coverage]]
-shader = "f36c7fc7b661a6c9b9cc7b2150cac5ff40468a75a08b687e2a0be986fceb3b9b"
-vertex = "5660228a531ed3790e7f785784b6ff878907820c40cfb98da807c0e4a647bc40"
+shader = ""
+vertex = ""
 kind = 2
 
 [[data.local_images]]

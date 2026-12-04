@@ -416,7 +416,7 @@ slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
 # 这些原技术均用 kind4/source35 绑定各自安装的 ggx_env_brdf_lut。
-shader_sha256 = ["6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c"]
+shader_keys = ["26a31d7b78e7309d"]
 view = "linear"
 required = true
 
@@ -424,8 +424,7 @@ required = true
 slot = "mfp_noise"
 resource = 40
 source_profile = "code_images_current_mfp"
-owner = {program="764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"}
-shader_sha256 = ["764ed1a383d234cd8aa45fb96d80db1e6db8c1da9505da4562fcfe310c39f6ad"]
+owner = "resolve"
 view = "linear"
 required = true
 

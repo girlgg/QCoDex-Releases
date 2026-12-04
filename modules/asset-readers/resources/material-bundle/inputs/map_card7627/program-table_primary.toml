@@ -64,9 +64,9 @@ depth_test = true
 depth_write = true
 
 [[data.passes.alternatives]]
-ps = "e69f8ca21051ce585b00cf6b00382ed2420a36fe3ce74e75b0ca972f1b5bdcba"
-vs = "aed0b05c21b79e59fb5dcb4721f3bf240b9f98eb4b4a73650c7a257a06150829"
+ps = ""
+vs = ""
 
 [[data.passes.alternatives]]
-ps = "73c13d1f1c1229c75ec0e25cd637faeca42f300b2618cec039b20f5e4904f671"
-vs = "18cd104f09e53027a2d72f522d3c66fa7e4a517388c39d2e5e527bcda3a411e1"
+ps = ""
+vs = ""

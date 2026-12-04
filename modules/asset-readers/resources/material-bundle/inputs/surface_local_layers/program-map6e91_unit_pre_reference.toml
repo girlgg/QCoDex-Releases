@@ -352,7 +352,7 @@ when = {resource=107,word=0,bits_any=2048}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_sha256 = ["6e9112a3141d182d4a249d53f14cd1755406f134822a908546119855fa77099c"]
+shader_keys = ["26a31d7b78e7309d"]
 view = "linear"
 required = true
 
@@ -502,6 +502,6 @@ slot = "native_pre_noise"
 resource = 40
 source_profile = "code_images_current_precoverage"
 owner = "depth"
-shader_sha256 = ["d2dce0a4651008f7be9556be77488546a3db1d5cdd24912a0194b5650cb42186"]
+shader_keys = ["52a9e897dcffdb92"]
 view = "linear"
 required = true

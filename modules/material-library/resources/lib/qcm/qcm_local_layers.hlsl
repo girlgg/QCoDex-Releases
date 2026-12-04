@@ -1,19 +1,8 @@
-// requires: mat_core, qcm_layered, qcm_f323_layer_ops, qcm_f323_layered, qcm_character_values, qcm_character_local, qcm_map_layers, qcm_map_transport, qcm_thin_surface
+// requires: mat_core, qcm_layered, qcm_f323_layer_ops, qcm_f323_layered, qcm_character_values, qcm_character_local, qcm_map_layers, qcm_map_transport, qcm_thin_surface, qcm_model_local_uv
 // Material-local layer outputs with an explicit authored instance context.
 // The provider qualifies primary UV, no atlas/parallax/film, and the native
 // execution layout. Side/MFP fields retain their own native recurrences;
 // lighting, instance context and frame composition are explicit studio inputs.
-qcm_F323Uv qcm_local_layer_uv(uint4 words, uint4 r89, float2 uv) {
-    if ((words.y & 0x01000000u) != 0u && (params.preview_instance_flags & 4u) != 0u) {
-        words.w = f32tof16(params.preview_instance_uv_offset.x)
-            | (f32tof16(params.preview_instance_uv_offset.y) << 16u);
-    }
-    // Only the shared file UV algebra is used; its other instance layout is disabled.
-    qcm_F323Uv result = qcm_f323_uv(words, r89, uv, 0u, 0u);
-    if ((params.source_sample_policy & 1u) != 0u) { result.value = saturate(result.value); }
-    return result;
-}
-
 /** @brief 已证单层原发光值和输入状态；真实 caller 拥有 UV、条件采样和来源可用性。 */
 struct qcm_LocalUnitEmission { float3 value; bool valid; };
 /** @brief 只消费显式参数的有序发光核，不声明或读取任何纹理、programme 参数或宏。
@@ -112,7 +101,7 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
         bool mask_on = k > 0u && (flags & 1024u) != 0u;
         const bool secondary_uv = (directional_layers || secondary_frames) && (flags & 0x200000u) != 0u;
         float2 source_uv = secondary_uv ? s.uv_layers[1] : s.uv;
-        qcm_F323Uv uv = qcm_local_layer_uv(w,r89[k],source_uv);
+        qcm_F323Uv uv = qcm_local_layer_uv(w, r89[k], s, k, source_uv);
         valid = valid && uv.valid;
         float4 c = float4(1.0,1.0,1.0,1.0);
         float4 n = float4(0.0,0.5,1.0,0.5);
@@ -154,11 +143,14 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
         bool mfp_sample = direct_transport && (flags & 0x10000u) != 0u && (r86[k].z & 0x00ff0000u) != 0u;
         bool amount_sample = (flags & 0x20000u) != 0u && (flags & 0x1000000u) == 0u
             && (r86[k].z & 0xff000000u) != 0u;
+        // Native PS4afaa selects unit shape modulation for RGB mode, otherwise R78.b.
+        bool shape_sample = screen_mfp && (w.y & 0x80000u) != 0u
+            && (flags & 0x20000u) != 0u && (flags & 0x1000000u) == 0u;
         bool thickness_sample = ((params.source_sample_policy & 18u) != 0u || (k == 0u && thin_back_ready))
             && (flags & 0x4000u) != 0u;
         bool retro_sample = retro_layers && (flags & 0x40000u) != 0u && (flags & 0x1000000u) == 0u;
         float4 side_sample = 0.0;
-        if (mfp_sample || amount_sample || thickness_sample || retro_sample) {
+        if (mfp_sample || amount_sample || shape_sample || thickness_sample || retro_sample) {
             if (k == 0u) { side_sample=sample_l0_side(uv.value); valid=valid&&engine_l0_side_is_resident(); }
             else if (k == 1u) { side_sample=sample_l1_side(uv.value); valid=valid&&engine_l1_side_is_resident(); }
             else if (k == 2u) { side_sample=sample_l2_side(uv.value); valid=valid&&engine_l2_side_is_resident(); }
@@ -166,6 +158,7 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
             if (mfp_sample) { valid=valid&&((flags & 0x1000000u) != 0u
                 ? qcm_f323_finite3(side_sample.rgb) : qcm_f323_finite(side_sample.g)); }
             if (amount_sample) { valid=valid&&qcm_f323_finite(side_sample.r); }
+            if (shape_sample) { valid=valid&&qcm_f323_finite(side_sample.b); }
             if (thickness_sample) { valid=valid&&qcm_f323_finite(side_sample.a); }
             if (retro_sample) { valid=valid&&qcm_f323_finite(side_sample.b); }
         }
@@ -194,6 +187,9 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
             ? qcm_map_local_mfp(w,r86[k],selected_mfp) : 0.0;
         // Side RGB normalizes the prepared local colour, not the side image.
         SurfaceLitSide local_side = qcm_map_layer_side_local(current.rgb,w,r86[k],r87[k],r90[k],r93[k],side_sample,1u);
+        if (shape_sample) {
+            local_side.shape *= side_sample.b;
+        }
         if ((params.source_sample_policy & 8u) != 0u && (flags & 0x7c000u) != 0u) {
             local_side.rgb=qcm_map_layer_side_rgb(current.rgb,r87[k],r93[k]);
         }
@@ -295,10 +291,14 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
     // The separately identified prepass consumes the material mask and the
     // authenticated byte3/forced-one projection, independently of layer weights.
     if ((params.source_sample_policy & 128u) != 0u) {
-        float opacity_mask=sample_l0_mask(s.uv).r;
+        qcm_F323Uv opacity_uv = qcm_F323Uv_make(s.uv, true);
+        if (qcm_has_model_layer_uv(0u)) {
+            opacity_uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
+        }
+        float opacity_mask=sample_l0_mask(opacity_uv.value).r;
         float opacity_colour=(params.source_sample_policy & 2048u) != 0u ? 1.0 : s.color.r;
         a.opacity=opacity_mask*opacity_colour;
-        a.material_valid=a.material_valid&&engine_l0_mask_is_resident()
+        a.material_valid=a.material_valid&&opacity_uv.valid&&engine_l0_mask_is_resident()
             &&qcm_f323_finite(opacity_mask)&&qcm_f323_finite(opacity_colour)&&qcm_f323_finite(a.opacity);
     }
     a.coverage=1.0;
@@ -311,7 +311,7 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
             &&qcm_f323_finite(gate)&&qcm_f323_finite(s.color.r)&&qcm_f323_finite(a.coverage);
         // d873 FLAGS10 multiplies this output weight by R74 red in local UV.
         if ((params.l0_words.x & 1024u) != 0u) {
-            qcm_F323Uv coverage_uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s.uv);
+            qcm_F323Uv coverage_uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
             float mask = sample_l0_mask(coverage_uv.value).r;
             a.coverage *= mask;
             a.material_valid = a.material_valid && coverage_uv.valid && engine_l0_mask_is_resident()
