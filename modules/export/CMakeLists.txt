@@ -28,12 +28,12 @@ add_library(QCoDex::ExportContracts ALIAS qcodex_export_contracts)
 target_include_directories(qcodex_export_contracts INTERFACE include)
 target_link_libraries(qcodex_export_contracts INTERFACE QCoDex::RenderContracts QCoDex::AssetContracts QCoDex::Serialization QCoDex::TaskContracts)
 
-add_library(qcodex_export STATIC src/naming.cpp src/factory_settings.cpp src/generic.cpp src/service.cpp src/async.cpp src/transaction.cpp src/model.cpp src/geometry.cpp src/animation.cpp src/audio.cpp src/material.cpp src/image_attachments.cpp src/native.cpp)
+add_library(qcodex_export STATIC src/naming.cpp src/factory_settings.cpp src/generic.cpp src/service.cpp src/async.cpp src/transaction.cpp src/model.cpp src/assembly_cast.cpp src/geometry.cpp src/animation.cpp src/audio.cpp src/material.cpp src/image_attachments.cpp src/native.cpp)
 add_library(QCoDex::Export ALIAS qcodex_export)
 target_include_directories(qcodex_export PUBLIC include)
 target_link_libraries(qcodex_export PUBLIC QCoDex::ExportContracts QCoDex::Jobs PRIVATE QCoDex::Catalog QCoDex::Crypto QCoDex::FileDigests QCoDex::Database QCoDex::Io QCoDex::TaskContracts QCoDex::Fbx QCoDex::Animation ole32)
 
-target_link_libraries(qcodex_export PRIVATE QCoDex::Localization QCoDex::Diagnostics QCoDex::Assets)
+target_link_libraries(qcodex_export PRIVATE QCoDex::Localization QCoDex::Diagnostics QCoDex::Assets QCoDex::CompositionContracts)
 
 target_link_libraries(qcodex_export PRIVATE QCoDex::Image)
 

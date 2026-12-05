@@ -167,7 +167,8 @@ namespace qcodex::names {
         return settlement;
     }
     SourceChange DictionaryService::add_source(
-        std::string_view repository, std::string_view branch, std::stop_token stop, const ProgressSink &) const {
+        std::string_view repository, std::string_view branch, std::stop_token stop, const ProgressSink &,
+        bool require_new) const {
         SourceChange settlement;
         Sources changed_sources;
         diagnostics::Failure change_failure;
@@ -187,7 +188,7 @@ namespace qcodex::names {
             {
                 const std::unique_lock lock(selection_mutex);
                 database::DictionarySource added;
-                if (!database.dictionary().add_source(source, added, change_failure, stop)) {
+                if (!database.dictionary().add_source(source, added, change_failure, stop, require_new)) {
                     return false;
                 }
                 selected_source = added.id;
@@ -460,7 +461,8 @@ namespace qcodex::names {
     ImportReport DictionaryService::import_csv(const std::filesystem::path &directory,
         std::string_view revision,
         std::stop_token stop,
-        const ProgressSink &progress) const {
+        const ProgressSink &progress,
+        std::string_view target_source) const {
         ImportReport settlement;
         diagnostics::Failure prepare_failure;
         const auto prepare = [&]() -> bool {
@@ -470,8 +472,24 @@ namespace qcodex::names {
                 return false;
             }
             database::DictionarySource source;
-            if (!selected(source, prepare_failure, stop)) {
-                return false;
+            if (target_source.empty()) {
+                if (!selected(source, prepare_failure, stop)) {
+                    return false;
+                }
+            } else {
+                std::uint64_t id;
+                database::ReadSession view;
+                std::vector<database::DictionarySource> items;
+                if (!source_id(target_source, id, prepare_failure) ||
+                    !database.read(view, prepare_failure, stop) || !view.dictionary_sources(items, prepare_failure)) {
+                    return false;
+                }
+                const auto found = std::ranges::find(items, id, &database::DictionarySource::id);
+                if (found == items.end()) {
+                    prepare_failure = {"name_source_not_found", "Dictionary source was removed"};
+                    return false;
+                }
+                source = *found;
             }
             std::filesystem::path root;
             if (!detail::canonical(directory, root, prepare_failure)) {

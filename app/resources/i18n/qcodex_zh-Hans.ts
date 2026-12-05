@@ -2843,6 +2843,46 @@ Missing channels are generated for preview; invalid directions are skipped</sour
         <source>More dictionary actions</source>
         <translation>更多名称库操作</translation>
     </message>
+    <message id="ui.NameDictionaryPane.import_saluki">
+        <source>Import Saluki hash_pkg</source>
+        <translation>接入 Saluki hash_pkg</translation>
+    </message>
+    <message id="message.name-dictionary.saluki_source_is_local">
+        <source>Saluki hash_pkg is a local name source.</source>
+        <translation>Saluki hash_pkg 是本地名称库。</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_already_exists">
+        <source>The Saluki hash_pkg name library already exists</source>
+        <translation>Saluki hash_pkg 名称库已存在</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_existing_hint">
+        <source>Use the source list to select the imported Saluki name library.</source>
+        <translation>可以在来源下拉框中选用已导入的 Saluki 名称库。</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.select_saluki_folder">
+        <source>Select the Saluki hash_pkg folder</source>
+        <translation>选择 Saluki 的 hash_pkg 文件夹</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_imported">
+        <source>Saluki hash_pkg name library imported</source>
+        <translation>已接入 Saluki hash_pkg 名称库</translation>
+    </message>
+    <message id="message.dictionary-controller.invalid_saluki_file">
+        <source>Could not read Saluki package file %1</source>
+        <translation>无法读取 Saluki 包文件 %1</translation>
+    </message>
+    <message id="message.dictionary-controller.empty_saluki_package">
+        <source>No verified name entries were found. Select the Saluki hash_pkg folder containing the CDB files.</source>
+        <translation>没有找到可导入的名称。请选择包含 CDB 文件的 Saluki hash_pkg 文件夹。</translation>
+    </message>
+    <message id="message.dictionary-controller.saluki_staging_failed">
+        <source>Could not create temporary space for the Saluki import.</source>
+        <translation>无法为 Saluki 导入创建临时目录。</translation>
+    </message>
+    <message id="message.dictionary-controller.saluki_source_missing">
+        <source>Could not locate the new Saluki name library.</source>
+        <translation>找不到新建的 Saluki 名称库。</translation>
+    </message>
     <message id="ui.NameDictionaryPane.import_csv_offline">
         <source>Import CSV offline…</source>
         <translation>离线导入 CSV…</translation>
@@ -3954,6 +3994,10 @@ Native identity: %3 · Parent %4</source>
     <message id="ui.UiFileDialog.parent_folder">
         <source>Parent folder</source>
         <translation>上一级文件夹</translation>
+    </message>
+    <message id="ui.UiFileDialog.drive">
+        <source>Drive</source>
+        <translation>盘符</translation>
     </message>
     <message id="ui.UiFileDialog.current_folder">
         <source>Current folder</source>
@@ -7262,6 +7306,14 @@ commit: %5</translation>
     <message id="message.configuration.image_quality">
         <source>Image quality</source>
         <translation>图像质量</translation>
+    </message>
+    <message id="ui.DownloadSettingsPane.export_texture_quality">
+        <source>Export texture quality</source>
+        <translation>导出贴图质量</translation>
+    </message>
+    <message id="ui.DownloadSettingsPane.export_texture_quality_scope">
+        <source>Applies to regular exports and both model configuration export modes.</source>
+        <translation>适用于常规导出和模型配置的合并、独立导出。</translation>
     </message>
     <message id="message.configuration.highest_local_quality">
         <source>Highest local quality</source>
@@ -26711,13 +26763,13 @@ This build does not include the desktop frontend.
         <source>candidate ordinal %1</source>
         <translation>候选序号%1</translation>
     </message>
-    <message id="message.animation.every_frame_0_numframes_1_lerp_to_target">
-        <source>every frame 0..numframes-1; lerp_to_target</source>
-        <translation>逐帧处理 0..numframes-1；lerp_to_target</translation>
+    <message id="message.animation.every_frame_through_last_frame_lerp_to_target">
+        <source>every frame from 0 through the last frame; lerp_to_target</source>
+        <translation>从第 0 帧逐帧处理至末帧（含）；lerp_to_target</translation>
     </message>
-    <message id="message.gltf.every_frame_0_numframes_1_input_seconds_frame_framerate">
-        <source>every frame 0..numframes-1; input seconds=frame/framerate</source>
-        <translation>逐帧处理 0..numframes-1；输入秒数 = 帧 / 帧率</translation>
+    <message id="message.gltf.every_frame_through_last_frame_input_seconds_frame_framerate">
+        <source>every frame from 0 through the last frame; input seconds=frame/framerate</source>
+        <translation>从第 0 帧逐帧处理至末帧（含）；输入秒数 = 帧 / 帧率</translation>
     </message>
     <message id="message.model.source_z_up_scale_applied_once">
         <source>source Z-up; scale applied once</source>
@@ -29553,6 +29605,18 @@ Usage: QCoDex [ui|providers|probe-source|inspect-source|localize|--help|--versio
     <message id="ui.ModelConfiguration.save">
         <source>Save configuration</source>
         <translation>保存配置</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export">
+        <source>Export configuration</source>
+        <translation>导出配置</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export_merged">
+        <source>Merge into one CAST</source>
+        <translation>合并为一个 CAST</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export_parts">
+        <source>Export each part as CAST</source>
+        <translation>逐个导出部件 CAST</translation>
     </message>
     <message id="ui.ModelConfiguration.create">
         <source>Create model configuration</source>

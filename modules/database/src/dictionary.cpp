@@ -511,7 +511,8 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
     bool DictionaryRepository::add_source(const names::Source &source,
         DictionarySource &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) const {
+        std::stop_token stop,
+        bool require_new) const {
         if (source.repository.empty() || source.branch.empty()) {
             operation_failure = diagnostics::Failure{"invalid_name_source", "Repository and branch are required"};
             return false;
@@ -522,7 +523,9 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         }
         storage::Query q;
         if (!q.prepare(write.db(),
-                "INSERT INTO dictionary_sources(id,repository,branch) VALUES((random()&4611686018427387903)+1,?,?) ON CONFLICT(repository,branch) DO UPDATE SET repository=excluded.repository RETURNING id,content_revision",
+                require_new
+                    ? "INSERT INTO dictionary_sources(id,repository,branch) SELECT (random()&4611686018427387903)+1,?1,?2 WHERE NOT EXISTS (SELECT 1 FROM dictionary_sources WHERE repository=?1 COLLATE NOCASE AND branch=?2) RETURNING id,content_revision"
+                    : "INSERT INTO dictionary_sources(id,repository,branch) VALUES((random()&4611686018427387903)+1,?,?) ON CONFLICT(repository,branch) DO UPDATE SET repository=excluded.repository RETURNING id,content_revision",
                 operation_failure)) {
             return false;
         }
@@ -535,8 +538,13 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         }
 
         diagnostics::Failure query_value_failure;
-        if (q.step(query_value_failure) == sqlite::Step::failed) {
+        const auto row = q.step(query_value_failure);
+        if (row == sqlite::Step::failed) {
             operation_failure = query_value_failure;
+            return false;
+        }
+        if (row != sqlite::Step::row) {
+            operation_failure = {"name_source_exists", "Dictionary source already exists"};
             return false;
         }
         DictionarySource result{q.number(0), source, q.text(1)};

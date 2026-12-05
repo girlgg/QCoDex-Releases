@@ -4,9 +4,11 @@
 #include <qcodex/localization/message.hpp>
 #include "dictionary_controller.hpp"
 #include "source_display_name.hpp"
+#include "saluki_package.hpp"
 #include "preview/installation_identity.hpp"
 #include <QDir>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include "tasks/transfer_tasks.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <QVariantMap>
@@ -318,6 +320,11 @@ namespace qcodex::desktop {
         }
         run(Operation::import_csv, commit.toStdString(), {}, std::filesystem::path(path.toLocalFile().toStdWString()));
     }
+    void DictionaryController::importSaluki(const QUrl &path) {
+        if (path.isLocalFile() && !path.toLocalFile().isEmpty()) {
+            run(Operation::import_saluki, {}, {}, std::filesystem::path(path.toLocalFile().toStdWString()));
+        }
+    }
     void DictionaryController::choose(const QString &value) {
         if (this->selected && !is_loading_candidates && candidate_error_text.isEmpty() &&
             candidate_rows.contains(value) && value != selected_name_text) {
@@ -354,7 +361,10 @@ namespace qcodex::desktop {
         dictionary_sources.clear();
         for (const auto &item : value.sources.items) {
             dictionary_sources.push_back(QVariantMap{{"id", text(item.id)},
-                {"title", dictionary_source_label(item.source.repository) + " @ " + text(item.source.branch)}});
+                {"title", dictionary_source_label(item.source.repository) + " @ " + text(item.source.branch)},
+                {"localSaluki", text(item.source.repository).compare(QString::fromLatin1(names::saluki_repository),
+                                      Qt::CaseInsensitive) == 0 &&
+                        item.source.branch == names::saluki_branch}});
         }
         this->active = text(value.sources.active);
         publish_status(value.status);
@@ -497,6 +507,76 @@ namespace qcodex::desktop {
                     state->export_game = installation_name;
                     return true;
                 }
+                if (operation == Operation::import_saluki) {
+                    names::Sources before;
+                    if (!service->sources(before, prepare_failure, stop)) {
+                        return false;
+                    }
+                    const auto is_saluki = [](const names::SourceEntry &entry) {
+                        return text(entry.source.repository).compare(QString::fromLatin1(names::saluki_repository),
+                                   Qt::CaseInsensitive) == 0 &&
+                            entry.source.branch == names::saluki_branch;
+                    };
+                    const auto existing = std::ranges::find_if(before.items, is_saluki);
+                    if (existing != before.items.end()) {
+                        prepare_failure = {"saluki_exists",
+                            localization::message("ui.NameDictionaryPane.saluki_already_exists")};
+                        return false;
+                    }
+                    QTemporaryDir csv;
+                    std::string revision;
+                    if (!csv.isValid()) {
+                        prepare_failure = {"saluki_staging_failed",
+                            localization::message("message.dictionary-controller.saluki_staging_failed")};
+                        return false;
+                    }
+                    report_notification(progress_notice,
+                        {"saluki", localization::message("ui.NameDictionaryPane.import_saluki")});
+                    if (!prepare_saluki_csv(QString::fromStdWString(path.wstring()), csv.path(), revision,
+                            prepare_failure, stop)) {
+                        return false;
+                    }
+                    auto added = service->add_source(names::saluki_repository, names::saluki_branch, stop, {}, true);
+                    if (added.failure) {
+                        prepare_failure = added.failure->code == "name_source_exists"
+                            ? diagnostics::Failure{"saluki_exists",
+                                  localization::message("ui.NameDictionaryPane.saluki_already_exists")}
+                            : *added.failure;
+                        return false;
+                    }
+                    const auto item = std::ranges::find_if(added.sources->items, is_saluki);
+                    if (item == added.sources->items.end()) {
+                        prepare_failure = {"saluki_source_missing",
+                            localization::message("message.dictionary-controller.saluki_source_missing")};
+                        return false;
+                    }
+                    const auto source_id = item->id;
+                    auto report = service->import_csv(
+                        std::filesystem::path(csv.path().toStdWString()), revision, stop, progress, source_id);
+                    if (report.failure && !report.committed) {
+                        prepare_failure = *report.failure;
+                        if (!before.active.empty()) {
+                            service->select_source(before.active);
+                        }
+                        const auto removed = service->remove_source(source_id);
+                        if (removed.failure) {
+                            prepare_failure = *removed.failure;
+                        }
+                        return false;
+                    }
+                    state->committed = report.committed;
+                    state->error = report.failure;
+                    state->imported = std::move(report);
+                    names::Browse refreshed;
+                    auto refreshed_query = query;
+                    refreshed_query.cursor.reset();
+                    if (diagnostics::Failure refresh_failure; service->browse(refreshed_query, refreshed, refresh_failure)) {
+                        state->result = std::move(refreshed);
+                    } else if (!state->error) {
+                        state->error = std::move(refresh_failure);
+                    }
+                    return true;
+                }
                 application::DictionaryRequest request;
                 application::DictionaryView view;
                 view.query = query;
@@ -597,7 +677,9 @@ namespace qcodex::desktop {
             } else if (state->imported) {
                 this->error.clear();
                 const auto &report = *state->imported;
-                message_text = report.changed_files
+                message_text = operation == Operation::import_saluki
+                    ? qcodex::desktop::ui_message("ui.NameDictionaryPane.saluki_imported")
+                    : report.changed_files
                     ? qcodex::desktop::ui_message(
                           "message.dictionary-controller.updated_word_lists", {report.changed_files})
                     : operation == Operation::sync

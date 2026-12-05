@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Dialogs
 
 Page {
     id: root
@@ -783,6 +782,7 @@ Page {
                                     DownloadSettingsPane {
                                         width: dockDownloadScroll.availableWidth
                                         preferences: root.downloadPreferences
+                                        desktopPreferences: root.preferences
                                     }
                                 }
                                 ScrollView {
@@ -1089,13 +1089,11 @@ Page {
         anchors.centerIn: parent
         applicationVersion: root.applicationVersion
     }
-    FolderDialog {
+    UiFolderDialog {
         id: libraryFile
         objectName: "gameFolderDialog"
-        currentFolder: root.preferences.browseDirectory
-        parentWindow: root.Window.window
+        initialFolder: root.preferences.browseDirectory
         title: L10n.text(root.relocationId.length ? qsTrId("ui.Main.select_the_new_game_folder_location") : qsTrId("ui.Main.add_game_folder_2"))
-        options: root.windowHost.offscreen ? FolderDialog.DontUseNativeDialog : 0
         onAccepted: {
             if (root.relocationId.length)
                 root.gameLibrary.relocate(root.relocationId, selectedFolder);
@@ -1105,14 +1103,14 @@ Page {
     }
     ExportDialog {
         controller: root.catalogController ? root.catalogController.exporter : null
-        offscreen: root.windowHost.offscreen
     }
     ReferenceDialog {
         controller: root.catalogController ? root.catalogController.references : null
     }
     ExportDialog {
+        objectName: "mapExportDialog"
         controller: root.mapCatalogController ? root.mapCatalogController.exporter : null
-        offscreen: root.windowHost.offscreen
+        directoryPickerName: "mapExportDirectoryPicker"
     }
     ReferenceDialog {
         controller: root.mapCatalogController ? root.mapCatalogController.references : null

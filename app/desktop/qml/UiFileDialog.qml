@@ -13,11 +13,13 @@ UiDialog {
     property string defaultSuffix: ""
     property var nameFilters: [qsTrId("ui.UiFileDialog.all_files")]
     property int filterIndex: 0
+    property url initialFolder: ""
     property url currentFolder: LocalFiles.url(StandardPaths.writableLocation(StandardPaths.HomeLocation), "")
     property var picked: []
     property url selectedFile: ""
     property bool updatingSelection: false
     property string selectionError: ""
+    property var driveRoots: []
     onSelectedFileChanged: if (!updatingSelection)
         pathField.text = displayPath(selectedFile)
     readonly property var selectedFiles: picked.length ? picked : selectedFile.toString().length ? [selectedFile] : []
@@ -45,6 +47,13 @@ UiDialog {
         currentFolder = value;
         picked = [];
         pathField.text = root.selectFolder ? displayPath(value) : "";
+    }
+    function currentDriveIndex() {
+        const path = displayPath(currentFolder).toUpperCase();
+        for (let i = 0; i < driveRoots.length; ++i)
+            if (path.startsWith(driveRoots[i].toUpperCase()))
+                return i;
+        return -1;
     }
     function updateSelection() {
         selectionError = "";
@@ -88,8 +97,14 @@ UiDialog {
     onAboutToShow: {
         picked = [];
         selectionError = "";
-        if (selectedFile.toString().length && LocalFiles.information(selectedFile).parentExists)
-            currentFolder = LocalFiles.information(selectedFile).parent;
+        driveRoots = LocalFiles.driveRoots();
+        const selection = LocalFiles.information(selectedFile);
+        if (LocalFiles.information(initialFolder).directory)
+            currentFolder = initialFolder;
+        else if (selectFolder && selection.directory)
+            currentFolder = selectedFile;
+        else if (!selectFolder && selection.parentExists)
+            currentFolder = selection.parent;
         pathField.text = selectFolder ? displayPath(currentFolder) : displayPath(selectedFile);
     }
     UiDialog {
@@ -125,6 +140,22 @@ UiDialog {
     }
     contentItem: ColumnLayout {
         spacing: 8
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.driveRoots.length > 0
+            Label {
+                text: L10n.text(qsTrId("ui.UiFileDialog.drive"))
+                color: Theme.secondary
+            }
+            UiComboBox {
+                objectName: "filePickerDrive"
+                model: root.driveRoots
+                currentIndex: root.currentDriveIndex()
+                Accessible.name: L10n.text(qsTrId("ui.UiFileDialog.drive"))
+                onActivated: index => root.chooseFolder(root.toUrl(root.driveRoots[index]))
+            }
+            Item { Layout.fillWidth: true }
+        }
         RowLayout {
             Layout.fillWidth: true
             UiToolButton {

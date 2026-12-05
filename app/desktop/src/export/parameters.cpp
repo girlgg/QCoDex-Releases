@@ -82,6 +82,22 @@ namespace qcodex::desktop {
     }
     ExportParameters::ExportParameters(const exporting::Service &service, QObject *parent)
         : QAbstractListModel(parent), service(service) {}
+    bool ExportParameters::apply_texture_quality(const exporting::ExporterInfo &exporter,
+        exporting::Options &configuration, Json &values, diagnostics::Failure &failure) const {
+        if (!service.settings_values(exporter.id, configuration, values, failure)) {
+            return false;
+        }
+        const auto field = std::ranges::find(exporter.settings.fields, "quality", &exporting::Field::key);
+        const auto quality = highest_texture_quality ? "highest" : "local_highest";
+        if (field == exporter.settings.fields.end() ||
+            std::ranges::find(field->choices, quality, &exporting::Choice::value) == field->choices.end() ||
+            !values.is_object() || !values.get_object().contains("quality") ||
+            (values.at("quality").is_string() && values.at("quality").get_string() == quality)) {
+            return true;
+        }
+        values["quality"] = std::string(quality);
+        return service.parse_settings(exporter.id, values, configuration, failure, exporter.settings.version);
+    }
     void ExportParameters::bind(ExportGroupState *group) {
         beginResetModel();
         this->group = group;
@@ -193,7 +209,7 @@ namespace qcodex::desktop {
             glz::write<export_configuration::PrettyOptions{}>(document).value_or(std::string{}));
     }
     void ExportParameters::set(const std::string &key, const Json &value, const QString &draft, bool parsed) {
-        if (!this->group ||
+        if (!this->group || key == "quality" || key == "mip" ||
             std::ranges::find(this->group->exporter().settings.fields, key, &exporting::Field::key) ==
                 this->group->exporter().settings.fields.end()) {
             return;
@@ -325,7 +341,7 @@ namespace qcodex::desktop {
                 return false;
             }
             exporting::SettingsValue values;
-            if (!this->service.settings_values(this->group->selection.exporter_id, typed, values, prepared_failure)) {
+            if (!apply_texture_quality(this->group->exporter(), typed, values, prepared_failure)) {
                 return false;
             }
             prepared_value = std::pair{std::move(typed), std::move(values)};

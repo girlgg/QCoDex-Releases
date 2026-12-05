@@ -128,6 +128,7 @@ Item {
     }
     UiFileDialog {
         id: savePicker
+        objectName: "configurationSavePicker"
         title: L10n.text(qsTrId("ui.ModelConfiguration.save"))
         fileMode: FileDialog.SaveFile
         defaultSuffix: "qcmodels"
@@ -137,9 +138,17 @@ Item {
     }
     UiFileDialog {
         id: openPicker
+        objectName: "configurationOpenPicker"
         title: L10n.text(qsTrId("ui.ModelConfiguration.open"))
         nameFilters: ["QCoDex (*.qcmodels)"]
         onAccepted: root.controller.openFile(selectedFile)
+    }
+    UiFolderDialog {
+        id: configurationExportFolder
+        objectName: "configurationExportFolder"
+        property bool merged: true
+        title: L10n.text(qsTrId("ui.ExportDialog.select_export_directory"))
+        onAccepted: root.controller.exportConfiguration(selectedFolder, merged)
     }
     UiDialog {
         id: modelPicker
@@ -180,6 +189,34 @@ Item {
             UiButton { text: L10n.text(qsTrId("ui.ModelConfiguration.new")); enabled: !root.controller.busy; onClicked: root.newOrOpen(false) }
             UiButton { text: L10n.text(qsTrId("ui.ModelConfiguration.open")); enabled: !root.controller.busy; onClicked: root.newOrOpen(true) }
             UiButton { objectName: "configurationSave"; text: L10n.text(qsTrId("ui.ModelConfiguration.save")); enabled: !root.controller.busy && root.controller.parts.length > 0; onClicked: root.save() }
+            UiButton {
+                id: exportButton
+                objectName: "configurationExport"
+                text: L10n.text(qsTrId("ui.ModelConfiguration.export"))
+                enabled: root.controller.canExportParts
+                onClicked: exportMenu.popup(0, exportButton.height + 4)
+                UiMenu {
+                    id: exportMenu
+                    parent: exportButton
+                    UiMenuItem {
+                        objectName: "configurationExportMerged"
+                        text: L10n.text(qsTrId("ui.ModelConfiguration.export_merged"))
+                        enabled: root.controller.ready
+                        onTriggered: {
+                            configurationExportFolder.merged = true
+                            configurationExportFolder.open()
+                        }
+                    }
+                    UiMenuItem {
+                        objectName: "configurationExportParts"
+                        text: L10n.text(qsTrId("ui.ModelConfiguration.export_parts"))
+                        onTriggered: {
+                            configurationExportFolder.merged = false
+                            configurationExportFolder.open()
+                        }
+                    }
+                }
+            }
         }
         RowLayout {
             Layout.fillWidth: true

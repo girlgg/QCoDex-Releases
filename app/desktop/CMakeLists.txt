@@ -51,6 +51,8 @@ qt_add_qml_module(qcodex_desktop
         src/audio/waveform_item.hpp
         src/names/dictionary_controller.cpp
         src/names/dictionary_controller.hpp
+        src/names/saluki_package.cpp
+        src/names/saluki_package.hpp
         src/names/file_names_controller.cpp
         src/names/file_names_controller.hpp
         src/tasks/transfer_tasks.cpp
@@ -147,7 +149,7 @@ target_sources(qcodex_desktop PRIVATE src/shell/script_actions.cpp src/shell/scr
 target_link_libraries(qcodex_desktop PRIVATE QCoDex::MeasurementSession QCoDex::RenderDoc QCoDex::Serialization)
 
 target_link_libraries(qcodex_desktop PRIVATE QCoDex::ApplicationOperations)
-target_link_libraries(qcodex_desktop PRIVATE QCoDex::Composition)
+target_link_libraries(qcodex_desktop PRIVATE QCoDex::Composition QCoDex::Compression)
 
 target_sources(qcodex_desktop PRIVATE src/export/format_pages.cpp)
 

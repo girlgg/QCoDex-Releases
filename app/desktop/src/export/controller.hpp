@@ -44,6 +44,7 @@ namespace qcodex::desktop {
             const exporting::Service &, const catalog::Service &, jobs::Executor &, QObject *parent = nullptr);
         ~ExportController() override;
         void set_installation(std::optional<source::SourceContext>);
+        void set_highest_texture_quality(bool);
         void open(source::SourceContext, exporting::Scope, UiText label);
         void open_selected(source::SourceContext,
             exporting::Scope,

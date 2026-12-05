@@ -648,7 +648,8 @@ namespace qcodex::exporting {
                 if (!output_name(request.filename,
                         row.name,
                         ++sequence,
-                        impl->info.total > 1,
+                        impl->info.total > 1 &&
+                            !(row.selection && row.selection->exporter_id.starts_with("builtin.animation.")),
                         assigned_name,
                         callback_failure)) {
                     return false;

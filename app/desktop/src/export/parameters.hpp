@@ -54,6 +54,11 @@ namespace qcodex::desktop {
         QString page_id() const;
         QUrl page_url() const;
         void bind(ExportGroupState *);
+        void set_highest_texture_quality(bool enabled) {
+            highest_texture_quality = enabled;
+        }
+        bool apply_texture_quality(const exporting::ExporterInfo &, exporting::Options &,
+            exporting::SettingsValue &, diagnostics::Failure &) const;
         void set_asset(const QString &, const std::optional<asset::AssetRef> &);
         Q_INVOKABLE void setText(const QString &, const QString &);
         Q_INVOKABLE void setBool(const QString &, bool);
@@ -68,6 +73,7 @@ namespace qcodex::desktop {
         void set(const std::string &, const exporting::SettingsValue &, const QString &, bool);
         const exporting::Service &service;
         ExportGroupState *group = nullptr;
+        bool highest_texture_quality = true;
         UiText json_error;
     };
 }

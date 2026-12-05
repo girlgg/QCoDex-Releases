@@ -78,9 +78,12 @@ template<> struct glz::meta<qcodex::settings::storage::DesktopDocument> {
         "last_source_path",
         &T::last_source_path,
         "last_browse_directory",
-        &T::last_browse_directory);
+        &T::last_browse_directory,
+        "export_highest_textures",
+        &T::export_highest_textures);
     static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "last_source_id" && key != "last_source_path" && key != "last_browse_directory";
+        return key != "last_source_id" && key != "last_source_path" && key != "last_browse_directory" &&
+            key != "export_highest_textures";
     }
 };
 

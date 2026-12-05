@@ -2839,6 +2839,46 @@ Missing channels are generated for preview; invalid directions are skipped</tran
         <source>More dictionary actions</source>
         <translation>More dictionary actions</translation>
     </message>
+    <message id="ui.NameDictionaryPane.import_saluki">
+        <source>Import Saluki hash_pkg</source>
+        <translation>Import Saluki hash_pkg</translation>
+    </message>
+    <message id="message.name-dictionary.saluki_source_is_local">
+        <source>Saluki hash_pkg is a local name source.</source>
+        <translation>Saluki hash_pkg is a local name source.</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_already_exists">
+        <source>The Saluki hash_pkg name library already exists</source>
+        <translation>The Saluki hash_pkg name library already exists</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_existing_hint">
+        <source>Use the source list to select the imported Saluki name library.</source>
+        <translation>Use the source list to select the imported Saluki name library.</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.select_saluki_folder">
+        <source>Select the Saluki hash_pkg folder</source>
+        <translation>Select the Saluki hash_pkg folder</translation>
+    </message>
+    <message id="ui.NameDictionaryPane.saluki_imported">
+        <source>Saluki hash_pkg name library imported</source>
+        <translation>Saluki hash_pkg name library imported</translation>
+    </message>
+    <message id="message.dictionary-controller.invalid_saluki_file">
+        <source>Could not read Saluki package file %1</source>
+        <translation>Could not read Saluki package file %1</translation>
+    </message>
+    <message id="message.dictionary-controller.empty_saluki_package">
+        <source>No verified name entries were found. Select the Saluki hash_pkg folder containing the CDB files.</source>
+        <translation>No verified name entries were found. Select the Saluki hash_pkg folder containing the CDB files.</translation>
+    </message>
+    <message id="message.dictionary-controller.saluki_staging_failed">
+        <source>Could not create temporary space for the Saluki import.</source>
+        <translation>Could not create temporary space for the Saluki import.</translation>
+    </message>
+    <message id="message.dictionary-controller.saluki_source_missing">
+        <source>Could not locate the new Saluki name library.</source>
+        <translation>Could not locate the new Saluki name library.</translation>
+    </message>
     <message id="ui.NameDictionaryPane.import_csv_offline">
         <source>Import CSV offline…</source>
         <translation>Import CSV offline…</translation>
@@ -3950,6 +3990,10 @@ Native identity: %3 · Parent %4</translation>
     <message id="ui.UiFileDialog.parent_folder">
         <source>Parent folder</source>
         <translation>Parent folder</translation>
+    </message>
+    <message id="ui.UiFileDialog.drive">
+        <source>Drive</source>
+        <translation>Drive</translation>
     </message>
     <message id="ui.UiFileDialog.current_folder">
         <source>Current folder</source>
@@ -7258,6 +7302,14 @@ Commit: %5</translation>
     <message id="message.configuration.image_quality">
         <source>Image quality</source>
         <translation>Image quality</translation>
+    </message>
+    <message id="ui.DownloadSettingsPane.export_texture_quality">
+        <source>Export texture quality</source>
+        <translation>Export texture quality</translation>
+    </message>
+    <message id="ui.DownloadSettingsPane.export_texture_quality_scope">
+        <source>Applies to regular exports and both model configuration export modes.</source>
+        <translation>Applies to regular exports and both model configuration export modes.</translation>
     </message>
     <message id="message.configuration.highest_local_quality">
         <source>Highest local quality</source>
@@ -26711,13 +26763,13 @@ This build does not include the desktop frontend.
         <source>candidate ordinal %1</source>
         <translation>candidate ordinal %1</translation>
     </message>
-    <message id="message.animation.every_frame_0_numframes_1_lerp_to_target">
-        <source>every frame 0..numframes-1; lerp_to_target</source>
-        <translation>every frame 0..numframes-1; lerp_to_target</translation>
+    <message id="message.animation.every_frame_through_last_frame_lerp_to_target">
+        <source>every frame from 0 through the last frame; lerp_to_target</source>
+        <translation>every frame from 0 through the last frame; lerp_to_target</translation>
     </message>
-    <message id="message.gltf.every_frame_0_numframes_1_input_seconds_frame_framerate">
-        <source>every frame 0..numframes-1; input seconds=frame/framerate</source>
-        <translation>every frame 0..numframes-1; input seconds=frame/framerate</translation>
+    <message id="message.gltf.every_frame_through_last_frame_input_seconds_frame_framerate">
+        <source>every frame from 0 through the last frame; input seconds=frame/framerate</source>
+        <translation>every frame from 0 through the last frame; input seconds=frame/framerate</translation>
     </message>
     <message id="message.model.source_z_up_scale_applied_once">
         <source>source Z-up; scale applied once</source>
@@ -29553,6 +29605,18 @@ Usage: QCoDex [ui|providers|probe-source|inspect-source|localize|--help|--versio
     <message id="ui.ModelConfiguration.save">
         <source>Save configuration</source>
         <translation>Save configuration</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export">
+        <source>Export configuration</source>
+        <translation>Export configuration</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export_merged">
+        <source>Merge into one CAST</source>
+        <translation>Merge into one CAST</translation>
+    </message>
+    <message id="ui.ModelConfiguration.export_parts">
+        <source>Export each part as CAST</source>
+        <translation>Export each part as CAST</translation>
     </message>
     <message id="ui.ModelConfiguration.create">
         <source>Create model configuration</source>

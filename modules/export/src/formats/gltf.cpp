@@ -597,7 +597,7 @@ namespace qcodex::exporting::detail {
                 std::move(channels),
                 std::move(samplers),
                 {localization::render(
-                     localization::message("message.gltf.every_frame_0_numframes_1_input_seconds_frame_framerate"),
+                     localization::message("message.gltf.every_frame_through_last_frame_input_seconds_frame_framerate"),
                      "en"),
                     "lerp_to_target",
                     fps}});

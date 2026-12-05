@@ -12,6 +12,9 @@ namespace qcodex::database {
 #include <shared_mutex>
 
 namespace qcodex::names {
+    inline constexpr auto saluki_repository = "Saluki/hash_pkg";
+    inline constexpr auto saluki_branch = "local";
+
     /**
      * @brief 词库来源变更的实际提交结果与可选失败。
      */
@@ -67,7 +70,8 @@ namespace qcodex::names {
         SourceChange add_source(std::string_view repository,
             std::string_view branch,
             std::stop_token = {},
-            const ProgressSink &progress = {}) const;
+            const ProgressSink &progress = {},
+            bool require_new = false) const;
         SourceChange update_source(
             std::string_view id, std::string_view repository, std::string_view branch, std::stop_token = {}) const;
         SourceChange remove_source(std::string_view id, std::stop_token = {}) const;
@@ -112,7 +116,8 @@ namespace qcodex::names {
         ImportReport import_csv(const std::filesystem::path &,
             std::string_view commit,
             std::stop_token = {},
-            const ProgressSink &progress = {}) const;
+            const ProgressSink &progress = {},
+            std::string_view target_source = {}) const;
         ImportReport sync(std::stop_token = {}, const ProgressSink &progress = {}) const;
 
     private:

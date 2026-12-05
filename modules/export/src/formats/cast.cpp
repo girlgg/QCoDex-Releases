@@ -527,6 +527,7 @@ namespace qcodex::exporting::detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         const auto &document = prepared.source.data.animation;
+        const auto frame_count = prepared.frame_count();
         std::uint64_t next = 1;
         const auto node = [&](std::string tag) {
             return Node{std::move(tag), next++, {}, {}, {}};
@@ -649,8 +650,8 @@ namespace qcodex::exporting::detail {
         }
         std::vector<animation::Sample> samples;
         if (!prepared.bound) {
-            samples.reserve(document.numframes);
-            for (std::uint32_t frame = 0; frame < document.numframes; ++frame) {
+            samples.reserve(frame_count);
+            for (std::uint32_t frame = 0; frame < frame_count; ++frame) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
@@ -662,6 +663,9 @@ namespace qcodex::exporting::detail {
                 }
             }
         }
+        const auto curve_mode = !prepared.bound && document.translation_space == asset::AnimTranslationSpace::base_relative_offset
+            ? "relative"
+            : "absolute";
         const auto curve_node = [&](const std::string &name,
                                     const char *property,
                                     const auto &values,
@@ -678,7 +682,7 @@ namespace qcodex::exporting::detail {
 
             Bytes keys;
             const auto count = held ? std::size_t(1) : values.size();
-            const auto maximum = held ? 0 : document.numframes - 1;
+            const auto maximum = held ? 0 : frame_count - 1;
             const char kind = maximum <= UINT8_MAX ? 'b' : maximum <= UINT16_MAX ? 'h' : 'i';
             for (std::size_t key = 0; key < count; ++key) {
                 if (kind == 'b') {
@@ -708,7 +712,7 @@ namespace qcodex::exporting::detail {
                     return false;
                 }
             }
-            if (!curve.text("m", "absolute", operation_failure)) {
+            if (!curve.text("m", curve_mode, operation_failure)) {
                 return false;
             }
 
@@ -737,14 +741,14 @@ namespace qcodex::exporting::detail {
                 ? (bone ? std::optional(prepared.bound->skeleton.bones.at(*bone).name.value_or(
                               prepared.bound->skeleton.bones.at(*bone).identifier))
                         : std::nullopt)
-                : input.bone.identifier;
+                : (input.bone.name ? input.bone.name : input.bone.identifier);
             if (!name) {
                 continue;
             }
             if (rotation) {
                 std::vector<asset::Vec4> values;
-                values.reserve(document.numframes);
-                for (std::size_t f = 0; f < document.numframes; ++f) {
+                values.reserve(frame_count);
+                for (std::size_t f = 0; f < frame_count; ++f) {
                     values.push_back(prepared.bound
                             ? prepared.frames[f][*bone].rotation
                             : animation::normalize_rotation(samples[f][i].rotation.value_or(asset::Vec4{0, 0, 0, 1})));
@@ -763,8 +767,8 @@ namespace qcodex::exporting::detail {
 
             } else {
                 std::vector<asset::Vec3> values;
-                values.reserve(document.numframes);
-                for (std::size_t f = 0; f < document.numframes; ++f) {
+                values.reserve(frame_count);
+                for (std::size_t f = 0; f < frame_count; ++f) {
                     auto value = prepared.bound
                         ? prepared.frames[f][*bone].translation
                         : samples[f][i].translation.value_or(animation::SampledTranslation{}).target;
@@ -952,14 +956,14 @@ namespace qcodex::exporting::detail {
             return true;
         }
     } // namespace
-    bool encode_cast_model(ModelExport &prepared,
+    bool prepare_cast_materials(ModelExport &prepared,
         const ModelConfiguration &config,
         Transaction &transaction,
+        std::vector<CastTexturePaths> &images,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         std::map<std::string, std::string> written;
         std::set<std::string> material_written;
-        std::vector<CastTexturePaths> images;
         for (const auto &source : prepared.documents) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -999,6 +1003,17 @@ namespace qcodex::exporting::detail {
                 materials.push_back(std::move(slots));
             }
             images.push_back(std::move(materials));
+        }
+        return true;
+    }
+    bool encode_cast_model(ModelExport &prepared,
+        const ModelConfiguration &config,
+        Transaction &transaction,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop) {
+        std::vector<CastTexturePaths> images;
+        if (!prepare_cast_materials(prepared, config, transaction, images, operation_failure, stop)) {
+            return false;
         }
         std::filesystem::path file;
         if (!transaction.primary("cast", file, operation_failure)) {

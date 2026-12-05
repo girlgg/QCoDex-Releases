@@ -388,6 +388,11 @@ namespace qcodex::names {
             if (!selected(source, prepare_failure, cancel)) {
                 return false;
             }
+            if (source.source.repository == saluki_repository && source.source.branch == saluki_branch) {
+                prepare_failure = {"name_source_local",
+                    localization::message("message.name-dictionary.saluki_source_is_local")};
+                return false;
+            }
             if (progress) {
                 progress({"check", {}, 0, 0});
             }

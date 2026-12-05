@@ -16,6 +16,10 @@ namespace qcodex::exporting::detail {
         animation::Binding binding;
         std::vector<std::vector<asset::BoneTransform>> frames;
         std::vector<localization::Text> warnings;
+        std::uint64_t frame_count() const {
+            const auto &document = source.data.animation;
+            return !document.numframes && document.curves.empty() ? 0 : document.sample_count();
+        }
         bool verify(const catalog::Service &,
             const source::SourceContext &,
             diagnostics::Failure &operation_failure,
