@@ -5,6 +5,8 @@
 #include "tasks/outcome.hpp"
 #include <qcodex/application/preview.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/export/assembly_cast.hpp>
+#include <qcodex/export/options.hpp>
 #include <qcodex/io/path.hpp>
 #include <QFile>
 #include <QSaveFile>
@@ -968,6 +970,78 @@ namespace qcodex::desktop {
         applied_revision = revision;
         emit animationRequested();
         emit changed();
+    }
+    bool ModelConfigurationController::can_export_parts() const {
+        return !reading && !exporting_parts && bound_registration && !inputs.empty() &&
+            std::ranges::all_of(inputs, [](const auto &input) {
+                return input && !input->parts.empty();
+            });
+    }
+    bool ModelConfigurationController::exportConfiguration(const QUrl &url, bool merged) {
+        if (!can_export_parts() || (merged && !assembly.model) || !url.isLocalFile()) {
+            return false;
+        }
+        diagnostics::Failure failure;
+        std::filesystem::path folder;
+        if (!io::decode_path(url.toLocalFile().toUtf8().toStdString(), folder, failure)) {
+            error_text = ui_text(failure.message);
+            emit changed();
+            return false;
+        }
+        auto document = assembly.model;
+        if (!document) {
+            // Independent export is also available when all inputs loaded but mounts are unresolved.
+            auto detached = std::make_shared<Document>();
+            detached->name = draft.name;
+            for (const auto &input : inputs) {
+                detached->selection_leases.insert(detached->selection_leases.end(),
+                    input->selection_leases.begin(), input->selection_leases.end());
+                for (auto part : input->parts) {
+                    part.mount.reset();
+                    detached->parts.push_back(std::move(part));
+                }
+            }
+            document = std::move(detached);
+        }
+        const auto installation = bound_registration->installation;
+        const auto mode = merged ? exporting::AssemblyCastMode::merged : exporting::AssemblyCastMode::parts;
+        const auto quality = highest_texture_quality ? exporting::ImageQuality::highest : exporting::ImageQuality::local_highest;
+        const auto notice = application::Notification::CreateProgress("导出模型配置");
+        auto output = std::make_shared<std::filesystem::path>();
+        jobs::TaskHandle export_task;
+        error_text.clear();
+        if (!jobs.launch(jobs::Lane::resource,
+                [this, document, installation, folder, mode, quality, output](std::stop_token stop) -> tasks::Result<void> {
+                    diagnostics::Failure failure;
+                    if (!exporting::export_assembly_cast(catalog, installation, *document, folder, mode, quality,
+                            *output, failure, stop)) {
+                        return failure;
+                    }
+                    return {};
+                },
+                export_task, failure,
+                [this, notice, output, dispatch = gui_dispatcher(this)](const jobs::Outcome &outcome) {
+                    dispatch([this, notice, output, outcome] {
+                        exporting_parts = false;
+                        if (outcome.failure && outcome.state != jobs::State::cancelled) {
+                            error_text = ui_text(outcome.failure->message);
+                        }
+                        complete_notification(notice, outcome, QString::fromStdWString(output->wstring()));
+                        emit changed();
+                    }, [](diagnostics::Failure) {});
+                })) {
+            error_text = ui_text(failure.message);
+            complete_notification(notice, task_failure(failure), error_text);
+            emit changed();
+            return false;
+        }
+        exporting_parts = true;
+        std::erase_if(pending, [](const auto &job) { return job.ready(); });
+        pending.push_back(export_task);
+        observe_job(notice, export_task);
+        bind_notification_cancel(notice, [export_task] { export_task.cancel(); });
+        emit changed();
+        return true;
     }
     bool ModelConfigurationController::saveFile(const QUrl &url) {
         std::string bytes;

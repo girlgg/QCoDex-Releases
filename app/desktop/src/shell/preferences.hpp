@@ -12,6 +12,8 @@ namespace qcodex::desktop {
         Q_PROPERTY(QVariantMap initial READ initial CONSTANT)
         Q_PROPERTY(QUrl browseDirectory READ browse_directory NOTIFY historyChanged)
         Q_PROPERTY(QVariant error READ error NOTIFY errorChanged)
+        Q_PROPERTY(bool exportHighestTextures READ export_highest_textures WRITE set_export_highest_textures
+            NOTIFY exportTextureQualityChanged)
     public:
         explicit Preferences(settings::Repository &repository, QObject *parent = nullptr);
         QVariantMap initial() const {
@@ -31,11 +33,16 @@ namespace qcodex::desktop {
         /// @brief 上次成功激活的已登记根；旧配置没有该字段时返回空路径。
         std::filesystem::path last_source_path() const;
         QUrl browse_directory() const;
+        bool export_highest_textures() const {
+            return current.export_highest_textures;
+        }
+        void set_export_highest_textures(bool);
         Q_INVOKABLE bool retry();
         Q_INVOKABLE bool save(const QVariantMap &value);
     signals:
         void errorChanged();
         void historyChanged();
+        void exportTextureQualityChanged();
 
     private:
         settings::Repository &repository;

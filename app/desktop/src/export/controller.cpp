@@ -139,7 +139,7 @@ namespace qcodex::desktop {
         }
         exporting::SettingsValue values_value;
         diagnostics::Failure values_failure;
-        const bool values = exports.settings_values(info.id, options, values_value, values_failure);
+        const bool values = parameter_rows.apply_texture_quality(info, options, values_value, values_failure);
         if (!values) {
             decision(values_failure);
             return;
@@ -237,6 +237,25 @@ namespace qcodex::desktop {
         emit groupsChanged();
         emit changed();
     }
+    void ExportController::set_highest_texture_quality(bool enabled) {
+        parameter_rows.set_highest_texture_quality(enabled);
+        if (export_groups.empty()) {
+            return;
+        }
+        parameter_rows.bind(nullptr);
+        for (auto &group : export_groups) {
+            auto configuration = group.selection.configuration;
+            exporting::SettingsValue values;
+            diagnostics::Failure failure;
+            if (parameter_rows.apply_texture_quality(group.exporter(), configuration, values, failure)) {
+                group.selection.configuration = std::move(configuration);
+                group.values = std::move(values);
+            } else {
+                status_text = ui_text(failure.message);
+            }
+        }
+        parameter_rows.bind(&export_groups[std::size_t(active)]);
+    }
     bool ExportController::can_start() const {
         return !this->closing && !this->is_busy && this->request && this->inspection && this->inspection->total &&
             !this->output_directory.trimmed().isEmpty() && (!configuring || validation().isEmpty());
@@ -326,8 +345,8 @@ namespace qcodex::desktop {
             }
         }
         exporting::SettingsValue values;
-        if (!this->exports.settings_values(
-                next.selection.exporter_id, next.selection.configuration, values, operation_failure)) {
+        if (!parameter_rows.apply_texture_quality(
+                next.exporter(), next.selection.configuration, values, operation_failure)) {
             return false;
         }
         next.values = std::move(values);
@@ -431,7 +450,7 @@ namespace qcodex::desktop {
                 return false;
             }
             exporting::SettingsValue values;
-            if (!this->exports.settings_values(group.selection.exporter_id, defaults, values, restored_failure)) {
+            if (!parameter_rows.apply_texture_quality(group.exporter(), defaults, values, restored_failure)) {
                 return false;
             }
             this->parameter_rows.bind(nullptr);
@@ -459,7 +478,7 @@ namespace qcodex::desktop {
             if (!exporting::output_name(this->filename.toStdString(),
                     group.info.sample_name,
                     1,
-                    this->inspection->total > 1,
+                    this->inspection->total > 1 && group.info.binding.input_contract != "qcodex.animation",
                     stem,
                     output_failure)) {
                 return false;

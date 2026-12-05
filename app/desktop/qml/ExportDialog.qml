@@ -1,12 +1,11 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Dialogs
 
 UiDialog {
     id: root
     required property var controller
-    property bool offscreen: false
+    property string directoryPickerName: "exportDirectoryPicker"
     objectName: "exportDialog"
     parent: Overlay.overlay
     anchors.centerIn: parent
@@ -24,14 +23,12 @@ UiDialog {
     onClosed: if (controller && controller.opened) controller.close()
     Connections { target: root.controller; function onChanged() { root.syncOpen() } }
     ExportConfigurationDialog { id: configuration; parameters: root.controller ? root.controller.parameters : null }
-    FolderDialog {
+    UiFolderDialog {
         id: directoryPicker
-        objectName: "exportDirectoryPicker"
-        parentWindow: root.parent ? root.parent.Window.window : null
-        options: root.offscreen ? FolderDialog.DontUseNativeDialog : 0
-        currentFolder: root.controller ? root.controller.directoryUrl : ""
+        objectName: root.directoryPickerName
+        initialFolder: root.controller ? root.controller.directoryUrl : ""
         title: L10n.text(qsTrId("ui.ExportDialog.select_export_directory"))
-        onAccepted: root.controller.chooseDirectory(selectedFolder)
+        onAccepted: if (root.controller) root.controller.chooseDirectory(selectedFolder)
     }
     contentItem: ColumnLayout {
         spacing: 8

@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: root
     required property var preferences
+    required property var desktopPreferences
     spacing: 16
     Label { text: L10n.text(qsTrId("ui.DownloadSettingsPane.downloads")); font.pixelSize: 17; font.weight: Font.DemiBold; color: Theme.foreground }
     UiCheckBox {
@@ -17,6 +18,17 @@ ColumnLayout {
         columns: 2
         columnSpacing: Theme.gutter
         rowSpacing: Theme.gutter
+        Label { id: exportQualityLabel; text: L10n.text(qsTrId("ui.DownloadSettingsPane.export_texture_quality")); color: Theme.foreground }
+        UiComboBox {
+            objectName: "exportTextureQuality"
+            model: [
+                qsTrId("message.configuration.highest_quality_may_require_downloading"),
+                qsTrId("message.configuration.highest_local_quality")
+            ]
+            currentIndex: root.desktopPreferences.exportHighestTextures ? 0 : 1
+            onActivated: root.desktopPreferences.exportHighestTextures = currentIndex === 0
+            Accessible.name: L10n.text(exportQualityLabel.text)
+        }
         Label { id: concurrencyLabel; text: L10n.text(qsTrId("ui.DownloadSettingsPane.concurrent_downloads")); color: Theme.foreground }
         UiSpinBox {
             from: 1; to: 32; editable: true
@@ -31,6 +43,12 @@ ColumnLayout {
             onValueModified: root.preferences.speedLimitMiB = value
             Accessible.name: L10n.text(speedLabel.text)
         }
+    }
+    Label {
+        Layout.fillWidth: true
+        text: L10n.text(qsTrId("ui.DownloadSettingsPane.export_texture_quality_scope"))
+        color: Theme.secondary
+        wrapMode: Text.WordWrap
     }
     Label {
         text: L10n.text(qsTrId("ui.DownloadSettingsPane.network_proxy"))

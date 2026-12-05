@@ -24,6 +24,7 @@ namespace qcodex::settings {
         std::string last_source_path;
         /// @brief 文件夹选择成功使用的位置，UTF-8 本地路径。
         std::string last_browse_directory;
+        bool export_highest_textures = true;
         bool operator==(const DesktopOptions &) const = default;
     };
     /**

@@ -120,7 +120,8 @@ namespace qcodex::database {
         bool add_source(const names::Source &,
             DictionarySource &operation_output,
             diagnostics::Failure &operation_failure,
-            std::stop_token = {}) const;
+            std::stop_token = {},
+            bool require_new = false) const;
         bool update_source(
             Id, const names::Source &, diagnostics::Failure &operation_failure, std::stop_token = {}) const;
         bool remove_source(Id, diagnostics::Failure &operation_failure, std::stop_token = {}) const;

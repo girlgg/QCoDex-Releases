@@ -8,6 +8,8 @@ Pane {
     objectName: "nameLibraryPage"
     required property var controller
     readonly property real hashWidth: width < 520 ? 116 : 150
+    readonly property bool hasSaluki: controller.sources.some(source => source.localSaluki)
+    readonly property bool activeSaluki: controller.sources.some(source => source.localSaluki && source.id === controller.activeId)
     implicitHeight: 340
     padding: 0
     background: Item {}
@@ -86,7 +88,19 @@ Pane {
                 Accessible.name: L10n.text(qsTrId("ui.NameDictionaryPane.github_name_dictionary_sources"))
             }
             UiButton {
+                objectName: "importSalukiHashPackage"
+                text: L10n.text(qsTrId("ui.NameDictionaryPane.import_saluki"))
+                enabled: !root.controller.busy
+                onClicked: {
+                    if (root.hasSaluki)
+                        salukiExists.open();
+                    else
+                        salukiFolder.open();
+                }
+            }
+            UiButton {
                 objectName: "syncNameLibrary"
+                visible: !root.activeSaluki
                 text: L10n.text(root.controller.acquired ? qsTrId("ui.NameDictionaryPane.sync_updates") : qsTrId("ui.NameDictionaryPane.get_from_github"))
                 primary: true
                 enabled: !root.controller.busy && root.controller.sources.length > 0
@@ -460,6 +474,26 @@ Pane {
                 }
             }
         }
+    }
+    UiDialog {
+        id: salukiExists
+        objectName: "salukiAlreadyExists"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: L10n.text(qsTrId("ui.NameDictionaryPane.saluki_already_exists"))
+        standardButtons: Dialog.Ok
+        contentItem: Label {
+            text: L10n.text(qsTrId("ui.NameDictionaryPane.saluki_existing_hint"))
+            wrapMode: Text.WordWrap
+        }
+        width: Math.min(440, parent.width - 40)
+    }
+    UiFolderDialog {
+        id: salukiFolder
+        objectName: "salukiHashPackagePicker"
+        title: L10n.text(qsTrId("ui.NameDictionaryPane.select_saluki_folder"))
+        onAccepted: root.controller.importSaluki(selectedFolder)
     }
     UiFileDialog {
         id: missingFile

@@ -20,6 +20,8 @@ namespace qcodex::desktop {
         Q_PROPERTY(bool busy READ busy NOTIFY changed)
         Q_PROPERTY(bool available READ available NOTIFY changed)
         Q_PROPERTY(bool ready READ ready NOTIFY changed)
+        Q_PROPERTY(bool canExportParts READ can_export_parts NOTIFY changed)
+        Q_PROPERTY(bool exportingConfiguration READ exporting_configuration NOTIFY changed)
         Q_PROPERTY(bool modified READ modified NOTIFY changed)
         Q_PROPERTY(bool applied READ applied NOTIFY changed)
         Q_PROPERTY(QVariant error READ error NOTIFY changed)
@@ -44,6 +46,9 @@ namespace qcodex::desktop {
             QObject *parent = nullptr);
         ~ModelConfigurationController() override;
         void set_registration(std::optional<source::Registration>);
+        void set_highest_texture_quality(bool enabled) {
+            highest_texture_quality = enabled;
+        }
         /// @brief 从浏览器已捕获的完整引用添加模型；读取与组装均在后台完成。
         void add_asset(const source::SourceContext &, const asset::AssetRef &, QString, bool replace = false);
         /// @brief 从原生角色或武器配置创建本地输入，保留原生组装选择及真实引用。
@@ -60,6 +65,10 @@ namespace qcodex::desktop {
         }
         bool ready() const {
             return assembled_ready;
+        }
+        bool can_export_parts() const;
+        bool exporting_configuration() const {
+            return exporting_parts;
         }
         bool modified() const {
             return saved_revision != revision;
@@ -109,6 +118,7 @@ namespace qcodex::desktop {
         Q_INVOKABLE void retry();
         Q_INVOKABLE void cancel();
         Q_INVOKABLE void useForAnimation();
+        Q_INVOKABLE bool exportConfiguration(const QUrl &folder, bool merged);
         Q_INVOKABLE bool saveFile(const QUrl &);
         Q_INVOKABLE bool openFile(const QUrl &);
         /// @brief 当前浏览器模型入口使用真实选择；也供现有桌面反射操作调用。
@@ -162,7 +172,8 @@ namespace qcodex::desktop {
         std::vector<jobs::TaskHandle> pending;
         std::shared_ptr<application::Notification> observation;
         std::uint64_t epoch = 0, revision = 0, saved_revision = 0, applied_revision = UINT64_MAX;
-        bool reading = false, assembled_ready = false, opened = false;
+        bool reading = false, assembled_ready = false, opened = false, exporting_parts = false;
+        bool highest_texture_quality = true;
         int selection = -1;
         int selected_component = -1;
         QString path;

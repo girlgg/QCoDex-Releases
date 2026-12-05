@@ -119,7 +119,8 @@ namespace qcodex::exporting::detail {
         }
         out.source = std::move(read_1);
         const auto &doc = out.source.data.animation;
-        if (!doc.numframes ||
+        const auto frame_count = out.frame_count();
+        if (!frame_count ||
             std::ranges::find(doc.capabilities.playback_modes, asset::AnimPlaybackMode::lerp_to_target) ==
                 doc.capabilities.playback_modes.end()) {
             operation_failure = diagnostics::Failure{"semantic_unknown",
@@ -169,13 +170,13 @@ namespace qcodex::exporting::detail {
                         "message.animation.animation_channels_cannot_bind_completely_to_the_selected_skeleton")};
                 return false;
             }
-            if (!capacity(doc.numframes, skeleton.bones.size(), sizeof(asset::BoneTransform), operation_failure)) {
+            if (!capacity(frame_count, skeleton.bones.size(), sizeof(asset::BoneTransform), operation_failure)) {
                 return false;
             }
 
-            out.frames.reserve(doc.numframes);
+            out.frames.reserve(frame_count);
             animation::Sample sampled;
-            for (std::uint32_t frame = 0; frame < doc.numframes; ++frame) {
+            for (std::uint32_t frame = 0; frame < frame_count; ++frame) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
@@ -196,7 +197,7 @@ namespace qcodex::exporting::detail {
                 out.frames.push_back(std::move(pose.locals));
             }
         } else {
-            if (!capacity(doc.numframes, doc.curves.size(), sizeof(animation::SampledCurve), operation_failure)) {
+            if (!capacity(frame_count, doc.curves.size(), sizeof(animation::SampledCurve), operation_failure)) {
                 return false;
             }
 
@@ -229,8 +230,10 @@ namespace qcodex::exporting::detail {
                 doc.numframes,
                 "framerate",
                 doc.framerate,
+                "exported_frames",
+                prepared.frame_count(),
                 "sampling",
-                localization::render(
+                doc.numframes == 0 ? std::string("Single static pose at frame 0") : localization::render(
                     localization::message("message.animation.every_frame_0_numframes_1_lerp_to_target"), "en"),
                 "bound",
                 prepared.bound.has_value(),

@@ -40,6 +40,15 @@ namespace qcodex::asset_readers::ff25::native {
                 keys.push_back({location.kind == asset::LabelKind::bone ? "bone" : "asset", *baseline.back().key});
                 targets.push_back(&target);
             }
+            void bone(std::string_view identifier, std::optional<std::string> &name, std::uint32_t index) {
+                add(identifier, name, {asset::LabelKind::bone, index}, true);
+            }
+            void skeleton(asset::SkeletonData &value) {
+                for (std::uint32_t n = 0; n < value.bones.size(); ++n) {
+                    auto &joint = value.bones[n];
+                    bone(joint.identifier, joint.name, n);
+                }
+            }
             void appearance(asset::AppearanceData &value) {
                 for (std::uint32_t n = 0; n < value.materials.size(); ++n) {
                     auto &m = value.materials[n];
@@ -140,10 +149,7 @@ namespace qcodex::asset_readers::ff25::native {
         Labels labels;
         labels.add(value.model.logical_key, value.model.name, {asset::LabelKind::root});
         if (value.model.skeleton) {
-            for (std::uint32_t n = 0; n < value.model.skeleton->bones.size(); ++n) {
-                auto &bone = value.model.skeleton->bones[n];
-                labels.add(bone.identifier, bone.name, {asset::LabelKind::bone, n}, true);
-            }
+            labels.skeleton(*value.model.skeleton);
         }
         if (value.appearance) {
             labels.appearance(*value.appearance);
@@ -176,10 +182,7 @@ namespace qcodex::asset_readers::ff25::native {
             name,
             {asset::LabelKind::root});
         if (value.skeleton) {
-            for (std::uint32_t n = 0; n < value.skeleton->bones.size(); ++n) {
-                auto &bone = value.skeleton->bones[n];
-                labels.add(bone.identifier, bone.name, {asset::LabelKind::bone, n}, true);
-            }
+            labels.skeleton(*value.skeleton);
         }
         if (value.appearance) {
             labels.appearance(*value.appearance);
@@ -192,6 +195,13 @@ namespace qcodex::asset_readers::ff25::native {
         std::stop_token cancel) {
         Labels labels;
         labels.add(value.data.logical_key, value.data.name, {asset::LabelKind::root});
+        auto &curves = value.data.animation.curves;
+        for (std::uint32_t n = 0; n < curves.size(); ++n) {
+            auto &bone = curves[n].bone;
+            if (bone.identifier) {
+                labels.bone(*bone.identifier, bone.name, n);
+            }
+        }
         return labels.publish(value, dictionary, operation_failure, cancel);
     }
     bool name_labels(asset::SourceSkeleton &value,
@@ -199,10 +209,7 @@ namespace qcodex::asset_readers::ff25::native {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel) {
         Labels labels;
-        for (std::uint32_t n = 0; n < value.skeleton.bones.size(); ++n) {
-            auto &bone = value.skeleton.bones[n];
-            labels.add(bone.identifier, bone.name, {asset::LabelKind::bone, n}, true);
-        }
+        labels.skeleton(value.skeleton);
         return labels.publish(value, dictionary, operation_failure, cancel);
     }
     bool name_labels(asset::SourceMaterial &value,

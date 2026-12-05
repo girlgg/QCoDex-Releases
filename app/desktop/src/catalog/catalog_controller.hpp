@@ -159,6 +159,9 @@ namespace qcodex::desktop {
         QObject *exporter() {
             return &export_controller;
         }
+        void set_highest_texture_quality(bool enabled) {
+            export_controller.set_highest_texture_quality(enabled);
+        }
         int checked_count() const {
             return static_cast<int>(model.checked_ids().size());
         }

@@ -1164,13 +1164,11 @@ namespace qcodex::database {
             }
         }
         if (version) {
-            storage::Query members;
-            if (!members.prepare(
-                    write.db(), "SELECT count(*) FROM version_files WHERE version_id=?", operation_failure) ||
-                !members.bind(1, version, operation_failure) || members.step(operation_failure) != sqlite::Step::row) {
+            std::vector<File> members;
+            if (!storage::files(write.db(), version, members, operation_failure)) {
                 return false;
             }
-            if (members.number(0) != expected_files.size()) {
+            if (!std::ranges::equal(members, expected_files, {}, &File::id, &File::id)) {
                 operation_failure = {"source_changed", "Resource membership changed during name preparation"};
                 return false;
             }

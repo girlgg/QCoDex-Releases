@@ -295,6 +295,15 @@ namespace qcodex::desktop {
         assembly.set_assembly_types({}, {});
         auto &model_configuration = *(this->model_configuration = std::make_unique<ModelConfigurationController>(
                                           catalog, characters, weapons, previews, jobs, materials, assets.animation()));
+        const auto sync_texture_quality = [&preferences, &assets, &maps, &assembly, &model_configuration] {
+            const bool highest = preferences.export_highest_textures();
+            assets.set_highest_texture_quality(highest);
+            maps.set_highest_texture_quality(highest);
+            assembly.set_highest_texture_quality(highest);
+            model_configuration.set_highest_texture_quality(highest);
+        };
+        QObject::connect(&preferences, &Preferences::exportTextureQualityChanged, &model_configuration, sync_texture_quality);
+        sync_texture_quality();
         model_configuration.set_model_document(&media.document(MediaDocument::Kind::model));
         auto &model_geometry = media.document(MediaDocument::Kind::model).geometry();
         QObject::connect(&model_geometry, &GeometryPreview::changed, &sequence_editor, [&] {

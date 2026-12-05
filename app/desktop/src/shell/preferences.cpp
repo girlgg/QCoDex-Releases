@@ -35,6 +35,13 @@ namespace qcodex::desktop {
             ? QUrl::fromLocalFile(QString::fromStdWString(path.native()))
             : QUrl{};
     }
+    void Preferences::set_export_highest_textures(bool enabled) {
+        if (current.export_highest_textures != enabled) {
+            current.export_highest_textures = enabled;
+            retry();
+            emit exportTextureQualityChanged();
+        }
+    }
     std::filesystem::path Preferences::last_source_path() const {
         return std::filesystem::u8path(current.last_source_path);
     }

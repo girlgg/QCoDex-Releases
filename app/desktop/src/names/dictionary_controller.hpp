@@ -114,6 +114,7 @@ namespace qcodex::desktop {
         Q_INVOKABLE void addSource(const QString &, const QString &);
         Q_INVOKABLE void synchronize();
         Q_INVOKABLE void importCsv(const QUrl &, const QString &commit);
+        Q_INVOKABLE void importSaluki(const QUrl &);
         Q_INVOKABLE void choose(const QString &);
         Q_INVOKABLE void restoreDefault();
         Q_INVOKABLE void cancel();
@@ -132,6 +133,7 @@ namespace qcodex::desktop {
             add,
             sync,
             import_csv,
+            import_saluki,
             choose,
             restore,
             export_missing

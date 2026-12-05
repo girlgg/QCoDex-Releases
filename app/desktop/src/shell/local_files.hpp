@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -14,6 +15,16 @@ namespace qcodex::desktop {
         QML_SINGLETON
     public:
         using QObject::QObject;
+        Q_INVOKABLE QStringList driveRoots() const {
+            QStringList roots;
+            for (const auto &entry : QDir::drives()) {
+                const auto path = QDir::fromNativeSeparators(entry.absoluteFilePath());
+                if (path.size() == 3 && path[1] == u':' && path[2] == u'/') {
+                    roots.push_back(QDir::toNativeSeparators(path));
+                }
+            }
+            return roots;
+        }
         Q_INVOKABLE QUrl url(const QString &path, const QUrl &folder) const {
             if (path.isEmpty()) {
                 return {};

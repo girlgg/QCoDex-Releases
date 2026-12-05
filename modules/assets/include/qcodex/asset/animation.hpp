@@ -66,6 +66,7 @@ namespace qcodex::asset {
     struct AnimBoneRef {
         std::uint32_t ordinal = 0;
         std::optional<std::string> identifier;
+        std::optional<std::string> name;
     };
     /** @brief 量化平移的尺度域；提供方按原生解码公式声明，不由播放模式猜测。 */
     enum class AnimTranslationQuantization {

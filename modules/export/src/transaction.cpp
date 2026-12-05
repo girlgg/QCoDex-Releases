@@ -292,7 +292,18 @@ namespace qcodex::exporting::detail {
         if (exists && request.settings.existing == ExistingFiles::rename) {
             const auto base = stem;
             for (std::uint64_t n = 2; exists; ++n) {
-                stem = base + "_" + std::to_string(n);
+                if (info.contract == "qcodex.animation") {
+                    std::string letters;
+                    for (auto copy = n - 2; copy; copy = (copy - 1) / 26) {
+                        letters.insert(letters.begin(), static_cast<char>('a' + (copy - 1) % 26));
+                    }
+                    stem = base + "_copy";
+                    if (!letters.empty()) {
+                        stem += "_" + letters;
+                    }
+                } else {
+                    stem = base + "_" + std::to_string(n);
+                }
                 if (!occupied(stem, exists)) {
                     return false;
                 }
