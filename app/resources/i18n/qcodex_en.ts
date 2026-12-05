@@ -26763,13 +26763,13 @@ This build does not include the desktop frontend.
         <source>candidate ordinal %1</source>
         <translation>candidate ordinal %1</translation>
     </message>
-    <message id="message.animation.every_frame_0_numframes_1_lerp_to_target">
-        <source>every frame 0..numframes-1; lerp_to_target</source>
-        <translation>every frame 0..numframes-1; lerp_to_target</translation>
+    <message id="message.animation.every_frame_through_last_frame_lerp_to_target">
+        <source>every frame from 0 through the last frame; lerp_to_target</source>
+        <translation>every frame from 0 through the last frame; lerp_to_target</translation>
     </message>
-    <message id="message.gltf.every_frame_0_numframes_1_input_seconds_frame_framerate">
-        <source>every frame 0..numframes-1; input seconds=frame/framerate</source>
-        <translation>every frame 0..numframes-1; input seconds=frame/framerate</translation>
+    <message id="message.gltf.every_frame_through_last_frame_input_seconds_frame_framerate">
+        <source>every frame from 0 through the last frame; input seconds=frame/framerate</source>
+        <translation>every frame from 0 through the last frame; input seconds=frame/framerate</translation>
     </message>
     <message id="message.model.source_z_up_scale_applied_once">
         <source>source Z-up; scale applied once</source>

@@ -36,10 +36,10 @@ namespace qcodex::exporting::detail {
             return true;
         }
         bool capacity(
-            std::size_t frames, std::size_t entries, std::size_t stride, diagnostics::Failure &operation_failure) {
+            std::uint64_t frames, std::size_t entries, std::size_t stride, diagnostics::Failure &operation_failure) {
             constexpr std::size_t limit = 512 * 1024 * 1024;
-            if (entries > SIZE_MAX / stride || (entries && frames > SIZE_MAX / (entries * stride)) ||
-                frames * entries * stride > limit) {
+            entries = std::max(entries, std::size_t{1});
+            if (entries > limit / stride || frames > limit / (entries * stride)) {
                 operation_failure = diagnostics::Failure{"resource_limit",
                     qcodex::localization::message(
                         "message.animation.animation_export_sampling_buffer_exceeds_the_original_512_mib_limit")};
@@ -234,7 +234,7 @@ namespace qcodex::exporting::detail {
                 prepared.frame_count(),
                 "sampling",
                 doc.numframes == 0 ? std::string("Single static pose at frame 0") : localization::render(
-                    localization::message("message.animation.every_frame_0_numframes_1_lerp_to_target"), "en"),
+                    localization::message("message.animation.every_frame_through_last_frame_lerp_to_target"), "en"),
                 "bound",
                 prepared.bound.has_value(),
                 "identifier_hits",
