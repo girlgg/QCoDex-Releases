@@ -105,6 +105,8 @@ namespace qcodex::desktop {
         UiRunOptions ui;
         /// @brief 可选借用，须在 GUI 线程持有至 Session 销毁（含 notifier 停止）之后。
         instance::SingleInstance *instance = nullptr;
+        /// @brief 本次产品实际使用的数据根，更新试启动沿用该路径。
+        std::filesystem::path data_root;
     };
 
     /**

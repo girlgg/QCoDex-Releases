@@ -124,13 +124,4 @@ namespace qcodex::preview {
         output = out;
         return true;
     }
-    bool apply_map_directional_light(const std::optional<render::SceneLight> &light, render::SceneLighting &lighting) {
-        if (!light) {
-            return false;
-        }
-        lighting.lights = {*light};
-        lighting.count = 1;
-        lighting.map_directional_lighting = true;
-        return true;
-    }
 }

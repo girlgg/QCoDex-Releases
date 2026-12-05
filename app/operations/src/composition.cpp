@@ -39,7 +39,9 @@ template<> struct glz::meta<qcodex::application::CompositionDescription> {
         "roots",
         &T::roots,
         "weapon_skeleton",
-        &T::weapon_skeleton);
+        &T::weapon_skeleton,
+        "character_skeleton",
+        &T::character_skeleton);
 };
 namespace qcodex::application {
     namespace {
@@ -66,6 +68,8 @@ namespace qcodex::application {
                 return "attachment";
             case GraphSlot::camo:
                 return "camo";
+            case GraphSlot::auxiliary:
+                return "auxiliary";
             }
             return "";
         }
@@ -119,6 +123,9 @@ namespace qcodex::application {
                     value.provenance});
                 result.nodes.back().placement = value.placement;
                 result.nodes.back().bone_map = value.bone_map;
+                result.nodes.back().role = value.role == GraphRole::skeleton_anchor ? "skeleton_anchor"
+                    : value.role == GraphRole::definition                           ? "definition"
+                                                                                    : "geometry";
                 if (value.asset_id) {
                     const auto found =
                         std::ranges::find(source.resolved_assets, *value.asset_id, &asset::AssetRef::asset_id);
@@ -168,6 +175,7 @@ namespace qcodex::application {
             result.counts = source.counts;
             result.diagnostics = diagnostics(source.diagnostics);
             result.weapon_skeleton = source.weapon_skeleton;
+            result.character_skeleton = source.character_skeleton;
             for (const auto &ref : source.roots) {
                 AssetReferenceDescription record;
                 if (!describe_asset_reference(ref, record, failure)) {
@@ -257,13 +265,23 @@ namespace qcodex::application {
         if (!export_directory.empty()) {
             std::map<std::string, asset::AssetRef> assets;
             for (const auto &node : result.snapshot.nodes) {
-                if (node.status == composition::ComponentStatus::resolved && node.asset_id) {
-                    const auto found =
-                        std::ranges::find(result.snapshot.resolved_assets, *node.asset_id, &asset::AssetRef::asset_id);
-                    if (found != result.snapshot.resolved_assets.end()) {
-                        assets.emplace(*node.asset_id, *found);
-                    }
+                if (node.role != composition::GraphRole::geometry) {
+                    continue;
                 }
+                if (node.status != composition::ComponentStatus::resolved || !node.asset_id) {
+                    operation_failure = node.diagnostic
+                        ? diagnostics::Failure{node.diagnostic->code, node.diagnostic->message}
+                        : diagnostics::Failure{
+                              "incomplete_composition", "A required composition component is unresolved"};
+                    return false;
+                }
+                const auto found =
+                    std::ranges::find(result.snapshot.resolved_assets, *node.asset_id, &asset::AssetRef::asset_id);
+                if (found == result.snapshot.resolved_assets.end()) {
+                    operation_failure = {"invalid_composition", "A component has no complete frozen source reference"};
+                    return false;
+                }
+                assets.emplace(*node.asset_id, *found);
             }
             if (assets.empty()) {
                 operation_failure = diagnostics::Failure{"blueprint_export_empty",
@@ -277,6 +295,30 @@ namespace qcodex::application {
             export_request.scope.kind = exporting::ScopeKind::references;
             for (const auto &[id, ref] : assets) {
                 export_request.scope.references.push_back(ref);
+            }
+            exporting::Inspection inspection;
+            if (!exports.inspect(
+                    export_request.installation, export_request.scope, inspection, operation_failure, stop)) {
+                return false;
+            }
+            for (const auto &group : inspection.groups) {
+                if (group.binding.input_contract != "qcodex.model") {
+                    continue;
+                }
+                exporting::Options options;
+                if (!exports.default_settings(group.binding.default_exporter, options, operation_failure)) {
+                    return false;
+                }
+                const auto *defaults = options.find<exporting::ModelConfiguration>();
+                if (!defaults) {
+                    operation_failure = {"invalid_export", "The model exporter has no model configuration"};
+                    return false;
+                }
+                // 拼装输出使用图中的参考放置，受限网格以已核验的参考几何写出。
+                auto model = *defaults;
+                model.allow_reference_pose = true;
+                export_request.selections.push_back(
+                    {group.binding.id, group.binding.default_exporter, std::move(model)});
             }
             if (!result.snapshot.verify(operation_failure)) {
                 return false;

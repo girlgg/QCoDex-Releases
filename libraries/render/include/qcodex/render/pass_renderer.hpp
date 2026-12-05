@@ -93,6 +93,8 @@ namespace qcodex::render {
         frame,
         transient,
         history,
+        /// @brief 同一视图的录制按同一图形队列顺序提交时，供各 slot 共享连续历史。
+        view_history,
         external_output
     };
     /** @brief 带稳定身份的共享资源声明；immutable 单独表示分配及输入内容的不可变性。 */
@@ -176,7 +178,9 @@ namespace qcodex::render {
      */
     struct PassGraphics {
         PassSource source;
-        std::string vertex, fragment;
+        std::string vertex;
+        /// @brief 仅写深度且没有颜色附件的 pass 可省略片元入口。
+        std::string fragment;
         GraphicsState state;
         VkExtent2D extent{};
         std::vector<PassColor> colors;
@@ -273,6 +277,8 @@ namespace qcodex::render {
     struct PassStatistics {
         std::uint64_t draw_calls = 0, triangles = 0, compute_dispatches = 0, recorded_samples = 0;
         DenoiseReport denoise;
+        /// @brief 视图在当前相机位置还需录制的水面矩纹理更新次数，空值表示本帧没有该路径。
+        std::optional<std::uint32_t> water_sun_history_updates_remaining;
     };
     /**
      * @brief 已完成编译产物与可选原始 shader 文本的共享所有权。
@@ -312,6 +318,10 @@ namespace qcodex::render {
      */
     class PassRenderer final {
     public:
+        /**
+         * @brief 准备单个 frame slot 的 pass 执行实例。
+         * @param[in] same_view 同一视图已准备的第一个 slot，供后续 slot 复用 view_history。
+         */
         static bool open(std::shared_ptr<vulkan::Context> context,
             PassPlan plan,
             jobs::Executor &,
@@ -320,7 +330,8 @@ namespace qcodex::render {
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {},
             const PassRenderer *previous = nullptr,
-            const PassRenderer *programs = nullptr);
+            const PassRenderer *programs = nullptr,
+            const PassRenderer *same_view = nullptr);
         ~PassRenderer();
         PassRenderer(const PassRenderer &) = delete;
         PassRenderer &operator=(const PassRenderer &) = delete;
@@ -391,7 +402,8 @@ namespace qcodex::render {
             diagnostics::Failure &operation_failure,
             std::stop_token cancel,
             const PassRenderer *previous,
-            const PassRenderer *programs);
+            const PassRenderer *programs,
+            const PassRenderer *same_view);
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

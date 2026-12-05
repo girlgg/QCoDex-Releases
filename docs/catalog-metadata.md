@@ -28,7 +28,7 @@ FF25 MP 和 SP 的 `vtmdata` 在 `record-data` 中报告原颜色索引组数 `v
 
 `vtm_page_sources` 按页槽统计驻留、流式和空值。驻留页核验载荷和纹理范围。流式页保留原资源键和解压后需要覆盖的纹理范围。`vtm_page_texture_layout` 与 `vtm_stream_page_extent` 分别按纹理格式和页所需的最小解压长度计数。
 
-FF25 MP 和 SP 的 `stterrain` 报告地形合成启用字段 `terrain_avt_enabled`、运行时地形层数、程序化贴花行数、投影贴花定义数 `terrain_avt_projected_decal_count`、区域数 `terrain_avt_projected_decal_region_count`、原图像表容量和被引用的非空槽数。`preview-read` 的 `terrain_texture_bindings` 保留各行图像槽及原始发生项。`projected_decal_image_slots` 报告定义中的图像。`projected_decal_regions` 按原区域顺序报告平面投影和页投影的范围计数、首行和来源诊断。完整驻留实例随预览归档保存。
+FF25 MP 和 SP 的 `stterrain` 报告地形合成启用字段 `terrain_avt_enabled`、运行时地形层数、程序化贴花行数、投影贴花定义数 `terrain_avt_projected_decal_count`、区域数 `terrain_avt_projected_decal_region_count`、原图像表容量和被引用的非空槽数。`preview-read` 的 `terrain_texture_bindings` 保留各行图像槽及原始发生项。`projected_decal_image_slots` 报告定义中的图像。`projected_decal_regions` 按原区域顺序报告平面投影和页投影的范围计数、首行和来源诊断。完整驻留实例随预览归档保存。由地形原根声明的高 LOD 索引随同一快照保存，`high_lod_topology` 报告原网格、顶点与索引数。同源 `vhmdata` 通过 `height_source` 报告原高度偏置、量程、配置和页树。同一图像的重复槽保留原索引，实际 R16 高度字节随场景归档保存。启用图像读取时，`projected_decal_textures` 报告实际放置使用的各原图像槽、选中 mip、格式、原生载荷字节数和来源摘要，读取失败时保留该槽诊断。 FF25 MP 的 1016 字节地形根可包含 112 或 128 字节的地表行。本地行通过原始正文范围核验选用布局，128 字节地表行中的子层及粒子系统引用由各自声明读取。
 
 FF25 World 的 `world_sparse_weather_*` 字段报告地图基准瓦片表的原网格选择值、控制字节和声明行数。`weathertile` 报告活动瓦片的原槽和变体数。两类记录共用变体图像报告。现代布局同时保留变体的两组三轴取样系数。SP 的原运行时按活动瓦片和天气状态选择实际变体。
 
@@ -44,15 +44,29 @@ FF25 `gfx_map` 的 `world_ctskylight_image_source` 逐槽核对 DetailMask、高
 
 FF24 和 FF25 的 `gfx_map` 报告 `world_surface_partition`。该字段按原表面选择给出使用分区和表面数，偏移以原 World 主体为基准。两种格式的 `gfx_map_trzone` 均报告光照图、烘焙体和静态贴花的空引用、已声明空记录、声明计数或解析诊断。FF25 另报告原始分区号和 MP 的归属 World 键。启用和出图仍由渲染报告核对。FF25 的源关系图超出原有边界时，原始字段仍可查询，报告同时保留关系图的诊断。
 
+FF24 的 `gfx_map` 报告 World 内联的 `world_compressed_sun_shadow`，`gfx_map_trzone` 报告分区的 `zone_compressed_sun_shadow`。偏移分别以 World 主体和分区头为基准。字段区分零字节声明、已核验原始范围和解析失败，分区另有空引用状态。已核验范围分别给出原 `compressedSunShadow` 和 `compressedSunShadowStreamingData` 的声明字节数。
+
+`world_compressed_sun_shadow_declared_enabled` 保留内联头 +0x54 第 0 位。原渲染器启用矩阴影时还检查 World 是否已准备、压缩载荷长度和 GPU 缓冲句柄。
+
+`world_compressed_sun_shadow_forest` 的偏移以阴影字节流为基准。它报告原分辨率、树块边宽、表步长，以及原矩贴图生成器访问的空项、常量项和树引用。树引用会核验所指树头的字节范围。当前字段描述 World 的原始根表，活动分区的替换由原运行时更新链决定。
+
+`world_compressed_sun_shadow_moment_texel_size` 和 `world_compressed_sun_shadow_moment_depth_range` 分别报告原 `cs_update_msm_prepassed` 从阴影字节流 +8 读取的归一化采样间距，以及从 +20 读取的 World 深度上界与范围倒数。深度上界以地图原单位记录，范围倒数以原单位的倒数记录。帧内 clipmap 的层级、采样锚点和历史纹理由原渲染状态提供。
+
+`world_compressed_sun_shadow_projection` 给出从地图原单位到阴影 UV 和轴向深度的三行变换。`zone_compressed_sun_shadow_root` 从分区的原根索引表和字节偏移表配对读取，给出原候选字节、流送键以及范围内的树头编码。运行时使用候选字节的低两位。分区行偏移以原根索引表为基准，树偏移以此分区的阴影载荷为基准。
+
+`world_compressed_sun_shadow_streaming` 在 World 启用原阴影流送时统计本次记录实际取得的内联恒启用分区、外部槽、条件分区和可替换根项。普通场景另解析外部槽，并在静态深度报告中保留实际消费的分区身份。
+
 `zone_surface_lightmap_layer_formats` 按已声明层保留权重、照明和方向图的原生格式字节。字段偏移以分区内的光照图集记录为基准。
 
-`com_map_authored_light_count` 与 `com_map_authored_light_table` 汇总 ComMap 中两份原灯表的行数、类型和原强度分布。FF24 的字段偏移以 ComMap 原头为基准，FF25 则以其原灯光子体为基准。实际帧还需选中对应的环境行，并绑定灯光所需的其他来源。
+`com_map_authored_light_count` 与 `com_map_authored_light_table` 汇总 ComMap 中两份原灯表的行数、类型和原强度分布。FF24 的字段偏移以 ComMap 原头为基准，FF25 则以其原灯光子体为基准。FF25 的 `com_map_directional_light_row` 分别报告两份表的方向光行、共享 ID、原强度和 `+0xa8`、`+0xe0`、`+0xe4`、`+0xe8` 的原始字。字段偏移指向原灯表引用，行号在值中保留。实际帧还需选中对应的环境行，并绑定灯光所需的其他来源。
 
 FF25 `gfx_map` 另报告原始 `world_water_system` 引用及解析状态。已解析水体的提供方、瓦片数和网格尺寸偏移以 WaterSystem 主体为基准。FF25 `gfx_map` 同时报告 World 天气表行数。各行保留天气状态、配置、基础云体与覆盖云体的原 token、实绑键及可读取的作者启用字段。`world_weather_row_count` 的偏移以 World 主体为基准，四个行字段的偏移以天气表为基准。
 
 `world_weather_state_secondary_count`、`world_weather_state_secondary_row` 和 `world_weather_state_secondary_parameter` 分别列出原 WeatherState 的次级行计数、原行键以及参数位模式。偏移依次相对于实际 WeatherState 主体、次级行表、行内参数表。记录保留对应 World 天气行和次级选择索引。
 
 `world_weather_state_clock_duration` 和 `world_weather_state_clock_end` 以已绑定的 WeatherState 主体为基准，报告原持续分钟数、按原运算换算的毫秒时长和原结束字节。时长换算不可用时报告零毫秒。结束字节为 1 时保持在末端，其余值循环。
+
+`world_weather_primary_precipitation` 报告已核验的紧凑 FF25 MP WeatherState 主降水选择，保留 +0x60 的原索引、实绑 Weather 键、作者开关、模式、区域选择掩码、独立查询倍率和采样后转换模式。索引 0x400 表示没有主选择。`world_weather_primary_precipitation_knot` 列出原缓存所用通道 0 和 1 的原相位、值和插值；其偏移指向实绑 Weather 的原曲线描述符。三次区间额外报告三个局部相位系数、原区间宽度倒数及按原式计算并饱和的中点采样。这些字段用于核对来源和采样，实际帧绑定由天气渲染路径报告。
 
 `world_weather_surface_height_strength` 以已绑定的 Weather 配置为基准，报告表面天气高度边缘倍率的原始位模式、作者值和对应 World 行的表面天气启用状态。帧常量发布、局部遮挡与表面响应另行核验。
 
@@ -68,7 +82,13 @@ Weather 配置的 world_weather_surface_lower_layer_amount 和 world_weather_sur
 
 `world_weather_volume_second_projection` 记录 FF25 描述符 +0x30 的原索引和天气行 +0x70 的图像绑定。有关联索引时，`world_weather_volume_second_projection_transform` 保留原 UV 范围、缩放、偏移及越界 RGBA。
 
+紧凑 FF25 MP 的 `world_weather_rain_group_count` 和 `world_weather_rain_group` 报告原累计组数、组内 Weather 模式及
+原 Image 绑定。 `world_weather_volume_rain_projection` 按区域记录组索引和第三投影的 UV 范围、缩放、偏移及越界红值，
+保留原白图回退与未解析图像的区别。
+
 `world_weather_depth_region_count` 和 `world_weather_depth_region` 报告原俯视天气深度视区计数、记录及图像是否可绑定。对于已核验的动态布局，`world_weather_depth_step_selector` 和 `world_weather_depth_height_range` 记录原启用选择和作者 Z 包络。天气预览的 `weather.dynamic_depth` 报告已准备的默认分辨率及从粗到细的级联纹素步长。 ColMap 的 `collision_weather_depth_tile_count` 与 `collision_weather_depth_tile` 保留原网格位置、候选数与首项源。普通地图预览报告已核验瓦片的原发生项、来源坐标和深度树节点数。 `indoorexclusiontile` 的 `record-data` 同时核验已读节点数、有效叶数和默认完整状态的高度范围。
+
+`world_weather_surface_author_enable` 报告 FF25 `gfx_map` 各天气行绑定的原 Weather 配置 +0x08 字节及启用状态。168、176 和 184 字节布局均可报告该开关。`world_weather_surface_base_wetness` 保留相应 Weather 配置的作者湿度，普通预览报告所选行的有效值。
 
 `world_weather_state_phase_interval_count` 与 `world_weather_state_phase_interval` 报告原脚本区间。每条记录保留原脚本槽，并以 `start <= phase < end` 的规范化相位范围描述触发窗口。次级状态参数同时报告原值字和用于计时的相位门槛。
 
@@ -81,6 +101,14 @@ FF24 `gfx_map` 的 `world_water_system` 保留同一原始水体绑定状态和�
 FF24 和 FF25 的 `col_map` 报告 `collision_environment_row_count`、各行 `collision_environment_sky` 和 `collision_environment_light_selector`。行记录保留原凸体组数量、材质和天空序列 token，以及原方向光选择器。FF25 另列备用行数、备用状态索引的原上界、第二材质 token 和以度为单位的原主光角宽。计数偏移以碰撞图主体为基准，行记录偏移以环境区数组为基准。选择器是在原地图命名空间中查找灯光的输入。原 token 的绑定状态和像素输出在场景预览中核对。
 
 FF24 和 FF25 的 `gfx_map` 报告反射探针计数及已解析的球谐数据字节数。FF25 已核对的 World 布局还报告原状态掩码与探针实例索引表范围。这些字段记录来源，实际间接光的着色与出图由渲染报告核对。
+
+FF24 的 `world_reflection_probe_image_table` 和 `world_reflection_probe_image_reference` 分别报告原反射探针块中的两组图像表和各项引用。偏移为 World 中的原图像表指针槽，表项按原序记录。可解析的类型 21 引用报告原图像键、标志、尺寸、层数、格式及 mip 数。图像预览可从原 FF 驻留区或 XSUB 流读取已核验的 256×256、单层六级 BC6H 八面体纹理，并保留原数组维度。场景中的探针选择仍须核对对应的运行时索引。
+
+FF24 的 `world_reflection_probe_octahedron_address` 报告 52 字节探针行的原图像地址。图像号取低 16 位，分区模式下高 12 位选择分区，`0xfff` 回到 World 图像表。`world_reflection_probe_descriptor` 报告 World 常驻描述，`world_reflection_probe_candidate_route` 保留分区候选的配对数及首个配对。`zone_reflection_probe_source` 核对分区头中的候选号、244 字节描述和图像载荷描述。激活、排序、纹理层分配和水面着色仍由运行时及渲染验证覆盖。
+
+FF24 的 `zone_reflection_probe_image` 报告原驻留六级八面体图的字节数与 SHA-256，或原流键与声明长度。普通 `preview-read` 在 `reflection_probe_sources` 中保存常驻候选及解析到原描述的分区候选。外部分区沿同 World 的 `StreamingInfo` 文件表绑定，核对文件名、原键与分区头身份。空间盒、衰减距离和视差平面来自 244 字节描述。图像地址分别绑定 World 图像表、分区驻留载荷或分区声明的流对象，均核对六级八面体 mip。未绑定的来源保留诊断，水面实际采样由渲染报告验收。
+
+FF24 的 `world_ct_sky_image_reference` 报告原天空间接光的细节遮罩、高度图、SVD 系数与基底，以及局部块索引与图集。可解析的原类型 21 引用显示图像键、原格式和范围。`world_ct_sky_block_enable` 保存 World +0x740 的原标量及其正值启用条件。
 
 两种格式的 `gfx_map` 另报告回退球谐探针。内联原记录和变体表保留绑定、原行数及每行 29 个半精度字段中的非零和非有限值计数。FF24 内联偏移以 World 主体为基准，FF25 以原环境帧为基准并另报告碰撞备用上限、光照状态上限及回退状态表。已核验的 128 字节状态行还报告原光照掩码和换算指数。行偏移以所属表为基准。运行时实际选中的探针需另行核对。
 

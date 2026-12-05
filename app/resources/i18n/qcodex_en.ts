@@ -2339,6 +2339,18 @@ Game asset workbench</translation>
         <source>Material inspection</source>
         <translation>Material inspection</translation>
     </message>
+    <message id="ui.MaterialInspectorView.variation_source">
+      <source>Original variation table</source>
+      <translation>Original variation table</translation>
+    </message>
+    <message id="ui.MaterialInspectorView.variation_source_row">
+      <source>Entry %1 · Material slot %2 · Selector %3</source>
+      <translation>Entry %1 · Material slot %2 · Selector %3</translation>
+    </message>
+    <message id="ui.MaterialInspectorView.variation_selector">
+      <source>Original variant selector</source>
+      <translation>Original variant selector</translation>
+    </message>
     <message id="ui.MaterialInspectorView.document_materials">
         <source>Document materials</source>
         <translation>Document materials</translation>
@@ -6907,6 +6919,26 @@ Commit: %5</translation>
         <source>Original material entry (blank for source default)</source>
         <translation>Original material entry (blank for source default)</translation>
     </message>
+    <message id="message.media-previewer.original_material_program_asset">
+        <source>Original material program asset ID</source>
+        <translation>Original material program asset ID</translation>
+    </message>
+    <message id="message.media-previewer.original_vehicle_context_asset">
+        <source>Original vehicle context asset ID</source>
+        <translation>Original vehicle context asset ID</translation>
+    </message>
+    <message id="message.media-previewer.vehicle_track_phases">
+        <source>Left and right track phases</source>
+        <translation>Left and right track phases</translation>
+    </message>
+    <message id="message.media-previewer.vehicle_track_motion">
+        <source>Track motion steps</source>
+        <translation>Track motion steps</translation>
+    </message>
+    <message id="message.media-previewer.character_patch_bundles">
+        <source>Original character patch bundles</source>
+        <translation>Original character patch bundles</translation>
+    </message>
     <message id="message.media-previewer.original_variant_choices">
         <source>Original slot choices</source>
         <translation>Original slot choices</translation>
@@ -7279,6 +7311,10 @@ Commit: %5</translation>
         <source>Geometry</source>
         <translation>Geometry</translation>
     </message>
+    <message id="message.configuration.allow_reference_pose">
+        <source>Allow reference-pose geometry for restricted meshes</source>
+        <translation>Allow reference-pose geometry for restricted meshes</translation>
+    </message>
     <message id="message.configuration.highest">
         <source>Highest</source>
         <translation>Highest</translation>
@@ -7470,6 +7506,10 @@ Commit: %5</translation>
     <message id="message.model.model_export_source_has_no_stable_lease">
         <source>Model export source has no stable lease</source>
         <translation>Model export source has no stable lease</translation>
+    </message>
+    <message id="message.model.exported_mesh_as_reference_pose">
+        <source>Exported affected meshes as unskinned reference-pose geometry (%1)</source>
+        <translation>Exported affected meshes as unskinned reference-pose geometry (%1)</translation>
     </message>
     <message id="message.model.the_requested_lod_does_not_exist_silent_substitution_is_not_allowed">
         <source>The requested LOD does not exist; silent substitution is not allowed</source>
@@ -12275,9 +12315,9 @@ Commit: %5</translation>
         <source>Viewport extent and frame-slot count must be positive</source>
         <translation>Viewport extent and frame-slot count must be positive</translation>
     </message>
-    <message id="message.graphics-pipeline.a_graphics_pipeline_requires_vertex_fragment_stages">
-        <source>A graphics pipeline requires vertex/fragment stages</source>
-        <translation>A graphics pipeline requires vertex/fragment stages</translation>
+    <message id="message.graphics-pipeline.invalid_attachment_shader_stages">
+        <source>The graphics shader stages are incompatible with the pipeline attachments</source>
+        <translation>The graphics shader stages are incompatible with the pipeline attachments</translation>
     </message>
     <message id="message.graphics-pipeline.invalid_graphics_attachment_sample_state">
         <source>Invalid graphics attachment/sample state</source>
@@ -12503,9 +12543,9 @@ Commit: %5</translation>
         <source>A native program requires shader stages</source>
         <translation>A native program requires shader stages</translation>
     </message>
-    <message id="message.program.a_program_requires_compute_or_vertex_fragment_stages">
-        <source>A program requires compute or vertex/fragment stages</source>
-        <translation>A program requires compute or vertex/fragment stages</translation>
+    <message id="message.program.invalid_shader_stage_combination">
+        <source>A program requires compute, vertex, or vertex and fragment stages</source>
+        <translation>A program requires compute, vertex, or vertex and fragment stages</translation>
     </message>
     <message id="message.program.a_program_has_duplicate_or_incompatible_shader_stages">
         <source>A program has duplicate or incompatible shader stages</source>
@@ -29737,5 +29777,30 @@ Usage: QCoDex [ui|providers|probe-source|inspect-source|localize|--help|--versio
     <message id="ui.AnimationPanel.automatic_match"><source>Automatic match</source><translation>Automatic match</translation></message>
     <message id="ui.AnimationPanel.kept_branch"><source>Keeping branch %1</source><translation>Keeping branch %1</translation></message>
     <message id="ui.AnimationPanel.excluded_branch"><source>Excluding branch %1</source><translation>Excluding branch %1</translation></message>
+</context>
+<context>
+    <name></name>
+    <message id="ui.UpdateDialog.check"><source>Check for updates</source><translation>Check for updates</translation></message>
+    <message id="ui.UpdateDialog.idle"><source>Check the official release list for a new version.</source><translation>Check the official release list for a new version.</translation></message>
+    <message id="ui.UpdateDialog.checking"><source>Checking the release list…</source><translation>Checking the release list…</translation></message>
+    <message id="ui.UpdateDialog.current"><source>No update is available.</source><translation>No update is available.</translation></message>
+    <message id="ui.UpdateDialog.no_package"><source>A newer release is listed, but its Windows ZIP could not be verified.</source><translation>A newer release is listed, but its Windows ZIP could not be verified.</translation></message>
+    <message id="ui.UpdateDialog.available"><source>A new version is available.</source><translation>A new version is available.</translation></message>
+    <message id="ui.UpdateDialog.preview"><source>Preview</source><translation>Preview</translation></message>
+    <message id="ui.UpdateDialog.downloading"><source>Downloading the update…</source><translation>Downloading the update…</translation></message>
+    <message id="ui.UpdateDialog.preparing"><source>Verifying and unpacking the ZIP…</source><translation>Verifying and unpacking the ZIP…</translation></message>
+    <message id="ui.UpdateDialog.ready"><source>The new version is ready to install.</source><translation>The new version is ready to install.</translation></message>
+    <message id="ui.UpdateDialog.failed"><source>The update could not continue.</source><translation>The update could not continue.</translation></message>
+    <message id="ui.UpdateDialog.cancelled"><source>Update cancelled.</source><translation>Update cancelled.</translation></message>
+    <message id="ui.UpdateDialog.choose"><source>Choose update ZIP…</source><translation>Choose update ZIP…</translation></message>
+    <message id="ui.UpdateDialog.download"><source>Download update</source><translation>Download update</translation></message>
+    <message id="ui.UpdateDialog.install"><source>Exit and update</source><translation>Exit and update</translation></message>
+    <message id="ui.UpdateDialog.release_page"><source>Release notes</source><translation>Release notes</translation></message>
+    <message id="message.update.github_rate_limited"><source>GitHub is rate limiting requests (HTTP %1). Try again later.</source><translation>GitHub is rate limiting requests (HTTP %1). Try again later.</translation></message>
+    <message id="message.update.github_http_error"><source>GitHub returned HTTP %1.</source><translation>GitHub returned HTTP %1.</translation></message>
+    <message id="message.update.invalid_version"><source>The current QCoDex version could not be compared.</source><translation>The current QCoDex version could not be compared.</translation></message>
+    <message id="message.update.invalid_release_list"><source>Could not read the GitHub release list.</source><translation>Could not read the GitHub release list.</translation></message>
+    <message id="message.update.unmatched_archive"><source>The selected ZIP does not match an available update in the official release list.</source><translation>The selected ZIP does not match an available update in the official release list.</translation></message>
+    <message id="message.update.invalid_download_address"><source>GitHub did not return a valid download address (HTTP %1).</source><translation>GitHub did not return a valid download address (HTTP %1).</translation></message>
 </context>
 </TS>

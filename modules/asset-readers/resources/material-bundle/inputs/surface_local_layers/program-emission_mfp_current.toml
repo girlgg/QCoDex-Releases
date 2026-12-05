@@ -25,7 +25,7 @@ tint_mask = true
 smoothness_remap = false
 weights = "layers"
 emission = true
-later_emission = []
+later_emission = ["interpolate"]
 weight_mask = true
 height = "none"
 mean_free_path = true
@@ -367,7 +367,7 @@ when = {resource=85,word=0,bits_set=0x2000}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["35d9aba894a11211", "06733adeb44a21c8", "65b9e4c377054042"]
+require_owner = false
 view = "linear"
 required = true
 
@@ -393,7 +393,7 @@ owner = "resolve"
 view = "linear"
 required = true
 
-# Own unit R73 emission; conditional sampling remains in the shared caller.
+# First-layer R73 emission; conditional sampling remains in the shared caller.
 [[data.local_images]]
 slot = "l0_emission"
 resource = 73
@@ -403,3 +403,48 @@ view = "native"
 dimension = "d2"
 array_layers = 1
 required = true
+
+
+[[data.local_images]]
+slot = "layer_displacement"
+resource = 0
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+pass_id = 18
+pixel_shader_keys = ["2b7fe1b578ba4e2d", "09c0b14fb982b8a0"]
+
+[[data.local_images]]
+slot = "l1_emission"
+resource = 89
+layer = 1
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+
+[[data.local_images]]
+slot = "l2_emission"
+resource = 105
+layer = 2
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+pass_id = 18
+pixel_shader_keys = ["09c0b14fb982b8a0"]
+
+[[data.local_images]]
+slot = "l2_entity_height"
+resource = 114
+layer = 2
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+pass_id = 18
+pixel_shader_keys = ["09c0b14fb982b8a0"]

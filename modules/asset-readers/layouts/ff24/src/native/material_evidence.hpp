@@ -25,7 +25,7 @@ namespace qcodex::asset_readers::ff24::native {
         std::uint32_t kind = 0;
         MaterialByteArray header, table_18, table_40, table_78, table_98;
         std::vector<std::optional<MaterialShader>> shaders;
-        /// @brief 从材质键选择的重建程序阶段，借用已嵌入的提供方声明。
+        /// @brief 从提供方声明选择的重建程序阶段，借用静态程序键。
         std::string_view program_vertex, program_pixel;
     };
     struct MaterialAppearanceProjection {

@@ -14,6 +14,87 @@
 #include <limits>
 
 namespace qcodex::asset_readers::ff25::native {
+    bool read_com_map_light_tables(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        ComMapLightTables &output,
+        diagnostics::Failure &failure) {
+        namespace ff = fastfile;
+        std::optional<ff::zone::View> body;
+        if (!graph.resolve(header, 8, body, failure)) {
+            return false;
+        }
+        if (!body || (body->size != 504 && body->size != 520)) {
+            failure = {"unsupported_layout", "FF25 ComMap has no verified authored light body"};
+            return false;
+        }
+        ff::ByteSpan fields;
+        if (!graph.bytes(*body, fields, failure)) {
+            return false;
+        }
+        ComMapLightTables tables;
+        const auto delta = static_cast<std::uint32_t>(body->size - 504);
+        tables.count_slot = 0x5c + delta;
+        const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(tables.count_slot, 4));
+        if (!count) {
+            output = tables;
+            return true;
+        }
+        const auto read_table = [&](std::uint32_t slot, std::size_t stride, ff::ByteSpan &bytes) {
+            std::optional<ff::zone::View> rows;
+            if (!graph.resolve(*body, slot + delta, rows, failure)) {
+                return false;
+            }
+            if (!rows || rows->size != std::uint64_t(count) * stride) {
+                failure = {"invalid_content", "FF25 ComMap authored light table size differs from its declared count"};
+                return false;
+            }
+            return graph.bytes(*rows, bytes, failure);
+        };
+        if (!read_table(0x60, ComMapLightTables::stride, tables.primary) ||
+            !read_table(0xe0, ComMapLightTables::stride, tables.secondary) || !read_table(0xe8, 2, tables.ids)) {
+            return false;
+        }
+        if (body->size == 520) {
+            std::optional<std::size_t> null_index;
+            for (std::size_t i = 0; i < count; ++i) {
+                if (ff::zone::decode<std::uint16_t>(tables.ids.subspan(i * 2, 2)) != 0) {
+                    continue;
+                }
+                if (null_index) {
+                    failure = {"invalid_content", "FF25 ComMap has more than one zero light ID"};
+                    return false;
+                }
+                null_index = i;
+            }
+            if (!null_index) {
+                failure = {"unsupported_layout", "FF25 ComMap light layout has no authored zero record"};
+                return false;
+            }
+            const auto offset = *null_index * ComMapLightTables::stride;
+            const auto primary = tables.primary.subspan(offset, ComMapLightTables::stride);
+            const auto secondary = tables.secondary.subspan(offset, ComMapLightTables::stride);
+            // 当前 MP 04805219、083d3096 使用 +0xf3 类型及 +0xf0 profile。
+            // 两代同长原表均以 ID 0 保存类型 0 和空 profile，两份表必须指向同一布局。
+            const auto matches = [&](std::uint32_t profile) {
+                const auto is_null = [profile](ff::ByteSpan row) {
+                    return row[profile + 3] == 0 && ff::zone::decode<std::uint16_t>(row.subspan(profile, 2)) == 0xffff;
+                };
+                return is_null(primary) && is_null(secondary);
+            };
+            const bool legacy = matches(ComMapLightTables::legacy_profile_slot);
+            const bool current = matches(ComMapLightTables::current_mp_profile_slot);
+            if (legacy == current) {
+                failure = {"unsupported_layout", "FF25 ComMap zero light records do not identify one authored light layout"};
+                return false;
+            }
+            if (current) {
+                tables.profile_slot = ComMapLightTables::current_mp_profile_slot;
+            }
+        }
+        output = tables;
+        return true;
+    }
+
     bool read_world_reflection_probe_routes(const fastfile::PackageGraph &graph,
         fastfile::zone::View probe_table,
         WorldReflectionProbeRoutes &output,
@@ -1182,6 +1263,59 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    bool read_world_terrain_high_lod(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        std::optional<asset::SceneTerrainPatchTopology> &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        namespace ff = fastfile;
+        ff::ByteSpan root;
+        if (!graph.bytes(header, root, failure)) {
+            return false;
+        }
+        if (root.size() != 1008 && root.size() != 1016) {
+            failure = {"unsupported_layout", "FF25 terrain root differs from the verified high LOD layouts"};
+            return false;
+        }
+        // SP 085A55A8 / MP 08363A78 用声明的总索引数创建 16 位索引缓冲。
+        // SP 085A4E70/80 / MP 08363340/50 向实际绘制发布网格数和每网格顶点数。
+        const std::size_t extra = root.size() - 1008;
+        const auto count = ff::zone::decode<std::uint32_t>(root.subspan(0x6c + extra, 4));
+        std::optional<ff::zone::View> view;
+        if (!graph.resolve(header, 0x78 + extra, view, failure)) {
+            return false;
+        }
+        if ((view ? view->size : 0) != std::uint64_t{count} * sizeof(std::uint16_t)) {
+            failure = {"invalid_content", "FF25 terrain high LOD index bytes differ from their native declaration"};
+            return false;
+        }
+        if (!count) {
+            output.reset();
+            return true;
+        }
+        ff::ByteSpan bytes;
+        if (!graph.bytes(*view, bytes, failure)) {
+            return false;
+        }
+        asset::SceneTerrainPatchTopology prepared;
+        prepared.patch_count = ff::zone::decode<std::uint32_t>(root.subspan(0x70 + extra, 4));
+        prepared.vertices_per_patch = ff::zone::decode<std::uint32_t>(root.subspan(0x74 + extra, 4));
+        prepared.indices.reserve(count);
+        for (std::size_t offset = 0; offset < bytes.size(); offset += sizeof(std::uint16_t)) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            prepared.indices.push_back(ff::zone::decode<std::uint16_t>(bytes.subspan(offset, sizeof(std::uint16_t))));
+        }
+        if (!prepared.valid()) {
+            failure = {"invalid_content", "FF25 terrain high LOD index references a vertex outside its native grid"};
+            return false;
+        }
+        output = std::move(prepared);
+        return true;
+    }
+
     bool read_world_terrain_texture_bindings(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
         WorldTerrainTextureBindings &output,
@@ -1594,6 +1728,7 @@ namespace qcodex::asset_readers::ff25::native {
         fastfile::zone::View rows,
         std::size_t row_offset,
         std::uint16_t count,
+        WorldWeatherPuddlePage puddle_page,
         std::vector<asset::SceneWeatherVolume> &output,
         diagnostics::Failure &failure) {
         std::optional<fastfile::zone::View> descriptors, bounds;
@@ -1641,6 +1776,25 @@ namespace qcodex::asset_readers::ff25::native {
                     descriptor.second_projection_extent, descriptor.second_projection_scale,
                     descriptor.second_projection_offset, descriptor.second_projection_border});
             }
+            if (puddle_page == WorldWeatherPuddlePage::nearest_xy) {
+                // MP CS8F06 %303–%327、%447–%477：+0x10 乘首图的 R、G 或 B 后进入页 0 的 B。
+                const bool claims_base = (descriptor.header_word & 4u) != 0;
+                asset::SceneWeatherVolumePuddleInput puddle{
+                    .amount = claims_base ? descriptor.auxiliary_amounts[2] : 0.f, .claims_base = claims_base};
+                if (*puddle.amount != 0.f && (descriptor.channel_mask & 8u) != 0 && descriptor.image_indices[0] != 0xffff) {
+                    puddle.projection_channel = static_cast<std::uint8_t>(
+                        ((descriptor.channel_mask & 2u) != 0) + ((descriptor.channel_mask & 4u) != 0));
+                }
+                record.puddle_input = puddle;
+            } else if (puddle_page == WorldWeatherPuddlePage::spatial) {
+                // SP CS09E8 %163、%356–%363、%384–%385：+0x10 乘首图的 R 或 G。
+                asset::SceneWeatherVolumePuddleInput puddle{.amount = descriptor.auxiliary_amounts[2],
+                    .claims_base = true, .spatial = true};
+                if ((descriptor.channel_mask & 4u) != 0 && descriptor.image_indices[0] != 0xffff) {
+                    puddle.projection_channel = (descriptor.channel_mask & 2u) != 0 ? 1 : 0;
+                }
+                record.puddle_input = puddle;
+            }
             if (!record.valid()) {
                 failure = {"invalid_content", "FF25 Weather volume has nonfinite strengths or invalid bounds"};
                 return false;
@@ -1648,6 +1802,87 @@ namespace qcodex::asset_readers::ff25::native {
             records.push_back(record);
         }
         output = std::move(records);
+        return true;
+    }
+
+    bool read_world_nearest_wetness(const fastfile::PackageGraph &graph,
+        fastfile::zone::View rows,
+        std::size_t row_offset,
+        std::vector<asset::SceneWeatherVolume> &volumes,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        namespace ff = fastfile;
+        std::optional<ff::zone::View> descriptors, configurations;
+        if (!graph.resolve(rows, row_offset + 0x28, descriptors, failure) ||
+            !graph.resolve(rows, row_offset + 0x48, configurations, failure)) {
+            return false;
+        }
+        constexpr auto stride = WorldWeatherVolumeDescriptor::bytes;
+        if (!descriptors || descriptors->size != volumes.size() * stride ||
+            !configurations || configurations->size != volumes.size() * 8) {
+            failure = {"invalid_content", "FF25 nearest wetness descriptor and Weather tables differ from the declared extent"};
+            return false;
+        }
+        ff::ByteSpan fields;
+        if (!graph.bytes(*descriptors, fields, failure)) {
+            return false;
+        }
+        std::vector<asset::SceneWeatherVolumeNearestWetness> wetness;
+        wetness.reserve(volumes.size());
+        for (std::size_t index = 0; index < volumes.size(); ++index) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            const auto descriptor = world_weather_volume_descriptor(fields.subspan(index * stride, stride));
+            // CS8F06 %234–%242：位 0 会将第三图的雨水累计值加入 R。
+            if ((descriptor.header_word & 1u) != 0) {
+                return true;
+            }
+            const std::array amounts{descriptor.auxiliary_amounts[1], descriptor.auxiliary_amounts[2]};
+            if (!std::ranges::all_of(amounts, [](float value) { return std::isfinite(value); })) {
+                failure = {"invalid_content", "FF25 nearest wetness has nonfinite authored amounts"};
+                return false;
+            }
+            // MP 087a7e78–087a7f49 根据帧值重设覆盖位。仅 +0x18 非零时还依赖频道 5 的曲线。
+            const bool direct_coverage = amounts != std::array{0.f, 0.f} ||
+                descriptor.classified_layer_amount != 0.f || (descriptor.channel_mask & 0xf0u) != 0;
+            if (!direct_coverage && descriptor.lower_layer_amount != 0.f) {
+                failure = {"unsupported_layout", "FF25 nearest wetness coverage requires the regional Weather channel 5 curve"};
+                return false;
+            }
+            if (direct_coverage != volumes[index].puddle_input->claims_base) {
+                failure = {"unsupported_layout", "FF25 nearest wetness authored and frame coverage bits differ"};
+                return false;
+            }
+            std::optional<ff::zone::View> configuration;
+            if (!graph.asset_field(*configurations, index * 8, 256, configuration, failure)) {
+                return false;
+            }
+            if (!configuration) {
+                failure = {"missing_dependency", "FF25 nearest wetness has an unbound regional Weather"};
+                return false;
+            }
+            ff::ByteSpan weather;
+            if (!graph.bytes(*configuration, weather, failure)) {
+                return false;
+            }
+            // MP 0879cf43–0879cf81 / 0ae61ea0：低八位全开时各原播放列表模式均保留该区域。
+            if (weather.size() != 168 || (ff::zone::decode<std::uint32_t>(weather.subspan(0xa0, 4)) & 0xffu) != 0xffu) {
+                failure = {"unsupported_layout", "FF25 nearest wetness uses an unverified regional Weather selection mask"};
+                return false;
+            }
+            asset::SceneWeatherVolumeNearestWetness input{.amounts = amounts};
+            // CS8F06 %295–%324：+0x0c 乘首图的 R；位 1 占用 R 时改读 G。
+            if (amounts[0] != 0.f && (descriptor.channel_mask & 4u) != 0 &&
+                descriptor.image_indices[0] != 0xffff) {
+                input.projection_channel = (descriptor.channel_mask & 2u) != 0 ? 1 : 0;
+            }
+            wetness.push_back(input);
+        }
+        for (std::size_t index = 0; index < volumes.size(); ++index) {
+            volumes[index].nearest_wetness = wetness[index];
+        }
         return true;
     }
 
@@ -1725,16 +1960,365 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
-    std::optional<WorldWeatherClockSource> world_weather_clock(fastfile::ByteSpan fields) {
+    bool world_weather_clock(const fastfile::PackageGraph &graph,
+        fastfile::zone::View state,
+        fastfile::ByteSpan fields,
+        std::optional<WorldWeatherClockSource> &output,
+        diagnostics::Failure &failure) {
         if (fields.size() != 440 && fields.size() != 448) {
-            return std::nullopt;
+            output.reset();
+            return true;
         }
-        const auto minutes = fastfile::zone::decode<float>(fields.subspan(0x38, 4));
-        // MP 0b55582b–0b555840 / SP 0b3d0efb–0b3d0f10 先转秒，再乘毫秒并截断为整数。
+        const fastfile::LoadedZone *owner;
+        if (!graph.origin(state, owner, failure)) {
+            return false;
+        }
+        const auto compact_mp = owner->session->compact_mp_weather_state(state);
+        const auto minutes_slot = compact_mp ? 0x30u : 0x38u;
+        const auto end_policy_slot = compact_mp ? 0x3cu : 0x44u;
+        const auto minutes = fastfile::zone::decode<float>(fields.subspan(minutes_slot, 4));
+        // 新版 MP 0ae5d75b–0ae5d809 与旧版均先转秒，再乘毫秒并截断为整数。
         const float milliseconds = (minutes * 60.f) * 1000.f;
         const auto duration =
             milliseconds >= 1.f && double(milliseconds) <= INT32_MAX ? static_cast<std::uint32_t>(milliseconds) : 0u;
-        return WorldWeatherClockSource{minutes, duration, fields[0x44]};
+        output = WorldWeatherClockSource{
+            minutes, duration, fields[end_policy_slot], minutes_slot, end_policy_slot, compact_mp};
+        return true;
+    }
+
+    bool read_world_precipitation_knots(const fastfile::PackageGraph &graph,
+        fastfile::zone::View curve,
+        std::size_t descriptor,
+        std::size_t channel_index,
+        asset::SceneWeatherRainInterpolation cubic_interpolation,
+        std::vector<asset::SceneWeatherRainKnot> &output,
+        diagnostics::Failure &failure) {
+        namespace ff = fastfile;
+        output.clear();
+        std::optional<ff::zone::View> channels, indices, values;
+        if (!graph.resolve(curve, descriptor, channels, failure)) {
+            return false;
+        }
+        if (!channels) {
+            return true;
+        }
+        ff::ByteSpan channel_bytes;
+        if (!graph.bytes(*channels, channel_bytes, failure)) {
+            return false;
+        }
+        constexpr std::size_t channel_bytes_per_record = 24;
+        if (channel_index >= channel_bytes.size() / channel_bytes_per_record) {
+            return true;
+        }
+        const auto offset = channel_index * channel_bytes_per_record;
+        const std::size_t count = channel_bytes[offset + 8];
+        if (count == 0) {
+            return true;
+        }
+        if (!graph.resolve(*channels, offset, indices, failure) ||
+            !graph.resolve(*channels, offset + 16, values, failure)) {
+            return false;
+        }
+        if (!indices || !values) {
+            return true;
+        }
+        ff::ByteSpan index_bytes, value_bytes;
+        if (!graph.bytes(*indices, index_bytes, failure) || !graph.bytes(*values, value_bytes, failure)) {
+            return false;
+        }
+        if (index_bytes.size() != count * 8) {
+            return true;
+        }
+        std::vector<asset::SceneWeatherRainKnot> knots;
+        knots.reserve(count);
+        using Interpolation = asset::SceneWeatherRainInterpolation;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto knot = ff::zone::decode<std::uint32_t>(index_bytes.subspan(i * 8, 4));
+            const auto kind = ff::zone::decode<std::uint32_t>(index_bytes.subspan(i * 8 + 4, 4));
+            const bool segment_has_polynomial = i + 1 < count && (kind == 3 || kind == 4);
+            const std::size_t bytes_needed = segment_has_polynomial ? 24 : 8;
+            if ((i + 1 < count && (kind < 1 || kind > 4)) || knot > value_bytes.size() ||
+                value_bytes.size() - knot < bytes_needed) {
+                return true;
+            }
+            const auto data = value_bytes.subspan(knot, bytes_needed);
+            asset::SceneWeatherRainKnot value;
+            value.phase = ff::zone::decode<float>(data.subspan(0, 4));
+            value.value = ff::zone::decode<float>(data.subspan(4, 4));
+            if (!std::isfinite(value.phase) || !std::isfinite(value.value) ||
+                (!knots.empty() && knots.back().phase >= value.phase)) {
+                return true;
+            }
+            if (kind == 2) {
+                value.interpolation = Interpolation::step;
+            }
+            if (segment_has_polynomial) {
+                value.interpolation = cubic_interpolation;
+                for (std::size_t k = 0; k < value.polynomial.size(); ++k) {
+                    value.polynomial[k] = ff::zone::decode<float>(data.subspan(8 + k * 4, 4));
+                    if (!std::isfinite(value.polynomial[k])) {
+                        return true;
+                    }
+                }
+            }
+            knots.push_back(value);
+        }
+        output = std::move(knots);
+        return true;
+    }
+
+    bool read_world_primary_precipitation(const fastfile::PackageGraph &graph,
+        fastfile::zone::View state,
+        fastfile::ByteSpan fields,
+        std::optional<WorldPrimaryPrecipitation> &output,
+        diagnostics::Failure &failure) {
+        namespace ff = fastfile;
+        output.reset();
+        // 当前 MP 0ae5dc30 读取原索引，0ae5b780 经 WeatherState +0xf0 选择 Weather。
+        const auto index = ff::zone::decode<std::uint16_t>(fields.subspan(0x60, 2));
+        if (index == 0x400) {
+            return true;
+        }
+        const auto count = ff::zone::decode<std::uint16_t>(fields.subspan(0x62, 2));
+        std::optional<ff::zone::View> table, selected;
+        if (!graph.resolve(state, 0xf0, table, failure)) {
+            return false;
+        }
+        if (!table || table->size != std::size_t(count) * 8 || index >= count) {
+            failure = {"invalid_content", "FF25 WeatherState primary precipitation index is outside its original table"};
+            return false;
+        }
+        if (!graph.asset_field(*table, std::size_t(index) * 8, 256, selected, failure)) {
+            return false;
+        }
+        if (!selected) {
+            failure = {"missing_dependency", "FF25 WeatherState primary precipitation slot has no bound Weather"};
+            return false;
+        }
+        ff::ByteSpan bytes;
+        if (!graph.bytes(*selected, bytes, failure)) {
+            return false;
+        }
+        if (bytes.size() != 168) {
+            failure = {"unsupported_layout", "FF25 MP primary precipitation Weather has an unsupported layout"};
+            return false;
+        }
+        WorldPrimaryPrecipitation result{
+            .index = index,
+            .native_key = ff::zone::decode<std::uint64_t>(bytes.first(8)),
+            .author_enabled = bytes[8] == 1,
+            .mode = bytes[0x0a],
+            .selection_mask = ff::zone::decode<std::uint32_t>(bytes.subspan(0xa0, 4)),
+            .query_scale = ff::zone::decode<float>(bytes.subspan(0x0c, 4)),
+            .value_transform = bytes[0x52],
+            .channels = {},
+        };
+        // 0ae5b502–0ae5b55d 分别取样通道 0 和 1。0b5005ba 的额外变换由描述符 +0xa 决定。
+        for (std::size_t channel = 0; channel < result.channels.size(); ++channel) {
+            if (!read_world_precipitation_knots(graph,
+                    *selected,
+                    0x48,
+                    channel,
+                    asset::SceneWeatherRainInterpolation::cubic_segment,
+                    result.channels[channel],
+                    failure)) {
+                return false;
+            }
+        }
+        output = std::move(result);
+        return true;
+    }
+
+    bool read_world_region_rain(const fastfile::PackageGraph &graph,
+        fastfile::zone::View rows,
+        std::size_t row_offset,
+        fastfile::ByteSpan row_fields,
+        fastfile::zone::View state,
+        const WorldWeatherClockSource &clock,
+        std::vector<WorldWeatherRegionRain> &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        namespace ff = fastfile;
+        output.clear();
+        if (row_fields.size() != 240 || !clock.compact_mp || clock.milliseconds == 0) {
+            return true;
+        }
+        const auto volume_count = world_weather_volume_count(row_fields);
+        const auto group_count = ff::zone::decode<std::uint16_t>(row_fields.subspan(0x78, 2));
+        if (volume_count == 0 || group_count == 0) {
+            return true;
+        }
+
+        ff::ByteSpan state_fields;
+        if (!graph.bytes(state, state_fields, failure)) {
+            return false;
+        }
+        const auto cache_count = ff::zone::decode<std::uint16_t>(state_fields.subspan(0x62, 2));
+        std::optional<ff::zone::View> cache_indices, group_indices, groups, cache, descriptors;
+        if (!graph.resolve(rows, row_offset + 0x28, descriptors, failure) ||
+            !graph.resolve(rows, row_offset + 0x50, cache_indices, failure) ||
+            !graph.resolve(rows, row_offset + 0x80, group_indices, failure) ||
+            !graph.resolve(rows, row_offset + 0x88, groups, failure) ||
+            !graph.resolve(state, 0xf0, cache, failure)) {
+            return false;
+        }
+        // MP 01ced8a3–01cedb72 读取两个按体计数的索引表和独立的 40 字节累计组。
+        constexpr std::size_t group_stride = 40;
+        if (!cache_indices || cache_indices->size != std::size_t(volume_count) * 2 ||
+            !group_indices || group_indices->size != std::size_t(volume_count) * 2 ||
+            !groups || groups->size != std::size_t(group_count) * group_stride ||
+            !cache || cache->size != std::size_t(cache_count) * 8) {
+            failure = {"invalid_content", "FF25 regional precipitation tables differ from the original extents"};
+            return false;
+        }
+
+        ff::ByteSpan cache_index_bytes, group_index_bytes, group_bytes, descriptor_bytes;
+        if (!graph.bytes(*cache_indices, cache_index_bytes, failure) ||
+            !graph.bytes(*group_indices, group_index_bytes, failure) ||
+            !graph.bytes(*groups, group_bytes, failure) ||
+            (descriptors && !graph.bytes(*descriptors, descriptor_bytes, failure))) {
+            return false;
+        }
+        // MP 0879cd3a–0879cdd8：截断到毫秒的时长、每相位步的秒数及降雨蒸发参数。
+        constexpr float one_step = 1.f / static_cast<float>(asset::SceneWeatherRegionRain::steps);
+        const float seconds_per_step = std::max(float(clock.milliseconds) / 1000.f, 1.f) * one_step;
+        const float drying = 0.01f * ff::zone::decode<float>(state_fields.subspan(0x34, 4)) * seconds_per_step;
+        if (!std::isfinite(drying)) {
+            failure = {"invalid_content", "FF25 regional rain has a nonfinite drying rate"};
+            return false;
+        }
+
+        std::vector<WorldWeatherRegionRain> result;
+        for (std::uint16_t volume = 0; volume < volume_count; ++volume) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            const auto group_index = ff::zone::decode<std::uint16_t>(group_index_bytes.subspan(volume * 2u, 2));
+            if (group_index == 0xffff) {
+                continue;
+            }
+            const auto cache_index = ff::zone::decode<std::uint16_t>(cache_index_bytes.subspan(volume * 2u, 2));
+            if (group_index >= group_count || cache_index >= cache_count) {
+                failure = {"invalid_content", "FF25 regional rain index is outside its original table"};
+                return false;
+            }
+            const auto group_offset = std::size_t(group_index) * group_stride;
+            std::optional<ff::zone::View> rain_source, accumulation_source;
+            if (!graph.asset_field(*cache, std::size_t(cache_index) * 8, 256, rain_source, failure) ||
+                !graph.asset_field(*groups, group_offset, 256, accumulation_source, failure)) {
+                return false;
+            }
+            if (!rain_source || !accumulation_source) {
+                failure = {"missing_dependency", "FF25 regional rain references an unbound Weather"};
+                return false;
+            }
+            ff::ByteSpan rain_fields, accumulation_fields;
+            if (!graph.bytes(*rain_source, rain_fields, failure) ||
+                !graph.bytes(*accumulation_source, accumulation_fields, failure)) {
+                return false;
+            }
+            if (rain_fields.size() != 168 || accumulation_fields.size() != 168) {
+                failure = {"unsupported_layout", "FF25 regional rain uses an unverified Weather layout"};
+                return false;
+            }
+            if (accumulation_fields[0x0a] != 1) {
+                // MP 0879d091 把模式 2 写入独立帧槽。降雨只读取模式 1。
+                continue;
+            }
+            const auto unrestricted_sample = [](ff::ByteSpan fields) {
+                return (ff::zone::decode<std::uint32_t>(fields.subspan(0xa0, 4)) & 0xffu) == 0xffu &&
+                    fields[0x52] != 1;
+            };
+            const bool rain_enabled = rain_fields[8] == 1;
+            const bool accumulation_enabled = accumulation_fields[8] == 1;
+            if ((rain_enabled && !unrestricted_sample(rain_fields)) ||
+                (accumulation_enabled && !unrestricted_sample(accumulation_fields))) {
+                failure = {"unsupported_layout", "FF25 regional rain requires an unverified curve transform or mode mask"};
+                return false;
+            }
+
+            WorldWeatherRegionRain region{*rain_source, *accumulation_source, {}};
+            region.rain.volume = volume;
+            region.rain.cache_index = cache_index;
+            region.rain.accumulation_index = group_index;
+            constexpr auto descriptor_stride = WorldWeatherVolumeDescriptor::bytes;
+            if (descriptor_bytes.size() == std::size_t(volume_count) * descriptor_stride) {
+                const auto fields = descriptor_bytes.subspan(std::size_t(volume) * descriptor_stride, descriptor_stride);
+                const auto layer_flags = ff::zone::decode<std::uint32_t>(fields.first(4)) & 7u;
+                const auto first_mask = ff::zone::decode<std::uint16_t>(fields.subspan(0x2c, 2));
+                const auto channel_mask = ff::zone::decode<std::uint32_t>(fields.subspan(0x28, 4));
+                const auto number = [&](std::size_t offset) {
+                    return ff::zone::decode<float>(fields.subspan(offset, 4));
+                };
+                const auto base_wetness = number(0x0c);
+                const auto puddle_amount = number(0x10);
+                const bool needs_first_projection = (channel_mask & 4u) != 0 && first_mask != 0xffff &&
+                    base_wetness != 0.f;
+                if (!needs_first_projection) {
+                    auto &page = region.rain.nearest_page.emplace(
+                        asset::SceneWeatherRegionRain::NearestPage{layer_flags, base_wetness, puddle_amount});
+                    const auto group_mask_slot = group_offset + 0x18;
+                    const auto group_mask = ff::zone::decode<std::uint64_t>(group_bytes.subspan(group_mask_slot, 8));
+                    const auto border = number(0xa0);
+                    // MP 087a7eb0–087a7eea：无组图像时沿原白图回退，仍使用原越界红值。
+                    if (group_mask != 0 &&
+                        !graph.asset_field(*groups, group_mask_slot, ff::zone::image_kind, region.precipitation_image, failure)) {
+                        return false;
+                    }
+                    if (group_mask != 0 && !region.precipitation_image) {
+                        failure = {"dependency_unresolved", "FF25 regional rain group Image is declared but unbound"};
+                        return false;
+                    }
+                    if (region.precipitation_image || border != 1.f) {
+                        page.precipitation_projection.emplace(asset::SceneWeatherRegionRain::Projection{
+                            {number(0x88), number(0x8c)}, {number(0x90), number(0x94)}, {number(0x98), number(0x9c)}, border});
+                        if (!page.precipitation_projection->valid()) {
+                            failure = {"invalid_content", "FF25 regional rain has nonfinite precipitation projection values"};
+                            return false;
+                        }
+                    }
+                }
+            }
+            constexpr auto cubic = asset::SceneWeatherRainInterpolation::cubic_segment;
+            if (rain_enabled &&
+                !read_world_precipitation_knots(graph, *rain_source, 0x48, 0, cubic, region.rain.rain_knots, failure)) {
+                return false;
+            }
+
+            const auto initial_amount = ff::zone::decode<float>(group_bytes.subspan(group_offset + 8, 4));
+            const auto initial_phase = ff::zone::decode<float>(group_bytes.subspan(group_offset + 12, 4));
+            const auto rate = ff::zone::decode<float>(accumulation_fields.subspan(0x0c, 4));
+            if (accumulation_enabled) {
+                if (initial_amount != 0.f || initial_phase != std::numeric_limits<float>::max() ||
+                    !std::isfinite(rate)) {
+                    failure = {"unsupported_layout", "FF25 regional rain initial accumulation is unverified"};
+                    return false;
+                }
+                std::vector<asset::SceneWeatherRainKnot> accumulation_knots;
+                if (*rain_source == *accumulation_source) {
+                    accumulation_knots = region.rain.rain_knots;
+                } else if (!read_world_precipitation_knots(
+                               graph, *accumulation_source, 0x48, 0, cubic, accumulation_knots, failure)) {
+                    return false;
+                }
+                // MP 087a655d–087a6734：重置时独立准备前后两样本，首次推进后才逐步钳制。
+                const float gain = (seconds_per_step * rate) * 0.01f;
+                if (!std::isfinite(gain)) {
+                    failure = {"invalid_content", "FF25 regional rain gain is outside the finite range"};
+                    return false;
+                }
+                for (std::size_t step = 0; step < region.rain.accumulation.size(); ++step) {
+                    const float increment = gain * asset::sample_scene_weather_rain(accumulation_knots, float(step) * one_step);
+                    const float amount = increment + (step >= 2 ? region.rain.accumulation[step - 1] : 0.f);
+                    const float drained = amount > 0.f ? amount - drying : amount;
+                    region.rain.accumulation[step] = step >= 2 ? std::clamp(drained, 0.f, 1.f) : drained;
+                }
+            }
+            result.push_back(std::move(region));
+        }
+        output = std::move(result);
+        return true;
     }
 
     bool read_world_environment_regions(const fastfile::PackageGraph &graph,

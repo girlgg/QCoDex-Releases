@@ -27,6 +27,7 @@ namespace qcodex::exporting {
             {"quality", std::move(quality_text)},
             {"mip", static_cast<std::uint64_t>(value.image.mip)},
             {"allow_missing_textures", value.allow_missing_textures},
+            {"allow_reference_pose", value.allow_reference_pose},
             {"dependency_selections", std::move(dependencies)}};
         return true;
     }
@@ -57,6 +58,11 @@ namespace qcodex::exporting {
                                          31),
                 "lod_mode",
                 "one"));
+            fields.push_back(field("allow_reference_pose",
+                localization::message("message.configuration.allow_reference_pose"),
+                localization::message("message.configuration.geometry"),
+                FieldType::boolean,
+                false));
             texture_fields(fields);
             dependency_field(fields);
             return result;
@@ -83,6 +89,7 @@ namespace qcodex::exporting {
             result.texture_format =
                 values["texture_format"].get_string() == "png" ? TextureFormat::png : TextureFormat::dds;
             result.allow_missing_textures = values["allow_missing_textures"].get<bool>();
+            result.allow_reference_pose = values["allow_reference_pose"].get<bool>();
             ImageConfiguration image;
             const auto q = values["quality"].get<std::string>();
             image.quality = q == "local_highest" ? ImageQuality::local_highest

@@ -1,0 +1,81 @@
+format = "ff25.material-inputs"
+version = 1
+
+[identity]
+family = "ff25.material"
+format_version = "1"
+adapter_revision = "material-inputs-1"
+
+[data]
+geometry = "world_layered"
+world_weight_channels = []
+layer_activation = "nonzero_control_words"
+layer_capacity = 1
+layer_control_resource = 86
+depth_prepared = true
+uv_source = "world_ordinal"
+# Original kind-5 rows, metadata 7/1, for VS825108 and VSDAA8 respectively.
+vertex_sources = [124, 128]
+depth_vertex_sources = [124, 128, 127]
+coverage_vertex_fade = "unconsumed"
+bindless_texture_mix = "unconsumed"
+backface_tangent_flip = true
+
+[data.state]
+depth_test = true
+depth_write = false
+
+[data.words.prefix_words]
+resource = 8
+
+[data.words.layer_controls]
+resource = 86
+layer = 0
+
+[data.words.channel_coefficients]
+resource = 87
+layer = 0
+
+[data.words.tint_coefficients]
+resource = 89
+layer = 0
+
+[data.words.uv_optics]
+resource = 90
+layer = 0
+
+[data.words.uv_rotation]
+resource = 96
+layer = 0
+
+[[data.local_images]]
+slot = "l0_color"
+resource = 71
+layer = 0
+role = "color"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_normal"
+resource = 72
+layer = 0
+role = "normal"
+view = "native"
+required = true
+
+[[data.local_images]]
+slot = "l0_tint_mask"
+resource = 76
+layer = 0
+role = "tint_mask"
+view = "native"
+required = true
+
+[[data.globals]]
+slot = "weather_rain_hit_normal"
+resource = 68
+source_profile = "code_images_surface_rain"
+shader_keys = ["39124d3c5565aa80"]
+view = "linear"
+required = false

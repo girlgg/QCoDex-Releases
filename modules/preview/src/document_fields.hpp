@@ -207,6 +207,9 @@ namespace qcodex::preview::document_detail {
     QCP_FIELDS(asset::SceneModelInstance, v.model_index, v.partition, v.transform, v.payload)
     QCP_FIELDS(asset::SceneWaterImage, v.source, v.image)
     QCP_FIELDS(asset::SceneWaterHeight, v.image, v.layer, v.scale)
+    QCP_FIELDS(asset::SceneWaterTileDepth, v.image, v.layer, v.scale_bias, v.code_image, v.diagnostic)
+    QCP_FIELDS(asset::SceneWaterShoreRange, v.first, v.count)
+    QCP_FIELDS(asset::SceneWaterWaveShore, v.fade_distance, v.segments)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterFlow>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -221,6 +224,109 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.uses_alternate);
     }
     QCP_FIELDS(asset::SceneWaterSmoothness, v.base, v.distance_curve)
+    QCP_FIELDS(asset::SceneWaterProjectedFoam, v.world_frequency, v.configuration, v.image_declared, v.texture)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterLocalFoamImage>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.declared, v.texture)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 135) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.code_image_selected);
+    }
+    QCP_FIELDS(asset::SceneWaterLocalFoamMotion,
+        v.mask_direction_frequency,
+        v.coordinate_offset_scale,
+        v.direction_strength,
+        v.tile_flow_mix,
+        v.phase_speed,
+        v.phase_period,
+        v.phase_frequency,
+        v.phase_variation_frequency,
+        v.mask_scale_bias,
+        v.drive_scale_bias,
+        v.configuration,
+        v.animated_mask,
+        v.direction)
+    QCP_FIELDS(asset::SceneWaterLocalFoamDetail,
+        v.uv_scale,
+        v.edge_width_power,
+        v.coverage_scale,
+        v.configuration,
+        v.image,
+        v.red_scale_bias_slope)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterLocalFoam>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.animation_enabled, v.depth_coverage_scale_bias, v.texture_coverage_scale_bias,
+                v.coverage_remap_width, v.motion)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 140) {
+                if (v.motion) {
+                    // 旧归档在此位置保存了细节槽，不能用它替代主泡沫遮罩。
+                    v.motion->animated_mask = {};
+                }
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.detail_coverage_enabled)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 141) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.detail);
+    }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterVertexFoam>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.wave_response_scale_bias, v.multiply_inverse_mask, v.clamp_profile_response)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 133) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.crest_phase_widths, v.surface_smoothness);
+    }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterFoamResponse>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.constant_color, v.constant_reflectance, v.texture_row)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 131) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.projected)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 132) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.vertex)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 134) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.local);
+    }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterSurfaceResponse>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -240,7 +346,15 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.smoothness);
+        if (!a(operation_failure, v.smoothness)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 130) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.foam);
     }
     QCP_FIELDS(
         asset::SceneWaterWave, v.wave_number, v.amplitude, v.angular_speed, v.horizontal_strength, v.direction, v.phase)
@@ -256,6 +370,20 @@ namespace qcodex::preview::document_detail {
         v.flow_mip_floor,
         v.slope_scale,
         v.image_declared)
+    QCP_FIELDS(asset::SceneWaterWaveResponse, v.distance, v.vertical_depth_scale, v.multiply_inverse_mask)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterThinFilm>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.scale_bias, v.world_frequency, v.configuration, v.texture, v.code_image_selected)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 148) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.tile_depth_affine);
+    }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterOpticalProfile>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -283,9 +411,54 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.moving_normal);
+        if (!a(operation_failure, v.moving_normal)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 138) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.base_surface_layers)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 139) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.base_surface_alpha_scale_bias)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 142) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.wave_response)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 146) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.thin_film);
     }
     QCP_FIELDS(asset::SceneWaterOpticalLayer, v.profile, v.mask, v.layer)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterBaseSurface>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.declared, v.texture, v.diagnostic)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 141) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.code_image_selected);
+    }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterOptics>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -321,7 +494,94 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.moving_normals);
+        if (!a(operation_failure, v.moving_normals)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 131) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.projected_foam_masks)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 134) {
+                return true;
+            }
+            if (a.map_document_version() < 140) {
+                for (auto &profile : v.profiles) {
+                    if (!profile.surface_response || !profile.surface_response->foam) {
+                        continue;
+                    }
+                    auto &foam = *profile.surface_response->foam;
+                    if (!foam.projected || !foam.local || !foam.local->motion) {
+                        continue;
+                    }
+                    auto &motion = *foam.local->motion;
+                    const auto &projected = *foam.projected;
+                    if (motion.configuration && motion.configuration == projected.configuration && projected.image_declared) {
+                        motion.animated_mask.declared = true;
+                        motion.animated_mask.texture = projected.texture;
+                    }
+                }
+            }
+        }
+        if (!a(operation_failure, v.local_foam_images)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 137) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.local_foam_phase)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 138) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.base_surface)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 146) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.thin_film_masks, v.thin_film_lut)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 149) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.center_half_smoothness_scale)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 150) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.static_sun_depth);
+    }
+
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneProjectedSunDepth>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, v.source, v.projection, v.extent, v.tile_extent, v.tiles, v.nodes)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 151) {
+                return true;
+            }
+        }
+        return a(failure, v.streaming_sources, v.streamed_roots);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWaterTile>
@@ -358,7 +618,39 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.flow);
+        if (!a(operation_failure, v.flow)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 136) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.depth)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 143) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.wave_depth)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 144) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.wave_shore)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 146) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.thin_film_depth);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWater>
@@ -395,8 +687,25 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.flow_velocity_scale, v.flow_texture_extent, v.moving_normal_distance);
+        if (!a(operation_failure, v.flow_velocity_scale, v.texture_extent, v.moving_normal_distance)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 136) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.depth_maps)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 144) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.wave_shore);
     }
+    QCP_FIELDS(asset::SceneDirectionalDisk, v.angular_radius, v.specular_scale)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneDirectionalLight>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -408,9 +717,37 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.preview_radiance_scale);
+        if (!a(operation_failure, v.preview_radiance_scale)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 117 || a.uses_premerge_map_layout()) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.disk);
     }
-    QCP_FIELDS(asset::SceneDirectionalLightSelection, v.selector, v.light)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneDirectionalLightSelection>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.selector, v.light)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 145) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.sun_angular_diameter_degrees)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 147) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.water_sun_smoothness_scale);
+    }
     QCP_FIELDS(asset::SceneDirectionalLighting, v.collision, v.rows)
     QCP_FIELDS(asset::SceneColorGrade, v.configuration, v.source, v.image_ref, v.image)
     QCP_FIELDS(asset::SceneVeil, v.configuration, v.weight, v.authored, v.clamp_hdr_input)
@@ -456,6 +793,36 @@ namespace qcodex::preview::document_detail {
     QCP_FIELDS(asset::SceneWeatherRain, v.curve_configuration, v.strength)
     QCP_FIELDS(asset::SceneWeatherRainKnot, v.phase, v.value, v.interpolation, v.polynomial)
     QCP_FIELDS(asset::SceneWeatherRainCurve, v.curve_configuration, v.knots, v.scale)
+    QCP_FIELDS(asset::SceneWeatherRegionRain::Projection, v.extent, v.scale, v.offset, v.border, v.image)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherRegionRain::NearestPage>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, v.layer_flags, v.base_wetness, v.puddle_amount)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 128) {
+                v.precipitation_projection.reset();
+                return true;
+            }
+        }
+        return a(failure, v.precipitation_projection);
+    }
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherRegionRain>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, v.volume, v.cache_index, v.accumulation_index, v.rain_source, v.accumulation_source,
+                v.rain_knots, v.accumulation)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 122) {
+                v.nearest_page.reset();
+                return true;
+            }
+        }
+        return a(failure, v.nearest_page);
+    }
     QCP_FIELDS(asset::SceneWeatherTiming, v.duration_minutes, v.duration_milliseconds, v.end_policy)
     QCP_FIELDS(asset::SceneWeatherLayerImages,
         v.slot, v.source, v.override_images, v.colour_reflectance, v.normal_surface, v.coverage, v.emission)
@@ -503,6 +870,32 @@ namespace qcodex::preview::document_detail {
     QCP_FIELDS(asset::SceneWeatherSpatialDefaults,
         v.lower_layer_amount, v.classified_layer_amount, v.height_mask_amount)
     QCP_FIELDS(asset::SceneWeatherVolumeBounds, v.center, v.axes, v.extents)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherVolumePuddleInput>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if constexpr (A::reading) {
+            const auto version = a.map_document_version();
+            if (version < 129) {
+                float amount;
+                v.spatial = false;
+                v.projection_channel.reset();
+                if (!a(operation_failure, amount, v.claims_base) ||
+                    (version >= 125 && !a(operation_failure, v.spatial, v.projection_channel))) {
+                    return false;
+                }
+                if (v.spatial) {
+                    v.amount = amount;
+                } else {
+                    // 旧二维积水项记录的是另一个页的通道。仅保留原覆盖位。
+                    v.amount = v.claims_base ? std::nullopt : std::optional{0.f};
+                    v.projection_channel.reset();
+                }
+                return true;
+            }
+        }
+        return a(operation_failure, v.amount, v.claims_base, v.spatial, v.projection_channel);
+    }
+    QCP_FIELDS(asset::SceneWeatherVolumeNearestWetness, v.amounts, v.projection_channel)
     QCP_FIELDS(asset::SceneWeatherVolumeSecondaryProjection, v.extent, v.scale, v.offset, v.border, v.slot_empty, v.image)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherVolumeClassifiedInput>
@@ -536,12 +929,33 @@ namespace qcodex::preview::document_detail {
             return false;
         }
         if constexpr (A::reading) {
+            if (a.map_document_version() < 127) {
+                v.nearest_wetness.reset();
+            }
             if (a.map_document_version() < 104) {
                 v.classified_input.reset();
+                v.puddle_input.reset();
                 return true;
             }
         }
-        return a(operation_failure, v.classified_input);
+        if (!a(operation_failure, v.classified_input)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 123) {
+                v.puddle_input.reset();
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.puddle_input)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 127) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.nearest_wetness);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherRow>
@@ -557,6 +971,8 @@ namespace qcodex::preview::document_detail {
             v.spatial_defaults.reset();
             v.spatial_volume_count.reset();
             v.spatial_volumes.clear();
+            v.surface_parameters_verified = true;
+            v.regional_rain.clear();
             if (a.document_version < 34) {
                 v.constant_rain.reset();
                 return true;
@@ -566,11 +982,20 @@ namespace qcodex::preview::document_detail {
             return false;
         }
         if constexpr (A::reading) {
-            if (a.map_document_version() < 46) {
+            const auto version = a.map_document_version();
+            if (version < 46) {
                 return true;
             }
-        }
-        if (!a(operation_failure, v.surface_enabled)) {
+            if (version < 120) {
+                bool enabled = false;
+                if (!a(operation_failure, enabled)) {
+                    return false;
+                }
+                v.surface_enabled = enabled;
+            } else if (!a(operation_failure, v.surface_enabled)) {
+                return false;
+            }
+        } else if (!a(operation_failure, v.surface_enabled)) {
             return false;
         }
         if constexpr (A::reading) {
@@ -626,7 +1051,53 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.spatial_volumes);
+        if (!a(operation_failure, v.spatial_volumes)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 119) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.surface_parameters_verified)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() == 119 && !v.surface_parameters_verified) {
+                // v119 在参数未核对时用 false 占位，没有保存实际作者开关。
+                v.surface_enabled.reset();
+            }
+            if (a.map_document_version() < 121) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.regional_rain)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 129) {
+                for (std::size_t index = 0; index < v.spatial_volumes.size(); ++index) {
+                    auto &volume = v.spatial_volumes[index];
+                    if (!volume.puddle_input || volume.puddle_input->amount || !volume.classified_input ||
+                        volume.classified_input->projection_image_index != 0xffff) {
+                        continue;
+                    }
+                    // 未声明首图时，已冻结的 +0x10 可直接恢复原 B。
+                    if (volume.nearest_wetness) {
+                        volume.puddle_input->amount = volume.nearest_wetness->amounts[1];
+                    } else if (const auto rain = std::ranges::find(v.regional_rain, index,
+                                   &asset::SceneWeatherRegionRain::volume);
+                               rain != v.regional_rain.end() && rain->nearest_page) {
+                        volume.puddle_input->amount = rain->nearest_page->puddle_amount;
+                    }
+                }
+            }
+            if (a.map_document_version() < 124) {
+                v.base_puddles.reset();
+                return true;
+            }
+        }
+        return a(operation_failure, v.base_puddles);
     }
     QCP_FIELDS(asset::SceneImageSource, v.source, v.image)
     QCP_FIELDS(asset::SceneWeatherSparseVariant, v.coordinate_scales, v.index_image, v.lookup_image)
@@ -747,7 +1218,15 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(failure, v.boundary_projection);
+        if (!a(failure, v.boundary_projection)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 152) {
+                return true;
+            }
+        }
+        return a(failure, v.source_layout);
     }
     QCP_FIELDS(asset::SceneReflectionProbeResponse,
         v.radiance,
@@ -1487,6 +1966,17 @@ namespace qcodex::preview::document_detail {
         v.saturation)
     QCP_FIELDS(asset::SceneTerrainDecalGroup, v.range_counts, v.placements)
     QCP_FIELDS(asset::SceneTerrainDecalRegion, v.groups, v.diagnostic)
+    QCP_FIELDS(asset::SceneTerrainPatchTopology, v.patch_count, v.vertices_per_patch, v.indices)
+    QCP_FIELDS(asset::SceneTerrainHeightPage, v.width, v.height, v.stream_key, v.texels, v.diagnostic)
+    QCP_FIELDS(asset::SceneTerrainHeightBank, v.selector, v.levels, v.extent, v.nodes)
+    QCP_FIELDS(asset::SceneTerrainHeightSource,
+        v.source,
+        v.bounds_midpoint,
+        v.bounds_half_size,
+        v.height_bias,
+        v.height_scale,
+        v.banks,
+        v.pages)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneTerrainTextureBindings>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -1506,7 +1996,31 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.projected_decal_regions);
+        if (!a(operation_failure, v.projected_decal_regions)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 116) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.projected_decal_textures)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 117) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.high_lod_topology)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.map_document_version() < 118) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.height_source);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneGeometry>
@@ -1859,18 +2373,55 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.source_asset_id);
     }
     QCP_FIELDS(asset::MaterialInstancePreparation, v.source, v.placement, v.inputs, v.diagnostic)
-    QCP_FIELDS(asset::MaterialVertexPreparation,
-        v.mesh_index,
-        v.rule_id,
-        v.algorithm,
-        v.program,
-        v.variant,
-        v.inputs,
-        v.diagnostic,
-        v.instance_channels,
-        v.instances,
-        v.selected)
-    QCP_FIELDS(asset::ModelMaterialBinding, v.slot, v.material, v.diagnostic, v.vertex_candidates)
+    QCP_FIELDS(material::CameraDepthBias, v.bias_constant, v.bias_slope)
+    QCP_FIELDS(asset::CameraDepthPrepass, v.bias, v.two_sided)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::MaterialVertexPreparation>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure,
+                v.mesh_index,
+                v.rule_id,
+                v.algorithm,
+                v.program,
+                v.variant,
+                v.inputs,
+                v.diagnostic,
+                v.instance_channels,
+                v.instances,
+                v.selected)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 116 || a.uses_premerge_map_layout()) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.camera_depth_prepass);
+    }
+    QCP_FIELDS(asset::MaterialBindingSource,
+        v.table_asset,
+        v.placement_asset,
+        v.scope_asset,
+        v.selector_asset,
+        v.mesh_file_guid,
+        v.mesh_export_guid,
+        v.table_row,
+        v.original_slot,
+        v.selector,
+        v.compiled_key)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::ModelMaterialBinding>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure, v.slot, v.material, v.diagnostic, v.vertex_candidates)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 154) {
+                return true;
+            }
+        }
+        return a(failure, v.source);
+    }
     QCP_FIELDS(asset::AppearanceData, v.model_slots, v.materials, v.images, v.inspection_json)
     QCP_FIELDS(asset::SourceProperty, v.name, v.value)
     QCP_FIELDS(asset::MeshSourceData, v.properties, v.uv_layers, v.color_layers)

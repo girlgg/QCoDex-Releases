@@ -38,7 +38,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::SceneSkyProjection projection = asset::SceneSkyProjection::upper_hemisphere;
             std::optional<std::uint32_t> image_slot;
         };
-        /// @brief 按天空像素阶段的原始摘要核验材质输入及方向编码。
+        /// @brief 按已核验的天空像素程序准备原材质输入和方向编码。
         bool sky_program(std::shared_ptr<const LoadedSource>, std::size_t, bool, SkyProgram &, diagnostics::Failure &);
         /// @brief 核验只有水面辅助阶段的源材质。索引由本读取器的 read 返回。
         bool world_auxiliary_only(std::uint32_t material) const;

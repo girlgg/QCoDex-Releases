@@ -1,0 +1,43 @@
+{
+  "program": "opaque",
+  "manifest": {
+    "id": "material.native_slot_preview",
+    "version": 1,
+    "name": "Native slot preview",
+    "description": "Local reference surface from verified native color, tint and packed normal slots",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "native_slot_preview.hlsl",
+    "ray_surface": true,
+    "ray_components_source": "native_slot_preview_ray_components.hlsl",
+    "accumulation_contribution": {
+      "group": "ff25.current_mfp.source_local.v1",
+      "targets": ["rg11b10_ufloat", "rg11b10_ufloat", "rgba8_unorm", "rg8_unorm"],
+      "output_locations": [1],
+      "fragment_entry": "qcm_standard_diffuse_donor",
+      "grid_scale": [1, 1],
+      "buffers": [
+        { "binding": 2, "resource": "mfp_status", "access": "read_write_storage_buffer",
+          "bytes_per_grid_pixel": 16 }
+      ],
+      "libs": ["qcm_standard_donor"]
+    },
+    "libs": ["cod_nog", "mat_core", "qcm_layered"],
+    "texture": [
+      { "name": "color", "base_color": true, "view": "native", "default": [1, 1, 1, 1], "required": true },
+      { "name": "normal", "view": "linear", "default": [0, 0.5, 1, 0.5],
+        "inspection": { "codec": "cod_nog", "coefficients": "normal_word" } },
+      { "name": "tint_mask", "view": "linear", "default": [1, 1, 1, 1] }
+    ],
+    "param": [
+      { "name": "uv_scale", "type": "vec2f", "default": [1, 1], "required": true },
+      { "name": "uv_offset", "type": "vec2f", "default": [0, 0], "required": true },
+      { "name": "uv_angle", "type": "f32", "default": 0, "required": true },
+      { "name": "tint", "type": "vec3f", "default": [1, 1, 1], "required": true },
+      { "name": "nonlinear_tint", "type": "u32", "default": 0 },
+      { "name": "reflectance_word", "type": "u32", "default": 0, "required": true },
+      { "name": "normal_word", "type": "u32", "default": 0, "required": true },
+      { "name": "normal_enabled", "type": "u32", "default": 0, "required": true }
+    ]
+  }
+}

@@ -22,10 +22,41 @@ namespace qcodex::io {
             return true;
         }
     } // namespace
+    bool win32_file_path(
+        const std::filesystem::path &path, std::filesystem::path &output, diagnostics::Failure &failure) {
+        // 创建目录的传统 Win32 限制会预留一个 8.3 文件名。
+        if (path.native().size() < MAX_PATH - 12) {
+            output = path;
+            return true;
+        }
+        std::error_code error;
+        auto absolute = std::filesystem::absolute(path, error);
+        if (error) {
+            failure = filesystem_failure(error);
+            return false;
+        }
+        absolute.make_preferred();
+        const auto &native = absolute.native();
+        if (native.starts_with(L"\\\\?\\") || native.starts_with(L"\\\\.\\")) {
+            output = std::move(absolute);
+            return true;
+        }
+        auto normalized = absolute.lexically_normal().make_preferred().native();
+        if (normalized.starts_with(L"\\\\")) {
+            output = L"\\\\?\\UNC\\" + normalized.substr(2);
+        } else {
+            output = L"\\\\?\\" + normalized;
+        }
+        return true;
+    }
     bool query_status(
         const std::filesystem::path &path, std::filesystem::file_status &output, diagnostics::Failure &failure) {
         std::error_code error;
-        const auto status = std::filesystem::status(path, error);
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        const auto status = std::filesystem::status(native, error);
         if (error && status.type() != std::filesystem::file_type::not_found) {
             failure = filesystem_failure(error);
             return false;
@@ -36,7 +67,11 @@ namespace qcodex::io {
     bool query_link_status(
         const std::filesystem::path &path, std::filesystem::file_status &output, diagnostics::Failure &failure) {
         std::error_code error;
-        const auto status = std::filesystem::symlink_status(path, error);
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        const auto status = std::filesystem::symlink_status(native, error);
         if (error && status.type() != std::filesystem::file_type::not_found) {
             failure = filesystem_failure(error);
             return false;
@@ -45,13 +80,39 @@ namespace qcodex::io {
         return true;
     }
     bool resolve_path(const std::filesystem::path &path, std::filesystem::path &output, diagnostics::Failure &failure) {
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
         std::error_code error;
-        auto resolved = std::filesystem::canonical(path, error);
+        auto resolved = std::filesystem::canonical(native, error);
         if (error) {
             failure = filesystem_failure(error);
             return false;
         }
+        // 还原 IO 内部引入的前缀，使调用方继续持有普通 DOS / UNC 路径。
+        if (native != path && !path.native().starts_with(L"\\\\?\\")) {
+            const auto &text = resolved.native();
+            if (text.starts_with(L"\\\\?\\UNC\\")) {
+                resolved = L"\\\\" + text.substr(8);
+            } else if (text.starts_with(L"\\\\?\\")) {
+                resolved = text.substr(4);
+            }
+        }
         output = std::move(resolved);
+        return true;
+    }
+    bool create_directories(const std::filesystem::path &path, diagnostics::Failure &failure) {
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        std::error_code error;
+        std::filesystem::create_directories(native, error);
+        if (error) {
+            failure = filesystem_failure(error);
+            return false;
+        }
         return true;
     }
     bool same_file(const std::filesystem::path &first,

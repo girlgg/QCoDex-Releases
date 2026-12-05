@@ -19,6 +19,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool image_available(const asset::AssetRef &);
+    /** @brief 读取独立图像；组成读取可将流包目录的所有权交给外层 lease。
+     * @param[in,out] batch_lease 可空。非空时复用其中的冻结流包，由外层加入来源回执并在发布前核验。
+     */
     bool image(const std::shared_ptr<cache::ICache> &cpu_cache,
         const source::SourceContext &,
         const asset::AssetRef &,
@@ -27,5 +30,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         asset::SourceImage &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token,
-        const catalog::IReferences *);
+        const catalog::IReferences *,
+        ContentLease *batch_lease = nullptr);
 } // namespace qcodex::asset_readers::ff24::catalog_detail

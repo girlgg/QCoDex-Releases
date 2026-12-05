@@ -18,6 +18,7 @@ struct VertexOutputDual {
     [[vk::location(14)]] nointerpolation float3 object_axis_y : TEXCOORD12;
     [[vk::location(15)]] nointerpolation float4 object_axis_z : TEXCOORD13;
     [[vk::location(17)]] nointerpolation uint baked_sample : TEXCOORD16;
+    [[vk::location(24)]] nointerpolation float source_instance_y : TEXCOORD23;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     [[vk::location(19)]] sample float2 lightmap_uv : TEXCOORD18;
 #endif
@@ -33,6 +34,7 @@ VertexOutputDual vs_main_dual(VertexInput input) {
     output.center_clip_position = v.clip_position; output.object_axis_x = v.object_axis_x;
     output.object_axis_y = v.object_axis_y; output.object_axis_z = v.object_axis_z;
     output.baked_sample = v.baked_sample;
+    output.source_instance_y = v.source_instance_y;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     output.lightmap_uv = v.lightmap_uv;
 #endif

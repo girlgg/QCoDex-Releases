@@ -14,8 +14,8 @@
 #include <format>
 #include <set>
 #include <qcodex/serialization/cbor.hpp>
-#include <qcodex/asset_readers/model/material_preview.hpp>
 #include <qcodex/asset_readers/model/encoding.hpp>
+#include <qcodex/asset_readers/model/material_preview.hpp>
 namespace qcodex::asset_readers::ff24::catalog_detail::storage {
     /// @brief ff24.material-image/1 保留源图像记录，三个字节容器使用 CBOR byte string。
     struct ImageSnapshot {
@@ -771,12 +771,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         const auto &technique = *source.techset->techniques.front();
         // 原 waterbody.hlsl 仅向 RG 辅助目标写入打包后的法线和 UV。
-        return technique.kind == 17 && technique.shaders.size() == 4 && !technique.shaders[1] &&
-            !technique.shaders[2] &&
-            native::rules::stage_matches(
-                technique, "vs", "d1778d80324492cb7a89e60a76b944a21fb2e68d14818ddc20d868e7b568566c") &&
-            native::rules::stage_matches(
-                technique, "ps", "9b967132782f12c648a1bac941aeddcbb0d3b46c64210e8d7aaf9ac7e2136708");
+        return technique.kind == 17 && technique.shaders.size() == 4 && technique.shaders[0] &&
+            technique.shaders[0]->stage == "vs" && !technique.shaders[1] && !technique.shaders[2] &&
+            technique.shaders[3] && technique.shaders[3]->stage == "ps";
     }
     bool MaterialReader::sky_program(std::shared_ptr<const LoadedSource> owner,
         std::size_t header,
@@ -787,19 +784,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (!read(std::move(owner), header, index, failure)) {
             return false;
         }
-        constexpr std::string_view sequence_ps = "b85c84e9e9f778119bdf954aac5a51b8380fba0a8b328a50e91e48cd1c92adfe";
-        constexpr std::string_view material_ps = "e8e3c0ed20cb6e77fc46fc27a1df60ca8606d89829507837e7cc807f0fb1994b";
-        constexpr std::string_view material_aux_ps = "0f48020e2200a00c611de47aa8dfb22f8609d18479e531e79dd80b9b1c6dae71";
-        native::rules::Input input(material_snapshots.at(index));
+        constexpr std::string_view sequence_techset = "2286020ac9842fb1";
+        constexpr std::array<std::string_view, 2> material_techsets{"64d975d53aac7c37", "7c011bef25792651"};
+        const auto &snapshot = material_snapshots.at(index);
+        native::rules::Input input(snapshot);
         const auto *technique = input.technique(24);
         // 两个 lib/sky.hlsl 程序在普通色彩分支使用同一主图和增益。第二个程序的附加图只参与 cb3[19].w
         // 低两位选中的分支，普通色彩分支在此值为零时输出主图的 RGB。
-        const bool atlas_program = technique &&
-            (sequence ? native::rules::stage_matches(*technique, "ps", sequence_ps)
-                      : native::rules::stage_matches(*technique, "ps", material_ps) ||
-                        native::rules::stage_matches(*technique, "ps", material_aux_ps));
+        const bool atlas_program = snapshot.techset && technique &&
+            (sequence ? snapshot.techset->key == sequence_techset
+                      : std::ranges::contains(material_techsets, snapshot.techset->key)) &&
+            std::ranges::any_of(technique->shaders, [](const auto &shader) {
+                return shader && shader->stage == "ps";
+            });
         if (!atlas_program) {
-            failure = {"unsupported_material", "FF24 collision map sky does not declare the verified atlas shader"};
+            failure = {"unsupported_material", "FF24 collision map sky does not declare a verified atlas techset"};
             return false;
         }
         if (!input.initialize(failure)) {
@@ -851,11 +850,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     namespace {
         namespace iw_model = qcodex::asset_readers::model;
 
-        /** @brief FF24 普通模型已核验的单层 1E3D 读取。原 R0/R4 和系数从当前材质记录读取。 */
-        std::optional<iw_model::BasicMaterialInput> basic_slot_input(
-            const native::MaterialSnapshot &fields, const asset::MaterialData &source, std::size_t image_count) {
-            if (fields.rule_admission.state != "near_miss" || fields.table_28.size() != 33u ||
-                fields.table_38.size() != 37u) {
+        /** @brief 从已核验的 95E World 程序取 R0/R4 和静态主 UV 参数。 */
+        std::optional<iw_model::BasicMaterialInput> basic_world_slot_input(const native::MaterialSnapshot &fields,
+            const asset::MaterialData &source,
+            std::size_t image_count) {
+            const auto &admission = fields.rule_admission;
+            if (!fields.world_reference ||
+                fields.world_reference->policy != native::world_material_reference_policy ||
+                admission.gate != "native_world95e_reference_inputs" || fields.table_28.size() != 32u ||
+                fields.table_38.size() != 30u) {
                 return {};
             }
             native::rules::Input native_input{fields};
@@ -863,29 +866,30 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!native_input.initialize(failure)) {
                 return {};
             }
-            const auto stage_key = [](const native::MaterialTechnique *pass, std::string_view stage) {
-                if (!pass) {
-                    return std::uint64_t{0};
-                }
-                for (const auto &shader : pass->shaders) {
-                    if (shader && shader->stage == stage) {
-                        return native::rules::shader_native_key(*shader);
-                    }
-                }
-                return std::uint64_t{0};
-            };
             const auto *color = native_input.technique(24u);
             const auto *depth = native_input.technique(0u);
-            if (stage_key(color, "ps") != 0x1e3d64d561b68f2dull ||
-                stage_key(color, "vs") != 0x7c24e5717d42ef4cull ||
-                stage_key(depth, "ps") != 0x6f30b47a7bfcc19bull ||
-                stage_key(depth, "vs") != 0x1326a4c265892554ull) {
+            if (!color || !depth) {
                 return {};
             }
-            // 色通道 %760、%984 读取 R0/R4，原深度通道只含逐绘制抖动。
+            const std::array stage_keys{native::rules::native_stage_key(*color, "ps"),
+                native::rules::native_stage_key(*color, "vs"),
+                native::rules::native_stage_key(*depth, "ps"),
+                native::rules::native_stage_key(*depth, "vs")};
+            constexpr std::array<std::uint64_t, 4> world_stages{
+                0x2dc688766dca36dfull, 0x41e3fba6d846ce41ull, 0x7d42a120b1b2ec75ull, 0x19d2c010d6db266full};
+            if (stage_keys != world_stages) {
+                return {};
+            }
             native::rules::RuleFailure issue;
             native::rules::State state;
             if (!native::rules::state(*color, state, issue) || state.blend != "opaque") {
+                return {};
+            }
+            native::rules::State depth_state;
+            std::uint32_t packet_bytes;
+            if (!native::u32(fields.header, 108u, packet_bytes, failure) || packet_bytes != 644u ||
+                !native::rules::state(*depth, depth_state, issue) || !depth_state.depth_write ||
+                depth_state.color_mask != 1u) {
                 return {};
             }
             const auto words = [&](std::uint8_t resource, std::size_t offset, auto &out) {
@@ -902,18 +906,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             };
             std::array<std::uint32_t, 4> control{}, coefficients{}, tint{}, uv{};
             if (!words(0u, 36u, control) || !words(4u, 100u, coefficients) || !words(12u, 228u, tint) ||
-                !words(16u, 292u, uv) || control[1] != 0u ||
-                (control[0] & ~0x2000u) != 0x01c04830u ||
-                (coefficients[0] & 0xffff0000u) != 0x01010000u ||
+                !words(16u, 292u, uv) || control[1] != 0u || (coefficients[0] & 0xffff0000u) != 0x01010000u ||
                 (uv[1] >> 16u) != 0u || uv[2] != 0u || uv[3] != 0x3c003c00u) {
                 return {};
             }
-            for (std::uint8_t layer = 1; layer < 4; ++layer) {
-                std::array<std::uint32_t, 4> layer_control{};
-                if (!words(layer, 36u + 16u * layer, layer_control) ||
-                    layer_control != std::array<std::uint32_t, 4>{}) {
-                    return {};
-                }
+            // 95E 色通道的起始层使用主 UV、R0/R4；角向和后续层有各自的计算分支。
+            if ((control[0] & ~0x206000u) != 0x01c00830u) {
+                return {};
             }
             const auto image = [&](std::uint8_t resource, std::size_t offset) -> std::optional<std::uint32_t> {
                 std::uint32_t slot;
@@ -945,6 +944,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             input.reflectance_word = coefficients[0];
             input.normal_word = coefficients[1];
+            input.issues.push_back({material::IssueSeverity::warning,
+                "algorithm",
+                "native_slot_world95e_layers_omitted",
+                "world_surface",
+                "The World95e preview uses the original base layer; later layer blending, angular response and native environment consumers are omitted"});
             return input;
         }
     }
@@ -960,15 +964,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         const asset::ModelGeometry *model,
         const asset::SceneGeometry *scene) {
         std::vector<std::optional<iw_model::BasicMaterialInput>> basic_inputs;
-        if (this->options.images && model && this->purpose == MaterialReadPurpose::preview) {
+        if (this->options.images && (model || scene) && this->purpose == MaterialReadPurpose::preview) {
             basic_inputs.resize(prepared_appearance.materials.size());
         }
         if (this->options.images) {
             std::vector<bool> needed(prepared_appearance.images.size(),
                 meshes.empty() || this->options.all_images || this->purpose == MaterialReadPurpose::export_fields);
             for (std::size_t n = 0; n < basic_inputs.size(); ++n) {
-                basic_inputs[n] = basic_slot_input(
-                    this->material_snapshots[n], prepared_appearance.materials[n], needed.size());
+                const auto &snapshot = material_snapshots[n];
+                const auto &appearance = prepared_appearance.materials[n];
+                basic_inputs[n] = scene ? basic_world_slot_input(snapshot, appearance, needed.size())
+                                        : native::rules::basic_model_preview_input(snapshot, appearance, needed.size());
                 if (basic_inputs[n]) {
                     const auto &input = *basic_inputs[n];
                     needed[input.color] = true;
@@ -1215,16 +1221,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     }
 
     std::vector<std::uint32_t> MaterialReader::projected_weather_receivers() const {
-        constexpr auto native_22 = "06475c10135209d5cd8340502a4f8e5e80f413dd0483f4105b2c4a36cbf99195";
-        constexpr auto native_23 = "546ef1f509de810cebfa9719364fdd02ef416b7793c2623414ec5c40c2aaafcf";
+        // 原公共表面技法集的 technique 22/23 消费投影深度和表面天气。
+        constexpr std::string_view receiver_techset = "49629deeb5c9ce2a";
         std::vector<std::uint32_t> receivers;
         for (std::uint32_t i = 0; i < material_snapshots.size(); ++i) {
             const auto &snapshot = material_snapshots[i];
-            if (snapshot.techset && std::ranges::any_of(snapshot.techset->techniques, [&](const auto &technique) {
-                return technique &&
-                    ((technique->kind == 22 && native::rules::stage_matches(*technique, "ps", native_22)) ||
-                        (technique->kind == 23 && native::rules::stage_matches(*technique, "ps", native_23)));
-            })) {
+            if (snapshot.techset && snapshot.techset->key == receiver_techset &&
+                std::ranges::any_of(snapshot.techset->techniques, [](const auto &technique) {
+                    return technique && (technique->kind == 22 || technique->kind == 23) &&
+                        std::ranges::any_of(technique->shaders, [](const auto &shader) {
+                            return shader && shader->stage == "ps";
+                        });
+                })) {
                 receivers.push_back(i);
             }
         }

@@ -161,6 +161,33 @@ SurfaceLitAttributes qcm_map_layer_surface_transport_output(Surface s,qcm_map_la
     result.occlusion=local.o;result.emissive=local.e;result.opacity=1.0;result.coverage=1.0;result.thin_back_transmission=ready;result.mfp_back_lobe=mfp;result.side=side;return result;
 }
 SurfaceLitAttributes qcm_map_layer_surface_output(Surface s,qcm_map_layer local,uint4 prefix,uint facing,float3 ready,SurfaceLitSide side){return qcm_map_layer_surface_transport_output(s,local,prefix,facing,ready,float4(0,0,0,0),side);}
+
+/** @brief FF25 材质对湿润和区域积水的静态表面响应。 */
+float qcm_map_wet_response(float reflectance, float smoothness, float2 authored_response, bool prefers_smooth) {
+    float response = authored_response.y;
+    if (response < 0.0) {
+        const float preference = authored_response.x >= 0.0 ? authored_response.x : float(prefers_smooth);
+        const float surface_smoothness = lerp(saturate(smoothness), 1.0, preference);
+        const float range = saturate((reflectance - 0.1) * 10.0);
+        const float reflectance_fade = range * range * (3.0 - 2.0 * range);
+        response = saturate((asfloat(0x3f19999au) - surface_smoothness) * asfloat(0x40555555u)) *
+            (1.0 - reflectance_fade);
+    }
+    return response;
+}
+
+/** @brief FF25 表面基底湿度的漫反射响应，共用 PS6E91 和 PSB2DFC2 已核验的多项式。 */
+float3 qcm_map_wet_diffuse(float3 diffuse_colour, float response, float base_wetness) {
+    const float3 wet = saturate(diffuse_colour * (asfloat(0x3f515c31u) * diffuse_colour +
+        asfloat(0x3e40efddu)) + asfloat(0x3c887301u));
+    return lerp(diffuse_colour, wet, base_wetness * response);
+}
+
+float3 qcm_map_wet_diffuse(float3 diffuse_colour, float reflectance, float smoothness,
+    float2 authored_response, bool prefers_smooth, float base_wetness) {
+    return qcm_map_wet_diffuse(
+        diffuse_colour, qcm_map_wet_response(reflectance, smoothness, authored_response, prefers_smooth), base_wetness);
+}
 // Source-packed output keeps raw sample-interpolated N/T magnitudes. The
 // completed lighting operation owns normalization, not each source column.
 float3 qcm_map_raw_source_normal(Surface s,float2 xy,float z,uint4 prefix){

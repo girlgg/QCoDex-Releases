@@ -14,6 +14,7 @@ namespace qcodex::render {
     struct GlobalWindResources;
     struct ProjectedWeather;
     struct MapClassifiedWeather;
+    struct MapClassifiedWeatherRegions;
     struct BakedVolumeLighting;
     struct StaticDecalInputs;
     struct SkyAtlas;
@@ -79,6 +80,8 @@ namespace qcodex::preview {
         materials::ProgramKey native_program;
         /// @brief 原生几何 / 实例输入已闭合；不由执行占位成功反推。
         bool material_inputs_prepared = false;
+        /// @brief 同一上传网格的原生相机深度预绘制。
+        std::optional<asset::CameraDepthPrepass> camera_depth_prepass;
         /// @brief 原材质技术均混合颜色且只读深度，用于阻止诊断面写入地图深度。
         bool native_read_only_blend = false;
         /// @brief 原始材质声明并消费该地图的投影天气路径。
@@ -90,10 +93,17 @@ namespace qcodex::preview {
         /// @brief 已准备的本 mesh 不可变原始 shader 源字节；实际 pass 单独绑定，不跨文档共享可变状态。
         std::vector<std::uint8_t> source_buffer;
     };
+    /** @brief 当前活动天气行的区域原始帧输入，尚未乘表面的空间权重。 */
+    struct SceneRegionalRainSample {
+        std::uint16_t volume, cache_index, accumulation_index;
+        float rain_strength, accumulation;
+    };
     /** @brief 指定地图天气行在预览中可用的表面参数。 */
     struct SceneSurfaceWeather {
         float base_wetness = 0;
         std::optional<float> rain_strength;
+        /// @brief 当前已核验的基底积水，缺席时没有可发布的全局值。
+        std::optional<float> base_puddles;
     };
     /** @brief 单个原相机区及其可供前向帧绑定的冻结投影。 */
     struct PreparedProjectedWeatherRegion {
@@ -106,6 +116,7 @@ namespace qcodex::preview {
     struct PreparedDirectionalLightSelection {
         std::uint16_t selector = 0;
         std::optional<render::SceneLight> light;
+        std::optional<render::WaterSunlight> water_sunlight;
     };
     /** @brief 原天空间接光的显式 B 状态编号及权重，状态 0 为原默认状态。 */
     struct SkyIrradianceFallbackTransition {
@@ -158,7 +169,8 @@ namespace qcodex::preview {
         /// @brief 选择相机所在的普通环境行，0 为默认行。
         [[nodiscard]] std::uint32_t map_environment_row(const std::array<float, 3> &display_eye) const;
         /// @brief 借用已准备的原主光，作者关闭或未绑定的行返回空。
-        [[nodiscard]] const std::optional<render::SceneLight> &map_directional_light_at(std::uint32_t row) const;
+        /// @brief 在有已准备的地图主光时更新帧灯光及原水面太阳参数，保留曝光及环境设置。
+        bool apply_map_directional_light(std::uint32_t row, render::SceneLighting &) const;
         std::vector<render::MapSpotLight> map_spot_lights;
         std::shared_ptr<const render::PassResource> map_light_profiles;
         std::shared_ptr<const render::MapAreaLighting> map_area_lighting;
@@ -205,6 +217,8 @@ namespace qcodex::preview {
         std::optional<asset::SceneWeather> map_weather;
         /// @brief 各视图共享的原遮挡树上传内容。单帧深度阵列由渲染器独立生成。
         std::shared_ptr<const render::MapWeatherDepth> map_weather_depth;
+        /// @brief 冻结的 Source40 数组，供区域雨滴与分类天气共享。
+        std::optional<render::PassResource> map_weather_noise;
         /// @brief 当前相机的俯视天气深度投影。数值保留原始来源坐标和单位。
         struct WeatherDepthView {
             /// @brief 由粗到细排列，half_extent 为正方形投影视区的半边长。
@@ -223,12 +237,24 @@ namespace qcodex::preview {
         [[nodiscard]] std::optional<WeatherDepthView> weather_depth_for_eye(const asset::Vec3 &display_eye) const;
         /// @brief 已准备的静态分类天气帧，保留每个原天气行的对应位置。
         std::vector<std::shared_ptr<const render::MapClassifiedWeather>> classified_weather_rows;
+        /// @brief 每个原天气行供分类层和积水页共享的只读区域资源。
+        std::vector<std::shared_ptr<const render::MapClassifiedWeatherRegions>> weather_region_rows;
+        /// @brief 选定原天气行的三维区域。未选择且只有一行时使用该行。
+        [[nodiscard]] std::shared_ptr<const render::MapClassifiedWeatherRegions> weather_regions_for_row(
+            std::optional<std::uint32_t> row) const;
         /// @brief 查找显式天气行或唯一原行的已准备静态层。歧义或未准备时返回空。
         [[nodiscard]] std::shared_ptr<const render::MapClassifiedWeather> classified_weather_for_row(
             std::optional<std::uint32_t> row) const;
         /// @brief 按选中行的原时长和结束策略，把流逝秒数转换为曲线相位。
         [[nodiscard]] std::optional<float> weather_phase_for_time(
             std::optional<std::uint32_t> row, double elapsed_seconds) const;
+        /// @brief 按活动原行及相位准备每个经过核验的区域降雨输入。
+        std::vector<SceneRegionalRainSample> regional_rain_for_row(std::optional<std::uint32_t> row, float phase) const;
+        /// @brief 已准备天气行中单帧需要的最大区域数，用于分配可重用的视图缓冲。
+        [[nodiscard]] std::size_t regional_rain_capacity() const;
+        /// @brief 在原相位评估已核验的整行天气区域，返回按原顺序排列的来源空间输入。
+        [[nodiscard]] std::vector<render::MapRegionalRainVolume> regional_rain_volumes(
+            std::optional<std::uint32_t> row, float phase, bool include_puddles = true) const;
         /// @brief 返回选中行在原始曲线相位的参数；未选择的多行地图只返回已证的共同基底。
         [[nodiscard]] std::optional<SceneSurfaceWeather> surface_weather(
             std::optional<std::uint32_t> row, float phase = 0.f) const;

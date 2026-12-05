@@ -18,6 +18,7 @@ VertexOutput path_interpolate(VertexOutput a,VertexOutput b,VertexOutput c,float
     v.uv=a.uv*w.x+b.uv*w.y+c.uv*w.z;
     v.color=a.color*w.x+b.color*w.y+c.color*w.z;
     v.model_position=a.model_position*w.x+b.model_position*w.y+c.model_position*w.z;
+    v.source_instance_y = a.source_instance_y;
     v.mesh_normal=a.mesh_normal*w.x+b.mesh_normal*w.y+c.mesh_normal*w.z;
     v.mesh_tangent=a.mesh_tangent*w.x+b.mesh_tangent*w.y+c.mesh_tangent*w.z;
     v.object_axis_x=a.object_axis_x*w.x+b.object_axis_x*w.y+c.object_axis_x*w.z;

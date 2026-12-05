@@ -49,6 +49,24 @@ float3 qcm_thin_surface_packed3(uint word) {
     return float3(qcm_thin_surface_half((word << 4u) & 32752u), qcm_thin_surface_half((word >> 7u) & 32752u), qcm_thin_surface_half((word >> 22u) << 5u));
 }
 
+/** @brief 已证单层原发光值和输入状态；真实 caller 拥有 UV、条件采样和来源可用性。 */
+struct qcm_LocalUnitEmission { float3 value; bool valid; };
+/** @brief 只消费显式参数的有序发光核，不声明或读取任何纹理、programme 参数或宏。
+ * @param[in] emission_sample 调用方仅在原 flags.bit9 启用时读取的原 R73 RGB。
+ * @param[in] emission_resident 该实际采样的来源状态。
+ * @note 调用方拥有 bit9 分支；未启用发光时不调用本核，也不读取发光图像。
+ */
+qcm_LocalUnitEmission qcm_local_unit_emission(uint flags, uint packed_rgb,
+    float bit20_scale, float emission_scale, float3 emission_sample, bool uv_valid, bool emission_resident) {
+    float3 emission = emission_sample * qcm_thin_surface_packed3(packed_rgb);
+    if ((flags & 0x100000u) != 0u) { emission *= bit20_scale; }
+    emission = min(emission * emission_scale, 32752.0);
+    bool emission_valid = uv_valid && emission_resident
+        && all(isfinite(emission_sample)) && all(isfinite(emission));
+    qcm_LocalUnitEmission result = {emission, emission_valid};
+    return result;
+}
+
 float3 qcm_thin_surface_rgb_bytes(uint word) {
     return float3(float(word & 255u), float((word >> 8u) & 255u), float((word >> 16u) & 255u));
 }
@@ -176,8 +194,8 @@ float3 qcm_thin_surface_world_normal_source(float3 local, float3 raw_normal, flo
     return first + bitangent_term;
 }
 
-// Native view-independent Q source: positive base RGB and finite nonnegative
-// exponent establish the chosen log domain. No log clamp or mathematical pow.
+// Native view-independent Q source. Authored RGB gains may contain zero channels.
+// The downstream transport evaluates nonnegative bases with a finite positive exponent.
 float3 qcm_thin_surface_transmission_source(float3 sampled_transmission, uint4 r87) {
     precise float3 bytes = qcm_thin_surface_rgb_bytes(r87.x) * asfloat(0x3b808081u);
     precise float3 squared = bytes * bytes;

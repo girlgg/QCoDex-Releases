@@ -15,6 +15,8 @@ namespace qcodex::preview {
         std::vector<PreviewContract> contracts;
         std::string default_previewer;
         std::vector<std::string> previewers;
+        /// @brief 对同格式已被来源提供方确认可检查的未枚举记录，提供原始资产工厂。
+        bool accepts_catalog_records = false;
     };
     /**
      * @brief 预览器能力描述及其参数 schema。

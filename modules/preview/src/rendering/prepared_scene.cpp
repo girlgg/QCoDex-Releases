@@ -42,6 +42,7 @@ namespace qcodex::preview {
         }
         scene_geometry = std::move(geometry);
         display = frame.material_display;
+        prepared_weather_row = frame.map_weather_row;
         frame.ray_capable = context->info().rays.ray_query;
         const bool shared_scene = frame.share_scene_resources_only;
         qcodex::preview::ScenePlan plan;
@@ -99,6 +100,13 @@ namespace qcodex::preview {
             co_return failure;
         }
         co_return result;
+    }
+    bool PreparedScene::matches_weather_resources(std::optional<std::uint32_t> row) const {
+        return prepared_weather_row == row ||
+            (scene_geometry->classified_weather_for_row(prepared_weather_row) ==
+                scene_geometry->classified_weather_for_row(row) &&
+                scene_geometry->weather_regions_for_row(prepared_weather_row) ==
+                    scene_geometry->weather_regions_for_row(row));
     }
     bool PreparedScene::begin_output_capture(std::uint32_t slot,
         std::unique_ptr<render::OutputReadback> &operation_output,

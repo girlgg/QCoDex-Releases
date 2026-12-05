@@ -1,0 +1,32 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.terrain_detail_above_ground",
+    "version": 1,
+    "name": "Terrain receiver above ground",
+    "description": "Render the authored local surface above the verified height transition",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "terrain_detail_above_ground.hlsl",
+    "vertex_entry": "terrain_detail_receiver_vertex",
+    "deferred_surface": true,
+    "libs": ["uv_derivative_normal", "placed_tangent_basis", "terrain_detail_surface", "terrain_atlas_diagnostic"],
+    "ray_surface": false,
+    "param": [
+      { "name": "local_height_threshold", "type": "f32", "default": 0, "required": true },
+      { "name": "base_tint", "type": "vec3f", "default": [0.5, 0.5, 0.5], "required": true },
+      { "name": "uv_scales", "type": "vec4f", "default": [1, 1, 1, 1], "required": true },
+      { "name": "detail_strength", "type": "vec4f", "default": [0, 0, 0, 0], "required": true }
+    ],
+    "texture": [
+      { "name": "base_color", "required": true, "view": "native", "default": [0, 0, 0, 0.5],
+        "sampler": { "address_u": "repeat", "address_v": "repeat", "filter": "linear" } },
+      { "name": "base_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 1],
+        "sampler_share_with": "base_color" },
+      { "name": "detail_color", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0.5],
+        "sampler_share_with": "base_color" },
+      { "name": "detail_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 1],
+        "sampler_share_with": "base_color" }
+    ]
+  }
+}

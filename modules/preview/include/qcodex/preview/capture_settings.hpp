@@ -12,6 +12,11 @@
 namespace qcodex::preview {
     /// @brief 场景自身的天气深度原始捕获名称。
     inline constexpr std::string_view weather_depth_output = "map_weather_depth";
+    inline constexpr std::string_view water_sun_moments_output = "map_water_sun_moments";
+    /// @brief 标识由当前场景生成、无需材质 owner 的原始图像。
+    constexpr bool scene_raw_output(std::string_view name) {
+        return name == weather_depth_output || name == water_sun_moments_output;
+    }
     inline constexpr std::array<std::string_view, 7> capture_views = {
         "lit", "base_color", "world_normal", "roughness", "specular", "ambient_occlusion", "emissive"};
     /**
@@ -75,6 +80,26 @@ namespace qcodex::preview {
         bool map_water_reflection = true;
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
+        /// @brief 从水块高度图求差建立原基态反射法线。
+        bool map_water_height_normals = true;
+        bool map_water_vertex_foam = false;
+        bool map_water_local_foam = true;
+        /// @brief 保留主泡沫覆盖时单独切换 FF25 原细节图响应。
+        bool map_water_local_foam_detail = true;
+        /// @brief 独立对照原水面薄膜的反射响应。
+        bool map_water_thin_film = true;
+        bool map_water_direct_lighting = true;
+        bool map_water_static_sun_shadow = true;
+        /// @brief 启用 FF24 稳定矩阴影捕获，使用同一原静态深度来源。
+        bool map_water_moment_sun_shadow = false;
+        /// @brief FF24 稳定矩阴影的原生边长档位，单位为纹素。
+        std::uint32_t map_water_moment_sun_edge = 512;
+        /// @brief 启用矩阴影级联插值，可单独停用以比较同一机位的结果。
+        bool map_water_moment_sun_blend = true;
+        /// @brief 启用 FF24 水面矩阴影原瓦片边界采样，可单独关闭以作固定机位对照。
+        bool map_water_moment_sun_tile_filter = true;
+        /// @brief 原矩纹理时域更新次数，0 使用单次稳定求值；原默认质量在 4 帧后收敛。
+        std::uint32_t map_water_moment_sun_history_frames = 0;
         /// @brief 在原水面反射中使用已准备的移动法线，可单独停用以比较。
         bool map_water_moving_normals = true;
         /// @brief 相位按原地图水面时钟的秒坐标计算，缺省 0 可复现。
@@ -99,6 +124,12 @@ namespace qcodex::preview {
         bool map_surface_lightmap = true;
         bool map_static_decals = true;
         bool map_surface_weather = true;
+        /// @brief 保持降雨和湿润设置，独立启用已准备的区域积水。
+        bool map_surface_puddles = true;
+        /// @brief 单独启用二维区域积水页的首组投影乘数。
+        bool map_nearest_puddle_projection = true;
+        bool map_nearest_wetness_projection = true;
+        bool map_nearest_rain_projection = true;
         /// @brief 是否在原表面天气内应用已准备的原分类层。
         bool map_classified_weather = true;
         /// @brief 单独控制分类层第二组投影的贡献，保留天气行及区域覆盖。

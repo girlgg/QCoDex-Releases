@@ -986,7 +986,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
         return true;
     }
     bool body_blueprint_attachment_arrays(Context &c, View v, diagnostics::Failure &operation_failure) {
-        const std::size_t shift = v.size == 0x218 ? 8 : 0;
+        // MP 0x1db84c0 在 +0x1a8 增加第二个资源引用，数组描述和计数分别移动。
+        const bool root560 = v.size == 0x230;
+        const auto slot_shift = root560 ? 8u : 0u;
+        const auto shift = root560 ? 16u : v.size == 0x218 ? 8u : 0u;
         return c.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
             for (std::size_t at = 0x40; at <= 0xc0; at += 8) {
                 if (!c.asset_pointer(v, at, 56, 0x1e40f40, operation_failure)) {
@@ -1014,6 +1017,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             if (!c.asset_pointer(v, 0x1a0, 113, 0x1e63cb0, operation_failure)) {
                 return false;
             }
+            if (root560 && !c.asset_pointer(v, 0x1a8, 113, 0x1ca1f90, operation_failure)) {
+                return false;
+            }
 
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
             if (!c.subview(v, 0x1b8 + shift, 32, read_1, operation_failure, 0x1f75720)) {
@@ -1023,16 +1029,35 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 return false;
             }
 
-            if (!counted(c, v, 0x1a8, 0x1e0 + shift, Width::U32, 8, true, operation_failure, 0x1f75720, asset_56)) {
+            if (!counted(c,
+                    v,
+                    0x1a8 + slot_shift,
+                    0x1e0 + shift,
+                    Width::U32,
+                    8,
+                    true,
+                    operation_failure,
+                    0x1f75720,
+                    asset_56)) {
                 return false;
             }
 
-            if (!counted(c, v, 0x1b0, 0x1e4 + shift, Width::U32, 8, true, operation_failure, 0x1f75720, asset_56)) {
+            if (!counted(c,
+                    v,
+                    0x1b0 + slot_shift,
+                    0x1e4 + shift,
+                    Width::U32,
+                    8,
+                    true,
+                    operation_failure,
+                    0x1f75720,
+                    asset_56)) {
                 return false;
             }
             // MP 01D88F13 的非空字段在两组可选附件之后读取。528B 布局的 +0x1B8 是内嵌对象。
-            return v.size != 0x218 ||
-                block(c, v, 0x1b8, 1, 208, false, 0x1d88f13, operation_failure, blueprint_attachment_pairs);
+            return v.size == 0x210 ||
+                block(
+                    c, v, 0x1b8 + slot_shift, 1, 208, false, 0x1d88f13, operation_failure, blueprint_attachment_pairs);
         }, operation_failure);
     }
     bool body_1de4e50(Context &ctx, View object, diagnostics::Failure &operation_failure) {

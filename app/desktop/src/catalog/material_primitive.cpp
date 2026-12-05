@@ -21,6 +21,7 @@ namespace qcodex::desktop {
         is_preparing_primitive = is_primitive_available = false;
         primitive_material.reset();
         primitive_source.reset();
+        primitive_needs_geometry = false;
         primitive_error_text.clear();
         emit primitiveChanged();
     }
@@ -44,6 +45,7 @@ namespace qcodex::desktop {
             primitive_source == doc.source && primitive_material == index && primitive_document == document;
         if (!same) {
             ++primitive_selection;
+            primitive_needs_geometry = false;
         }
         primitive_source = doc.source;
         primitive_material = index;
@@ -58,6 +60,7 @@ namespace qcodex::desktop {
             PreparedGeometryPreview value;
             UiText error;
             bool diagnostic_material = false;
+            bool requires_asset_geometry = false;
         };
         auto result = std::make_shared<Prepared>();
         std::erase_if(this->tasks, [](const auto &task) {
@@ -122,6 +125,7 @@ namespace qcodex::desktop {
                     return preparation_failure;
                 }
                 result->diagnostic_material = prepared.diagnostic.has_value() && !prepared.base_color_only;
+                result->requires_asset_geometry = prepared.requires_asset_geometry;
                 if (prepared.diagnostic) {
                     result->error = ui_text(prepared.diagnostic->message);
                     QCODEX_LOG_WARNING("MaterialPreview",
@@ -180,6 +184,7 @@ namespace qcodex::desktop {
                             return;
                         }
                         primitive_geometry->publish(std::move(result->value));
+                        primitive_needs_geometry = result->requires_asset_geometry;
                         primitive_error_text = result->diagnostic_material
                             ? qcodex::desktop::ui_message("message.material-primitive.error_material", {result->error})
                             : QString{};

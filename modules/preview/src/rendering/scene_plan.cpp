@@ -71,7 +71,31 @@ namespace qcodex::preview {
         bool camera_composition(const Instance &instance) {
             return instance.accumulation_enabled && instance.program->execution.camera_composition;
         }
+        constexpr int receiver_overlay_phase = 4, depth_only_phase = 5;
+
+        /** @brief 共用已准备位置和实例流，只绑定并更新当前相机的深度附件。 */
+        void setup_camera_depth_prepass(PassGraphics &pass, const asset::CameraDepthPrepass &depth) {
+            pass.fragment.clear();
+            pass.state.colors.clear();
+            pass.colors.clear();
+            pass.state.cull = depth.two_sided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT;
+            pass.state.depth_bias_constant = depth.bias.bias_constant;
+            pass.state.depth_bias_slope = depth.bias.bias_slope;
+            pass.state.depth_test = true;
+            pass.state.depth_write = true;
+            pass.state.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            pass.state.stencil.reset();
+            pass.state.sample_shading = false;
+            pass.state.alpha_to_coverage = false;
+        }
+
         int phase(const Instance &i) {
+            if (i.program->execution.depth_only) {
+                return depth_only_phase;
+            }
+            if (i.program->execution.receiver_overlay) {
+                return receiver_overlay_phase;
+            }
             if (i.program->instance_schema.accumulation_mode == AccumulationMode::additive_surface ||
                 i.state.alpha == AlphaMode::accumulation) {
                 return 3;
@@ -435,7 +459,9 @@ namespace qcodex::preview {
                 }
                 case ViewContribution::opaque: {
                     for (const auto &material : materials) {
-                        if (camera_materials.contains(material.id) || phase(*material.instance) != 0) {
+                        const auto material_phase = phase(*material.instance);
+                        if (camera_materials.contains(material.id) ||
+                            (material_phase != 0 && material_phase != depth_only_phase)) {
                             continue;
                         }
                         const auto &execution = material.instance->program->execution;
@@ -467,6 +493,10 @@ namespace qcodex::preview {
                             pass.state.colors.push_back({VK_FORMAT_R32G32B32A32_UINT});
                             for (auto &color : pass.state.colors) {
                                 color.blend.colorWriteMask = 0;
+                            }
+                            if (const auto &depth_only = execution.depth_only) {
+                                pass.state.depth_bias_constant = depth_only->bias_constant;
+                                pass.state.depth_bias_slope = depth_only->bias_slope;
                             }
                             pass.colors = {
                                 {camera_prefix + "/hdr-msaa", camera_prefix + "/hdr", VK_ATTACHMENT_LOAD_OP_LOAD, {}},
@@ -645,18 +675,39 @@ namespace qcodex::preview {
                 frame.decals = geometry.decals;
             }
         }
-        const auto weather = geometry.surface_weather(frame.map_weather_row, frame.map_weather_phase);
-        if (frame.map_weather_row && !weather && *frame.map_weather_row >= geometry.weather_cloud_shapes.size()) {
+        if (frame.map_weather_row &&
+            (!geometry.map_weather || *frame.map_weather_row >= geometry.map_weather->rows.size()) &&
+            *frame.map_weather_row >= geometry.weather_cloud_shapes.size()) {
             operation_failure = {
                 "invalid_capture_settings", "The selected World weather row is absent from the prepared map"};
             return false;
         }
+        const auto weather = geometry.surface_weather(frame.map_weather_row, frame.map_weather_phase);
         frame.values.map_weather = {};
+        frame.values.map_time[1] = 0.f;
+        frame.map_regional_rain.clear();
+        frame.map_regional_rain_capacity = 0;
+        frame.map_weather_regions.reset();
+        frame.map_spatial_puddles = false;
         if (frame.map_surface_weather && frame.technique == render::Technique::forward &&
             frame.material_display == MaterialDisplay::native) {
             frame.map_classified_weather = frame.apply_map_classified_weather
                 ? geometry.classified_weather_for_row(frame.map_weather_row) : nullptr;
+            frame.map_weather_regions = geometry.weather_regions_for_row(frame.map_weather_row);
+            frame.map_spatial_puddles = frame.map_surface_puddles && frame.map_weather_regions &&
+                frame.map_weather_regions->puddle_count != 0;
             frame.map_weather_depth = geometry.map_weather_depth;
+            frame.map_regional_rain = geometry.regional_rain_volumes(
+                frame.map_weather_row, frame.map_weather_phase, frame.map_surface_puddles);
+            frame.map_regional_rain_capacity = geometry.regional_rain_capacity();
+            const bool has_base_puddles = frame.map_surface_puddles && geometry.map_weather &&
+                std::ranges::any_of(geometry.map_weather->rows, [](const asset::SceneWeatherRow &row) {
+                    return row.prepared_base_puddles().value_or(0.f) > 0.f;
+                });
+            if (frame.map_classified_weather || frame.map_regional_rain_capacity != 0 || has_base_puddles ||
+                frame.map_spatial_puddles) {
+                frame.map_weather_noise = geometry.map_weather_noise;
+            }
             if (frame.map_global_wind) {
                 frame.global_wind = geometry.global_wind;
             }
@@ -668,6 +719,9 @@ namespace qcodex::preview {
             if (weather) {
                 frame.values.map_weather[0] = weather->base_wetness;
                 frame.values.map_weather[1] = weather->rain_strength.value_or(0);
+                if (frame.map_surface_puddles) {
+                    frame.values.map_time[1] = weather->base_puddles.value_or(0.f);
+                }
             }
         }
         if (frame.map_water_coverage && geometry.water_coverage && frame.technique == render::Technique::forward) {
@@ -724,6 +778,7 @@ namespace qcodex::preview {
             return false;
         }
         const bool deferred = frame.technique == render::Technique::deferred;
+        const bool receiver_overlay_view = deferred && frame.material_display == MaterialDisplay::native;
         const bool path_tracing = frame.technique == render::Technique::path_tracing;
         if (frame.material_display != MaterialDisplay::native) {
             frame.denoise.enabled = false;
@@ -734,6 +789,7 @@ namespace qcodex::preview {
         }
         ScenePlan result;
         result.frame = frame.values;
+        result.has_water_sun_history = frame.map_water_moment_sun_history && frame.water_moment_sun_shadow_reference();
         result.extent = frame.extent;
         result.technique = frame.technique;
         result.fixed_visibility = frame.fixed_visibility;
@@ -743,7 +799,14 @@ namespace qcodex::preview {
         if (frame.map_weather_depth) {
             result.map_weather_depth_resource = prefix + "/map-weather-depth";
         }
+        if (frame.water_moment_sun_shadow_reference()) {
+            result.map_water_sun_moments_resource = prefix + "/water-static-sun-moments";
+        }
         result.lights_buffer = prefix + "/lights";
+        if (frame.map_regional_rain_capacity != 0) {
+            result.map_regional_rain_buffer = render::map_regional_rain_resource(prefix);
+            result.map_regional_rain_capacity = frame.map_regional_rain_capacity;
+        }
         if (frame.map_reflection_lighting) {
             result.map_reflection_lighting = frame.map_reflection_lighting;
             result.map_reflection_buffer = prefix + "/map-reflection-probes";
@@ -860,12 +923,14 @@ namespace qcodex::preview {
                     execution_failures.emplace(entry.id, std::move(native_ray_failure));
                     entry.instance = geometry.diagnostic_material;
                 } else if (path_tracing && !camera_composition(*entry.instance) &&
+                    !entry.instance->program->execution.receiver_overlay &&
                     !materials::ray_material_supported(*entry.instance, true, native_ray_failure)) {
                     execution_failures.emplace(entry.id, std::move(native_ray_failure));
                     entry.instance = geometry.diagnostic_material;
                 }
                 if (!entry.instance ||
                     (path_tracing && !camera_composition(*entry.instance) &&
+                        !entry.instance->program->execution.receiver_overlay &&
                         !materials::ray_material_supported(*entry.instance, true, operation_failure))) {
                     if (!entry.instance) {
                         operation_failure = {
@@ -910,11 +975,15 @@ namespace qcodex::preview {
                 continue;
             }
             const auto &selected = materials.at(material_ids.at(mesh.material.get())).instance;
-            if (!diagnostic_material(mesh, selected)) {
+            const bool inactive_receiver = !receiver_overlay_view && frame.material_display == MaterialDisplay::native &&
+                selected->program->execution.receiver_overlay.has_value();
+            if (!inactive_receiver && !diagnostic_material(mesh, selected)) {
                 continue;
             }
             diagnostics::Failure reason;
-            if (mesh.material_diagnostic) {
+            if (inactive_receiver) {
+                reason = {"native_view_unsupported", "Receiver overlays require the deferred raster view"};
+            } else if (mesh.material_diagnostic) {
                 reason = {mesh.material_diagnostic->code, mesh.material_diagnostic->message};
             } else if (const auto issue = execution_failures.find(material_ids.at(mesh.material.get()));
                 issue != execution_failures.end()) {
@@ -925,7 +994,7 @@ namespace qcodex::preview {
                 reason = {"native_material_unavailable", "The native material was not prepared for the selected view"};
             }
             const auto &key = mesh.native_program;
-            const bool omitted = omits_diagnostic_draw(mesh, selected);
+            const bool omitted = inactive_receiver || omits_diagnostic_draw(mesh, selected);
             result.material_issues.push_back({mesh.mesh,
                 mesh.material_slot,
                 mesh.source,
@@ -952,6 +1021,19 @@ namespace qcodex::preview {
             draw.phase = phase(*materials[draw.material].instance);
             draw.distance = distance(draw.center, frame.values);
         }
+        DeferredReceiverTargets receiver_targets;
+        if (receiver_overlay_view && frame.map_static_decals &&
+            std::ranges::any_of(draws, [](const Draw &draw) { return draw.phase == receiver_overlay_phase; })) {
+            const bool has_color = std::ranges::any_of(draws, [&](const Draw &draw) {
+                const auto &overlay = materials[draw.material].instance->program->execution.receiver_overlay;
+                return overlay && overlay->writes_color;
+            });
+            receiver_targets = deferred_receiver_targets(plan, prefix, frame.extent, has_color);
+        }
+        if (receiver_overlay_view && receiver_targets.source_material.empty() && frame.raw_outputs &&
+            std::ranges::contains(frame.raw_outputs->resources, "receiver_source_material")) {
+            receiver_targets.source_material = deferred_receiver_source(plan, prefix, frame.extent);
+        }
         // The planner owns its copy of scene inputs. Draw descriptions below keep
         // immutable program/binding values and only request group3 surface bindings.
         auto background_materials = materials;
@@ -973,12 +1055,17 @@ namespace qcodex::preview {
                                       SurfaceSubset subset = SurfaceSubset::forward) -> bool {
             QCODEX_MEASURE_SCOPE(Preview::AppendSceneDraws);
             std::vector<Draw> order;
+            const bool shared_depth_phase =
+                selected == depth_only_phase && !path_tracing && frame.material_display == MaterialDisplay::native;
             for (const auto &d : draws) {
-                if (d.phase == selected) {
+                const auto &mesh = geometry.meshes[d.mesh];
+                if (d.phase == selected ||
+                    (shared_depth_phase && d.phase == 0 && mesh.camera_depth_prepass &&
+                        materials[d.material].instance == mesh.material)) {
                     order.push_back(d);
                 }
             }
-            if (selected != 0) {
+            if (selected == 1 || selected == 2) {
                 std::size_t start = 0;
                 for (std::size_t end = 0; end <= order.size(); ++end) {
                     if (end == order.size() || preserve_order(*materials[order[end].material].instance)) {
@@ -998,6 +1085,8 @@ namespace qcodex::preview {
                 const auto &material = materials[d.material];
                 const auto &mesh = material.meshes[d.draw];
                 const auto &e = material.instance->program->execution;
+                const bool shared_depth = selected == depth_only_phase && d.phase == 0;
+                const auto &receiver_overlay = e.receiver_overlay;
                 const bool response = material.instance->program->surface_response &&
                     !material.instance->program->instance_schema.accumulation_mode && !preserve_order(*material.instance) &&
                     (material.instance->state.alpha == AlphaMode::opaque ||
@@ -1053,8 +1142,28 @@ namespace qcodex::preview {
                         }
                     }
                 }
-                pass.state.colors.push_back({VK_FORMAT_R32G32B32A32_UINT});
-                pass.colors.push_back({visibility, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                if (receiver_overlay) {
+                    pass.state.depth_bias_constant = receiver_overlay->depth_bias_constant;
+                    pass.state.depth_bias_slope = receiver_overlay->depth_bias_slope;
+                    if (receiver_overlay->writes_color) {
+                        pass.colors = {{receiver_targets.smoothness, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}},
+                            {receiver_targets.base_color, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}},
+                            {receiver_targets.metalness, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}}};
+                        pass.state.colors.resize(pass.colors.size(), pass.state.colors.front());
+                    } else {
+                        pass.colors = {{receiver_targets.normal, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}}};
+                        if (!receiver_targets.smoothness.empty()) {
+                            pass.fragment = receiver_overlay->split_smoothness_fragment;
+                            pass.colors.push_back({receiver_targets.smoothness, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                            pass.state.colors.push_back(pass.state.colors.front());
+                        }
+                    }
+                    pass.bindings.push_back({3, 0, gbuffers[0]});
+                    pass.bindings.push_back({3, 4, gbuffers[4]});
+                } else {
+                    pass.state.colors.push_back({VK_FORMAT_R32G32B32A32_UINT});
+                    pass.colors.push_back({visibility, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                }
                 pass.bindings.insert(
                     pass.bindings.end(), material.bound.bindings.begin(), material.bound.bindings.end());
                 pass.bindings.push_back({2, 0, *mesh.draw_uniform});
@@ -1068,7 +1177,7 @@ namespace qcodex::preview {
                 pass.bindings.insert(pass.bindings.end(), surface.begin(), surface.end());
                 pass.draws = d.instance ? std::vector<PassDraw>{mesh.draws.at(*d.instance)} : mesh.draws;
                 if (subset == SurfaceSubset::gbuffer) {
-                    pass.fragment = "fs_gbuffer";
+                    pass.fragment = receiver_targets.source_material.empty() ? "fs_gbuffer" : "fs_gbuffer_receiver";
                     pass.state.colors.clear();
                     pass.colors.clear();
                     pass.state.sample_shading = false;
@@ -1078,10 +1187,23 @@ namespace qcodex::preview {
                     }
                     pass.state.colors.push_back({VK_FORMAT_R32G32B32A32_UINT});
                     pass.colors.push_back({visibility, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                    if (!receiver_targets.source_material.empty()) {
+                        pass.state.colors.push_back({VK_FORMAT_R16G16B16A16_SFLOAT});
+                        pass.colors.push_back({receiver_targets.source_material, "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                    }
                 } else if (subset == SurfaceSubset::residual) {
                     pass.fragment = "fs_deferred_residual";
                 }
-                if (path_tracing) {
+                if (const auto &depth_only = e.depth_only) {
+                    pass.state.depth_bias_constant = depth_only->bias_constant;
+                    pass.state.depth_bias_slope = depth_only->bias_slope;
+                    for (auto &color : pass.state.colors) {
+                        color.blend.colorWriteMask = 0;
+                    }
+                }
+                if (shared_depth) {
+                    setup_camera_depth_prepass(pass, *geometry.meshes[d.mesh].camera_depth_prepass);
+                } else if (path_tracing) {
                     // 裁剪深度继续执行已验证的覆盖入口；颜色写入关闭，不向路径积分烘焙光照。
                     pass.fragment = material.instance->state.alpha == AlphaMode::cutout ? e.fragment : "fs_path_depth";
                     if (frame.material_display == MaterialDisplay::wire) {
@@ -1094,6 +1216,7 @@ namespace qcodex::preview {
                 const auto name = d.name +
                     (subset == SurfaceSubset::gbuffer           ? "/gbuffer"
                             : subset == SurfaceSubset::residual ? "/forward-residual"
+                            : shared_depth || e.depth_only      ? "/depth-only"
                                                                 : "");
                 RenderPass surface_pass{name, std::move(pass)};
                 surface_pass.surface_modes = 3;
@@ -1184,7 +1307,8 @@ namespace qcodex::preview {
                 [](const auto &draw) {
             return draw.phase == 1;
         }),
-            context.frame_bindings};
+            context.frame_bindings,
+            receiver_targets};
         auto stages = view_pass_sequence(frame_request, gbuffers);
         std::optional<RenderPass> deferred_display;
         bool deferred_wire = false;
@@ -1206,7 +1330,12 @@ namespace qcodex::preview {
                 break;
             }
             case ViewContribution::gbuffer: {
-                appended = append_draws(0, operation_failure, SurfaceSubset::gbuffer);
+                appended = append_draws(depth_only_phase, operation_failure) &&
+                    append_draws(0, operation_failure, SurfaceSubset::gbuffer);
+                break;
+            }
+            case ViewContribution::receiver_overlay: {
+                appended = append_draws(receiver_overlay_phase, operation_failure);
                 break;
             }
             case ViewContribution::residual: {
@@ -1214,7 +1343,8 @@ namespace qcodex::preview {
                 break;
             }
             case ViewContribution::opaque: {
-                appended = append_draws(0, operation_failure);
+                appended = (deferred || append_draws(depth_only_phase, operation_failure)) &&
+                    append_draws(0, operation_failure);
                 break;
             }
             case ViewContribution::opaque_groups: {
@@ -1320,7 +1450,8 @@ namespace qcodex::preview {
                 input.instances = mesh.placements;
                 const auto &execution_material = materials.at(material_ids.at(mesh.material.get()));
                 const auto &instance = *execution_material.instance;
-                if (camera_materials.contains(execution_material.id)) {
+                if (camera_materials.contains(execution_material.id) ||
+                    instance.program->execution.receiver_overlay) {
                     continue;
                 }
                 input.two_sided = instance.state.two_sided;

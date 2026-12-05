@@ -117,6 +117,7 @@ slot = "l0_mask"
 resource = 74
 layer = 0
 # Own 54db prepass opacity consumes R74 independently of layer blend weights.
+coverage_only = true
 view = "native"
 dimension = "d2"
 array_layers = 1
@@ -176,7 +177,6 @@ when = {resource=85,word=0,bits_any=0x2000}
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["1d9a68cfd7b3281a", "77deb3e1e9f05dab", "0772929219327b97"]
 view = "linear"
 required = true
 
@@ -225,7 +225,35 @@ vs = "7e152978234907db"
 ps = "787df912aaade058"
 vs = "3365406fb48fcf7c"
 
+[[data.passes.alternatives]]
+ps = "5a6b882ca22840eb"
+vs = "4952a9191bd68457"
+
 # 当前普通模型深度阶段保留 R74 红通道和顶点颜色的覆盖计算。
 [[data.passes.alternatives]]
 ps = "7d64ce998c3d7e6a"
 vs = "715de7d6072a43d2"
+
+[[data.passes.alternatives]]
+ps = "594b1e5773b8c32b"
+vs = "2e3f807ae8bc2ff8"
+
+[[data.coverage]]
+shader = "79f37ffbfb6dd46a"
+vertex = "7e152978234907db"
+kind = 1
+
+[[data.coverage]]
+shader = "787df912aaade058"
+vertex = "3365406fb48fcf7c"
+kind = 1
+
+[[data.coverage]]
+shader = "5a6b882ca22840eb"
+vertex = "4952a9191bd68457"
+kind = 1
+
+[[data.coverage]]
+shader = "7d64ce998c3d7e6a"
+vertex = "715de7d6072a43d2"
+kind = 1

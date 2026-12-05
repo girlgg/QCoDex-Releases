@@ -32,6 +32,7 @@ namespace qcodex::cli {
             std::vector<preview::PreviewContract> contracts;
             std::string default_previewer, id, name;
             std::vector<std::string> previewers, type_ids;
+            std::optional<bool> accepts_catalog_records;
         };
         struct Export {
             std::string default_exporter;
@@ -144,7 +145,8 @@ namespace qcodex::cli {
                     binding.id,
                     localization::render(binding.name, "en"),
                     binding.previewers,
-                    binding.type_ids});
+                    binding.type_ids,
+                    binding.accepts_catalog_records ? std::optional(true) : std::nullopt});
                 preview_types.insert(binding.type_ids.begin(), binding.type_ids.end());
             }
             for (const auto &binding : value.exports) {

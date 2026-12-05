@@ -1,4 +1,5 @@
 #include "world_clutter.hpp"
+#include "world_height.hpp"
 #include "geometry.hpp"
 #include "instance_pose.hpp"
 #include <qcodex/io/path.hpp>
@@ -395,28 +396,14 @@ namespace qcodex::asset_readers::ff25::native {
             clutter_archive::Resource candidate;
             std::size_t extent = 0;
             if (height) {
-                std::uint32_t bytes, tail;
-                std::uint16_t width, height_value;
-                if (metadata.size() != 16 || !u32(metadata, 0, bytes, failure) || !u16(metadata, 4, width, failure) ||
-                    !u16(metadata, 6, height_value, failure) || !u32(metadata, 12, tail, failure)) {
-                    return reject(failure, "invalid_content", "Clutter height texture metadata has invalid extent");
+                WorldHeightPageLayout layout;
+                if (!read_world_height_page_layout(metadata, flags, layout, failure)) {
+                    return false;
                 }
-                if (metadata[8] != 1 || metadata[9] != 0 || metadata[10] != 1 || metadata[11] != 12 || tail ||
-                    width != height_value ||
-                    !((flags == 0x289 && (width == 513 || width == 1025)) || (flags == 0x389 && width == 260))) {
-                    return reject(
-                        failure, "semantic_unknown", "Clutter height texture format or upload layout is unverified");
-                }
-                candidate.width = width;
-                candidate.height = height_value;
-                candidate.pitch = flags == 0x389 ? (std::uint32_t(width) * 2 + 255) & ~255u : std::uint32_t(width) * 2;
-                const auto expected =
-                    flags == 0x389 ? candidate.pitch * height_value : (candidate.pitch * height_value + 15) & ~15u;
-                if (bytes != expected) {
-                    return reject(
-                        failure, "invalid_content", "Clutter height upload footprint differs from its metadata");
-                }
-                extent = bytes;
+                candidate.width = layout.width;
+                candidate.height = layout.height;
+                candidate.pitch = layout.row_bytes;
+                extent = layout.upload_bytes;
             } else {
                 if (flags != 0x409 || metadata.size() != 32) {
                     return reject(failure, "semantic_unknown", "Clutter mask resource descriptor layout is unverified");

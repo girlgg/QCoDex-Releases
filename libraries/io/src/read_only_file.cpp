@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/io/read_only_file.hpp>
+#include <qcodex/io/path.hpp>
 #include "file_result.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 
@@ -87,13 +88,17 @@ namespace qcodex::io {
             return false;
         }
         auto state = std::make_unique<Impl>();
-        state->handle = CreateFileW(path.c_str(),
-                                    GENERIC_READ,
-                                    FILE_SHARE_READ,
-                                    nullptr,
-                                    OPEN_EXISTING,
-                                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
-                                    nullptr);
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        state->handle = CreateFileW(native.c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+            nullptr);
         if (state->handle == INVALID_HANDLE_VALUE) {
             failure = detail::system_failure("message.read-only-file.open_read_only_source");
             return false;

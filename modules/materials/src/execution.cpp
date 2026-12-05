@@ -145,6 +145,11 @@ namespace qcodex::materials::detail {
         out.dual_sample_inputs = declarations::builtin_optional(m, "dual_sample_inputs", false);
         out.frequency = frequency(declarations::builtin_optional(m, "sample_frequency", Declaration("pixel")));
         out.fragment_depth_output = declarations::builtin_optional(m, "fragment_depth_output", false);
+        if (m.contains("depth_only")) {
+            const auto &depth = m.at("depth_only");
+            out.depth_only = material::CameraDepthBias{declarations::builtin<float>(depth.at("bias_constant")),
+                declarations::builtin<float>(depth.at("bias_slope"))};
+        }
         out.camera_composition = declarations::builtin_optional(m, "camera_composition", false);
         out.deforms_vertices = declarations::builtin_optional(m, "deforms_vertices", false);
         out.map_surface_lightmap = declarations::builtin_optional(m, "map_surface_lightmap", false);
@@ -156,6 +161,14 @@ namespace qcodex::materials::detail {
             m, "vertex_entry", std::string(out.dual_sample_inputs ? "vs_main_dual" : "vs_main"));
         out.fragment = declarations::builtin_optional(m, "fragment_entry", std::string("fs_main"));
         out.wire_fragment = declarations::builtin_optional(m, "wire_fragment_entry", std::string("fs_wire"));
+        if (m.contains("receiver_overlay")) {
+            const auto &overlay = m.at("receiver_overlay");
+            out.receiver_overlay = ReceiverOverlay{
+                declarations::builtin<float>(overlay.at("depth_bias_constant")),
+                declarations::builtin<float>(overlay.at("depth_bias_slope")),
+                declarations::builtin<bool>(overlay.at("writes_color")),
+                declarations::builtin_optional(overlay, "split_smoothness_fragment", std::string{})};
+        }
         out.resources.push_back({BindingLayout::parameters,
             MaterialResourceKind::uniform,
             program.layouts.at("MaterialParams").size,

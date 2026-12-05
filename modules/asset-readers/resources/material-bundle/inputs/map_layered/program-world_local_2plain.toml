@@ -26,8 +26,8 @@ backface_tangent_flip = true
 
 [data.vertex_source_requirements]
 # PSCA18BF original colour and pre0 use these complete VS-specific Source rows.
-"825108d4cc549581dfb7d68be19616bac1f7ca29959fc1ec12255336a0ad559f" = [[126, 130], [125, 129]]
-"daa8c9cf25ba8c275b8eca6e5080d70d986d718e5347de171eb9b3652eab3969" = [[126, 130, 129], [125, 129, 128]]
+"47fab48b75c7979c" = [[126, 130], [125, 129]]
+"47352585b0ef624d" = [[126, 130, 129], [125, 129, 128]]
 # PS0E7859 uses the original ordinal coordinates and angular frame of VSDBF756F2.
 "dbf756f2107f7047110947d090a52eb5f6b6c2afba4cf963ddc92db544207588" = [[126, 130]]
 "bdc4758a2f812aff67ec442222e4827c43577499a0cb02492d2c98a2c4afbb29" = [[126, 130, 129]]

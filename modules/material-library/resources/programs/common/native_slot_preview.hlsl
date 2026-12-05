@@ -5,10 +5,12 @@ MaterialAttributes evaluate_material(Surface s) {
     float t = sin(params.uv_angle);
     float2 uv = params.uv_offset + float2(c * scaled.x - t * scaled.y, t * scaled.x + c * scaled.y);
     float4 color = sample_color(uv);
-    float3 tint = lerp(1.0, params.tint, sample_tint_mask(uv).r);
+    float tint_mask = sample_tint_mask(uv).r;
 
     MaterialAttributes a = (MaterialAttributes)0;
-    a.diffuse = color.rgb * tint;
+    a.diffuse = params.nonlinear_tint != 0u
+        ? qcm_layer_masked_nonlinear_tint(color.rgb, params.tint, tint_mask)
+        : color.rgb * lerp(1.0, params.tint, tint_mask);
     a.f0 = saturate((color.a * float(params.reflectance_word & 255u)
         + float((params.reflectance_word >> 8u) & 255u)) * (1.0 / 255.0));
     a.normal = normalize(s.world_normal);

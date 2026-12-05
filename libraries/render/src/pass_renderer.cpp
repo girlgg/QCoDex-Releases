@@ -538,7 +538,8 @@ namespace qcodex::render {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
         const PassRenderer *previous,
-        const PassRenderer *programs) {
+        const PassRenderer *programs,
+        const PassRenderer *same_view) {
         auto value = std::unique_ptr<PassRenderer>(new PassRenderer());
         if (!value->initialize(std::move(context),
                 std::move(plan),
@@ -546,8 +547,9 @@ namespace qcodex::render {
                 std::move(staging),
                 operation_failure,
                 std::move(cancel),
-                std::move(previous),
-                std::move(programs))) {
+                previous,
+                programs,
+                same_view)) {
             return false;
         }
 
@@ -561,7 +563,8 @@ namespace qcodex::render {
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
         const PassRenderer *previous,
-        const PassRenderer *programs) try {
+        const PassRenderer *programs,
+        const PassRenderer *same_view) try {
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -597,6 +600,10 @@ namespace qcodex::render {
         }
         if (programs && programs->impl->context != self.context) {
             programs = nullptr;
+        }
+        if (same_view && same_view->impl->context != self.context) {
+            operation_failure = diagnostics::Failure{"invalid_render_input", "View history belongs to another device"};
+            return false;
         }
         const auto acquire = [&](auto &current,
                                  const auto *prior,
@@ -730,9 +737,12 @@ namespace qcodex::render {
                         continue;
                     }
                 }
-                if (previous) {
-                    const auto saved = previous->impl->reusable.find(key);
-                    if (saved != previous->impl->reusable.end()) {
+                const auto *prior_resource = definition.lifetime == ResourceLifetime::view_history
+                    ? same_view
+                    : previous;
+                if (prior_resource) {
+                    const auto saved = prior_resource->impl->reusable.find(key);
+                    if (saved != prior_resource->impl->reusable.end()) {
                         self.resources.emplace(definition.id, saved->second);
                         self.reusable.emplace(key, saved->second);
                         continue;
@@ -1026,7 +1036,8 @@ namespace qcodex::render {
             std::chrono::duration_cast<std::chrono::nanoseconds>(resources_ready - started).count();
         for (const auto &definition : self.plan.resources) {
             auto *resource = self.resources.at(definition.id).get();
-            bool initialized = definition.lifetime == ResourceLifetime::history;
+            bool initialized = definition.lifetime == ResourceLifetime::history ||
+                definition.lifetime == ResourceLifetime::view_history;
             if (const auto *buffer = std::get_if<PassBuffer>(&definition.value())) {
                 initialized |= buffer->host_visible || buffer->source || !buffer->initial.empty();
             } else if (const auto *image = std::get_if<PassImage>(&definition.value())) {
@@ -1255,11 +1266,14 @@ namespace qcodex::render {
                     return false;
                 }
                 artifacts.push_back(std::move(read_19));
-                shader::SharedArtifact read_20;
-                if (!compile(graphics.source, graphics.fragment, shader::Stage::fragment, read_20, operation_failure)) {
-                    return false;
+                if (!graphics.fragment.empty()) {
+                    shader::SharedArtifact fragment;
+                    if (!compile(
+                            graphics.source, graphics.fragment, shader::Stage::fragment, fragment, operation_failure)) {
+                        return false;
+                    }
+                    artifacts.push_back(std::move(fragment));
                 }
-                artifacts.push_back(std::move(read_20));
                 std::string read_21;
                 if (!program_identity(artifacts, read_21, operation_failure)) {
                     return false;

@@ -364,7 +364,8 @@ Pane {
                     required property string display
                     required property int nesting
                     required property var action
-                    readonly property bool link: action === "table" || action === "object" || action === "local_link"
+                    readonly property bool assetLink: action === "asset_link"
+                    readonly property bool link: action === "table" || action === "object" || action === "local_link" || assetLink
                     implicitHeight: 30
                     implicitWidth: 144
                     color: root.activeCell.x === column && root.activeCell.y === row
@@ -378,6 +379,7 @@ Pane {
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
+                        font.underline: cell.assetLink
                         color: cell.link
                             ? Theme.accent : !root.dataModel.tabular && cell.column >= 2 ? Theme.secondary : Theme.foreground
                         text: (cell.action === "expand" ? "▸  " : cell.action === "collapse" ? "▾  " : "") + cell.display

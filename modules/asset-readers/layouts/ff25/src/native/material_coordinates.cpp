@@ -49,13 +49,13 @@ namespace qcodex::asset_readers::ff25::native {
         std::array<float, 3> packed(std::uint32_t word) {
             return {half((word << 4) & 32752u), half((word >> 7) & 32752u), half((word >> 22) << 5)};
         }
-        /** @brief 当前模型把静态 UV 角度移到每层 +144 的首字高 half，旧布局仍与缩放同字。 */
+        /** @brief 已核验的 half 布局把 R85 相对 +144 的首字高 half 用作静态角度。 */
         bool layer_uv_angle(const MaterialPacket &packet,
             std::uint32_t layer,
             std::uint32_t scale_word,
             float &output,
             MaterialError &failure) {
-            if (!packet.uses_model_half_uv_scale()) {
+            if (!packet.uses_half_layer_uv_scale()) {
                 output = packed(scale_word)[2];
                 return true;
             }
@@ -277,7 +277,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
     } // namespace
     std::array<float, 2> material_layer_uv_scale(const MaterialPacket &packet, std::uint32_t word) {
-        if (packet.uses_model_half_uv_scale()) {
+        if (packet.uses_half_layer_uv_scale()) {
             return pair(word);
         }
         const auto transform = packed(word);
@@ -285,7 +285,7 @@ namespace qcodex::asset_readers::ff25::native {
     }
     bool material_unit_layer_uv_scale(const MaterialPacket &packet, std::uint32_t word) {
         return material_layer_uv_scale(packet, word) == std::array{1.0f, 1.0f} &&
-            (packet.uses_model_half_uv_scale() || packed(word)[2] == 0.0f);
+            (packet.uses_half_layer_uv_scale() || packed(word)[2] == 0.0f);
     }
     bool material_local_uv(const MaterialPacket &packet,
         const MaterialDemand &demand,
@@ -341,7 +341,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto scale = material_layer_uv_scale(packet, read_4);
         // 现装 4AFAA 的 %1226/%1227 以执行字 bit20 控制单位缩放。
-        const auto unit_scale = 1u << (packet.uses_model_half_uv_scale() ? 20u : 22u);
+        const auto unit_scale = 1u << (packet.uses_half_layer_uv_scale() ? 20u : 22u);
         bool read_5;
         if (!demand.layer_active(layer, read_5, operation_failure)) {
             return false;
@@ -500,7 +500,7 @@ namespace qcodex::asset_readers::ff25::native {
                     if (!word(4, read_4, operation_failure)) {
                         return false;
                     }
-                    const auto unit_scale = 1u << (packet.uses_model_half_uv_scale() ? 20u : 22u);
+                    const auto unit_scale = 1u << (packet.uses_half_layer_uv_scale() ? 20u : 22u);
                     selected = !(read_4 & unit_scale);
                 } else {
                     std::uint32_t read_5;

@@ -1,12 +1,22 @@
 #include <qcodex/material/surface_shader.hpp>
 #include <qcodex/material/bundle.hpp>
 namespace qcodex::material {
-    std::string_view surface_response_source() {
-        static const auto sources = [] {
-            Bundle bundle;
+    namespace {
+        const auto &surface_shaders() {
+            static const auto sources = [] {
+                Bundle bundle;
 #include "surface_shaders.inc"
-            return bundle.files;
-        }();
-        return sources.at("surface_response.hlsl");
+                return bundle.files;
+            }();
+            return sources;
+        }
+    }
+
+    std::string_view surface_response_source() {
+        return surface_shaders().at("surface_response.hlsl");
+    }
+
+    std::string_view receiver_normal_overlay_source() {
+        return surface_shaders().at("receiver_normal_overlay.hlsl");
     }
 }

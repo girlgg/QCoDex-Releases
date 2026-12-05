@@ -390,9 +390,16 @@ float2 engine_map_wind_ripple_sample(float2 uv) {
         out += R"hlsl(struct EngineClassifiedWeatherVolume {
     float4 center, x, y, z, transform, projection, second_transform, second_projection;
     uint4 mask, second_mask;
+    float4 puddle;
+    uint4 puddle_mask;
+    float4 wetness_projection;
+    uint4 wetness_mask;
+    float4 precipitation_transform, precipitation_projection;
+    uint4 precipitation_mask;
 };
 )hlsl";
-        if (!ray && declarations::builtin_optional(m, "map_classified_weather", false)) {
+        if (!ray && (declarations::builtin_optional(m, "map_classified_weather", false) ||
+                     declarations::builtin_optional(m, "map_regional_rain", false))) {
             out += R"hlsl([[vk::binding(82, 0)]] cbuffer EngineClassifiedWeather {
     float4 engine_classified_weather_rows[24];
 };
@@ -410,6 +417,7 @@ float2 engine_map_wind_ripple_sample(float2 uv) {
     float4 engine_classified_depth_mapping;
     uint4 engine_classified_counts;
     float4 engine_classified_depth_cascade_steps;
+    uint4 engine_spatial_weather_channels;
 };
 float4 engine_map_classified_weather_row(uint row) { return engine_classified_weather_rows[row]; }
 float engine_map_classified_weather_noise(uint2 pixel) {
@@ -425,6 +433,10 @@ float engine_map_classified_depth_load(int2 xy, uint cascade) {
 float4 engine_map_classified_depth_mapping() { return engine_classified_depth_mapping; }
 float4 engine_map_classified_depth_cascade_steps() { return engine_classified_depth_cascade_steps; }
 uint4 engine_map_classified_counts() { return engine_classified_counts; }
+uint engine_map_spatial_puddle_count() { return engine_spatial_weather_channels.x; }
+uint engine_map_nearest_puddle_projection_count() { return engine_spatial_weather_channels.y; }
+uint engine_map_nearest_wetness_projection_count() { return engine_spatial_weather_channels.z; }
+uint engine_map_nearest_rain_projection_count() { return engine_spatial_weather_channels.w; }
 bool engine_map_classified_secondary_projection() { return engine_classified_counts.z != 0u; }
 uint engine_map_classified_sparse_word(uint address) { return engine_classified_weather_sparse.Load(address); }
 uint4 engine_map_classified_sparse_record(uint address) { return engine_classified_weather_sparse.Load4(address); }
@@ -458,22 +470,50 @@ float engine_map_classified_depth_load(int2 xy, uint cascade) { return 0.0; }
 float4 engine_map_classified_depth_mapping() { return 0.0; }
 float4 engine_map_classified_depth_cascade_steps() { return 0.0; }
 uint4 engine_map_classified_counts() { return 0u; }
+uint engine_map_spatial_puddle_count() { return 0u; }
+uint engine_map_nearest_puddle_projection_count() { return 0u; }
+uint engine_map_nearest_wetness_projection_count() { return 0u; }
+uint engine_map_nearest_rain_projection_count() { return 0u; }
 bool engine_map_classified_secondary_projection() { return false; }
 uint engine_map_classified_sparse_word(uint address) { return 0u; }
 uint4 engine_map_classified_sparse_record(uint address) { return 0u; }
 float4 engine_map_classified_weather_sample(uint role, float2 uv, float2 dx, float2 dy) { return 0.0; }
 )hlsl";
         }
+        if (declarations::builtin_optional(m, "map_regional_rain", false)) {
+            out += R"hlsl(struct EngineRegionalRainVolume {
+    float4 center_edge_puddle, axes, extents_moisture, rain;
+};
+)hlsl";
+            if (!ray) {
+                out += R"hlsl([[vk::binding(94, 0)]] StructuredBuffer<EngineRegionalRainVolume> engine_regional_rain;
+uint engine_map_regional_rain_count() {
+    uint count, stride;
+    engine_regional_rain.GetDimensions(count, stride);
+    return count;
+}
+EngineRegionalRainVolume engine_map_regional_rain_volume(uint index) {
+    return engine_regional_rain[index];
+}
+)hlsl";
+            } else {
+                out += R"hlsl(uint engine_map_regional_rain_count() { return 0u; }
+EngineRegionalRainVolume engine_map_regional_rain_volume(uint index) { return (EngineRegionalRainVolume)0; }
+)hlsl";
+            }
+        }
         if (m.contains("map_surface_rain")) {
             const auto &slot = m.at("map_surface_rain").get_string();
             if (!ray && !slot.empty()) {
                 out += std::format(
-                    "float engine_map_surface_rain_strength() {{ return engine_{}_has_source_mip(0u) ? frame.map_weather.y : 0.0; }}\n"
+                    "bool engine_map_surface_rain_available() {{ return engine_{}_has_source_mip(0u); }}\n"
+                    "float engine_map_surface_rain_strength() {{ return engine_map_surface_rain_available() ? frame.map_weather.y : 0.0; }}\n"
                     "float4 engine_map_surface_rain_sample(float2 uv) {{ return sample_{}_level(uv, 0.0); }}\n",
                     slot,
                     slot);
             } else {
-                out += "float engine_map_surface_rain_strength() { return 0.0; }\n"
+                out += "bool engine_map_surface_rain_available() { return false; }\n"
+                       "float engine_map_surface_rain_strength() { return 0.0; }\n"
                        "float4 engine_map_surface_rain_sample(float2 uv) { return 0.0; }\n";
             }
         }

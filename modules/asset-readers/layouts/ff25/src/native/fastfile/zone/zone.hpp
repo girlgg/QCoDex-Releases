@@ -208,8 +208,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         attachment_inline_scalars,
         /// @brief 当前原生附件的 0x6f0 字节根与分段引用布局。
         attachment_root1776,
+        /// @brief 0x6f8 字节附件根及对应的流内字段顺序。
+        attachment_root1784,
         weapon_compact_metadata,
         weapon_expanded_metadata,
+        /// @brief 0x1690 字节武器根及独立移动的计数和引用槽。
+        weapon_root5776,
+        /// @brief 0x230 字节武器蓝图根及双引用槽。
+        blueprint_root560,
         weapon_wearable_tail,
         fire_reactive_package,
         sound_tag_registry_compact,

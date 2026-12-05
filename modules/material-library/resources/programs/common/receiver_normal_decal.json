@@ -1,0 +1,38 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.receiver_normal_decal",
+    "version": 1,
+    "name": "Receiver normal and smoothness decal",
+    "description": "Blend the authored decal normal and smoothness into the opaque receiver before lighting",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "vertex_entry": "receiver_decal_vertex",
+    "fragment_entry": "receiver_decal_fragment",
+    "receiver_overlay": {
+      "depth_bias_constant": 200,
+      "depth_bias_slope": 0.1,
+      "writes_color": false,
+      "split_smoothness_fragment": "receiver_decal_split_fragment"
+    },
+    "source": "receiver_normal_decal.hlsl",
+    "libs": ["placed_tangent_basis"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      { "name": "uv_transform", "type": "vec4f", "default": [0, 0, 1, 1] },
+      { "name": "smoothness_scale", "type": "f32", "default": 1 },
+      { "name": "coverage_scale", "type": "f32", "default": 1 }
+    ],
+    "texture": [
+      {
+        "name": "surface_mask",
+        "required": true,
+        "view": "native",
+        "default": [0, 0, 0, 0],
+        "sampler": { "address_u": "repeat", "address_v": "repeat", "filter": "linear" }
+      }
+    ]
+  }
+}

@@ -65,6 +65,11 @@ namespace qcodex::asset_readers::ff25::native {
         using namespace fastfile;
         namespace iw_model = qcodex::asset_readers::model;
 
+        /// @brief 原深度阶段的逐绘制淡入淡出依赖运行期记录，文件局部路径使用自身覆盖。
+        constexpr auto entity_depth_fade_detail =
+            "The native depth stage uses Source24 draw records and Source8 entity data for its dither and fade. "
+            "The preview omits this frame-dependent coverage";
+
         /** @brief 从已校验的材质包准备首层基础色及可解释的局部输入，独立于原生程序命中。 */
         std::optional<iw_model::BasicMaterialInput> basic_slot_input(
             const material_evidence::MaterialSnapshot &raw, std::size_t image_count, asset::DataDiagnostic &failure) {
@@ -121,8 +126,12 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const material_evidence::Technique *depth = nullptr;
             std::optional<std::string> depth_ps;
-            if (!require_material_pass(raw, 0u, depth, issue) || !material_shader_key(depth, "ps", depth_ps, issue) ||
-                depth_ps != "699d37ff36a14907") {
+            const bool depth_program =
+                require_material_pass(raw, 0u, depth, issue) && material_shader_key(depth, "ps", depth_ps, issue);
+            if (depth_program && (depth_ps == "594b1e5773b8c32b" || depth_ps == "699d37ff36a14907")) {
+                // 两个程序的丢弃分支一致。PS699d 额外写入输出位 4，不改变 Source24/Source8 的淡入逻辑。
+                warning("native_slot_depth_coverage_omitted", "depth_coverage", entity_depth_fade_detail);
+            } else {
                 warning("native_slot_depth_coverage_omitted",
                     "depth_coverage",
                     "The preview omits native depth-pass coverage that is outside the local surface implementation");
@@ -187,14 +196,20 @@ namespace qcodex::asset_readers::ff25::native {
                 if (input.normal_expected && packet.scoped_texture(72u, 0u, image, issue)) {
                     input.normal = image;
                 }
-                if ((control[0] & 0x80u) != 0u && (control[0] & 0xe0200000u) == 0u && words(88u, 0u, tint)) {
+                // FLAGS31 使用原归一化染色系数。FLAGS29 的重映射和 EXEC23 逐实例覆盖有独立输入。
+                constexpr auto nonlinear_color = 1u << 31u;
+                const bool nonlinear = (control[0] & nonlinear_color) != 0u;
+                const bool local_tint = (control[0] & 0x80u) != 0u && (control[0] & 0x60200000u) == 0u &&
+                    (!nonlinear || (control[1] & (1u << 23u)) == 0u);
+                if (local_tint && words(88u, 0u, tint)) {
+                    input.nonlinear_tint = nonlinear;
                     input.tint_mask_expected = (control[0] & 0x1000u) != 0u;
                     if (input.tint_mask_expected && packet.scoped_texture(76u, 0u, image, issue)) {
                         input.tint_mask = image;
                     }
                     for (std::size_t lane = 0; lane < input.tint.size(); ++lane) {
                         const auto channel = float((tint[0] >> (8u * lane)) & 255u) / 255.0f;
-                        input.tint[lane] = channel * channel;
+                        input.tint[lane] = nonlinear ? channel : channel * channel;
                     }
                 }
             }
@@ -920,6 +935,9 @@ namespace qcodex::asset_readers::ff25::native {
         if (!material_evidence::retain(raw, material.payload, operation_failure)) {
             return false;
         }
+        if (export_materials && !record_export_material(material, raw, image_refs, operation_failure)) {
+            return false;
+        }
         const auto index = static_cast<std::uint32_t>(this->result.materials.size());
         this->result.materials.push_back(std::move(material));
         this->materials.emplace(view, index);
@@ -939,24 +957,36 @@ namespace qcodex::asset_readers::ff25::native {
         if (!material_evidence::read(result.materials.at(index).payload, raw, failure)) {
             return false;
         }
-        constexpr std::array sequence_programs{
-            std::string_view(""),
-            std::string_view(""),
-            std::string_view(""),
-            std::string_view("")};
+        const auto *material_root = material_layout(view.size);
+        if (!material_root) {
+            failure = {"unsupported_layout", "Unrecognized FF25 material header size"};
+            return false;
+        }
+        // MP 原 TechSet 447cbdfe9981eb4e 与 SP 原 TechSet 02151f2c876efbe0。
+        // 当前 MP 色程改读 b3[534..536]，首组仍使用同一径向投影、流通道和 R58。
+        constexpr std::array sequence_motion_programs{
+            std::string_view("796b37afdd9adeaf"),
+            std::string_view("5c84282fbc4f7d5c"),
+            std::string_view("3c2de59ffbeff9e9")};
+        constexpr std::array sequence_other_programs{
+            std::string_view("4c3c75ae88124e20"),
+            std::string_view("3f62e48e8333cfa9"),
+            std::string_view("0bda5e7e18ea1ff9")};
         constexpr std::array material_programs{
             std::string_view("30b2fa7d59219167"),
             std::string_view("571cee9cfb239e0a"),
-            std::string_view(""),
-            std::string_view(""),
+            std::string_view("3eb1357921bac0f2"),
+            std::string_view("68bd6ff7bfe0440d"),
             // MP 与 SP 原始普通背景程序的彩色图集投影一致，辅助遮罩由原显示模式控制。
             std::string_view("0e2cb13236a94e37"),
             std::string_view("60a6bee1f9082806"),
-            std::string_view(""),
-            std::string_view("")};
+            // 原 MP TechSet 2c48e9fd1972f25a 的普通天空片段变体。
+            std::string_view("73f41313aa40201d"),
+            std::string_view("1b00f51d4c904879")};
         constexpr std::array distortion_programs{
-            std::string_view(""),
-            std::string_view("")};
+            // 原 TechSet 0aba5e599aade114 的两种片段变体采样 +104、+112、+116。
+            std::string_view("33151c67cec122a2"),
+            std::string_view("6af3ef0f8adfd3b2")};
         SkyProgram result_program;
         bool recognized = false;
         bool masked_blend = false;
@@ -971,24 +1001,23 @@ namespace qcodex::asset_readers::ff25::native {
                         continue;
                     }
                     if (!sequence) {
-                        masked_blend |=
-                            shader->key == "";
+                        // 原 TechSet 6eb2a084694858bf 的主片段用 +68 的 G 与视图阈值混合双天空。
+                        masked_blend |= shader->key == "469aef6e46d99c4c";
                         distortion |= std::ranges::contains(distortion_programs, shader->key);
                         recognized |= masked_blend || distortion ||
                             std::ranges::contains(material_programs, shader->key);
                         continue;
                     }
-                    const auto match = std::ranges::find(sequence_programs, shader->key);
-                    recognized |= match != sequence_programs.end();
+                    const bool sequence_motion = std::ranges::contains(sequence_motion_programs, shader->key);
+                    recognized |= sequence_motion || std::ranges::contains(sequence_other_programs, shader->key);
                     // 两侧原始首组程序和实际 BC5／相邻 BC6H 图像独立核验。
-                    result_program.sequence_inputs_verified |=
-                        match == sequence_programs.begin() || match == sequence_programs.begin() + 2;
+                    result_program.sequence_inputs_verified |= sequence_motion;
                 }
             }
         }
         if (!recognized) {
-            const auto issue = std::ranges::find_if(raw.dependency_issues, [](const auto &value) {
-                return value.kind == 13 && value.field == 0x20;
+            const auto issue = std::ranges::find_if(raw.dependency_issues, [&](const auto &value) {
+                return value.kind == 13 && value.field == material_root->offset(0x20);
             });
             if (issue != raw.dependency_issues.end()) {
                 failure = {issue->diagnostic.code, issue->diagnostic.message};
@@ -1033,7 +1062,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<View> images;
-            if (!graph.resolve(view, 48, images, failure)) {
+            if (!graph.resolve(view, material_root->offset(0x30), images, failure)) {
                 return false;
             }
             const auto read_image = [&](std::uint32_t resource, std::uint32_t offset, std::optional<View> &image) {
@@ -1145,6 +1174,10 @@ namespace qcodex::asset_readers::ff25::native {
                     return true;
                 }()) {
                     const auto &e = attempt_1_failure;
+                    if (export_materials) {
+                        operation_failure = e;
+                        return false;
+                    }
                     binding.diagnostic = asset::DataDiagnostic{e.code, e.message};
                 }
             }
@@ -1374,7 +1407,8 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
                     diagnostics::Failure target_failure;
-                    if (!graph.assets_by_name(14, read_1, target, target_failure, true)) {
+                    if (!graph.assets_by_name(
+                            14, read_1, target, target_failure, PackageGraph::NameReference::material_image)) {
                         attempt_material_3_failure = target_failure;
                         return false;
                     }
@@ -2131,7 +2165,14 @@ namespace qcodex::asset_readers::ff25::native {
     }
     bool MaterialReader::acquire_source_images(
         const asset::ImageReadOptions &options, const StreamReader &extract, MaterialError &operation_failure) {
-
+        for (const auto &material : result.materials) {
+            for (const auto &slot : material.texture_slots) {
+                if (!slot.image && slot.diagnostic && slot.diagnostic->code != "null_image") {
+                    operation_failure = diagnostics::Failure{slot.diagnostic->code, slot.diagnostic->message};
+                    return false;
+                }
+            }
+        }
         for (std::uint32_t index = 0; index < this->result.images.size(); ++index) {
             if (!acquire_image(index, options, extract, operation_failure, stop)) {
                 return false;
@@ -2188,6 +2229,178 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     collect_cod_program_support(candidate.instance, result.support.issues);
+                    const std::string_view rule_id = candidate.instance.matched ? candidate.instance.matched->rule_id : "";
+                    const bool layered_side = rule_id == "ff25.local_layers.model_local_side_reference" &&
+                        support_source.gpu.layer_count > 1u;
+                    const bool local_emission = rule_id == "ff25.local_layers.model_local_emission_reference";
+                    const bool model_local_response = rule_id == "ff25.local_layers.model_local_side_reference" ||
+                        rule_id == "ff25.local_layers.model_local_mfp_reference" || local_emission;
+                    const bool short_prefix_response = model_local_response && support_source.gpu_layout &&
+                        support_source.gpu_layout->first_layer_offset == 124u;
+                    const bool short_prefix_layered = short_prefix_response && support_source.gpu.layer_count == 2u;
+                    const bool object_frame_atlas = rule_id == "ff25.local_layers.model_local_mfp_reference" &&
+                        support_source.gpu_layout && support_source.gpu_layout->first_layer_offset == 164u;
+                    const bool layered_emission = local_emission && support_source.gpu.layer_count == 2u;
+                    const bool directional_emission = rule_id == "ff25.local_layers.model_local_directional_emission_reference";
+                    const bool displaced_emission = rule_id == "ff25.local_layers.model_displaced_emission_reference";
+                    const bool atlas_emission = rule_id == "ff25.local_layers.model_atlas_emission_reference";
+                    const bool view_emission = rule_id == "ff25.local_layers.model_view_emission_reference";
+                    const bool model_transmission_film = rule_id == "ff25.local_layers.model_transmission_film_reference";
+                    const bool sampled_mfp = rule_id == "ff25.local_layers.sampled_side_one_relocated_scene" ||
+                        rule_id == "ff25.local_layers.sampled_side_two_relocated_scene";
+                    if (rule_id == "ff25.character.optical.front_reference") {
+                        const material_evidence::Technique *color = nullptr;
+                        std::optional<std::string> ps;
+                        MaterialError optical_issue;
+                        if (require_material_pass(support_source, 18u, color, optical_issue) &&
+                            material_shader_key(color, "ps", ps, optical_issue) &&
+                            (ps == "3ec188f5e9ad4024" || ps == "1bbe0a06e5cec2b9" || ps == "62fc76e00fca120b")) {
+                            result.support.issues.push_back({material::IssueSeverity::warning,
+                                "input",
+                                "native_optical_volume_inputs_omitted",
+                                "optical_volume_and_frame_accumulation",
+                                "The native optical passes select volume data using C8.Z7-9, Source82/83 and "
+                                "cb3[652].w, and encode accumulation depth using cb3[465].w. This preview uses the "
+                                "workbench camera and optical buffer with the original file coverage and transmission"});
+                            result.support.issues.push_back({material::IssueSeverity::warning,
+                                "input",
+                                "native_optical_draw_inputs_omitted",
+                                "draw_coverage_and_scene_composition",
+                                "Native Source24 supplies draw-dependent coverage and the C8.Y5 scene selector. "
+                                "The workbench evaluates source-local layers and the original coverage inputs"});
+                            if (candidate.instance.textures.contains("emission")) {
+                                result.support.issues.push_back({material::IssueSeverity::warning,
+                                    "input",
+                                    "native_optical_emission_frame_inputs_omitted",
+                                    "emission_frame_gains",
+                                    "Native PS3ec1 can replace or adjust R87.y with Source8 and draw inputs and "
+                                    "applies cb3[5].w, cb3[32].x and frame display selection. The file reference "
+                                    "uses the original R73 and R87.y with explicit workbench gains"});
+                            }
+                        }
+                    }
+                    if (layered_side || short_prefix_layered || layered_emission || directional_emission || view_emission ||
+                        (object_frame_atlas && support_source.gpu.layer_count > 1u) ||
+                        rule_id == "ff25.local_layers.directional_mfp_ready_layers") {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_layer_entity_overrides_omitted",
+                            "per_entity_layer_overrides",
+                            "Native execution bits 22–24 permit Source8 to replace layer UV, tint and coefficients. "
+                            "This ordinary model reference evaluates the authored file values"});
+                    }
+                    if (short_prefix_layered) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_short_prefix_output_composition_omitted",
+                            "post_layer_colour_composition",
+                            "Native PS1baed C8.Y2 selects the authored R36.x output term. The original colour "
+                            "composition also uses cb3[25] and cb3[26] and remains outside the file-local response"});
+                    }
+                    const bool compact_ps23 = model_local_response && support_source.techset == "73fde55c9b7e0409";
+                    if (object_frame_atlas) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_object_frame_atlas_inputs_omitted",
+                            "object_frame.normal_atlas",
+                            "Native C8.Z16 and Z17 enable R11 colour and R12 normal/AO overlays. "
+                            "VS Source27 supplies their evaluated float4 weights. Those frame values are unavailable. "
+                            "The reference evaluates the authored local layers and MFP with the atlas overlay omitted"});
+                    }
+                    if (layered_side || compact_ps23 || local_emission || atlas_emission || directional_emission ||
+                        object_frame_atlas || sampled_mfp ||
+                        (short_prefix_response && support_source.gpu.layer_count == 1u)) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_directional_draw_scene_inputs_omitted",
+                            "colour_scene_composition",
+                            "Native C8.Y5 permits colour scene composition from Source24 draw records and Source20 "
+                            "projection inputs. The file-local response uses the authored surface layers"});
+                    }
+                    if (local_emission || atlas_emission) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_emission_frame_gains_omitted",
+                            "emission_frame_gains",
+                            "Native emission multiplies R73 by cb3[32].x and, when FLAGS20 is set, cb3[5].w. "
+                            "The workbench evaluates the authored R73 and R87.y with its explicit emission gains"});
+                    }
+                    if (atlas_emission) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_atlas_entity_frame_omitted",
+                            "atlas_cell_selection",
+                            "Native Source8 can supply the entity's atlas cell. The workbench uses the native "
+                            "clock-driven branch with the authored grid, rate and phase and the workbench timeline."});
+                    }
+                    if (view_emission) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_view_emission_frame_inputs_omitted",
+                            "emission_and_scene_composition",
+                            "The authored R103.x offset uses the workbench camera. Native cb3[5].w and cb3[32].x "
+                            "emission gains and the Source24/20 scene inputs remain unavailable."});
+                    }
+                    if (directional_emission) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_post_layer_scene_output_omitted",
+                            "post_layer_colour_composition",
+                            "Native PS0612 C8.Y2/Y1 read R36 and R5 with cb3[25] and Source24 controls. "
+                            "This frame-dependent output composition remains outside the local material response"});
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_emission_frame_gains_omitted",
+                            "emission_frame_gains",
+                            "Native PS0612 applies cb3[32].x to its R73 emission. The workbench evaluates "
+                            "the authored R73 and R87.y with its explicit reference gain"});
+                    }
+                    if (displaced_emission && support_source.gpu.layer_count == 3u) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_layer_height_frame_input_omitted",
+                            "emission_layer_height",
+                            "Native Source8 supplies the per-draw height. The workbench uses the authored R114 red "
+                            "channel, the file's height ramp and the explicit third-layer height reference."});
+                    }
+                    if (displaced_emission) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_displaced_emission_frame_inputs_omitted",
+                            "post_layer_colour_composition",
+                            "The workbench timeline drives the authored R25/R0 displacement on the second layer. "
+                            "Native Source24/Source8 controls and cb3[25] still feed R5/R36 post-layer composition. "
+                            "The game clock, entity overrides and native emission gains are unavailable."});
+                    }
+                    if (model_transmission_film) {
+                        result.support.issues.push_back({material::IssueSeverity::warning,
+                            "input",
+                            "native_transmission_volume_inputs_omitted",
+                            "transmission_scene_composition",
+                            "The file-local surface evaluates Ready transmission, thickness and enabled film. "
+                            "The original additive scene pass obtains its volume index from Source24 and volume "
+                            "data from Source82/83 and cb3[652].w. Optical accumulation and attachment composition "
+                            "also read the native depth and flags in cb3[465].w and cb3[465].x."});
+                    }
+                    if (layered_side || compact_ps23 || short_prefix_response || local_emission || displaced_emission ||
+                        directional_emission || object_frame_atlas || atlas_emission || view_emission ||
+                        model_transmission_film || sampled_mfp ||
+                        rule_id == "ff25.local_layers.directional_one_mfp_ready_entity_depth" ||
+                        rule_id == "ff25.local_layers.opaque_film_short_prefix") {
+                        const material_evidence::Technique *depth = nullptr;
+                        std::optional<std::string> depth_ps;
+                        MaterialError depth_issue;
+                        if (require_material_pass(support_source, 0u, depth, depth_issue) &&
+                            material_shader_key(depth, "ps", depth_ps, depth_issue) &&
+                            (depth_ps == "594b1e5773b8c32b" || depth_ps == "699d37ff36a14907" ||
+                                (displaced_emission && depth_ps == "32ea4904ebe5d59d"))) {
+                            result.support.issues.push_back({material::IssueSeverity::warning,
+                                "algorithm",
+                                "native_depth_coverage_frame_inputs_omitted",
+                                "depth_coverage",
+                                entity_depth_fade_detail});
+                        }
+                    }
                     if (result.support.issues.empty()) {
                         result.support.level = material::SupportLevel::complete;
                     } else if (std::ranges::any_of(result.support.issues, [](const material::SupportIssue &issue) {

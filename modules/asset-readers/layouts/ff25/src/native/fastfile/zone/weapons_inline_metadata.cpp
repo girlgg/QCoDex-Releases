@@ -104,12 +104,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
 
             return true;
         }
-        bool body_c30(Context &c, View v, diagnostics::Failure &operation_failure) {
+        bool body_c30(Context &c, View v, bool root5776, diagnostics::Failure &operation_failure) {
             if (!named(c, v, 0, 85, 0x1e434e0, operation_failure)) {
                 return false;
             }
 
-            return block(c, v, 24, 38, 32, true, 0x1e74720, operation_failure, remap_row);
+            // MP 0x1cb30a0 读取 0x4c0 字节块后直接结束该引用。
+            return block(c, v, 24, 38, 32, true, 0x1e74720, operation_failure, root5776 ? Child{} : Child{remap_row});
         }
         bool asset340(Context &c, View v, diagnostics::Failure &operation_failure) {
             return named(c, v, 0, 340, 0x1f78b90, operation_failure);
@@ -144,7 +145,32 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
     bool body_inline_metadata(Context &c, View root, diagnostics::Failure &operation_failure) {
         const bool compact = root.size == 0x1710;
         const bool expanded = root.size == 0x1760;
+        const bool root5776 = root.size == 0x1690;
         const auto field = [&](std::size_t at) {
+            // MP 读取器 0x1db90c0 保留引用数组顺序，移动了末段计数和部分引用槽。
+            if (root5776) {
+                switch (at) {
+                case 0x1717:
+                    return std::size_t{0x1679};
+                case 0xd68:
+                case 0xd48:
+                case 0xd60:
+                case 0xdc8:
+                    return at - 0x28;
+                case 0x126c:
+                case 0x1270:
+                    return at - 0x4c;
+                case 0x1318:
+                    return std::size_t{0x12d0};
+                case 0x14bc:
+                case 0x14c0:
+                case 0x14c4:
+                case 0x14c8:
+                    return at - 0xb8;
+                default:
+                    return at >= 0x7c8 && at <= 0x800 ? at - 8 : at;
+                }
+            }
             // MP46198 原根 1D6A930 明确读取 1760h，818h 新增第二个 kind278 引用。
             // 其后字段顺移 8B；尾部字节计数由实际指令定位到 1752h。
             if (expanded) {
@@ -873,7 +899,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             if (!c.subview(root, field(0xc30), 32, read_4, operation_failure, 0x1e74720)) {
                 return false;
             }
-            if (!body_c30(c, read_4, operation_failure)) {
+            if (!body_c30(c, read_4, root5776, operation_failure)) {
                 return false;
             }
 
@@ -881,7 +907,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             if (!c.subview(root, field(0x1318), 32, read_5, operation_failure, 0x1e74720)) {
                 return false;
             }
-            if (!body_c30(c, read_5, operation_failure)) {
+            if (!body_c30(c, read_5, root5776, operation_failure)) {
                 return false;
             }
 
@@ -935,7 +961,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 return false;
             }
 
-            if (!named(c, root, field(0x7c0), 195, 0x1f0dd70, operation_failure)) {
+            if (root5776) {
+                if (!named(c, root, 0x800, 110, 0x1c68170, operation_failure)) {
+                    return false;
+                }
+            } else if (!named(c, root, field(0x7c0), 195, 0x1f0dd70, operation_failure)) {
                 return false;
             }
 

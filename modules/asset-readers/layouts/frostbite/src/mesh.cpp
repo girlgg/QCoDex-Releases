@@ -96,10 +96,12 @@ namespace qcodex::asset_readers::frostbite {
             asset::Vec3 &position,
             ReferenceUse &usage,
             diagnostics::Failure &failure,
-            std::array<asset::Vec3, 3> *directions) {
+            std::array<asset::Vec3, 3> *directions,
+            std::uint8_t *inactive_weight) {
             auto adjusted = position;
             std::array<asset::Vec3, 3> posed_directions{};
             unsigned weight_sum = 0;
+            unsigned inactive_sum = 0;
             unsigned influences = 0;
             for (std::size_t group = 0; group < joints.size() && joints[group].stride; ++group) {
                 const auto joint_at = joints[group].start + vertex * joints[group].stride;
@@ -112,6 +114,9 @@ namespace qcodex::asset_readers::frostbite {
                     ++influences;
                     weight_sum += weight;
                     const auto index = little<std::uint16_t>(vertices, joint_at + lane * 2);
+                    if (inactive_weight && std::ranges::binary_search(reference.inactive_joints, index)) {
+                        inactive_sum += weight;
+                    }
                     const asset::SceneTransform *transform = nullptr;
                     if (index & 0x8000) {
                         const auto render_bone = index & 0x7fffu;
@@ -159,6 +164,9 @@ namespace qcodex::asset_readers::frostbite {
                     failure, "MeshSet reference vertex weights do not match their source declaration");
             }
             position = adjusted;
+            if (inactive_weight) {
+                *inactive_weight = static_cast<std::uint8_t>(inactive_sum);
+            }
             if (directions) {
                 *directions = posed_directions;
             }
@@ -437,6 +445,7 @@ namespace qcodex::asset_readers::frostbite {
             View part_mask,
             View part_bounds,
             MeshSectionSource *material_source,
+            std::vector<std::uint8_t> *inactive_weights,
             bool cloth_reference,
             ReferenceUse &reference_use,
             diagnostics::Failure &failure,
@@ -460,6 +469,9 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (end > vertices.size()) {
                 return invalid_content(failure, "MeshSet vertex streams exceed the LOD vertex buffer");
+            }
+            if (inactive_weights) {
+                inactive_weights->resize(count);
             }
             // VS 451875 将声明中唯一的 0x1E/0x0D 列按四个无符号字节归一化后写入 TEXCOORD0。
             constexpr std::array<std::uint8_t, 24> palette_elements{
@@ -677,23 +689,36 @@ namespace qcodex::asset_readers::frostbite {
             const auto half_normal = matches_software_stream(1, 6, 8, 8, normal);
             const auto half_basis = half_normal && matches_software_stream(2, 9, 8, 8, tangent);
             const auto half_position_basis = half_position && half_basis;
+            if (material_source) {
+                material_source->software_half_position = half_position;
+                material_source->software_float_position = float_position;
+            }
             if (material_source && material_source->surface) {
                 const auto half_uv0 = matches_software_stream(3, 0x21, 6, 4, uv);
                 material_source->software_half_position_uv0 = half_position && half_uv0;
                 material_source->software_primary_tangent_uv0 = half_position_basis && half_uv0;
-                material_source->software_section_parts =
-                    !part_mask.empty() && matches_software_stream(9, 2, 22, 4, parts);
+                if (!part_mask.empty()) {
+                    for (std::size_t slot = 0; slot < material_source->software_part_streams.size(); ++slot) {
+                        material_source->software_part_streams[slot] = matches_software_stream(slot, 2, 22, 4, parts);
+                    }
+                }
                 material_source->software_float_position_tangent_uv0 = float_position && half_basis && half_uv0;
+                material_source->software_float_position_normal = float_position && half_normal;
                 material_source->software_float_position_normal_uv0 =
-                    float_position && half_normal && matches_software_stream(4, 0x21, 2, 8, uv);
+                    material_source->software_float_position_normal && matches_software_stream(4, 0x21, 2, 8, uv);
                 material_source->software_coat_uvs = matches_software_stream(5, 0x23, 6, 4, additional_uv[0]) &&
                     matches_software_stream(6, 0x24, 6, 4, additional_uv[1]);
                 if (material_source->software_uv_routes && (half_position || float_position)) {
                     material_source->software_position_y.resize(count);
                 }
             }
-            const bool read_coat_color = material_source && material_source->software_coat_uvs &&
-                matches_software_stream(8, 0x1e, 0x0d, 4, coat_color);
+            const bool valid_color0 = material_source && matches_software_stream(8, 0x1e, 0x0d, 4, coat_color);
+            const bool read_patch_color = reference && valid_color0 && material_source->software_uv_routes.has_value();
+            if (read_patch_color) {
+                material_source->software_patch_color_blue.reserve(count);
+            }
+            const bool read_coat_color =
+                valid_color0 && (material_source->software_coat_uvs || material_source->software_layered_uv_routes);
             if (read_coat_color) {
                 material_source->software_coat_color.reserve(count);
             }
@@ -778,6 +803,10 @@ namespace qcodex::asset_readers::frostbite {
                     material_source->palette_vertex_colors.push_back(
                         little<std::uint32_t>(vertices, starts[2] + n * 4));
                 }
+                if (read_patch_color) {
+                    material_source->software_patch_color_blue.push_back(
+                        vertices[coat_color.start + n * coat_color.stride + 2]);
+                }
                 if (read_coat_color) {
                     const auto at = coat_color.start + n * coat_color.stride;
                     material_source->software_coat_color.push_back({vertices[at], vertices[at + 3]});
@@ -845,7 +874,8 @@ namespace qcodex::asset_readers::frostbite {
                         point,
                         section_use,
                         failure,
-                        basis_valid ? &basis : nullptr)) {
+                        basis_valid ? &basis : nullptr,
+                        inactive_weights ? &(*inactive_weights)[n] : nullptr)) {
                     return false;
                 }
                 if (basis_valid) {
@@ -1112,6 +1142,10 @@ namespace qcodex::asset_readers::frostbite {
                     if (part_count && !section_parts(fields, lod, section, n, part_count, part_mask, failure)) {
                         return false;
                     }
+                    std::vector<std::uint8_t> *inactive_weights = nullptr;
+                    if (skin && !skin->inactive_joints.empty() && section_sources) {
+                        inactive_weights = &source_sections[n].inactive_joint_weights;
+                    }
                     if (!vertex_attributes(section,
                             mesh_data.first(lod.vertex_bytes),
                             mesh,
@@ -1120,6 +1154,7 @@ namespace qcodex::asset_readers::frostbite {
                             part_mask,
                             part_bounds,
                             section_sources && read_material_vertices ? &source_sections[n] : nullptr,
+                            inactive_weights,
                             cloth != nullptr,
                             reference_use,
                             failure,
@@ -1226,7 +1261,10 @@ namespace qcodex::asset_readers::frostbite {
                 const auto &section = meshes[index];
                 const auto &source = sections[section.surface_index];
                 if (!source.surface) {
-                    bind_auxiliary_section(section, source.compiled_key, index, appearance);
+                    if (!bind_auxiliary_section(
+                            read, ref, section, source, source.compiled_key, index, appearance, failure, true)) {
+                        return false;
+                    }
                     continue;
                 }
                 diagnostics::Failure issue;

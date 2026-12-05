@@ -181,12 +181,18 @@ namespace qcodex::desktop {
     }
     void ReferenceController::previewSelected() {
         const auto *row = selected();
-        if (closing || is_busy || !this->installation || !row || !row->has_asset) {
+        if (is_busy || !row || !row->has_asset) {
+            return;
+        }
+        preview_asset(*this->view->graph.nodes.at(row->source).asset);
+    }
+    void ReferenceController::preview_asset(const asset::AssetRef &asset) {
+        if (closing || !this->installation || asset.identity != this->installation->identity) {
             return;
         }
         auto work = std::make_unique<Work>();
         work->installation = *this->installation;
-        work->preview = this->view->graph.nodes.at(row->source).asset;
+        work->preview = asset;
         enqueue(std::move(work));
     }
     void ReferenceController::enqueue(std::unique_ptr<Work> work) {

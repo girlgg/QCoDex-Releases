@@ -591,7 +591,9 @@ namespace qcodex::asset_readers::ff25::characters {
                             // 只在 +0x88/+0x90 读取模型指针，不得把名称键伪装成指针字段。
                             std::optional<ff::zone::View> target;
                             diagnostics::Failure resolution_failure;
-                            if (!graph.assets_by_name(8, *part.reference, target, resolution_failure)) {
+                            const auto use = root_record.kind == 211u ? ff::PackageGraph::NameReference::operator_model
+                                                                      : ff::PackageGraph::NameReference::regular;
+                            if (!graph.assets_by_name(8, *part.reference, target, resolution_failure, use)) {
                                 if (resolution_failure.kind == diagnostics::FailureKind::cancelled) {
                                     operation_failure = resolution_failure;
                                     return false;

@@ -1,26 +1,8 @@
 // requires: mat_core, qcm_layered, qcm_f323_layer_ops, qcm_f323_layered, qcm_character_values, qcm_character_local, qcm_map_layers, qcm_map_transport, qcm_thin_surface, qcm_model_local_uv
 // Material-local layer outputs with an explicit authored instance context.
-// The provider qualifies primary UV, no atlas/parallax/film, and the native
-// execution layout. Side/MFP fields retain their own native recurrences;
+// The provider qualifies the local UV and native execution layout.
+// Side/MFP fields retain their own native recurrences;
 // lighting, instance context and frame composition are explicit studio inputs.
-/** @brief 已证单层原发光值和输入状态；真实 caller 拥有 UV、条件采样和来源可用性。 */
-struct qcm_LocalUnitEmission { float3 value; bool valid; };
-/** @brief 只消费显式参数的有序发光核，不声明或读取任何纹理、programme 参数或宏。
- * @param[in] emission_sample 调用方仅在原 flags.bit9 启用时读取的原 R73 RGB。
- * @param[in] emission_resident 该实际采样的来源状态。
- * @note 调用方拥有 bit9 分支；未启用发光时不调用本核，也不读取发光图像。
- */
-qcm_LocalUnitEmission qcm_local_unit_emission(uint flags, uint packed_rgb,
-    float bit20_scale, float emission_scale, float3 emission_sample, bool uv_valid, bool emission_resident) {
-    float3 emission = emission_sample * qcm_f323_packed3(packed_rgb);
-    if ((flags & 0x100000u) != 0u) { emission *= bit20_scale; }
-    emission = min(emission * emission_scale, 32752.0);
-    bool emission_valid = uv_valid && emission_resident
-        && qcm_f323_finite3(emission_sample) && qcm_f323_finite3(emission);
-    qcm_LocalUnitEmission result = {emission, emission_valid};
-    return result;
-}
-
 /** @brief 调用方为额外一层准备的真实原字段与条件采样结果；未声明时不参与求值。
  * @note 仅新四层入口声明此记录；旧入口仍受三层上限约束，不引用未声明的 programme 参数或纹理。
  */
@@ -39,11 +21,20 @@ struct qcm_LocalLayerHeight {
     bool multiply;
 };
 
+/** @brief 调用方准备的后层发光、第二层 UV 位移和第三层发光高度权重。 */
+struct qcm_LocalLayerEmissions {
+    float3 second, third;
+    float2 second_displacement;
+    float third_height_factor;
+    bool second_active, third_active, valid;
+};
+
 SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluated_layers,
     bool layered_sampled_thickness, float3 base_emission,
     bool screen_mfp, float4 mfp_samples[3], bool mfp_resident[3], bool directional_layers,
     bool product_order_gloss, qcm_LocalLayerInput extra_layer, qcm_LocalLayerHeight second_layer_height,
-    bool secondary_frames = false) {
+    bool secondary_frames = false, qcm_LocalLayerEmissions layer_emission_inputs = (qcm_LocalLayerEmissions)0,
+    qcm_F323Uv base_uv = (qcm_F323Uv)0) {
     SurfaceLitAttributes a = surface_lit_defaults(s);
     a.material_valid = false;
     uint capacity = extra_layer.declared ? 4u : 3u;
@@ -101,7 +92,13 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
         bool mask_on = k > 0u && (flags & 1024u) != 0u;
         const bool secondary_uv = (directional_layers || secondary_frames) && (flags & 0x200000u) != 0u;
         float2 source_uv = secondary_uv ? s.uv_layers[1] : s.uv;
-        qcm_F323Uv uv = qcm_local_layer_uv(w, r89[k], s, k, source_uv);
+        const bool displaced_emission = k == 1u && layer_emission_inputs.second_active;
+        const bool height_emission = k == 2u && layer_emission_inputs.third_active;
+        const float2 displacement = displaced_emission ? layer_emission_inputs.second_displacement : float2(0.0, 0.0);
+        qcm_F323Uv uv = base_uv;
+        if (k != 0u || !base_uv.valid) {
+            uv = qcm_local_layer_uv(w, r89[k], s, k, source_uv, displacement, displaced_emission);
+        }
         valid = valid && uv.valid;
         float4 c = float4(1.0,1.0,1.0,1.0);
         float4 n = float4(0.0,0.5,1.0,0.5);
@@ -136,9 +133,12 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
             const float4 frame = s.normal_transforms[0];
             current.xy = float2(dot(current.xy, frame.xy), dot(current.xy, frame.zw));
         }
-        // The source-qualified entry owns any declared image sampling. The
-        // common library only receives its already evaluated unit-first E.
-        if (k == 0u) { current.e=base_emission; }
+        if (k == 0u) {
+            current.e = base_emission;
+        } else if (displaced_emission || height_emission) {
+            current.e = displaced_emission ? layer_emission_inputs.second : layer_emission_inputs.third;
+            valid = valid && layer_emission_inputs.valid;
+        }
         valid = valid && qcm_f323_layer_valid(current);
         bool mfp_sample = direct_transport && (flags & 0x10000u) != 0u && (r86[k].z & 0x00ff0000u) != 0u;
         bool amount_sample = (flags & 0x20000u) != 0u && (flags & 0x1000000u) == 0u
@@ -211,7 +211,9 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
         }
         else {
             float weight=qcm_lay_layer_weight(s,flags,k,gate,mask);
-            if (k == 1u && second_layer_height.used) {
+            if (height_emission) {
+                weight *= layer_emission_inputs.third_height_factor;
+            } else if (k == 1u && second_layer_height.used) {
                 if (second_layer_height.multiply) {
                     weight = second_layer_height.value * weight;
                 } else {
@@ -286,13 +288,20 @@ SurfaceLitAttributes qcm_local_layers_evaluate_declared(Surface s, uint evaluate
     a.material_valid=a.material_valid&&qcm_f323_finite3(mfp)
         &&qcm_f323_finite3(a.direct_back_transmission)&&qcm_f323_finite3(a.side.rgb)
         &&qcm_f323_finite(a.side.shape)&&qcm_f323_finite(a.side.amount)&&qcm_f323_finite(a.side.presence);
-    a.emissive=base_emission;
+    a.emissive = layer_emission_inputs.second_active ? accumulated.e : base_emission;
     a.opacity=1.0;
     // The separately identified prepass consumes the material mask and the
     // authenticated byte3/forced-one projection, independently of layer weights.
     if ((params.source_sample_policy & 128u) != 0u) {
+        const uint native_depth_mask_uv = 1u << 17u;
         qcm_F323Uv opacity_uv = qcm_F323Uv_make(s.uv, true);
-        if (qcm_has_model_layer_uv(0u)) {
+        if ((params.source_sample_policy & native_depth_mask_uv) != 0u) {
+            const uint packed_stretch = params.l0_r89.w;
+            const float2 stretch = float2(f16tof32(packed_stretch & 65535u), f16tof32(packed_stretch >> 16u));
+            const float2 uv = (s.uv - 0.5) * stretch + 0.5;
+            const bool valid = qcm_f323_finite2(uv) && all(stretch > 0.0);
+            opacity_uv = qcm_F323Uv_make(select(valid, uv, float2(0.0, 0.0)), valid);
+        } else if (qcm_has_model_layer_uv(0u)) {
             opacity_uv = qcm_local_layer_uv(params.l0_words, params.l0_r89, s, 0u, s.uv);
         }
         float opacity_mask=sample_l0_mask(opacity_uv.value).r;
@@ -354,11 +363,11 @@ SurfaceLitAttributes qcm_local_layers_evaluate_inputs(Surface s, bool layered_sa
 // entry receives the separately declared MFP consumer of R78/R94/R110; the
 // current native shader shares these image sources with its side consumers.
 SurfaceLitAttributes qcm_local_layers_evaluate(Surface s, bool layered_sampled_thickness = false,
-    float3 base_emission = float3(0.0,0.0,0.0)) {
+    float3 base_emission = float3(0.0,0.0,0.0), bool product_order_gloss = false) {
     float4 mfp_samples[3] = {float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0),float4(0.0,0.0,0.0,0.0)};
     bool mfp_resident[3] = {false,false,false};
     return qcm_local_layers_evaluate_inputs(s,layered_sampled_thickness,base_emission,
-        false,mfp_samples,mfp_resident);
+        false,mfp_samples,mfp_resident,false,product_order_gloss);
 }
 SurfaceLitAttributes qcm_local_layers_evaluate_screen(Surface s, float4 mfp_samples[3], bool mfp_resident[3],
     bool directional_layers = false, bool product_order_gloss = false) {

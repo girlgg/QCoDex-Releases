@@ -4,6 +4,7 @@
 
 namespace qcodex::render {
     struct MapReflectionLighting;
+    struct MapRegionalRainVolume;
     struct MapSkyIrradiance;
     /**
      * @brief 骨架调试显示的关节、骨段实例及可用边界。
@@ -47,12 +48,17 @@ namespace qcodex::render {
         std::optional<float> map_sky_sample;
         /// @brief 本次地图环境动画时间，单位秒。
         double map_time_seconds = 0;
-        /// @brief 本次前向视图使用的基底湿度与降雨权重；缺省沿用准备视图。
-        std::optional<std::array<float, 2>> map_surface_weather;
+        /// @brief 本次前向视图使用的基底湿度、降雨权重及基底积水；缺省沿用准备视图。
+        std::optional<std::array<float, 3>> map_surface_weather;
         /// @brief 显式原环境状态使用的天空图集，最大值表示该状态无可用天空。
         std::optional<std::uint32_t> map_sky_atlas_override;
         /// @brief 原相机位置与视向计算出的云直射倍率；缺省沿用准备视图。
         std::optional<float> map_cloud_directional_gain;
+        /// @brief 覆盖本帧区域降雨，空范围清除此视图的区域。未提供时维持准备值。
+        /// @note 数据借用到 record 返回。
+        std::optional<std::span<const MapRegionalRainVolume>> map_regional_rain;
+        /// @brief 材质预览的时间轴采样，单位秒。
+        double material_time_seconds = 0;
     };
     /**
      * @brief 渲染网格引用的缓冲区键、放置绑定及顶点 / 索引数量。
@@ -114,6 +120,10 @@ namespace qcodex::render {
         std::shared_ptr<const MapSkyIrradiance> map_sky_irradiance;
         /// @brief 有已冻结视区选择时，每个 frame slot 的可写常量 buffer。
         std::string map_sky_irradiance_parameters;
+        std::string map_regional_rain_buffer;
+        std::size_t map_regional_rain_capacity = 0;
+        /// @brief 该视图含跨帧更新的原水面日光矩纹理。
+        bool has_water_sun_history = false;
     };
     /**
      * @brief 一个视图及其提交所有者持有的可变执行状态。
@@ -134,6 +144,10 @@ namespace qcodex::render {
         std::vector<std::uint32_t> order;
         std::vector<std::uint64_t> recorded_frames;
         std::vector<std::uint32_t> recorded_samples;
+        /// @brief 与同一视图的矩纹理一起更新，独立于路径追踪历史。
+        bool has_water_sun_history = false;
+        std::optional<Point3> water_sun_history_eye;
+        std::uint32_t water_sun_history_updates_remaining = 0;
         std::uint32_t path_batch_samples = 0;
         SceneFrame camera_composition_frame;
         SceneFrame history_frame;
@@ -152,7 +166,11 @@ namespace qcodex::render {
         std::optional<VisibilityView> fixed_visibility;
         std::shared_ptr<const MapReflectionLighting> map_reflection_lighting;
         std::string map_reflection_buffer;
+        std::string map_regional_rain_buffer;
+        /// @brief 按视图准备容量对齐补零，供当前退休完毕的 frame slot 上传。
+        std::vector<std::byte> map_regional_rain_upload;
         std::uint32_t map_reflection_selected = 0;
+        std::uint32_t map_reflection_irradiance_limited_selected = 0;
         std::shared_ptr<const MapSkyIrradiance> map_sky_irradiance;
         std::string map_sky_irradiance_parameters;
         std::optional<std::uint32_t> map_sky_fallback_region;
@@ -190,6 +208,10 @@ namespace qcodex::render {
         /// @brief 最近一次已录制的原生前向视图所选择的探针行数。
         std::uint32_t map_reflection_selected() const {
             return view.map_reflection_selected;
+        }
+        /// @brief 最近一次录制实际上传的带照度约束的探针行数。
+        std::uint32_t map_reflection_irradiance_limited_selected() const {
+            return view.map_reflection_irradiance_limited_selected;
         }
         /// @brief 最近一次前向 Lit 录制中实际选用的回退球谐视区行。
         [[nodiscard]] std::optional<std::uint32_t> map_sky_fallback_region() const {
@@ -288,7 +310,7 @@ namespace qcodex::render {
         std::shared_ptr<vulkan::Context> context;
         std::shared_ptr<const RenderScene> scene;
         RenderView view;
-        std::array<float, 2> prepared_surface_weather{};
+        std::array<float, 3> prepared_surface_weather{};
         PreparationStatistics statistics;
         std::vector<InstanceBinding> placements;
         struct DenoiseExecution;

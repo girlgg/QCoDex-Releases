@@ -25,7 +25,7 @@ base_required = true
 tint_mask = true
 smoothness_remap = false
 weights = "layers"
-emission = false
+emission = true
 later_emission = []
 weight_mask = true
 height = "none"
@@ -384,6 +384,16 @@ array_layers = 1
 required = true
 when = {resource=85,word=1,bits_set=0x00040000}
 
+[[data.local_images]]
+slot = "l0_emission"
+resource = 73
+layer = 0
+role = "emission"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
 [[data.passes]]
 technique = 0
 
@@ -404,11 +414,16 @@ vs = "7e152978234907db"
 ps = "7d64ce998c3d7e6a"
 vs = "715de7d6072a43d2"
 
-# This exact current PS pair consumes source35 in the proven current code-image domain.
+# PS0612 uses draw/entity fade in its own 18-word unmasked depth pass.
+[[data.passes.alternatives]]
+ps = "594b1e5773b8c32b"
+vs = "278e7bb48f86b331"
+
+# The qualified current pixel programmes bind their own Source35.
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["1d9a68cfd7b3281a", "77deb3e1e9f05dab"]
+shader_keys = ["1d9a68cfd7b3281a", "77deb3e1e9f05dab", "06129af23f17d7c2"]
 view = "linear"
 required = true

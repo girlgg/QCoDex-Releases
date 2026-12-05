@@ -664,17 +664,28 @@ namespace qcodex::asset_readers::ff25::native {
                 qcodex::localization::message("message.images.unsupported_resident_native_volume_format_or_layout"));
             return false;
         }
-        // 原代码图像的单层 RGBA8 常量数组与驻留水遮罩共用 16 B 尾部对齐。
+        // 原 World 水面数组和代码常量图逐层保存单个 RGBA8 纹素，每层占 16 B 驻留空间。
         const bool resident_rgba8_array_texel = dim == asset::ImageDimension::d2_array && out.dxgi_format == 28 &&
-            flags == 0x2003 && out.width == 1 && out.height == 1 && out.array_layers == 1 && out.mip_count == 1 &&
-            input.streams.empty() && declared == 16 && input.resident.size() == declared;
+            flags == 0x2003 && out.width == 1 && out.height == 1 && out.mip_count == 1 && input.streams.empty() &&
+            declared == std::uint64_t(out.array_layers) * 16 && input.resident.size() == declared;
         // CTSkyLight 基底使用单 mip 的驻留 RGBA16F，每个数组层的末尾分别对齐 16 B。
         const bool resident_half_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 10 &&
             flags == 0x2003 && out.mip_count == 1 && input.streams.empty();
         if (dim == asset::ImageDimension::d2_array && !bc6h_array && !compact_array && !resident_rgba8_array_texel &&
             !resident_half_array &&
             (out.dxgi_format != 61 || out.mip_count != 1 || (flags & 4) || !input.streams.empty())) {
-            operation_failure = unsupported("Only verified resident or streamed image array layouts are supported");
+            operation_failure = unsupported(std::format(
+                "FF25 image array layout is unsupported (DXGI {}, {}x{}, {} layers, {} mips, flags 0x{:08x}, "
+                "declared {} B, resident {} B, stream descriptors {} B)",
+                out.dxgi_format,
+                out.width,
+                out.height,
+                out.array_layers,
+                out.mip_count,
+                flags,
+                declared,
+                input.resident.size(),
+                input.streams.size()));
             return false;
         }
         if (compact_array && !resident_single_block &&
@@ -970,7 +981,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 std::size_t padded, layer_stride = read_7;
-                if (resident_half_array) {
+                if (resident_half_array || resident_rgba8_array_texel) {
                     if (!aligned(read_7, 16, layer_stride, operation_failure) ||
                         !multiply(layer_stride, out.array_layers, padded, operation_failure)) {
                         return false;

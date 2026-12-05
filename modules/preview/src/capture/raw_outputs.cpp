@@ -74,10 +74,14 @@ namespace qcodex::preview {
                 return "VK_FORMAT_B10G11R11_UFLOAT_PACK32";
             case VK_FORMAT_R8G8B8A8_UNORM:
                 return "VK_FORMAT_R8G8B8A8_UNORM";
+            case VK_FORMAT_R16G16B16A16_UNORM:
+                return "VK_FORMAT_R16G16B16A16_UNORM";
             case VK_FORMAT_R32_SFLOAT:
                 return "VK_FORMAT_R32_SFLOAT";
             case VK_FORMAT_R32G32_SFLOAT:
                 return "VK_FORMAT_R32G32_SFLOAT";
+            case VK_FORMAT_R16G16B16A16_SFLOAT:
+                return "VK_FORMAT_R16G16B16A16_SFLOAT";
             case VK_FORMAT_R32G32B32A32_SFLOAT:
                 return "VK_FORMAT_R32G32B32A32_SFLOAT";
             default:

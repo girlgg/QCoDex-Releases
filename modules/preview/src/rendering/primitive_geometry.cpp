@@ -10,7 +10,7 @@ namespace qcodex::preview {
     bool material_primitive_compatible(const MaterialProgram &material, diagnostics::Failure &failure) {
         const auto &program = material.execution;
         if (program.material_vertex_channels || program.deforms_vertices || program.prepared_positions ||
-            program.mesh_source_buffer) {
+            program.mesh_source_buffer || program.receiver_overlay) {
             failure = {"requires_asset_geometry",
                 qcodex::localization::message(
                     "message.material-primitive.this_material_requires_an_asset_mesh_preview_it_in_a_model_or_map")};

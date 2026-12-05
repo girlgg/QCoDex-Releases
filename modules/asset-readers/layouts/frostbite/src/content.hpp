@@ -4,6 +4,7 @@
 
 #include <qcodex/catalog/contracts.hpp>
 #include <array>
+#include <bitset>
 #include <initializer_list>
 #include <map>
 #include <set>
@@ -73,6 +74,12 @@ namespace qcodex::asset_readers::frostbite {
         std::string sha256;
     };
 
+    /** @brief 原始 Mesh:MirroredTransform 的两个终端，分别对应普通和镜像实例。 */
+    struct ShaderMirrorPair {
+        std::uint64_t regular;
+        std::uint64_t mirrored;
+    };
+
     /** @brief 一次同步内容读取，借用冻结目录，持有实际消费的物理输入。 */
     class ContentRead {
     public:
@@ -96,14 +103,17 @@ namespace qcodex::asset_readers::frostbite {
             std::string_view name,
             Body &,
             diagnostics::Failure &);
-        /** @brief 在显式指定或来源 TOC 对应的原始 ShaderState 中核对材质技术终端及参数集合。 */
+        /** @brief 在显式指定或来源 TOC 对应的原始 ShaderState 中核对材质技术终端及参数集合。
+         *  @param[in] mirror_pairs 指定镜像终端及其普通终端。镜像终端出现时校验整个原始选择节点。
+         */
         bool material_permutations(const asset::AssetRef &,
             std::uint64_t material_key,
             std::uint64_t technique,
             std::set<std::uint64_t> &permutations,
             asset::AssetRef &state_owner,
             diagnostics::Failure &,
-            std::uint64_t required_collection = 0);
+            std::uint64_t required_collection = 0,
+            std::span<const ShaderMirrorPair> mirror_pairs = {});
         /** @brief 按原始作用域和资源身份回读着色来源；结果借用至本次读取结束。 */
         bool shader_resource(const asset::AssetRef &,
             std::string_view type,
@@ -123,6 +133,8 @@ namespace qcodex::asset_readers::frostbite {
         bool occurrence(const catalog::CatalogEntry &, Body &, diagnostics::Failure &);
         /** @brief 在本次安装租约内读取具名辅助文件的完整摘要。路径相对于冻结的安装根。 */
         bool installation_file_digest(const std::filesystem::path &, std::string &, diagnostics::Failure &);
+        /// @brief 在来源租约内读取不超过 limit 字节的具名安装文件；成功后发布完整内容。
+        bool installation_file(const std::filesystem::path &, std::size_t limit, Bytes &, diagnostics::Failure &);
         /** @brief 在同一个来源租约内回读具名安装文件的有限字节区间。 */
         bool installation_file_region(
             const std::filesystem::path &, std::uint64_t offset, std::span<std::byte>, diagnostics::Failure &);
@@ -172,7 +184,8 @@ namespace qcodex::asset_readers::frostbite {
             shader_resources;
     };
 
-    bool read_record(ContentRead &, const asset::AssetRef &, asset::SourceRecord &, diagnostics::Failure &);
+    bool read_record(ContentRead &, const asset::AssetRef &, bool shared_layout,
+        asset::SourceRecord &, diagnostics::Failure &);
     bool read_skeleton(ContentRead &, const asset::AssetRef &, asset::SourceSkeleton &, diagnostics::Failure &);
     bool read_scene(ContentRead &,
         const asset::AssetRef &,
@@ -300,6 +313,8 @@ namespace qcodex::asset_readers::frostbite {
         MeshSkinSource source;
         /// @brief 借用当前网格独立的 Renderbones 表，按高位标记后的低 15 位索引读取。
         std::span<const asset::SceneTransform> render_bones = {};
+        /// @brief 当前参考状态禁用的原生蒙皮索引，含附加骨骼高位标记。
+        std::span<const std::uint16_t> inactive_joints = {};
     };
     /** @brief 当前 LOD 区段的前向类别成员关系和原始编译材质键。 */
     struct MeshSectionSource {
@@ -322,6 +337,8 @@ namespace qcodex::asset_readers::frostbite {
         std::vector<std::uint8_t> vertex_material_selectors;
         /// @brief 已核对的调色板数组程序声明中的 RGBA8 原字，按本段顶点顺序保存。
         std::vector<std::uint32_t> palette_vertex_colors;
+        /// @brief 仅场景参考态使用。按原始顶点序号保存禁用关节的 UInt8 权重和。
+        std::vector<std::uint8_t> inactive_joint_weights;
         /// @brief 材质实际使用时提取的第二组原始 UV，按本段顶点顺序保存。
         std::vector<asset::Vec2> second_uv;
         /// @brief 原始 0x23 与 0x24 Half2 坐标，供有明确输入布局的材质读取。
@@ -330,20 +347,28 @@ namespace qcodex::asset_readers::frostbite {
         std::optional<std::array<std::uint8_t, 2>> software_uv_routes;
         /// @brief 原软件 t4–t7 的四组 Half2 UV，可共同引用同一物理属性。
         std::optional<std::array<std::uint8_t, 4>> software_layered_uv_routes;
+        /// @brief 原生 t1 Half4 与几何位置来自同一物理流。
+        bool software_half_position = false;
+        /// @brief 原生 t1 Float3 与几何位置来自同一物理流。
+        bool software_float_position = false;
         /// @brief 原软件 t1 的 Half4 位置与 t4 的 Half2 UV0 分别对应预览几何的同一物理输入。
         bool software_half_position_uv0 = false;
         /// @brief 原软件顶点列的 Half4 位置、法线、切线和 Half2 UV0 与预览几何使用同一物理布局。
         bool software_primary_tangent_uv0 = false;
-        /// @brief 原软件 t10 读取已按本区段原始部件掩码核对的 UInt16 部件索引。
-        bool software_section_parts = false;
+        /// @brief 读取同一物理 UInt16 部件索引的原软件元素，范围由原始区段部件掩码核对。
+        std::bitset<16> software_part_streams;
         /// @brief 核对软件 t1 Float3 位置、t2/t3 Half4 法线切线及 t4 Half2 UV0 的物理绑定。
         bool software_float_position_tangent_uv0 = false;
         /// @brief Float3 位置、Half4 法线和 Float2 UV0 与原软件顶点流吻合。
+        /// @brief 原始软件位置 Float3 与 Half4 法线使用当前网格的物理流。
+        bool software_float_position_normal = false;
         bool software_float_position_normal_uv0 = false;
         /// @brief 按原软件位置、Float2 UV0、显式 Half4 方向和绑定姿态准备三列切线架。
         bool software_explicit_tangent_frame = false;
         /// @brief 软件顶点 t10 的 Half2 UV2 经物理地址核验时，t13 RGBA 的原始 B 字节。
         std::vector<std::uint8_t> software_uv2_color_blue;
+        /// @brief 已核验软件顶点元素 8 的 Color0 蓝字节，供原始角色徽章选择。
+        std::vector<std::uint8_t> software_patch_color_blue;
         /// @brief 原软件 t8 与原始 0x1F/0x0D 顶点流地址一致时的逐顶点 Alpha。
         std::vector<std::uint8_t> software_primary_color_alpha;
         /// @brief 两条车辆涂层顶点程序读取的原始 t6 UV2、t7 UV3 与普通顶点流一致。

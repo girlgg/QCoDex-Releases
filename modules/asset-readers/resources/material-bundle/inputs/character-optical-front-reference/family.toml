@@ -24,7 +24,7 @@ shared_blend = true
 slot = "brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["0f1f56fccb9f0f01", "6db26b35f6ec66af", "69e0bccb8228e705"]
+shader_keys = ["0f1f56fccb9f0f01", "6db26b35f6ec66af", "69e0bccb8228e705", "3ec188f5e9ad4024", "1bbe0a06e5cec2b9", "62fc76e00fca120b"]
 view = "linear"
 required = true
 [[data.passes]]
@@ -40,6 +40,14 @@ vs = "6685e1c666c46590"
 [[data.passes.alternatives]]
 ps = "391417021bf41ab0"
 vs = "6685e1c666c46590"
+
+[[data.passes.alternatives]]
+ps = "08b770416ee9e39b"
+vs = "37f54f154b029cdb"
+
+[[data.passes.alternatives]]
+ps = "06adf3049027e559"
+vs = "37f54f154b029cdb"
 
 [data.words.c8]
 resource = 8
@@ -76,11 +84,27 @@ view = "native"
 required = true
 
 [[data.local_images]]
+slot = "emission"
+resource = 73
+view = "native"
+required = true
+when = { resource = 85, word = 0, bits_set = 512 }
+
+[[data.local_images]]
 slot = "weight_mask"
 resource = 74
 view = "native"
 required = true
 when = { resource = 85, word = 0, bits_any = 5120 }
+
+[[data.local_images]]
+slot = "tint_mask"
+resource = 76
+view = "native"
+required = true
+pass_id = 18
+pixel_shader_keys = ["3ec188f5e9ad4024", "1bbe0a06e5cec2b9", "62fc76e00fca120b"]
+when = { resource = 85, word = 0, bits_set = 4096 }
 
 [[data.local_images]]
 slot = "transmission"
@@ -94,10 +118,19 @@ slot = "side"
 resource = 78
 view = "native"
 required = true
-when = { resource = 85, word = 0, bits_set = 16384 }
+when = { resource = 85, word = 0, bits_any = 147456 }
 
 [[data.local_images]]
 slot = "gate"
 resource = 81
 view = "native"
 required = true
+
+[[data.local_images]]
+slot = "direction_map"
+resource = 84
+view = "linear"
+required = true
+pass_id = 18
+pixel_shader_keys = ["62fc76e00fca120b"]
+when = { resource = 85, word = 1, bits_set = 262144 }

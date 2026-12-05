@@ -87,6 +87,11 @@ namespace qcodex::asset {
         std::optional<material::InstanceMaterialInputs> inputs;
         std::optional<DataDiagnostic> diagnostic;
     };
+    /** @brief 与选定不透明表面共用几何的原生相机深度准备。 */
+    struct CameraDepthPrepass {
+        material::CameraDepthBias bias;
+        bool two_sided = false;
+    };
     /**
      * @brief 某网格 / 规则候选的原生顶点材质输入与支持情况。
      */
@@ -98,7 +103,17 @@ namespace qcodex::asset {
         std::uint32_t instance_channels = 0;
         std::vector<MaterialInstancePreparation> instances;
         bool selected = false;
+        /// @brief 提供方已核验相机深度 technique 与表面使用同一组位置及实例变换。
+        std::optional<CameraDepthPrepass> camera_depth_prepass;
     };
+    /// @brief 实际选中的原生材质查表行。资产 ID 来自本次场景来源收据。
+    struct MaterialBindingSource {
+        std::string table_asset, placement_asset, scope_asset, selector_asset;
+        std::string mesh_file_guid, mesh_export_guid;
+        std::uint32_t table_row = 0, original_slot = 0, selector = 0;
+        std::uint64_t compiled_key = 0;
+    };
+
     /**
      * @brief 模型原始材质槽及其解析材质、顶点候选和诊断。
      */
@@ -107,6 +122,7 @@ namespace qcodex::asset {
         std::optional<std::uint32_t> material;
         std::optional<DataDiagnostic> diagnostic;
         std::vector<MaterialVertexPreparation> vertex_candidates;
+        std::optional<MaterialBindingSource> source;
     };
     /**
      * @brief 模型槽、材质和全部声明图像的共同外观来源数据。

@@ -52,7 +52,23 @@ namespace qcodex::preview {
                 invalid(qcodex::localization::message("message.scene-capture.unknown_raw_preparation_format"));
             return false;
         }
+        std::string_view receiver_output_suffix(std::string_view name) {
+            constexpr std::pair<std::string_view, std::string_view> outputs[]{
+                {"receiver_source_material", "/gbuffer/receiver-source-material"},
+                {"receiver_color_overlay", "/gbuffer/receiver-color-overlay"},
+                {"receiver_metalness_overlay", "/gbuffer/receiver-metalness-overlay"},
+                {"receiver_smoothness_overlay", "/gbuffer/receiver-smoothness-overlay"},
+                {"receiver_normal_overlay", "/gbuffer/receiver-normal-overlay"},
+            };
+            const auto output = std::ranges::find_if(outputs, [&](const auto &entry) { return entry.first == name; });
+            return output == std::end(outputs) ? std::string_view{} : output->second;
+        }
     } // namespace
+
+    bool is_scene_capture_output(std::string_view name) {
+        return scene_raw_output(name) || !receiver_output_suffix(name).empty();
+    }
+
     bool configure_scene_capture(ScenePlan &result,
         const SceneGeometry &geometry,
         std::span<const SceneMaterial> materials,
@@ -63,26 +79,49 @@ namespace qcodex::preview {
         std::array<std::uint32_t, 2> samples,
         const std::string &depth,
         diagnostics::Failure &operation_failure) {
-        const auto append_weather_depth = [&](SceneOutputPlan &out) {
-            const auto actual = std::ranges::find(
-                result.passes.resources, result.map_weather_depth_resource, &render::PassResource::id);
-            if (result.map_weather_depth_resource.empty() || actual == result.passes.resources.end()) {
-                operation_failure = invalid("The active frame has no generated map weather depth layers");
+        const auto append_scene_image = [&](SceneOutputPlan &out, const std::string &name) {
+            auto actual = result.passes.resources.end();
+            if (scene_raw_output(name)) {
+                const auto &id =
+                    name == weather_depth_output ? result.map_weather_depth_resource : result.map_water_sun_moments_resource;
+                if (!id.empty()) {
+                    actual = std::ranges::find(result.passes.resources, id, &render::PassResource::id);
+                }
+            } else {
+                const auto suffix = receiver_output_suffix(name);
+                actual = std::ranges::find_if(result.passes.resources, [&](const auto &resource) {
+                    return resource.id.ends_with(suffix);
+                });
+            }
+            if (actual == result.passes.resources.end()) {
+                operation_failure = invalid("The active frame has no generated scene image " + name);
                 return false;
             }
-            out.resources.push_back({actual->id,
-                std::string(weather_depth_output),
-                false,
-                std::get<render::PassImage>(actual->value()).description});
+            auto image = std::get<render::PassImage>(actual->value());
+            image.description.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            out.resources.push_back({actual->id, name, false, image.description});
+            *actual = render::PassResource(actual->id, std::move(image), actual->immutable, actual->lifetime);
             return true;
         };
         const ProcessingGroup *group = nullptr;
         SceneOutputPlan out;
         out.max_bytes = request.max_bytes;
-        if (!request.scene_sample_depth && request.resources.size() == 1 &&
-            request.resources.front() == weather_depth_output && request.owners.empty()) {
-            if (!append_weather_depth(out) ||
-                !render::output_capture_peak(out.resources, out.max_bytes, out.peak_bytes, operation_failure)) {
+        std::set<std::string> unique;
+        for (const auto &name : request.resources) {
+            if (!unique.insert(name).second) {
+                operation_failure =
+                    invalid(qcodex::localization::message("message.scene-capture.duplicate_raw_preparation_resource"));
+                return false;
+            }
+        }
+        if (!request.scene_sample_depth && request.owners.empty() && !request.resources.empty() &&
+            std::ranges::all_of(request.resources, is_scene_capture_output)) {
+            for (const auto &name : request.resources) {
+                if (!append_scene_image(out, name)) {
+                    return false;
+                }
+            }
+            if (!render::output_capture_peak(out.resources, out.max_bytes, out.peak_bytes, operation_failure)) {
                 return false;
             }
             result.raw_outputs = std::move(out);
@@ -96,7 +135,7 @@ namespace qcodex::preview {
         const auto &first = *request.owners.front();
         const auto &execution = first.program->execution;
         const bool material_outputs = std::ranges::any_of(request.resources, [&](const std::string &name) {
-            return name != weather_depth_output;
+            return !scene_raw_output(name);
         });
         if (material_outputs) {
             if (!execution.accumulation || !execution.accumulation->preparation || !first.accumulation_enabled) {
@@ -205,15 +244,9 @@ namespace qcodex::preview {
             }
             grid = {read_1, read_2};
         }
-        std::set<std::string> unique;
         for (const auto &name : request.resources) {
-            if (!unique.insert(name).second) {
-                operation_failure =
-                    invalid(qcodex::localization::message("message.scene-capture.duplicate_raw_preparation_resource"));
-                return false;
-            }
-            if (name == weather_depth_output) {
-                if (!append_weather_depth(out)) {
+            if (scene_raw_output(name)) {
+                if (!append_scene_image(out, name)) {
                     return false;
                 }
                 continue;

@@ -68,7 +68,8 @@ target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::Sources)
 target_link_libraries(qcodex_asset_readers_ff24 PRIVATE qcodex_iw_model)
 
 target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::Cache)
-target_sources(qcodex_asset_readers_ff24 PRIVATE src/catalog/configuration.cpp src/catalog/data_record.cpp src/native/model_audit.cpp)
+target_sources(qcodex_asset_readers_ff24 PRIVATE
+    src/catalog/configuration.cpp src/catalog/data_record.cpp src/native/model_audit.cpp src/native/sun_shadow.cpp)
 
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/tag0.cpp src/native/model_cloth.cpp src/native/physics_library.cpp src/native/physics_asset.cpp)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/sndasset.cpp src/catalog/sound.cpp)

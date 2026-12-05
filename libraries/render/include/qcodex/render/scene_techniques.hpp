@@ -38,12 +38,28 @@ namespace qcodex::render {
     struct WaterCoverageTile {
         std::array<float, 4> origin_size;
         std::uint32_t mask_layer, height_layer;
-        float height_scale, padding;
+        float height_scale;
+        /// @brief 原基态高度法线的块内差分步长。零表示未准备这条输入。
+        float height_delta;
         std::array<float, 2> height_uv, wave_fade_distance;
         std::array<float, 2> optical_uv{};
         std::uint32_t optical_first = 0, optical_count = 0;
+        /// @brief 共用水深红通道的仿射系数及数组层。类型 1 采样原图，2 为原常量零。
+        std::array<float, 2> depth_scale_bias{};
+        std::uint32_t depth_layer = 0, depth_type = 0;
+        /// @brief 独立顶点水深。0 共用片段水深，1 为原常量零，2 为来源不可用，3 起索引独立图集。
+        std::array<float, 2> wave_depth_scale_bias{};
+        std::uint32_t wave_depth_layer = 0, wave_depth_type = 0;
+        /// @brief 岸线段首行与行数。零行表示顶点不受岸线衰减。
+        std::array<std::uint32_t, 2> wave_shore_range{};
+        /// @brief 薄膜瓦片深度的原采样尺寸、红通道仿射项及数组层。
+        float thin_film_depth_extent = 0.0f;
+        std::uint32_t thin_film_depth_type = 0;
+        std::array<float, 2> thin_film_depth_scale_bias{};
+        /// @brief 类型 0 无输入，1 原零纹素，2 起索引薄膜水深图集。
+        std::uint32_t thin_film_depth_layer = 0, thin_film_depth_padding = 0;
     };
-    static_assert(sizeof(WaterCoverageTile) == 64);
+    static_assert(sizeof(WaterCoverageTile) == 128);
     /** @brief 水体动态层的原始光学系数与 BC4 遮罩索引。 */
     struct WaterOpticalLayer {
         std::array<float, 3> extinction;
@@ -58,8 +74,27 @@ namespace qcodex::render {
         /// @brief 该光学层使用的移动法线参数组。最大值表示未绑定。
         std::uint32_t moving_normal = UINT32_MAX;
         std::array<float, 4> smoothness_distance_curve{};
+        /// @brief 波峰仿射值与左右相位宽度，按近网格顶点计算。
+        std::array<float, 4> vertex_foam{};
+        /// @brief 原常量泡沫色与反射率，纹理启用时由原色图取值。
+        std::array<float, 4> foam_response{};
+        /// @brief 原色图反射率倍率、偏置、纵坐标及泡沫平滑度。
+        std::array<float, 4> foam_sampling{};
+        std::uint32_t foam_color_layer = UINT32_MAX;
+        /// @brief 位 0 表示来源完整，位 1 启用反向遮罩，位 2 饱和剖面响应。
+        std::uint32_t foam_flags = 0;
+        /// @brief 局部泡沫片段输入。最大值表示当前光学行缺少已核验的输入。
+        std::uint32_t local_foam = UINT32_MAX;
+        /// @brief 正值使原瓦片深度缩放垂直位移。
+        float wave_depth_scale = 0.0f;
+        /// @brief 原剖面选择的相机距离窗口，终点为零时使用水块窗口。
+        std::array<float, 2> wave_distance{};
+        /// @brief 原薄膜遮罩图集及层号。最大图集号直接使用瓦片深度，最大层号使用遮罩常量红值。
+        std::uint32_t thin_film_atlas = 0, thin_film_layer = UINT32_MAX;
+        /// @brief 薄膜厚度仿射项、原遮罩 XY 倍率及无需采样时的红值。
+        std::array<float, 4> thin_film_sampling{};
     };
-    static_assert(sizeof(WaterOpticalLayer) == 80);
+    static_assert(sizeof(WaterOpticalLayer) == 176);
     /** @brief 供原生水面顶点预览使用的作者波分量。 */
     struct WaterWave {
         std::array<float, 4> number_amplitude_speed_strength;
@@ -87,17 +122,68 @@ namespace qcodex::render {
         /// @brief 流速倍率、原淡出起点、终点与流向 mip 基准尺寸。
         std::array<float, 4> frame;
     };
+    /** @brief 水面片段使用的原剖面覆盖系数及局部双相位输入。 */
+    struct WaterLocalFoamProfile {
+        std::array<float, 4> base_alpha, coverage_scale_bias, coordinates, phase, response;
+        std::array<float, 2> drive;
+        float remap_width = -1, constant_mask = 0;
+        std::array<float, 3> constant_direction{};
+        std::uint32_t direction_layer = UINT32_MAX, mask_layer = UINT32_MAX;
+        std::uint32_t mask_atlas = 0;
+        /// @brief 细节原图的位置。最大图层索引表示该剖面没有细节绑定。
+        std::uint32_t detail_atlas = 0, detail_layer = UINT32_MAX;
+        /// @brief 细节双相位的 UV 倍率、边沿宽度和原指数。
+        std::array<float, 4> detail_sampling{};
+        /// @brief 原 R 倍率、R 偏置、G/A 坡度系数和细节覆盖倍率。
+        std::array<float, 4> detail_response{};
+    };
+    static_assert(sizeof(WaterLocalFoamProfile) == 160);
+    /** @brief 已为当前水块准备的原局部泡沫图集和片段输入。 */
+    struct WaterLocalFoam {
+        PassResource phase;
+        /// @brief 各原格式与尺寸独立成组，按剖面的 mask_atlas 选择。
+        std::vector<PassResource> masks;
+        /// @brief 按原格式和尺寸独立成组的线性细节图，保留各图的 mip 链。
+        std::vector<PassResource> details;
+        std::optional<PassResource> directions, flows;
+        std::vector<WaterLocalFoamProfile> profiles;
+        std::vector<WaterFlowTile> tiles;
+        float tile_extent, flow_scale;
+    };
+    /** @brief 原水面薄膜的颜色查表和两路按原尺寸分组的遮罩。 */
+    struct WaterThinFilm {
+        PassResource lut;
+        std::vector<PassResource> masks, depths;
+    };
     struct WaterTransmission {
         PassResource masks;
         std::vector<WaterOpticalLayer> layers;
         std::vector<WaterWave> waves;
         /// @brief 当前瓦片选择中有可用于静态水面参考的原始响应。
         bool constant_surface_response = false;
+        /// @brief 光学数据布局具备原太阳直射所需的表面响应。
+        bool native_water_sunlight = false;
+        /// @brief 静态日光投影、已解释的深度树和原瓦片索引。
+        std::optional<PassResource> static_sun_depth;
         /// @brief 原角度查表保持实际线性图像和原 mip0。
         std::optional<PassResource> environment_brdf;
         /// @brief 由原 BC4 切片解码的线性 R8 体，用于水的方向光散射。
         std::optional<PassResource> hg_phase;
         std::optional<WaterMovingNormals> moving_normals;
+        std::optional<PassResource> foam_colors;
+        std::optional<WaterLocalFoam> local_foam;
+        std::optional<WaterThinFilm> thin_film;
+        /// @brief 片段水深及复用此源的波浪顶点图集。
+        std::optional<PassResource> depths;
+        /// @brief 顶点拥有独立原水深时使用的图集。
+        std::vector<PassResource> wave_depths;
+        /// @brief 原来源方形基准尺寸，供两路水深选择 mip。
+        std::uint32_t depth_reference_extent = 0;
+        bool vertex_foam = false;
+        /// @brief 原始地图 XY 线段表。水块的岸线区间索引此表。
+        std::vector<std::array<float, 4>> wave_shore_segments;
+        /// @brief 岸线距离映射到线性波幅的乘数及偏移。
+        std::array<float, 2> wave_shore_scale_bias{};
     };
     /** @brief 地图空间上的原始水面覆盖和高度参考，资源随不可变几何准备共享。 */
     struct WaterCoverage {
@@ -256,12 +342,48 @@ namespace qcodex::render {
         /// @brief 由粗到细排列，每值为单个深度纹素的来源单位步长。
         std::array<float, 4> steps{};
     };
-    /** @brief 活动天气行的原分类区域及其首组投影遮罩，跨视图共享只读数据。 */
+    /** @brief 区域天气页的存储缓冲记录。字段顺序与 EngineClassifiedWeatherVolume 相同。 */
+    struct MapSpatialWeatherVolume {
+        std::array<float, 4> center, x, y, z, transform, projection, second_transform, second_projection;
+        std::array<std::uint32_t, 4> mask, second_mask;
+        /// @brief 原积水值、选定边界色通道、是否采样首图及保留值。
+        std::array<float, 4> puddle;
+        std::array<std::uint32_t, 4> puddle_mask;
+        /// @brief 二维基础湿润的首图边界色和采样启用值。
+        std::array<float, 4> wetness_projection;
+        std::array<std::uint32_t, 4> wetness_mask;
+        /// @brief 第三投影的原 UV 参数、越界红值与是否启用。
+        std::array<float, 4> precipitation_transform, precipitation_projection;
+        std::array<std::uint32_t, 4> precipitation_mask;
+    };
+    static_assert(sizeof(MapSpatialWeatherVolume) == 17 * 16);
+    /** @brief 活动天气行的区域及投影遮罩，跨视图共享只读数据。 */
     struct MapClassifiedWeatherRegions {
         PassResource volumes, masks;
         std::uint32_t count = 0;
         /// @brief 第二组投影的 R 通道参与该分类层的区域体数。
         std::uint32_t secondary_count = 0;
+        /// @brief 三维积水页的原区域数，包含参与覆盖的零强度区域。
+        std::uint32_t puddle_count = 0;
+        /// @brief 使用首组投影的二维积水页的完整原区域数。
+        std::uint32_t nearest_puddle_count = 0;
+        /// @brief 其中实际使用首图或其边界乘数的区域数。
+        std::uint32_t nearest_puddle_projected = 0;
+        /// @brief 准备完毕的二维基础湿润区域数及其中使用首图投影的区域数。
+        std::uint32_t nearest_wetness_count = 0, nearest_wetness_projected = 0;
+        /// @brief 二维累计和降雨的完整区域数及实际绑定第三投影的区域数。
+        std::uint32_t nearest_rain_count = 0, nearest_rain_projected = 0;
+    };
+    /** @brief 当前视图原二维天气页的区域输入。轴和距离使用原场景单位。 */
+    struct MapRegionalRainVolume {
+        static constexpr std::uint32_t rain_channels = 1, puddle_channel = 2, base_wetness_channel = 4;
+        /// @brief 中心 XY、边缘倒宽及原 B 通道积水强度。
+        std::array<float, 4> center_edge_puddle;
+        std::array<float, 4> axes;
+        /// @brief XY 半长、原 R 通道基底湿润及对齐占位。
+        std::array<float, 4> extents_moisture;
+        /// @brief 雨强、雨水累积、原覆盖位、已准备的通道组位。末项为零的行结束有效序列。
+        std::array<float, 4> rain;
     };
     /** @brief 当前变体的稀疏三维索引与查表载荷，跨视图共享不可变字节。 */
     struct MapClassifiedWeatherSparse {
@@ -272,10 +394,8 @@ namespace qcodex::render {
     struct MapClassifiedWeather {
         /// @brief 颜色、法线表面、覆盖及可选发光图，均借用其不可变上传资源。
         std::array<std::optional<PassResource>, 4> images;
-        PassResource projection_noise;
         /// @brief 行 0–3 为层权重、通道解码及贴图状态，行 4–23 为 10 个分类的坡度与遮罩参数。
         std::array<std::array<float, 4>, 24> parameters{};
-        std::optional<MapClassifiedWeatherRegions> regions;
         std::optional<MapClassifiedWeatherSparse> sparse;
     };
     /// @brief 将当前分类层及可用的视图天气深度绑定到前向材质的帧资源槽。
@@ -299,7 +419,9 @@ namespace qcodex::render {
     /** @brief 随场景共享的原八面体 BC6H 页、GGX 表及候选。 */
     struct MapReflectionLighting {
         std::vector<MapReflectionProbe> probes;
-        PassResource octahedra, ggx;
+        PassResource octahedra;
+        /// @brief 场景提供的原 GGX 表。材质与水面独立提供能量表的线性八面体路径留空。
+        std::optional<PassResource> surface_ggx;
     };
 
     /** @brief 原天空间接光的静态前向纹理与常量，坐标和距离使用来源单位。 */
@@ -353,7 +475,9 @@ namespace qcodex::render {
             std::array<float, 3> coefficient_bias{};
             /// @brief 静态模型烘焙体的原距离半径，单位同来源坐标。0 表示未绑定距离约束。
             std::uint32_t baked_volume_blend_radius = 0;
-            std::array<float, 4> coefficient_scale{};
+            std::array<float, 3> coefficient_scale{};
+            /// @brief 原 World 直属布局使用自身的块方向和高处回退规则。
+            std::uint32_t direct_world = 0;
             BoundaryCoefficients basis_bias{}, boundary{};
             std::array<std::array<float, 4>, 3> color{};
             std::array<float, 4> block_scale{}, block_extent_distance{};
@@ -378,7 +502,29 @@ namespace qcodex::render {
         /// @brief 有原表时使用原方向光相函数，供固定环境的离屏对照停用。
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
+        bool map_water_height_normals = true;
         bool map_water_moving_normals = true;
+        /// @brief 单独核验近网格顶点泡沫对反射的影响，完整原片段泡沫路径接入前默认关闭。
+        bool map_water_vertex_foam = false;
+        /// @brief 已准备的局部动画泡沫片段支路，可独立于波峰参考进行前向对照。
+        bool map_water_local_foam = true;
+        /// @brief 只停用已核验的 FF25 细节图响应，保留主泡沫遮罩。
+        bool map_water_local_foam_detail = true;
+        /// @brief 独立控制已绑定的原薄膜视角响应，正常视口使用原场景配置。
+        bool map_water_thin_film = true;
+        /// @brief 独立控制原水面的太阳直射，保留其他地图灯光。
+        bool map_water_direct_lighting = true;
+        bool map_water_static_sun_shadow = true;
+        /// @brief 对具备原压缩树的水面重放稳定矩阴影，缺省继续使用已验收的点深度路径。
+        bool map_water_moment_sun_shadow = false;
+        /// @brief 四层矩阴影的原生边长档位，以纹素表示。
+        std::uint32_t map_water_moment_sun_edge = 512;
+        /// @brief 在原过渡区间内插值两层编码矩。
+        bool map_water_moment_sun_blend = true;
+        /// @brief 源压缩瓦片近边界使用原抖动位置、最近矩读取和对应深度区间。
+        bool map_water_moment_sun_tile_filter = true;
+        /// @brief 启用该视图的原矩纹理时域累积和按组保留。
+        bool map_water_moment_sun_history = false;
         /// @brief 原水波相位所用的时间，以秒表示。
         float map_water_wave_time = 0;
         /** @brief 当前水透射和散射 pass 是否绑定已准备的原方向光相函数。 */
@@ -388,21 +534,71 @@ namespace qcodex::render {
         }
         /** @brief 当前水面反射参考是否具备并采样原线性 GGX 查表。 */
         bool water_reflection_brdf_reference() const {
-            return water_reflection_reference() && water_coverage->transmission->environment_brdf.has_value();
+            return water_surface_reference() && water_coverage->transmission->environment_brdf.has_value();
         }
         /** @brief 是否具备前向水面几何所需的原波数据。 */
         bool water_wave_reference() const {
             return map_water_waves && map_water_transmission && water_coverage && water_coverage->transmission &&
                 !water_coverage->transmission->waves.empty();
         }
+        /** @brief 普通波形路径是否可用原顶点泡沫调整水面反射响应。 */
+        bool water_vertex_foam_reference() const {
+            return map_water_vertex_foam && water_wave_reference() && water_surface_reference() &&
+                water_coverage->transmission->vertex_foam;
+        }
+        /** @brief 当前水面的局部泡沫片段输入已准备并启用。 */
+        bool water_local_foam_reference() const {
+            return map_water_local_foam && water_surface_reference() &&
+                water_coverage->transmission->local_foam.has_value();
+        }
+        /** @brief 前向局部泡沫 pass 是否绑定原细节图。 */
+        bool water_local_foam_detail_reference() const {
+            return map_water_local_foam_detail && water_local_foam_reference() &&
+                !water_coverage->transmission->local_foam->details.empty();
+        }
+        /** @brief 当前反射 pass 是否启用原薄膜输入。 */
+        bool water_thin_film_reference() const {
+            return map_water_thin_film && water_surface_reference() &&
+                water_coverage->transmission->thin_film.has_value();
+        }
         /// @brief 正常前向绘制按具备常量原始响应的水面使用屏幕反射参考。
         bool water_reflection_reference() const {
             return map_water_reflection && map_water_transmission && water_coverage && water_coverage->transmission &&
                 water_coverage->transmission->constant_surface_response;
         }
+        /// @brief 前向水面可用原八面体探针和水面自身的能量表。
+        bool water_probe_reflection_reference() const {
+            return map_reflection_lighting && !map_reflection_lighting->surface_ggx && map_water_transmission &&
+                water_coverage && water_coverage->transmission && water_coverage->transmission->constant_surface_response &&
+                water_coverage->transmission->environment_brdf;
+        }
+        /// @brief 当前水面可从原 World 接光计算探针辐射上限。
+        bool water_probe_irradiance_limit_reference() const {
+            return water_probe_reflection_reference() && map_sky_irradiance &&
+                map_sky_irradiance->parameters.direct_world != 0;
+        }
+        /** @brief 视图具备执行原太阳直射公式的水面与查表。光源由录制时选择。 */
+        bool water_direct_light_reference() const {
+            return map_water_direct_lighting && map_water_transmission && water_coverage &&
+                water_coverage->transmission && water_coverage->transmission->native_water_sunlight &&
+                water_coverage->transmission->constant_surface_response && water_coverage->transmission->environment_brdf;
+        }
+        /// @brief 已准备静态深度且当前前向水面可使用主光直射。
+        bool water_static_sun_shadow_reference() const {
+            return map_water_static_sun_shadow && water_direct_light_reference() &&
+                water_coverage->transmission->static_sun_depth.has_value();
+        }
+        /// @brief 原生水面静态深度可用于生成四层矩阴影图。
+        bool water_moment_sun_shadow_reference() const {
+            return map_water_moment_sun_shadow && water_static_sun_shadow_reference();
+        }
+        /** @brief 此视图需要准备水面光学反射或原太阳直射。 */
+        bool water_surface_reference() const {
+            return water_reflection_reference() || water_probe_reflection_reference() || water_direct_light_reference();
+        }
         /** @brief 水面反射已具备并启用普通视图原流向法线输入。 */
         bool water_moving_normal_reference() const {
-            return map_water_moving_normals && water_reflection_reference() &&
+            return map_water_moving_normals && water_surface_reference() &&
                 water_coverage->transmission->moving_normals.has_value();
         }
         /// @brief 以 Rec.2020 PQ 作为输入及输出的地图调色体纹理。
@@ -414,9 +610,23 @@ namespace qcodex::render {
         std::shared_ptr<const CloudShape> cloud_shape;
         std::shared_ptr<const GlobalWindResources> global_wind;
         std::shared_ptr<const MapWeatherDepth> map_weather_depth;
+        /// @brief 区域降雨及表面分类共享的原天气采样噪声。
+        std::optional<PassResource> map_weather_noise;
         std::shared_ptr<const ProjectedWeather> projected_weather;
         /// @brief 选定天气行的分类层，缺席时材质禁用此项。
         std::shared_ptr<const MapClassifiedWeather> map_classified_weather;
+        /// @brief 分类层和区域积水共用的有向区域缓冲。
+        std::shared_ptr<const MapClassifiedWeatherRegions> map_weather_regions;
+        /// @brief 本帧将三维区域的 B 通道交给已核验的原生材质。
+        bool map_spatial_puddles = false;
+        /// @brief 使用二维积水页的原首组投影扣减。
+        bool map_nearest_puddle_projection = true;
+        bool map_nearest_wetness_projection = true;
+        bool map_nearest_rain_projection = true;
+        /// @brief 当前天气行按原区域顺序评估的无投影雨页输入。
+        std::vector<MapRegionalRainVolume> map_regional_rain;
+        /// @brief 单帧所有天气行可使用的最大区域数；0 表示使用不可变空缓冲。
+        std::size_t map_regional_rain_capacity = 0;
         /// @brief 使用第二组投影对槽 25 的贡献，区域覆盖和深度继续按原区域体计算。
         bool map_classified_weather_secondary_projection = true;
         /// @brief 允许本帧对原分类层应用三维瓦片查表。
@@ -447,11 +657,13 @@ namespace qcodex::render {
     /** @brief 绑定前向地图投影；未启用时绑定已初始化的黑图、sampler 和零投影。 */
     void bind_projected_weather(std::vector<PassBinding> &, const ProjectedWeather *, const std::string &prefix);
     /// @brief 在共享前向材质组绑定探针帧缓冲及只读采样资源。
-    void bind_map_reflection(std::vector<PassBinding> &, const std::string &prefix);
+    void bind_map_reflection(std::vector<PassBinding> &bindings, const std::string &prefix);
     /// @brief 在共享前向材质组绑定原天空间接光的静态帧资源。
     void bind_map_sky_irradiance(std::vector<PassBinding> &, const std::string &prefix);
     /// @brief 返回供帧录制更新的天空间接光参数 buffer 标识。
     std::string map_sky_irradiance_parameters_resource(const std::string &prefix);
+    /// @brief 返回当前前向视图的区域降雨缓冲标识。
+    std::string map_regional_rain_resource(const std::string &prefix);
     /** @brief 声明全局帧目标、环境和帧数据；材质只提供实际 stencil 及样本网格需求。 */
     bool append_frame_resources(PassPlan &,
         const ViewConfiguration &,
@@ -532,17 +744,27 @@ namespace qcodex::render {
         VK_FORMAT_R16G16B16A16_SFLOAT,
         VK_FORMAT_R32G32_SFLOAT};
     std::array<std::string, 5> deferred_targets(PassPlan &, std::string_view prefix, VkExtent2D);
+    /** @brief 独立累积的接收面覆盖和源底色／金属度附件。 */
+    struct DeferredReceiverTargets {
+        std::string normal, smoothness, base_color, metalness, source_material;
+    };
+    /** @brief 创建源底色和金属度附件，可供单独捕获或颜色覆层使用。 */
+    std::string deferred_receiver_source(PassPlan &, std::string_view prefix, VkExtent2D);
+    /** @brief 为当前实际使用的光照前覆盖分配附件。法线独立执行时将光滑度写入同一附件。 */
+    DeferredReceiverTargets deferred_receiver_targets(PassPlan &, std::string_view prefix, VkExtent2D, bool has_color);
     RenderPass deferred_lighting_pass(std::string prefix,
         VkExtent2D,
         std::string hdr,
         std::vector<PassBinding> frame_bindings,
-        const std::array<std::string, 5> &);
+        const std::array<std::string, 5> &,
+        const DeferredReceiverTargets &receiver);
     /** @brief 核验整帧技术限制并准备采样网格及灯光 / 环境帧值；模型变换由场景装配者提供。 */
     bool prepare_view_configuration(ViewConfiguration &, std::array<std::uint32_t, 2> &, diagnostics::Failure &);
     /** @brief 材质局部贡献点；Render 固定全帧技术顺序，Preview 在该点追加真实材质 pass。 */
     enum class ViewContribution {
         inputs,
         gbuffer,
+        receiver_overlay,
         residual,
         opaque,
         opaque_groups,
@@ -558,6 +780,8 @@ namespace qcodex::render {
         std::array<std::uint32_t, 2> sample_grid;
         bool stencil = false, opaque_snapshot = false;
         std::vector<PassBinding> frame_bindings;
+        /// @brief 非空时在光照前累积本帧实际选择的接收覆层。
+        DeferredReceiverTargets receiver;
     };
     using ViewPassStep = std::variant<RenderPass, ViewContribution>;
     std::vector<ViewPassStep> view_pass_sequence(const ViewPassRequest &, const std::array<std::string, 5> &gbuffers);

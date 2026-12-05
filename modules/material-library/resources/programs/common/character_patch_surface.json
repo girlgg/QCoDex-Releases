@@ -1,0 +1,36 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.character_patch_surface",
+    "version": 1,
+    "name": "Character patch surface",
+    "description": "Evaluate the original selected patch colors, gloss and tangent normals",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "character_patch_surface.hlsl",
+    "vertex_entry": "character_patch_vertex",
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "enabled_patches", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "morale_color", "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"}},
+      {"name": "morale_normal", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "class_color", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "class_normal", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "faction_color", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "faction_normal", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "platoon_color", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"},
+      {"name": "platoon_normal", "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "clamp", "address_v": "clamp", "address_w": "clamp", "filter": "linear"},
+        "sampler_share_with": "morale_color"}
+    ]
+  }
+}

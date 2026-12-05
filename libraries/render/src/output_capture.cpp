@@ -47,6 +47,8 @@ namespace qcodex::render {
                 out.texel = 4;
                 break;
             }
+            case VK_FORMAT_R16G16B16A16_SFLOAT:
+            case VK_FORMAT_R16G16B16A16_UNORM:
             case VK_FORMAT_R32G32_SFLOAT: {
                 out.texel = 8;
                 break;

@@ -38,6 +38,10 @@ namespace qcodex::preview {
         const auto &geometry() const {
             return scene_geometry;
         }
+        /** @brief 当前计划的静态天气资源是否适用于指定行。
+         * @note 切换前向视口天气行后，在新资源发布前保留旧计划的帧值。
+         */
+        [[nodiscard]] bool matches_weather_resources(std::optional<std::uint32_t> row) const;
         /** @brief 本次技术的实际诊断占位槽；不替代原生材质支持报告。 */
         const auto &material_execution_issues() const {
             return material_issues;
@@ -77,6 +81,7 @@ namespace qcodex::preview {
         std::vector<MaterialExecutionIssue> material_issues;
         MaterialDisplay display = MaterialDisplay::native;
         std::shared_ptr<const preview::SceneGeometry> scene_geometry;
+        std::optional<std::uint32_t> prepared_weather_row;
         std::shared_ptr<const preview::SceneGeometryRecipe> recipe;
         std::optional<preview::SceneOutputPlan> raw_outputs;
         std::vector<MeshSourceBufferObservation> source_buffers;

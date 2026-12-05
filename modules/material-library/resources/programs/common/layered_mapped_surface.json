@@ -10,7 +10,8 @@
     "ray_surface": false,
     "source": "layered_mapped_surface.hlsl",
     "vertex_entry": "layered_mapped_vertex",
-    "libs": ["placed_tangent_basis"],
+    "deferred_surface": true,
+    "libs": ["placed_tangent_basis", "weathering_projection"],
     "param": [
       {"name": "tint", "type": "vec3f", "required": true, "default": [0.5, 0.5, 0.5]},
       {"name": "atlas_color_weight", "type": "vec4f", "required": true, "default": [1, 1, 1, 1]},
@@ -25,7 +26,22 @@
       {"name": "remap_alternate", "type": "u32", "required": false, "default": 0},
       {"name": "mask_curve", "type": "vec4f", "required": false, "default": [0, 0, 0, 0]},
       {"name": "secondary_alpha_curve", "type": "vec4f", "required": false, "default": [0, 0, 0, 0]},
-      {"name": "auxiliary_color_controls", "type": "vec3f", "required": false, "default": [0, 0, 0]}
+      {"name": "auxiliary_color_controls", "type": "vec3f", "required": false, "default": [0, 0, 0]},
+      {"name": "atlas_smoothness_scale", "type": "f32", "default": 1},
+      {"name": "atlas_normal_alpha_weight", "type": "u32", "default": 0},
+      {"name": "atlas_trim_alpha_weight", "type": "u32", "default": 0},
+      {"name": "tint_uses_alternate_mask", "type": "u32", "default": 0},
+      {"name": "weather_enabled", "type": "u32", "default": 0},
+      {"name": "weather_use_mask_uv_projection", "type": "u32", "default": 0},
+      {"name": "weather_instance_relative_height", "type": "u32", "default": 1},
+      {"name": "weather_uv_scales", "type": "vec2f", "default": [1, 1]},
+      {"name": "weather_tint", "type": "vec4f", "default": [1, 1, 1, 0]},
+      {"name": "weather_normal_range", "type": "vec2f", "default": [0, 1]},
+      {"name": "weather_polynomial", "type": "vec4f", "default": [0, 0, 1, 0]},
+      {"name": "weather_height", "type": "vec2f", "default": [1, 1]},
+      {"name": "weather_coverage_range", "type": "vec2f", "default": [0, 1]},
+      {"name": "weather_mask_bias", "type": "f32", "default": 0},
+      {"name": "weather_normal_strength", "type": "f32", "default": 0}
     ],
     "texture": [
       {"name": "primary_color", "required": true, "view": "native", "default": [0, 0, 0, 0],
@@ -48,6 +64,12 @@
         "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"},
         "sampler_share_with": "trim_mask"},
       {"name": "auxiliary_color", "required": false, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "primary_color"},
+      {"name": "weather_surface", "required": false, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "primary_color"},
+      {"name": "weather_mask", "required": false, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "primary_color"},
+      {"name": "weather_noise", "required": false, "view": "native", "default": [0, 0, 0, 0],
         "sampler_share_with": "primary_color"}
     ]
   }

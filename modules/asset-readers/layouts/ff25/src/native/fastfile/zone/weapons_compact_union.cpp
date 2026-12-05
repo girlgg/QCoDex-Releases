@@ -1,5 +1,6 @@
 // Compact attachment byte-tag union. Raw cases include the native default.
 #include "weapons.hpp"
+#include <algorithm>
 #include <format>
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
@@ -58,7 +59,31 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
         }
     } // namespace
     namespace {
-        bool attachment_union(Context &c, View v, std::uint8_t tag, diagnostics::Failure &operation_failure) {
+        bool attachment_union(
+            Context &c, View v, std::uint8_t tag, bool root1784, diagnostics::Failure &operation_failure) {
+            if (root1784) {
+                // MP 0x1c86f60 插入了 0x0d。原生分派中改为定长原始块的分支直接按新长度读取。
+                struct RawArm {
+                    std::uint8_t tag;
+                    std::size_t size;
+                };
+                constexpr std::array overrides = {RawArm{0x0d, 0x48},
+                    RawArm{0x37, 0xe54},
+                    RawArm{0x3d, 0x38c},
+                    RawArm{0x3e, 0x120},
+                    RawArm{0x68, 0x4b8},
+                    RawArm{0xaa, 0x6b4},
+                    RawArm{0xae, 0x640},
+                    RawArm{0xaf, 0xa4},
+                    RawArm{0xb7, 0xf0},
+                    RawArm{0xb8, 0xf0}};
+                if (const auto arm = std::ranges::find(overrides, tag, &RawArm::tag); arm != overrides.end()) {
+                    return block(c, v, 8, 1, arm->size, false, 0x1c86f60, operation_failure, {});
+                }
+                if (tag > 0x0d) {
+                    --tag;
+                }
+            }
             std::size_t size = 0;
             Child child;
             switch (tag) {
@@ -127,7 +152,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 break;
             }
             case 0x5d: {
-                size = c.alternative(WireLayout::attachment_root1776) ? 456 : 408;
+                size = root1784 || c.alternative(WireLayout::attachment_root1776) ? 456 : 408;
                 child = body_1ddf310;
                 break;
             }
@@ -181,7 +206,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             case 0x8b: {
             }
             case 0x8c: {
-                size = 176;
+                size = root1784 ? 184 : 176;
                 child = body_1de3ca0;
                 break;
             }
@@ -750,7 +775,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             return block(c, v, 8, 1, size, false, 0x1e4a860, operation_failure, child);
         }
     } // namespace
-    bool compact_attachment_union_row(Context &c, View v, diagnostics::Failure &operation_failure) {
+    bool compact_attachment_union_row(Context &c, View v, bool root1784, diagnostics::Failure &operation_failure) {
         std::uint64_t read_1;
         if (!c.field<std::uint64_t>(v, 8, read_1, operation_failure, 0x1e4a860)) {
             return false;
@@ -763,7 +788,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
         if (!c.field<std::uint8_t>(v, 0, read_2, operation_failure, 0x1e4a860)) {
             return false;
         }
-        return attachment_union(c, v, read_2, operation_failure);
+        return attachment_union(c, v, read_2, root1784, operation_failure);
     }
     bool inline_scalar_attachment_union_row(Context &c, View v, diagnostics::Failure &operation_failure) {
         std::uint64_t v_field_8_value;

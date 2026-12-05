@@ -221,9 +221,10 @@ namespace qcodex::render {
             return false;
         }
         const bool compute = artifacts[0]->reflection.stage == shader::Stage::compute;
-        if ((compute && artifacts.size() != 1) || (!compute && artifacts.size() != 2)) {
+        const bool vertex_only = artifacts.size() == 1 && artifacts.front()->reflection.stage == shader::Stage::vertex;
+        if (!vertex_only && artifacts.size() != (compute ? 1u : 2u)) {
             operation_failure = diagnostics::Failure{"invalid_render_input",
-                qcodex::localization::message("message.program.a_program_requires_compute_or_vertex_fragment_stages")};
+                qcodex::localization::message("message.program.invalid_shader_stage_combination")};
             return false;
         }
         const auto &vk = self.context->api();
@@ -349,6 +350,9 @@ namespace qcodex::render {
     }
     bool Program::is_compute() const {
         return impl->stages[0].kind == shader::Stage::compute;
+    }
+    bool Program::is_vertex_only() const {
+        return impl->stages.size() == 1 && impl->stages.front().kind == shader::Stage::vertex;
     }
     std::string_view Program::key() const {
         return impl->key;

@@ -504,7 +504,7 @@ namespace qcodex::preview {
             const auto map_region =
                 replay ? replay->row : prepared.scene->map_environment_row({eye.x(), eye.y(), eye.z()});
             const bool map_directional = !options.lights && options.map_directional_lighting &&
-                apply_map_directional_light(prepared.scene->map_directional_light_at(map_region), lighting);
+                prepared.scene->apply_map_directional_light(map_region, lighting);
             if (options.lights) {
                 lighting.lights = {};
                 lighting.count = std::uint32_t(options.lights->size());
@@ -667,12 +667,28 @@ namespace qcodex::preview {
                 frame.map_water_reflection = options.map_water_reflection;
                 frame.map_water_hg_phase = options.map_water_hg_phase;
                 frame.map_water_waves = options.map_water_waves;
+                frame.map_water_height_normals = options.map_water_height_normals;
+                frame.map_water_vertex_foam = options.map_water_vertex_foam;
+                frame.map_water_local_foam = options.map_water_local_foam;
+                frame.map_water_local_foam_detail = options.map_water_local_foam_detail;
+                frame.map_water_thin_film = options.map_water_thin_film;
+                frame.map_water_direct_lighting = options.map_water_direct_lighting && options.view == 0;
+                frame.map_water_static_sun_shadow = options.map_water_static_sun_shadow;
+                frame.map_water_moment_sun_shadow = options.map_water_moment_sun_shadow;
+                frame.map_water_moment_sun_edge = options.map_water_moment_sun_edge;
+                frame.map_water_moment_sun_blend = options.map_water_moment_sun_blend;
+                frame.map_water_moment_sun_tile_filter = options.map_water_moment_sun_tile_filter;
+                frame.map_water_moment_sun_history = options.map_water_moment_sun_history_frames != 0;
                 frame.map_water_moving_normals = options.map_water_moving_normals;
                 frame.map_water_wave_time = options.map_water_wave_time;
                 frame.map_cloud_shape = options.map_cloud_shape;
                 frame.map_cloud_directional_scattering = options.map_cloud_directional_scattering;
                 frame.map_static_decals = options.map_static_decals;
                 frame.map_surface_weather = options.map_surface_weather;
+                frame.map_surface_puddles = options.map_surface_puddles;
+                frame.map_nearest_puddle_projection = options.map_nearest_puddle_projection;
+                frame.map_nearest_wetness_projection = options.map_nearest_wetness_projection;
+                frame.map_nearest_rain_projection = options.map_nearest_rain_projection;
                 frame.apply_map_classified_weather = options.map_classified_weather;
                 frame.map_classified_weather_secondary_projection = options.map_classified_weather_secondary_projection;
                 frame.map_classified_weather_sparse = options.map_classified_weather_sparse;
@@ -839,12 +855,73 @@ namespace qcodex::preview {
                 }
                 report.view.map_water_reflection = options.map_water_reflection && report.view.map_water_transmission &&
                     prepared.scene->water_coverage->transmission->constant_surface_response;
+                if (report.view.map_water_transmission && options.map_water_direct_lighting && options.view == 0 &&
+                    lighting.water_sunlight) {
+                    const auto &water = *prepared.scene->water_coverage->transmission;
+                    if (water.native_water_sunlight && water.environment_brdf && water.constant_surface_response) {
+                        report.view.map_water_direct_lighting = true;
+                        report.view.map_water_static_sun_shadow = options.map_water_static_sun_shadow &&
+                            !lighting.water_sunlight->radius_radians && water.static_sun_depth.has_value();
+                        report.view.map_water_moment_sun_shadow = options.map_water_moment_sun_shadow &&
+                            report.view.map_water_static_sun_shadow;
+                        if (lighting.water_sunlight->radius_radians) {
+                            report.view.map_water_direct_model = "solar_disk_unshadowed";
+                        } else if (report.view.map_water_moment_sun_shadow) {
+                            report.view.map_water_direct_model = "center_half_projected_static_moments";
+                            report.view.map_water_moment_sun_edge = options.map_water_moment_sun_edge;
+                            report.view.map_water_moment_sun_blend = options.map_water_moment_sun_blend;
+                            report.view.map_water_moment_sun_tile_filter = options.map_water_moment_sun_tile_filter;
+                            report.view.map_water_moment_sun_history_frames = options.map_water_moment_sun_history_frames;
+                        } else if (report.view.map_water_static_sun_shadow) {
+                            report.view.map_water_direct_model = "center_half_projected_static_depth";
+                        } else {
+                            report.view.map_water_direct_model = "center_half_unshadowed";
+                        }
+                        report.view.map_water_sun_radius_radians = lighting.water_sunlight->radius_radians;
+                        report.view.map_water_sun_smoothness_scale = lighting.water_sunlight->smoothness_scale;
+                    }
+                }
                 report.view.map_water_hg_phase = options.map_water_hg_phase && report.view.map_water_transmission &&
                     prepared.scene->water_coverage->transmission->hg_phase.has_value();
-                if (report.view.map_water_reflection) {
+                if (report.view.map_water_reflection || report.view.map_water_direct_lighting) {
                     const auto &transmission = *prepared.scene->water_coverage->transmission;
                     const auto &layers = transmission.layers;
+                    const bool waves = options.map_water_waves && !transmission.waves.empty();
                     report.view.map_water_environment_brdf = transmission.environment_brdf.has_value();
+                    report.view.map_water_thin_film = options.map_water_thin_film && transmission.thin_film.has_value();
+                    if (report.view.map_water_thin_film) {
+                        report.view.map_water_thin_film_tiles =
+                            std::ranges::count_if(prepared.scene->water_coverage->tiles, [](const auto &tile) {
+                                return tile.thin_film_depth_type != 0u;
+                            });
+                    }
+                    report.view.map_water_vertex_foam = options.map_water_vertex_foam && waves && transmission.vertex_foam;
+                    if (report.view.map_water_vertex_foam) {
+                        report.view.map_water_vertex_foam_layers = std::ranges::count_if(layers, [](const auto &layer) {
+                            return layer.foam_flags & 1u;
+                        });
+                    }
+                    report.view.map_water_local_foam = options.map_water_local_foam && transmission.local_foam.has_value();
+                    if (report.view.map_water_local_foam) {
+                        report.view.map_water_local_foam_layers = std::ranges::count_if(layers, [](const auto &layer) {
+                            return layer.local_foam != UINT32_MAX;
+                        });
+                        report.view.map_water_local_foam_detail =
+                            options.map_water_local_foam_detail && !transmission.local_foam->details.empty();
+                        if (report.view.map_water_local_foam_detail) {
+                            const auto &profiles = transmission.local_foam->profiles;
+                            report.view.map_water_local_foam_detail_layers = std::ranges::count_if(layers, [&](const auto &layer) {
+                                return layer.local_foam != UINT32_MAX &&
+                                    profiles[layer.local_foam].detail_layer != UINT32_MAX;
+                            });
+                        }
+                    }
+                    if (options.map_water_height_normals && prepared.scene->water_coverage->heights) {
+                        report.view.map_water_height_normal_tiles =
+                            std::ranges::count_if(prepared.scene->water_coverage->tiles, [waves](const auto &tile) {
+                                return tile.height_delta > 0.0f && (!waves || tile.wave_fade_distance[1] == 0.0f);
+                            });
+                    }
                     report.view.map_water_moving_normals =
                         options.map_water_moving_normals && transmission.moving_normals.has_value();
                     if (report.view.map_water_moving_normals) {
@@ -862,10 +939,23 @@ namespace qcodex::preview {
                         return layer.surface_response[3] >= 0.0f;
                     });
                 }
-                if (options.map_water_waves && report.view.map_water_transmission &&
-                    !prepared.scene->water_coverage->transmission->waves.empty()) {
-                    report.view.map_water_wave_components = prepared.scene->water_coverage->transmission->waves.size();
-                    report.view.map_water_wave_time = options.map_water_wave_time;
+                if (options.map_water_waves && report.view.map_water_transmission) {
+                    const auto &water = *prepared.scene->water_coverage;
+                    const auto &transmission = *water.transmission;
+                    if (!transmission.waves.empty()) {
+                        report.view.map_water_wave_components = transmission.waves.size();
+                        report.view.map_water_wave_time = options.map_water_wave_time;
+                        report.view.map_water_wave_depth_tiles = std::ranges::count_if(water.tiles, [](const auto &tile) {
+                            return tile.wave_depth_type == 1u || tile.wave_depth_type >= 3u;
+                        });
+                        report.view.map_water_wave_depth_atlases = transmission.wave_depths.size();
+                        if (!transmission.wave_shore_segments.empty()) {
+                            report.view.map_water_wave_shore_tiles = std::ranges::count_if(water.tiles, [](const auto &tile) {
+                                return tile.wave_shore_range[1] != 0u;
+                            });
+                            report.view.map_water_wave_shore_segments = transmission.wave_shore_segments.size();
+                        }
+                    }
                 }
                 const auto selected_cloud = prepared.scene->cloud_shape_for_weather(frame.map_weather_row);
                 report.view.map_cloud_shape = options.map_cloud_shape && selected_cloud &&
@@ -889,9 +979,44 @@ namespace qcodex::preview {
                 report.view.map_weather_row = options.map_weather_row;
                 if (options.map_surface_weather && options.technique == render::Technique::forward &&
                     renderer.material_display() == MaterialDisplay::native) {
+                    report.view.prepared_map_regional_rain =
+                        prepared.scene->regional_rain_for_row(frame.map_weather_row, frame.map_weather_phase);
+                    const auto volumes = prepared.scene->regional_rain_volumes(
+                        frame.map_weather_row, frame.map_weather_phase, frame.map_surface_puddles);
+                    if (!volumes.empty()) {
+                        report.view.map_regional_rain_pixel_occlusion = frame.map_classified_weather_pixel_occlusion &&
+                            prepared.scene->map_weather_depth && prepared.scene->map_weather_noise;
+                        report.view.map_regional_puddle_regions =
+                            std::ranges::count_if(volumes, [](const render::MapRegionalRainVolume &volume) {
+                                return volume.center_edge_puddle[3] > 0.f;
+                            });
+                    }
                     if (const auto weather =
                             prepared.scene->surface_weather(frame.map_weather_row, frame.map_weather_phase)) {
                         report.view.map_surface_wetness = weather->base_wetness;
+                        if (frame.map_surface_puddles && weather->base_puddles) {
+                            report.view.map_base_puddles = *weather->base_puddles;
+                        }
+                    }
+                    const auto regions = prepared.scene->weather_regions_for_row(frame.map_weather_row);
+                    if (frame.map_surface_puddles && regions && regions->puddle_count != 0) {
+                        report.view.map_spatial_puddle_regions = regions->puddle_count;
+                    }
+                    if (regions && regions->nearest_puddle_count != 0 && !volumes.empty() &&
+                        (std::uint32_t(volumes.front().rain[3]) & render::MapRegionalRainVolume::puddle_channel) != 0u) {
+                        report.view.map_nearest_puddle_projected_regions =
+                            frame.map_nearest_puddle_projection ? regions->nearest_puddle_projected : 0u;
+                    }
+                    if (regions && regions->nearest_wetness_count != 0 && !volumes.empty() &&
+                        (std::uint32_t(volumes.front().rain[3]) & render::MapRegionalRainVolume::base_wetness_channel) != 0u) {
+                        report.view.map_nearest_wetness_regions = regions->nearest_wetness_count;
+                        report.view.map_nearest_wetness_projected_regions =
+                            frame.map_nearest_wetness_projection ? regions->nearest_wetness_projected : 0u;
+                    }
+                    if (regions && regions->nearest_rain_count != 0 && !volumes.empty() &&
+                        (std::uint32_t(volumes.front().rain[3]) & render::MapRegionalRainVolume::rain_channels) != 0u) {
+                        report.view.map_nearest_rain_projected_regions =
+                            frame.map_nearest_rain_projection ? regions->nearest_rain_projected : 0u;
                     }
                     if (const auto weather = frame.apply_map_classified_weather
                             ? prepared.scene->classified_weather_for_row(frame.map_weather_row) : nullptr) {
@@ -903,11 +1028,11 @@ namespace qcodex::preview {
                             report.view.map_classified_weather_pixel_occlusion =
                                 frame.map_classified_weather_pixel_occlusion;
                         }
-                        if (weather->regions) {
-                            report.view.map_classified_weather_regions = weather->regions->count;
-                            report.view.map_classified_weather_secondary_regions = weather->regions->secondary_count;
+                        if (regions && regions->count != 0) {
+                            report.view.map_classified_weather_regions = regions->count;
+                            report.view.map_classified_weather_secondary_regions = regions->secondary_count;
                             report.view.map_classified_weather_secondary_projection =
-                                weather->regions->secondary_count != 0 &&
+                                regions->secondary_count != 0 &&
                                 frame.map_classified_weather_secondary_projection;
                         }
                         if (weather->sparse) {
@@ -1128,6 +1253,37 @@ namespace qcodex::preview {
                         sampled = statistics.recorded_samples;
                     }
                 }
+                const render::FrameSnapshot capture_snapshot{matrix(vp),
+                    matrix(inverse),
+                    {eye.x(), eye.y(), eye.z()},
+                    {},
+                    {},
+                    render::SurfaceMode::lit,
+                    lighting,
+                    options.flags,
+                    nullptr,
+                    nullptr,
+                    UINT32_MAX,
+                    std::nullopt,
+                    options.path_samples,
+                    0,
+                    std::nullopt,
+                    options.map_weather_time.value_or(0.0),
+                    std::nullopt,
+                    replay ? std::optional{replay->shader_atlas()} : std::nullopt};
+                const auto history_frames = report.view.map_water_moment_sun_history_frames;
+                for (std::uint32_t frame = 1; frame < history_frames; ++frame) {
+                    if (stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    HeadlessSubmission warmup(context, primary);
+                    render::PassStatistics recorded;
+                    if (!primary->record(warmup.commands(), 0, capture_snapshot, recorded, operation_failure)) {
+                        return false;
+                    }
+                    warmup.submit_and_wait();
+                }
                 std::unique_ptr<vulkan::TimestampIntervals> timestamps;
                 if (context->info().timestamp_valid_bits) {
                     timestamps = std::make_unique<vulkan::TimestampIntervals>(context, options.raw_outputs ? 3 : 2);
@@ -1145,7 +1301,8 @@ namespace qcodex::preview {
                     raw = std::move(read_7);
                 }
                 HeadlessSubmission batch(context, primary);
-                if (!batch.begin_capture(0, 0, pixels * 2, operation_failure)) {
+                const auto capture_frame = history_frames ? history_frames - 1u : 0u;
+                if (!batch.begin_capture(capture_frame, 0, pixels * 2, operation_failure)) {
                     return false;
                 }
                 const auto recording = Clock::now();
@@ -1155,28 +1312,7 @@ namespace qcodex::preview {
                     timestamps->begin(commands, 0);
                 }
                 qcodex::render::PassStatistics recorded;
-                if (!primary->record(commands,
-                        0,
-                        render::FrameSnapshot{matrix(vp),
-                            matrix(inverse),
-                            {eye.x(), eye.y(), eye.z()},
-                            {},
-                            {},
-                            render::SurfaceMode::lit,
-                            lighting,
-                            options.flags,
-                            nullptr,
-                            nullptr,
-                            UINT32_MAX,
-                            std::nullopt,
-                            options.path_samples,
-                            0,
-                            std::nullopt,
-                            options.map_weather_time.value_or(0.0),
-                            std::nullopt,
-                            replay ? std::optional{replay->shader_atlas()} : std::nullopt},
-                        recorded,
-                        operation_failure)) {
+                if (!primary->record(commands, 0, capture_snapshot, recorded, operation_failure)) {
                     return false;
                 }
                 report.recorded_commands = {
@@ -1298,6 +1434,8 @@ namespace qcodex::preview {
                 }
                 const auto denoise = renderer.execution().denoise_report(0);
                 report.view.map_reflection_probes_selected = renderer.execution().map_reflection_selected();
+                report.view.map_reflection_irradiance_limited_selected =
+                    renderer.execution().map_reflection_irradiance_limited_selected();
                 if (auto &duration = timings["gpu_render_ns"]; duration) {
                     *duration += denoise.sampling_ns.value_or(0) + denoise.interop_ns.value_or(0);
                 }

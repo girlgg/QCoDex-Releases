@@ -356,6 +356,8 @@ namespace qcodex::desktop {
         std::shared_ptr<const render::CloudShape> requested_cloud_shape;
         std::shared_ptr<const render::AtmosphericFog> requested_fog;
         std::shared_ptr<const render::ProjectedWeather> requested_projected_weather;
+        std::shared_ptr<const render::MapClassifiedWeather> requested_classified_weather;
+        std::shared_ptr<const render::MapClassifiedWeatherRegions> requested_weather_regions;
         std::shared_ptr<const render::MapSkyIrradiance> requested_sky_irradiance;
         VkExtent2D requested_extent{};
         std::uint32_t requested_slots = 0;
@@ -393,7 +395,8 @@ namespace qcodex::desktop {
         int map_fog_state_value = 0;
         double map_weather_time_value = 0;
         std::array<float, 4> recorded_map_weather{};
-        std::optional<std::array<float, 2>> map_surface_weather() const;
+        std::optional<std::uint32_t> recorded_water_sun_history_updates;
+        std::optional<std::array<float, 3>> map_surface_weather() const;
         bool use_map_lighting = true;
         /// @brief 从窗口的最新文档及视口选项复制一份可用于录制的照明值。
         render::SceneLighting frame_lighting() const;

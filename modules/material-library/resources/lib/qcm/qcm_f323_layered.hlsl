@@ -224,9 +224,7 @@ bool qcm_f323_finite4(float4 v) { return qcm_f323_finite3(v.xyz) && qcm_f323_fin
 
 /** @brief 对解码后的分层 UV 应用原生中心伸缩、缩放、旋转和偏移。 */
 qcm_F323Uv qcm_f323_uv_values(float2 uv, float2 offset, float2 scale, float angle0,
-    float2 centring, float2 scroll, float spin) {
-    precise float time = params.uv_time;
-    // Preserve time*0/frac/trig even in this selected static domain.
+    float2 centring, float2 scroll, float spin, precise float time) {
     precise float sx = time * scroll.x; precise float sy = time * scroll.y; precise float sa = time * spin;
     precise float ox = frac(sx) + offset.x; precise float oy = frac(sy) + offset.y;
     precise float ar = frac(sa) * 6.2831854820251465; precise float angle = ar + angle0;
@@ -260,7 +258,7 @@ qcm_F323Uv qcm_f323_uv(uint4 words, uint4 r89, float2 uv, uint scope, uint insta
     precise float2 centring = float2(f16tof32((r89.w) & 65535u), f16tof32((r89.w) >> 16u));
     precise float2 scroll = float2(f16tof32((r89.z) & 65535u), f16tof32((r89.z) >> 16u));
     precise float spin = qcm_f323_half_hi(r89.y);
-    return qcm_f323_uv_values(uv, offset, scale, angle0, centring, scroll, spin);
+    return qcm_f323_uv_values(uv, offset, scale, angle0, centring, scroll, spin, params.uv_time);
 }
 
 // Own SSA945..947: EXEC bit25 chooses instance packed tint only for scope bit3.

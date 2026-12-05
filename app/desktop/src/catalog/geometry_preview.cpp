@@ -40,6 +40,11 @@ namespace qcodex::desktop {
         if (!slot || !value.scene) {
             return;
         }
+        if (std::ranges::any_of(value.scene->meshes, [&](const auto &mesh) {
+                return mesh.material_slot == *slot && mesh.material && mesh.material->program->execution.receiver_overlay;
+            })) {
+            return;
+        }
         std::size_t state_count = 0;
         for (const auto &mesh : value.scene->meshes) {
             state_count = std::max(state_count, std::size_t(mesh.mesh) + 1);

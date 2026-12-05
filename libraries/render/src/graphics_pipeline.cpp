@@ -26,7 +26,7 @@ namespace qcodex::render {
             const GraphicsState &state,
             std::string &operation_output,
             diagnostics::Failure &operation_failure) {
-            std::string key = "qcodex-graphics/1;";
+            std::string key = "qcodex-graphics/2;";
             key += program.key();
             integer(key, state.vertices.size());
             for (const auto &value : state.vertices) {
@@ -51,6 +51,8 @@ namespace qcodex::render {
             integer(key, state.depth_test);
             integer(key, state.depth_write);
             integer(key, state.depth_compare);
+            number(key, state.depth_bias_constant);
+            number(key, state.depth_bias_slope);
             integer(key, state.stencil.has_value());
             if (state.stencil) {
                 stencil_key(key, state.stencil->front);
@@ -148,13 +150,15 @@ namespace qcodex::render {
         std::shared_ptr<const Program> program, GraphicsState state, diagnostics::Failure &operation_failure) {
         this->program = std::move(program);
         pipeline_state = std::move(state);
-        if (!this->program || this->program->is_compute()) {
+        auto &value = pipeline_state;
+        if (!this->program || this->program->is_compute() ||
+            (this->program->is_vertex_only() &&
+                (!value.colors.empty() || value.depth_format == VK_FORMAT_UNDEFINED || !value.depth_write ||
+                    value.alpha_to_coverage))) {
             operation_failure = diagnostics::Failure{"invalid_render_input",
-                qcodex::localization::message(
-                    "message.graphics-pipeline.a_graphics_pipeline_requires_vertex_fragment_stages")};
+                qcodex::localization::message("message.graphics-pipeline.invalid_attachment_shader_stages")};
             return false;
         }
-        auto &value = pipeline_state;
         const auto context = this->program->context();
         const auto &limits = context->info().limits;
         const auto &features = context->info().features;
@@ -214,15 +218,14 @@ namespace qcodex::render {
             return false;
         }
         pipeline_key = std::move(read_1);
-        VkPipelineShaderStageCreateInfo read_2;
-        if (!this->program->stage(shader::Stage::vertex, read_2, operation_failure)) {
+        std::array<VkPipelineShaderStageCreateInfo, 2> stages;
+        if (!this->program->stage(shader::Stage::vertex, stages[0], operation_failure)) {
             return false;
         }
-        VkPipelineShaderStageCreateInfo read_3;
-        if (!this->program->stage(shader::Stage::fragment, read_3, operation_failure)) {
+        const auto stage_count = this->program->is_vertex_only() ? 1u : 2u;
+        if (stage_count == 2 && !this->program->stage(shader::Stage::fragment, stages[1], operation_failure)) {
             return false;
         }
-        const auto stages = std::array{std::move(read_2), std::move(read_3)};
         VkPipelineVertexInputStateCreateInfo vertex{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vertex.vertexBindingDescriptionCount = static_cast<std::uint32_t>(value.vertices.size());
         vertex.pVertexBindingDescriptions = value.vertices.data();
@@ -237,6 +240,9 @@ namespace qcodex::render {
         raster.polygonMode = value.polygon;
         raster.cullMode = value.cull;
         raster.frontFace = value.front;
+        raster.depthBiasEnable = value.depth_bias_constant != 0.0f || value.depth_bias_slope != 0.0f;
+        raster.depthBiasConstantFactor = value.depth_bias_constant;
+        raster.depthBiasSlopeFactor = value.depth_bias_slope;
         raster.lineWidth = 1;
         VkPipelineMultisampleStateCreateInfo samples{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
         samples.rasterizationSamples = value.samples;
@@ -277,7 +283,7 @@ namespace qcodex::render {
         rendering.stencilAttachmentFormat = value.stencil_format;
         VkGraphicsPipelineCreateInfo create{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         create.pNext = &rendering;
-        create.stageCount = static_cast<std::uint32_t>(stages.size());
+        create.stageCount = stage_count;
         create.pStages = stages.data();
         create.pVertexInputState = &vertex;
         create.pInputAssemblyState = &assembly;

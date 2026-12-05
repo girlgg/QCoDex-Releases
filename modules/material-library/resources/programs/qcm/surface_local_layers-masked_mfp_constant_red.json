@@ -18,7 +18,8 @@
       "qcm_map_transport",
       "qcm_thin_surface",
       "qcm_local_layers",
-      "qcm_mfp_surface"
+      "qcm_mfp_surface",
+      "qcm_local_mfp_emission"
     ],
     "id": "material.surface_local_layers",
     "version": 1,

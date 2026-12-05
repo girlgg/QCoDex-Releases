@@ -14,7 +14,8 @@
       {"name": "decal_smoothness", "type": "f32", "required": false, "default": 0.5},
       {"name": "use_posed_basis", "type": "u32", "required": false, "default": 0},
       {"name": "use_texture_occlusion", "type": "u32", "required": false, "default": 1},
-      {"name": "geometry_roughness_aa", "type": "u32", "required": false, "default": 0}
+      {"name": "geometry_roughness_aa", "type": "u32", "required": false, "default": 0},
+      {"name": "paint_v_shift", "type": "f32", "required": false, "default": 0}
     ],
     "texture": [
       {"name": "color_smoothness", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},

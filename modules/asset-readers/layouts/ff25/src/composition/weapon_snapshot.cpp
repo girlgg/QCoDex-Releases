@@ -51,7 +51,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 operation_output = WeaponFields{0x30, 0x60, 0x370, 0x3f8, 0x400, false};
                 return true;
             }
-            if (header_bytes == 0x1728) {
+            if (header_bytes == 0x1728 || header_bytes == 0x1690) {
                 operation_output = WeaponFields{0x28, 0x58, 0x368, 0x3f0, 0x3f8, true};
                 return true;
             }
@@ -78,6 +78,10 @@ namespace qcodex::asset_readers::ff25::weapons {
             }
             if (header_bytes == 0x6f0) {
                 operation_output = AttachmentFields{0x228, 0x238, 0x3e0, 0x480, 0x488};
+                return true;
+            }
+            if (header_bytes == 0x6f8) {
+                operation_output = AttachmentFields{0x228, 0x238, 0x3e0, 0x470, 0x478};
                 return true;
             }
             if (header_bytes == 0x7f0) {
@@ -701,32 +705,33 @@ namespace qcodex::asset_readers::ff25::weapons {
                 r.record->ordinal};
             if (kind == 157) {
                 BlueprintData blueprint;
-                if (bytes.size() != 0x200 && bytes.size() != 0x210 && bytes.size() != 0x218) {
+                if (bytes.size() != 0x200 && bytes.size() != 0x210 && bytes.size() != 0x218 && bytes.size() != 0x230) {
                     operation_failure = diagnostics::Failure{"unsupported_layout",
                         qcodex::localization::message("message.weapon-snapshot.weapon_blueprint_body_incomplete")};
                     return false;
                 }
                 const bool extended = bytes.size() != 0x200;
-                const std::size_t count_shift = bytes.size() == 0x218 ? 8 : 0;
+                const auto count_shift = bytes.size() == 0x230 ? 16u : bytes.size() == 0x218 ? 8u : 0u;
+                const auto first_extra = bytes.size() == 0x230 ? 0x1b0u : 0x1a8u;
                 std::optional<std::string> read_7;
-                if (!word(bytes, 0x1a8, read_7, operation_failure)) {
+                if (!word(bytes, first_extra, read_7, operation_failure)) {
                     return false;
                 }
                 std::uint32_t read_8;
                 if (!ff::u32(bytes, extended ? 0x1e0 + count_shift : 0x1d8, read_8, operation_failure)) {
                     return false;
                 }
-                std::vector<ExtraAttachment> extra{{0x1a8, std::move(read_7), read_8}};
+                std::vector<ExtraAttachment> extra{{first_extra, std::move(read_7), read_8}};
                 if (extended) {
                     std::optional<std::string> read_9;
-                    if (!word(bytes, 0x1b0, read_9, operation_failure)) {
+                    if (!word(bytes, first_extra + 8, read_9, operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_10;
                     if (!ff::u32(bytes, 0x1e4 + count_shift, read_10, operation_failure)) {
                         return false;
                     }
-                    extra.push_back({0x1b0, std::move(read_9), read_10});
+                    extra.push_back({first_extra + 8, std::move(read_9), read_10});
                 }
                 std::optional<std::string> read_11;
                 if (!word(bytes, 0x1a0, read_11, operation_failure)) {

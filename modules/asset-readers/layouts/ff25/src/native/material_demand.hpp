@@ -188,6 +188,8 @@ namespace qcodex::asset_readers::ff25::native {
         bool validate_unconsumed_base_gate;
         materials::Declaration input_contract;
         std::uint32_t layers, execution_bit = 13;
+        /// @brief 第一层控制字的原常量编号，其余层沿此格式的常量步长取值。
+        std::uint8_t layer_control_resource = 85;
         std::string activation, surface_demand;
         mutable std::map<std::uint32_t, std::array<std::uint32_t, 4>> controls;
         mutable std::optional<std::vector<Transport>> transport_demand;

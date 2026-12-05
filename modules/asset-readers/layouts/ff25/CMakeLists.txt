@@ -23,6 +23,7 @@ add_library(qcodex_asset_readers_ff25 STATIC src/provider.cpp
     src/native/world.cpp
     src/native/world_deformation.cpp
     src/native/world_clutter.cpp
+    src/native/world_height.cpp
     src/native/world_geometry.cpp
     src/native/world_transients.cpp
     src/native/world_source.cpp

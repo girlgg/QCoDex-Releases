@@ -621,6 +621,19 @@ namespace qcodex::asset_readers::ff24 {
                 std::stop_token c,
                 const catalog::IReferences *references,
                 const std::optional<asset::ProviderPayload> &reference_material_request) const {
+                if (o.vehicle_context) {
+                    operation_failure = {
+                        "scene_vehicle_context_unavailable", "This source has no vehicle context reader"};
+                    return false;
+                }
+                if (o.vehicle_track_phases) {
+                    operation_failure = {"scene_track_phase_unavailable", "This source has no track phase binding"};
+                    return false;
+                }
+                if (!o.vehicle_track_motion.empty()) {
+                    operation_failure = {"scene_track_motion_unavailable", "This source has no track motion graph"};
+                    return false;
+                }
                 if (o.environment_member) {
                     operation_failure = {"scene_environment_unavailable",
                         "This source has no selectable world environment member table"};

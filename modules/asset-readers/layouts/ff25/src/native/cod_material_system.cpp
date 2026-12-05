@@ -14,6 +14,7 @@
 #include <qcodex/materials/programs.hpp>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -842,7 +843,9 @@ namespace qcodex::asset_readers::ff25::native {
             if (baked_volume_sky) {
                 combined.params["source_baked_volume_sky"] = std::vector<std::uint32_t>{1u};
             }
-            if (baked_volume_sky || rule.program == "map6e91_screen_diffusion") {
+            const bool classified_weather = baked_volume_sky || rule.program == "map6e91_screen_diffusion";
+            const bool static_world = rule.program == "map6e91_static";
+            if (classified_weather || static_world) {
                 const material_evidence::Technique *native_technique;
                 std::optional<std::string> pixel_source;
                 if (!material_technique(raw, technique, native_technique, operation_failure) ||
@@ -850,9 +853,14 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 // PS6E91 按几何法线混合深度比较，PS010AC7 直接使用滤波结果。
-                if (pixel_source == slope_filtered_weather_pixel || pixel_source == uniform_filtered_weather_pixel) {
+                if (classified_weather &&
+                    (pixel_source == slope_filtered_weather_pixel || pixel_source == uniform_filtered_weather_pixel)) {
                     combined.params["source_classified_weather_depth_filter"] =
                         std::vector<std::uint32_t>{pixel_source == slope_filtered_weather_pixel ? 2u : 1u};
+                }
+                if (static_world && pixel_source == uniform_filtered_weather_pixel) {
+                    // PS010AC7 %3924–%3996 和 %6384–%6440 的原基底积水及普通水膜。
+                    combined.params["source_puddle_fallback"] = std::vector<std::uint32_t>{1u};
                 }
             }
             if (rule.definition->geometric_normal_filter) {
@@ -890,6 +898,71 @@ namespace qcodex::asset_readers::ff25::native {
                         : rule.definition->id == "ff25.character.optical.back_reference"      ? 1u
                                                                                               : 0u};
                 combined.params["preview_optical_raster_filter_scale"] = std::vector<float>{1.0f};
+                const material_evidence::Technique *main = nullptr;
+                std::optional<std::string> pixel;
+                if (!require_material_pass(raw, 18u, main, operation_failure) ||
+                    !material_shader_key(main, "ps", pixel, operation_failure)) {
+                    return false;
+                }
+                const bool directional_optical = pixel == "62fc76e00fca120b";
+                if (directional_optical) {
+                    fastfile::ByteSpan lobe_controls, coat;
+                    if (!packet.runtime_constant(9u, 56u, lobe_controls, operation_failure) ||
+                        !packet.runtime_constant(10u, 72u, coat, operation_failure)) {
+                        return false;
+                    }
+                    std::vector<float> controls(2), coat_tint(4);
+                    for (std::size_t lane = 0; lane < coat_tint.size(); ++lane) {
+                        std::uint32_t coat_word;
+                        diagnostics::Failure decode_failure;
+                        if (!fastfile::u32(coat, lane * 4u, coat_word, decode_failure)) {
+                            operation_failure = decode_failure;
+                            return false;
+                        }
+                        coat_tint[lane] = std::bit_cast<float>(coat_word);
+                    }
+                    for (std::size_t lane = 0; lane < controls.size(); ++lane) {
+                        std::uint32_t lobe_word;
+                        if (diagnostics::Failure decode_failure;
+                            !fastfile::u32(lobe_controls, (lane + 2u) * 4u, lobe_word, decode_failure)) {
+                            operation_failure = decode_failure;
+                            return false;
+                        }
+                        controls[lane] = std::bit_cast<float>(lobe_word);
+                    }
+                    combined.params["optical_directional"] = std::vector<std::uint32_t>{1u};
+                    combined.params["optical_lobe_controls"] = std::move(controls);
+                    combined.params["optical_coat_tint"] = std::move(coat_tint);
+                }
+                if (directional_optical || pixel == "3ec188f5e9ad4024" || pixel == "1bbe0a06e5cec2b9") {
+                    // 已资格的首层使用全半精度比例和独立角度。仅重编码局部实例，原字段及原图保持。
+                    fastfile::ByteSpan angle;
+                    if (!packet.runtime_constant(95u, raw.gpu_layout->first_layer_offset + 144u, angle, operation_failure)) {
+                        return false;
+                    }
+                    std::uint32_t angle_word;
+                    if (diagnostics::Failure decode_failure; !fastfile::u32(angle, 0u, angle_word, decode_failure)) {
+                        operation_failure = decode_failure;
+                        return false;
+                    }
+                    // 文件前向程序使用 R76 染色，并让 C8.W13 选择 LUT 和 Fresnel。
+                    combined.params["optical_file_forward"] = std::vector<std::uint32_t>{1u};
+                    auto &coordinates = std::get<std::vector<std::uint32_t>>(combined.params.at("r85"));
+                    if ((coordinates[0] & 0x200u) != 0u) {
+                        if (!raw.preview_request->reference_emission) {
+                            operation_failure = MaterialInputError(MaterialFailure::unresolved_source,
+                                "native_character_optical.emission_reference",
+                                "Explicit model workbench emission gains are unavailable");
+                            return false;
+                        }
+                        const auto &emission = *raw.preview_request->reference_emission;
+                        combined.params["emissive_bit20_scale"] = std::vector<float>{emission.frame_scale};
+                        combined.params["emissive_scale"] = std::vector<float>{emission.emission_scale};
+                    }
+                    const auto x = coordinates[2] & 65535u;
+                    const auto y = coordinates[2] >> 16u;
+                    coordinates[2] = (x >> 4u) | ((y >> 4u) << 11u) | ((angle_word >> 21u) << 22u);
+                }
             }
             if (rule.definition->program == "mfp_screen" || rule.definition->program == "mfp_screen_unscoped" ||
                 rule.definition->program == "mfp_screen_four_current" ||
@@ -1007,9 +1080,17 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             if (rule.definition->program == "masked_local_visibility" || rule.definition->program == "masked_mfp" ||
-                rule.definition->program == "emission_mfp_current") {
+                rule.definition->program == "emission_mfp_current" ||
+                rule.id == "ff25.local_layers.model_local_directional_emission_reference") {
+                if (!raw.gpu_layout || raw.gpu_layout->first_layer_offset > UINT32_MAX) {
+                    operation_failure = MaterialInputError(MaterialFailure::invalid_operand,
+                        "native_model.reference_emission",
+                        "The native first-layer offset is unavailable");
+                    return false;
+                }
+                const auto first_layer = static_cast<std::uint32_t>(raw.gpu_layout->first_layer_offset);
                 fastfile::ByteSpan layer;
-                if (!packet.runtime_constant(85u, 140u, layer, operation_failure)) {
+                if (!packet.runtime_constant(85u, first_layer, layer, operation_failure)) {
                     return false;
                 }
                 std::uint32_t flags;
@@ -1466,7 +1547,12 @@ namespace qcodex::asset_readers::ff25::native {
                 const bool unrecognized_source = resolution.code == "material_program_unrecognized" && near.empty();
                 const bool vehicle_gloss_source = resolution.code == "material_contract_unsatisfied" &&
                     candidate == 7u && raw.techset == "49873f3dcdc5243c";
-                if ((unrecognized_source || vehicle_gloss_source) && outcomes.empty() && failures.empty() &&
+                const bool optical_stage_mismatch = resolution.code == "material_contract_unsatisfied" &&
+                    candidate == 3u && std::ranges::any_of(near, [](const MaterialGateMiss &miss) {
+                        return miss.gate == "native_character_optical.stages";
+                    });
+                if ((unrecognized_source || vehicle_gloss_source || optical_stage_mismatch) &&
+                    outcomes.empty() && failures.empty() &&
                     program_failures.empty()) {
                     // 只细化完整原生身份已核验的来源缺口；不创建算法或覆盖更早的输入/来源失败。
                     std::optional<CodInputMismatch> blocked_source;
@@ -1478,7 +1564,8 @@ namespace qcodex::asset_readers::ff25::native {
                         !inspect_model_blocked_source(raw, packet, candidate, blocked_source, operation_failure)) {
                         return false;
                     }
-                    if (blocked_source) {
+                    if (blocked_source && (!optical_stage_mismatch ||
+                                              blocked_source->gate == "native_character_optical.volume_overrides")) {
                         if (world_mfp_blocked) {
                             resolution.code = "native_mapce8a_mfp_inputs_unavailable";
                         } else if (blocked_source->gate == "native_2d845.optical_draw_inputs") {
@@ -1491,8 +1578,14 @@ namespace qcodex::asset_readers::ff25::native {
                             resolution.code = "native_directional_draw_scene_inputs_unavailable";
                         } else if (blocked_source->gate == "native_b474.display_emission_frame") {
                             resolution.code = "native_display_emission_frame_inputs_unavailable";
+                        } else if (blocked_source->gate == "native_watch.runtime_display_image") {
+                            resolution.code = "native_frame_inputs_unavailable";
                         } else if (blocked_source->gate == "native_optical.atlas_emission_frame") {
                             resolution.code = "native_optical_atlas_frame_inputs_unavailable";
+                        } else if (blocked_source->gate == "native_model.atlas_emission_frame") {
+                            resolution.code = "native_material_atlas_frame_inputs_unavailable";
+                        } else if (blocked_source->gate == "native_model.layer_emission_frame") {
+                            resolution.code = "native_material_emission_frame_inputs_unavailable";
                         } else if (blocked_source->gate == "native_optical.compact_frame_bins") {
                             resolution.code = "native_optical_prepare_frame_inputs_unavailable";
                         } else if (blocked_source->gate == "native_optical.scene_depth_coverage") {
@@ -1547,7 +1640,8 @@ namespace qcodex::asset_readers::ff25::native {
                             blocked_source->gate == "native_map23949.scattering_frame_inputs" ||
                             blocked_source->gate == "native_map_world_ready.mfp_frame_inputs") {
                             resolution.code = "native_scene_composition_frame_inputs_unavailable";
-                        } else if (blocked_source->gate == "native_9a5d5b.frame_mode" ||
+                        } else if (blocked_source->gate == "native_optical.colour_frame_mode" ||
+                            blocked_source->gate == "native_9a5d5b.frame_mode" ||
                             blocked_source->gate == "native_1ef018.frame_mode" ||
                             blocked_source->gate == "native_map032e7d.frame_mask" ||
                             blocked_source->gate == "native_map757444.frame_mask" ||
@@ -1565,7 +1659,10 @@ namespace qcodex::asset_readers::ff25::native {
                             blocked_source->gate == "native_mapbb7ca.frame_response" ||
                             blocked_source->gate == "native_mapfb597a.frame_response") {
                             resolution.code = "native_frame_mode_inputs_unavailable";
-                        } else if (blocked_source->gate == "native_character_optical.volume_overrides") {
+                        } else if (blocked_source->gate == "native_model.uv_displacement_frame") {
+                            resolution.code = "native_material_uv_frame_inputs_unavailable";
+                        } else if (blocked_source->gate == "native_character_optical.volume_overrides" ||
+                            blocked_source->gate == "native_optical.colour_volume") {
                             resolution.code = "native_optical_volume_inputs_unavailable";
                         } else {
                             resolution.code = candidate == 3u ? "native_dbb90_camo_inputs_unavailable"

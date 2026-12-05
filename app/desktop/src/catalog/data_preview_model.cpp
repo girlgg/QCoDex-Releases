@@ -477,6 +477,10 @@ namespace qcodex::desktop {
             if (std::holds_alternative<asset::DataLocalLink>(item->value) && !name) {
                 return QStringLiteral("local_link");
             }
+            if (const auto *ref = std::get_if<std::shared_ptr<const asset::AssetRef>>(&item->value);
+                !name && ref && *ref && !(*ref)->asset_id.empty()) {
+                return QStringLiteral("asset_link");
+            }
             if (const auto *target = navigation_target(*item)) {
                 return std::holds_alternative<std::shared_ptr<const asset::DataTable>>(target->value)
                     ? QStringLiteral("table")
@@ -577,6 +581,18 @@ namespace qcodex::desktop {
         const auto *item = value_at(row, column);
         const auto action = data(index(row, column), action_role).toString();
         if (!item || action.isEmpty()) {
+            return;
+        }
+        if (action == QStringLiteral("asset_link")) {
+            diagnostics::Failure failure;
+            if (!source->lease || !source->lease->verify(failure)) {
+                emit fieldReadFailed(failure.code.empty()
+                        ? qtTrId("ui.DataPreview.unavailable")
+                        : QString::fromStdString(localization::render(failure.message, "en")));
+                return;
+            }
+            const auto ref = std::get<std::shared_ptr<const asset::AssetRef>>(item->value);
+            emit referencedAssetRequested(*ref);
             return;
         }
         if (action == QStringLiteral("expand") || action == QStringLiteral("collapse")) {

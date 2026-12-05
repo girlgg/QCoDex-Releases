@@ -5,7 +5,8 @@ bool qcm_has_model_layer_uv(uint layer) {
 }
 
 /** @brief 对模型采样采用提供方核验的坐标和变换；也承担旧程序的压缩 UV 输入。 */
-qcm_F323Uv qcm_local_layer_uv(uint4 words, uint4 r89, Surface s, uint layer, float2 file_uv) {
+qcm_F323Uv qcm_local_layer_uv(uint4 words, uint4 r89, Surface s, uint layer, float2 file_uv,
+    float2 displacement = 0.0, bool use_material_time = false) {
     const bool override_offset = (words.y & 0x01000000u) != 0u && (params.preview_instance_flags & 4u) != 0u;
     if (override_offset) {
         words.w = f32tof16(params.preview_instance_uv_offset.x)
@@ -19,8 +20,9 @@ qcm_F323Uv qcm_local_layer_uv(uint4 words, uint4 r89, Surface s, uint layer, flo
         const float2 source_uv = scale_angle.w != 0.0 ? s.uv_layers[1] : s.uv;
         const float2 offset = override_offset
             ? float2(f16tof32(words.w & 65535u), f16tof32(words.w >> 16u)) : offset_stretch.xy;
-        return qcm_f323_uv_values(source_uv, offset, scale_angle.xy, scale_angle.z,
-            offset_stretch.zw, rates.xy, rates.z);
+        const float time = use_material_time ? frame.map_time.z : params.uv_time;
+        return qcm_f323_uv_values(source_uv + displacement, offset, scale_angle.xy, scale_angle.z,
+            offset_stretch.zw, rates.xy, rates.z, time);
     }
-    return qcm_f323_uv(words, r89, file_uv, 0u, 0u);
+    return qcm_f323_uv(words, r89, file_uv + displacement, 0u, 0u);
 }

@@ -33,8 +33,10 @@ namespace qcodex::asset_readers {
     /**
      * @brief 创建提供方组装图实现，借用目录服务。
      */
-    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(
-        const catalog::Service &, std::shared_ptr<cache::ICache>);
+    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(const catalog::Service &,
+        const composition::ICharacters &,
+        const composition::IWeapons &,
+        std::shared_ptr<cache::ICache>);
     /** @brief 创建串行来源定义读取能力，原生准备的寿命只覆盖当前来源。 */
     std::unique_ptr<composition::IDefinitions> make_definitions(
         const catalog::Service &, const assets::SourceService &, std::shared_ptr<cache::ICache> memory);

@@ -208,7 +208,6 @@ back = "ready"
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["6d2a203ae62b4f09"]
 view = "linear"
 required = true
 

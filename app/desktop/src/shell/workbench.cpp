@@ -9,6 +9,7 @@
 #include "dock_controller.hpp"
 #include "viewport_preferences.hpp"
 #include "download_preferences.hpp"
+#include "update_controller.hpp"
 #include "tasks/transfer_tasks.hpp"
 #include "catalog/catalog_controller.hpp"
 #include "sequence/sequence_controller.hpp"
@@ -32,6 +33,7 @@ namespace qcodex::desktop {
         Preferences &preferences,
         ViewportPreferences &viewport_preferences,
         DownloadPreferences &downloads,
+        UpdateController &updater,
         DockController &dock,
         QObject *master_inspector,
         QObject *source_navigation,
@@ -59,6 +61,7 @@ namespace qcodex::desktop {
             {QStringLiteral("preferences"), QVariant::fromValue(&preferences)},
             {QStringLiteral("viewportPreferences"), QVariant::fromValue(&viewport_preferences)},
             {QStringLiteral("downloadPreferences"), QVariant::fromValue(&downloads)},
+            {QStringLiteral("updates"), QVariant::fromValue(&updater)},
             {QStringLiteral("transferTasks"), QVariant::fromValue(&tasks)},
             {QStringLiteral("applicationVersion"), version},
             {QStringLiteral("catalogController"), QVariant::fromValue(catalog)},

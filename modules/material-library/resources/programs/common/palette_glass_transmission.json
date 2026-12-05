@@ -9,6 +9,7 @@
     "blend": "scene_composite",
     "source": "palette_glass_transmission.hlsl",
     "vertex_entry": "palette_glass_vertex",
+    "libs": ["placed_tangent_basis", "weathering_projection"],
     "ray_surface": false,
     "ray_coverage": false,
     "ray_transmission": false,
@@ -21,13 +22,25 @@
       {"name": "constant_tint", "type": "vec4f", "default": [0, 0, 0, 0]},
       {"name": "vertex_alpha_tint", "type": "vec4f", "default": [0, 0, 0, 0]},
       {"name": "local_normal_all_uvs", "type": "u32", "default": 0},
-      {"name": "deposit_response", "type": "u32", "default": 1}
+      {"name": "deposit_response", "type": "u32", "default": 1},
+      {"name": "weather_enabled", "type": "u32", "default": 0, "required": false},
+      {"name": "weather_uv_scales", "type": "vec2f", "default": [1, 1], "required": false},
+      {"name": "weather_tint", "type": "vec4f", "default": [0, 0, 0, 0], "required": false},
+      {"name": "weather_normal_range", "type": "vec2f", "default": [0, 1], "required": false},
+      {"name": "weather_polynomial", "type": "vec4f", "default": [0, 0, 0, 0], "required": false},
+      {"name": "weather_height", "type": "vec2f", "default": [0, 1], "required": false},
+      {"name": "weather_coverage_range", "type": "vec2f", "default": [0, 1], "required": false},
+      {"name": "weather_mask_bias", "type": "f32", "default": 0, "required": false},
+      {"name": "weather_normal_strength", "type": "f32", "default": 0, "required": false}
     ],
     "texture": [
       {"name": "deposit_mask", "required": false, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
       {"name": "film_map", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
       {"name": "glass_normal", "required": true, "view": "native", "default": [0.5, 0.5, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
-      {"name": "detail_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
+      {"name": "detail_mask", "required": true, "view": "native", "default": [0, 0, 0, 0], "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "weather_noise", "required": false, "view": "native", "default": [0, 0, 0, 1], "sampler_share_with": "film_map"},
+      {"name": "weather_mask", "required": false, "view": "native", "default": [1, 1, 1, 1], "sampler_share_with": "film_map"},
+      {"name": "weather_surface", "required": false, "view": "native", "default": [0, 0.5, 0.5, 0.5], "sampler_share_with": "film_map"}
     ]
   }
 }

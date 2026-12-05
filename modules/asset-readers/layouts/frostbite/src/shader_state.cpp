@@ -8,6 +8,38 @@
 namespace qcodex::asset_readers::frostbite {
     namespace {
         constexpr std::size_t record_size = 168;
+
+        /** @brief 仅接受原始 Mesh:MirroredTransform 布尔节点及同一技术中的两个直接终端。 */
+        bool shader_mirror_pair(View body, View record, View terminals, const ShaderMirrorPair &pair) {
+            const auto array = [&](std::size_t offset, std::uint32_t count, std::size_t width) -> View {
+                const auto at = little<std::uint64_t>(record, offset + 4);
+                const auto size = count * width;
+                if (little<std::uint32_t>(record, offset) != count || !contains(body, at, size)) {
+                    return {};
+                }
+                return body.subspan(at, size);
+            };
+            constexpr std::array<std::uint8_t, 16> mirror_header{
+                0x25, 0xaf, 0x7a, 0x7b, 0x95, 0xe2, 0x38, 0x7f, 0x88, 0x7d, 0xab, 0xcf, 0x01, 0x00, 0x72, 0xff};
+            constexpr std::array<std::uint8_t, 6> mirror_node{0, 0, 0, 0, 2, 0};
+            constexpr std::uint64_t false_hash = 0x9fb90f4522946eaf;
+            constexpr std::uint64_t true_hash = 0x413c0c632187597b;
+            const auto hashes = array(72, 2, 8);
+            const auto children = array(84, 2, 2);
+            if (terminals.size() != 16 || !std::ranges::equal(array(48, 1, 16), mirror_header) ||
+                !std::ranges::equal(array(60, 1, 6), mirror_node) || hashes.empty() || children.empty()) {
+                return false;
+            }
+            const auto false_index = little<std::uint64_t>(hashes, 0) == false_hash ? 0u : 1u;
+            const auto true_index = 1u - false_index;
+            const auto false_child = little<std::uint16_t>(children, 2 * false_index);
+            const auto true_child = little<std::uint16_t>(children, 2 * true_index);
+            return little<std::uint64_t>(hashes, 8 * false_index) == false_hash &&
+                little<std::uint64_t>(hashes, 8 * true_index) == true_hash && false_child >= 0x8000u &&
+                false_child <= 0x8001u && true_child >= 0x8000u && true_child <= 0x8001u &&
+                little<std::uint64_t>(terminals, 8u * (false_child & 1u)) == pair.regular &&
+                little<std::uint64_t>(terminals, 8u * (true_child & 1u)) == pair.mirrored;
+        }
     }
 
     bool ContentRead::shader_resource(const asset::AssetRef &owner,
@@ -88,7 +120,8 @@ namespace qcodex::asset_readers::frostbite {
         std::set<std::uint64_t> &permutations,
         asset::AssetRef &state_owner,
         diagnostics::Failure &failure,
-        std::uint64_t required_collection) {
+        std::uint64_t required_collection,
+        std::span<const ShaderMirrorPair> mirror_pairs) {
         if (stop().stop_requested()) {
             failure = diagnostics::cancellation_failure();
             return false;
@@ -174,6 +207,14 @@ namespace qcodex::asset_readers::frostbite {
                 const auto value = little<std::uint64_t>(bytes, terminal_offset + j * 8);
                 if (!value) {
                     return invalid_content(failure, "Frostbite ShaderState contains a null terminal program");
+                }
+                const auto pair = std::ranges::find(mirror_pairs, value, &ShaderMirrorPair::mirrored);
+                if (pair != mirror_pairs.end() &&
+                    !shader_mirror_pair(bytes.first(state.body_size),
+                        record,
+                        bytes.subspan(terminal_offset, std::size_t{terminals} * 8),
+                        *pair)) {
+                    return unavailable_content(failure, "Frostbite material has an unverified mirrored transform selector");
                 }
                 selected.insert(value);
             }

@@ -1309,7 +1309,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         constexpr std::string_view model_uv_field = "model_layer_uv";
-        if (packet.uses_model_half_uv_scale() &&
+        if (packet.uses_half_layer_uv_scale() &&
             std::ranges::any_of(materials::declarations::items(schema, "param"), [](const auto &parameter) {
                 return parameter.contains("name") && parameter.at("name").is_string() &&
                     parameter.at("name").get_string() == model_uv_field;

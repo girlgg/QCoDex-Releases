@@ -7,6 +7,7 @@
 #include "material_evidence.hpp"
 #include <qcodex/asset/material.hpp>
 #include <qcodex/asset/model.hpp>
+#include <qcodex/asset/model_source.hpp>
 #include <qcodex/asset/scene.hpp>
 #include <qcodex/material/program_inputs.hpp>
 #include <set>
@@ -15,11 +16,13 @@ namespace qcodex::asset_readers::ff25::native {
     // Values are document-local indices; only this provider interprets native fields.
     class MaterialReader final {
     public:
+        /// @brief 原生材质读取器。export_materials 存在时，按本次 Appearance 的定义索引写入原始导出字段。
         MaterialReader(const fastfile::PackageGraph &graph,
             std::stop_token stop,
             const qcodex::material::IProgramInputsResolver &programs,
-            ShaderReader *shaders = nullptr)
-            : graph(graph), stop(stop), programs(programs), shaders(shaders) {}
+            ShaderReader *shaders = nullptr,
+            std::vector<asset::MaterialSourceData> *export_materials = nullptr)
+            : graph(graph), stop(stop), programs(programs), shaders(shaders), export_materials(export_materials) {}
         bool material(fastfile::zone::View, std::uint32_t &operation_output, diagnostics::Failure &operation_failure);
         /** @brief 天空材质的原始采样输入。序列路径从对象绑定读取图像。 */
         struct SkyProgram {
@@ -103,6 +106,11 @@ namespace qcodex::asset_readers::ff25::native {
             bool include_images = false);
         std::vector<material_evidence::ImageInspection> inspection_images() const;
         bool copy(View, std::size_t, fastfile::Bytes &operation_output, diagnostics::Failure &operation_failure) const;
+        /// @brief 从同一次读取的原始字段及已绑定图像表记录一个导出材质。
+        bool record_export_material(const asset::MaterialData &,
+            const material_evidence::MaterialSnapshot &,
+            std::optional<View> image_refs,
+            diagnostics::Failure &) const;
         bool array_view(
             View, std::size_t, std::size_t, View &operation_output, diagnostics::Failure &operation_failure) const;
         bool array_bytes(View,
@@ -137,6 +145,7 @@ namespace qcodex::asset_readers::ff25::native {
         asset::AppearanceData result;
         std::map<View, std::uint32_t> materials, images;
         ShaderReader *shaders;
+        std::vector<asset::MaterialSourceData> *export_materials;
         std::map<fastfile::Bytes, std::vector<View>> shader_sources;
         /// @brief 由真实 model 槽调用建立的普通三角形准备域；原始读取不据此启动程序准备。
         std::set<std::uint32_t> ordinary_model_materials;

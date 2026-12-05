@@ -5,7 +5,9 @@
 #include <qcodex/asset/asset_ref.hpp>
 #include <qcodex/asset/diagnostic.hpp>
 #include <memory>
+#include <numbers>
 #include <span>
+#include <variant>
 
 namespace qcodex::asset {
     using SceneTransform = std::array<float, 16>;
@@ -280,6 +282,157 @@ namespace qcodex::asset {
             });
         }
     };
+    /** @brief 原剖面的浅水模拟投影开关及调制输入。 */
+    struct SceneWaterProjectedFoam {
+        /// @brief WaterVis 图像坐标使用的地图 XY 倍率。作者关闭投影时缺失。
+        std::optional<float> world_frequency;
+        /// @brief 原水剖面选中的 WaterVis，来源无法冻结时缺失。
+        std::optional<AssetRef> configuration;
+        /// @brief WaterVis 原图像槽是否声明了图像。
+        bool image_declared = false;
+        /// @brief 已冻结的调制图在 SceneWaterOptics::projected_foam_masks 中的索引。
+        std::optional<std::uint32_t> texture;
+
+        bool valid() const {
+            return (!world_frequency || std::isfinite(*world_frequency)) &&
+                (!configuration || (world_frequency && !configuration->asset_id.empty())) &&
+                (!image_declared || configuration.has_value()) && (!texture || image_declared);
+        }
+    };
+    /** @brief 原水剖面参与近处顶点泡沫权重计算的输入。 */
+    struct SceneWaterVertexFoam {
+        /// @brief 分别乘以原波形响应的补值并相加的倍率与偏置。无波时只剩偏置。
+        Vec2 wave_response_scale_bias{};
+        /// @brief 为 true 时，当前剖面还乘以光学遮罩的补值。
+        bool multiply_inverse_mask = false;
+        /// @brief 为 true 时，原计算在加权前将单剖面的仿射响应限制到 [0, 1]。
+        bool clamp_profile_response = false;
+        /// @brief 原波峰窗口左右两段占一个完整波周期的宽度。旧归档缺失。
+        std::optional<Vec2> crest_phase_widths;
+        /// @brief 原泡沫基态平滑度。未核验的来源或旧归档缺失。
+        std::optional<float> surface_smoothness;
+
+        bool valid() const {
+            const auto finite = [](float value) {
+                return std::isfinite(value);
+            };
+            return std::ranges::all_of(wave_response_scale_bias, finite) &&
+                (!crest_phase_widths || std::ranges::all_of(*crest_phase_widths, finite)) &&
+                (!surface_smoothness || finite(*surface_smoothness));
+        }
+    };
+    /** @brief 一个原局部泡沫图像槽的声明和已冻结图像。 */
+    struct SceneWaterLocalFoamImage {
+        bool declared = false;
+        /// @brief 指向所属图像池的索引。声明后的加载失败保留空索引。
+        std::optional<std::uint32_t> texture;
+        /// @brief 空槽按原渲染器选择代码图像。即使源图未能读取也保留所选分支。
+        bool code_image_selected = false;
+
+        /** @brief 检查已选来源与已冻结图像的关系。 */
+        bool valid(bool has_configuration) const {
+            const bool selected = declared || code_image_selected;
+            return !(declared && code_image_selected) && (!selected || has_configuration) && (!texture || selected);
+        }
+    };
+    /** @brief 原剖面 bit 2 启用的局部动画输入。原时间和地图坐标均使用来源单位。 */
+    struct SceneWaterLocalFoamMotion {
+        /// @brief 原局部红色遮罩和粗方向图各自乘在地图 XY 上的频率。
+        Vec2 mask_direction_frequency{};
+        /// @brief 原坐标偏移、方向图 B 振幅及原水块流向参与运动的各自系数。
+        float coordinate_offset_scale = 0, direction_strength = 0, tile_flow_mix = 0;
+        /// @brief 原双相位速度、周期、频率与附加相位扰动频率。
+        float phase_speed = 0, phase_period = 0, phase_frequency = 0, phase_variation_frequency = 0;
+        /// @brief 局部红色响应及其视线驱动量的原仿射系数。
+        Vec2 mask_scale_bias{}, drive_scale_bias{};
+        std::optional<AssetRef> configuration;
+        /// @brief 主泡沫遮罩在 projected_foam_masks 中，与浅水调制读取同一原 WaterVis 槽。
+        SceneWaterLocalFoamImage animated_mask;
+        /// @brief 粗方向图在 local_foam_images 中。
+        SceneWaterLocalFoamImage direction;
+
+        bool valid() const {
+            const std::array scalars{coordinate_offset_scale, direction_strength, tile_flow_mix, phase_speed,
+                phase_period, phase_frequency, phase_variation_frequency};
+            const auto finite = [](float value) {
+                return std::isfinite(value);
+            };
+            return std::ranges::all_of(scalars, finite) && std::ranges::all_of(mask_direction_frequency, finite) &&
+                std::ranges::all_of(mask_scale_bias, finite) && std::ranges::all_of(drive_scale_bias, finite) &&
+                (!configuration || !configuration->asset_id.empty()) && animated_mask.valid(configuration.has_value()) &&
+                direction.valid(configuration.has_value());
+        }
+    };
+    /** @brief 原水面片段 bit 6 启用的细节覆盖输入，使用主遮罩动画的采样坐标。 */
+    struct SceneWaterLocalFoamDetail {
+        /// @brief 原两轴采样频率，乘在局部动画的两组相位坐标上。
+        Vec2 uv_scale{};
+        /// @brief 边沿判定的原宽度与幂指数，以及帧淡出之后的剖面倍率。
+        Vec2 edge_width_power{};
+        float coverage_scale = 0;
+        /// @brief 原 WaterVis 配置和局部泡沫图像池中的单张细节图。
+        std::optional<AssetRef> configuration;
+        SceneWaterLocalFoamImage image;
+        /// @brief R 的仿射倍率、偏置及 G/A 的坡度倍率，来自原图描述符的低三个字节。
+        std::optional<Vec3> red_scale_bias_slope;
+
+        bool valid() const {
+            const auto finite = [](float value) {
+                return std::isfinite(value);
+            };
+            return std::ranges::all_of(uv_scale, finite) && std::ranges::all_of(edge_width_power, finite) &&
+                finite(coverage_scale) && (!configuration || !configuration->asset_id.empty()) &&
+                image.valid(configuration.has_value()) && image.texture.has_value() == red_scale_bias_slope.has_value() &&
+                (!red_scale_bias_slope || std::ranges::all_of(*red_scale_bias_slope, finite));
+        }
+    };
+    /** @brief 原片段泡沫的基础覆盖和局部动画声明。旧归档可缺失整项。 */
+    struct SceneWaterLocalFoam {
+        bool animation_enabled = false;
+        /// @brief 分别作用于水体原深度输入和基底纹理响应，然后与顶点泡沫解码值合并。
+        Vec2 depth_coverage_scale_bias{}, texture_coverage_scale_bias{};
+        /// @brief 原剖面 bit 3 启用时的覆盖重映射宽度。
+        std::optional<float> coverage_remap_width;
+        /// @brief 作者启用且原系数有效时存在，图像的来源和绑定状态独立保留。
+        std::optional<SceneWaterLocalFoamMotion> motion;
+        /// @brief 原剖面 bit 6 在主遮罩后启用细节覆盖。缺失表示未核验或此片段没有该分支。
+        std::optional<bool> detail_coverage_enabled;
+        /// @brief 已读取的细节采样参数和图像来源。旧归档可能只知道作者开关。
+        std::optional<SceneWaterLocalFoamDetail> detail;
+
+        bool valid() const {
+            const auto finite = [](float value) {
+                return std::isfinite(value);
+            };
+            return std::ranges::all_of(depth_coverage_scale_bias, finite) &&
+                std::ranges::all_of(texture_coverage_scale_bias, finite) &&
+                (!coverage_remap_width || finite(*coverage_remap_width)) &&
+                (!motion || (animation_enabled && motion->valid())) &&
+                (!detail || (detail_coverage_enabled.value_or(false) && detail->valid()));
+        }
+    };
+    /** @brief 原剖面的泡沫表面响应，按原帧泡沫权重与基态混合。 */
+    struct SceneWaterFoamResponse {
+        /// @brief 未启用原色图时参与混合的线性色和反射率。
+        Vec3 constant_color{};
+        float constant_reflectance = 0;
+        /// @brief 原色图 mip 0 的归一化纵坐标，缺失表示当前剖面不走已核验的色图分支。
+        std::optional<float> texture_row;
+        /// @brief 已核验的逐层调制声明。旧归档未保存该声明。
+        std::optional<SceneWaterProjectedFoam> projected;
+        /// @brief 已由近水面计算程序核验的原顶点参数。旧归档或未知版式可缺失。
+        std::optional<SceneWaterVertexFoam> vertex;
+        /// @brief 已由原片段程序核验的局部泡沫来源和混合输入。
+        std::optional<SceneWaterLocalFoam> local;
+
+        bool valid() const {
+            return std::isfinite(constant_reflectance) && (!texture_row || std::isfinite(*texture_row)) &&
+                (!projected || projected->valid()) && (!vertex || vertex->valid()) && (!local || local->valid()) &&
+                std::ranges::all_of(constant_color, [](float channel) {
+                    return std::isfinite(channel);
+                });
+        }
+    };
     /** @brief 原水面材质剖面中参与分配漫反射与镜面反射的作者输入。 */
     struct SceneWaterSurfaceResponse {
         Vec3 color{};
@@ -294,6 +447,8 @@ namespace qcodex::asset {
         Vec2 texture_reflectance{};
         /// @brief 原平滑度及视深修正。旧归档缺少这些字段时不启用角度查表。
         std::optional<SceneWaterSmoothness> smoothness;
+        /// @brief 由对应原生程序布局验证的第二组表面输入。缺失时无法从此归档确认泡沫响应。
+        std::optional<SceneWaterFoamResponse> foam;
 
         bool valid() const {
             return std::isfinite(reflectance) &&
@@ -306,7 +461,8 @@ namespace qcodex::asset {
                 return std::isfinite(channel);
             }) &&
                 (!color_configuration || !color_configuration->asset_id.empty()) &&
-                (!color_texture || (textured && color_configuration)) && (!smoothness || smoothness->valid());
+                (!color_texture || (textured && color_configuration)) && (!smoothness || smoothness->valid()) &&
+                (!foam || (foam->valid() && foam->texture_row.has_value() == textured));
         }
     };
     /** @brief 原始水面 Gerstner 波分量。长度使用地图单位，相位使用弧度。 */
@@ -354,15 +510,69 @@ namespace qcodex::asset {
             });
         }
     };
+    /** @brief 普通水面顶点程序从剖面选择的波幅响应。 */
+    struct SceneWaterWaveResponse {
+        /// @brief 相机淡出的起点与终点，单位为原地图单位。
+        Vec2 distance{};
+        /// @brief 正值乘原瓦片水深后限制垂直位移，水平位移仍沿原波方向。
+        float vertical_depth_scale = 0.0f;
+        /// @brief 原剖面 bit 8 使幅度另外乘光学遮罩的补值。
+        bool multiply_inverse_mask = false;
+
+        bool valid() const {
+            return std::isfinite(distance[0]) && std::isfinite(distance[1]) && distance[0] >= 0.0f &&
+                distance[1] > distance[0] && std::isfinite(vertical_depth_scale);
+        }
+    };
+    /** @brief 原水面薄膜厚度的逐剖面输入。 */
+    struct SceneWaterThinFilm {
+        /// @brief 原遮罩或瓦片深度红通道的乘数与偏移。
+        Vec2 scale_bias{};
+        /// @brief 原地图 XY 到重复采样 UV 的倍率。
+        float world_frequency = 0;
+        /// @brief 实际选中的 WaterVis 来源和 SceneWaterOptics 中的遮罩索引。
+        std::optional<AssetRef> configuration;
+        std::optional<std::uint32_t> texture;
+        /// @brief WaterVis 的空槽选择安装分区内的原单纹素图。
+        bool code_image_selected = false;
+        /// @brief 直接将仿射项应用于瓦片深度。缺省先对剖面遮罩求值，再乘瓦片深度。
+        bool tile_depth_affine = false;
+
+        /** @brief 判断原厚度仿射项是否恒为零。 */
+        bool enabled() const {
+            return scale_bias[0] != 0.0f || scale_bias[1] != 0.0f;
+        }
+
+        /** @brief 判断剖面已具备薄膜输入，瓦片水深和查表由场景准备另行核验。 */
+        bool source_ready() const {
+            return enabled() && (tile_depth_affine || texture.has_value());
+        }
+
+        /** @brief 校验系数与冻结的遮罩来源。 */
+        bool valid() const {
+            return std::isfinite(scale_bias[0]) && std::isfinite(scale_bias[1]) && std::isfinite(world_frequency) &&
+                (!configuration || !configuration->asset_id.empty()) &&
+                ((!texture && !code_image_selected) || configuration) &&
+                (!tile_depth_affine || (!texture && !configuration && !code_image_selected && world_frequency == 0.0f));
+        }
+    };
     /** @brief 原水动态表中的光学系数及可查验的表面响应输入。 */
     struct SceneWaterOpticalProfile {
         float phase = 0;
         Vec3 scattering{}, absorption{};
         std::optional<SceneWaterSurfaceResponse> surface_response;
+        /// @brief 原基态和三个距离层对共享表面数组的层坐标。保留原浮点输入。
+        std::optional<std::array<float, 4>> base_surface_layers;
+        /// @brief 基态和三个距离层的原纹理 alpha 仿射系数，顺序与层坐标一致。
+        std::optional<std::array<Vec2, 4>> base_surface_alpha_scale_bias;
         /// @brief 原剖面顺序的波分量。空表表示作者未声明波分量，缺失表示归档或原始输入未能确认。
         std::optional<std::vector<SceneWaterWave>> waves;
         /// @brief 已查验配置声明的基态流向法线输入。
         std::optional<SceneWaterMovingNormal> moving_normal;
+        /// @brief 已核验的普通视图波幅曲线及原剖面深度系数。旧归档可缺失。
+        std::optional<SceneWaterWaveResponse> wave_response;
+        /// @brief 只有已核验的剖面布局具有原薄膜输入。零厚度系数保留为作者关闭。
+        std::optional<SceneWaterThinFilm> thin_film;
 
         bool valid() const {
             const auto channel = [](float x) {
@@ -371,13 +581,70 @@ namespace qcodex::asset {
             return std::isfinite(phase) && std::abs(phase) <= 1 && std::ranges::all_of(scattering, channel) &&
                 std::ranges::all_of(absorption, channel) && (!surface_response || surface_response->valid()) &&
                 (!waves || (waves->size() <= 5 && std::ranges::all_of(*waves, &SceneWaterWave::valid))) &&
-                (!moving_normal || moving_normal->valid());
+                (!wave_response || (waves && !waves->empty() && wave_response->valid())) &&
+                (!base_surface_layers || std::ranges::all_of(*base_surface_layers, [](float layer) {
+                    return std::isfinite(layer);
+                })) &&
+                (!base_surface_alpha_scale_bias ||
+                    (base_surface_layers && std::ranges::all_of(*base_surface_alpha_scale_bias, [](const Vec2 &band) {
+                         return std::isfinite(band[0]) && std::isfinite(band[1]);
+                     }))) &&
+                (!moving_normal || moving_normal->valid()) && (!thin_film || thin_film->valid());
         }
     };
     /** @brief 作者的水光学层。索引分别指向同一批次的 profile 表和原遮罩资源。 */
     struct SceneWaterOpticalLayer {
         std::uint32_t profile = 0, mask = 0, layer = 0;
     };
+    /** @brief 普通水面帧的原基态表面数组或提供方已核验的空 World 槽代码图。 */
+    struct SceneWaterBaseSurface {
+        bool declared = false;
+        /// @brief 原二维数组或代码图像在 mip 0 的完整来源和载荷。
+        std::optional<SceneWaterImage> texture;
+        /// @brief 所选来源无法读取时保存源诊断。
+        std::optional<DataDiagnostic> diagnostic;
+        /// @brief 原空 World 槽由片段参数绑定器选中代码图像。
+        bool code_image_selected = false;
+
+        /// @brief 检查原基态数组保留供片段采样的 mip 0 全部层。
+        static bool valid_image(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2_array &&
+                image.width != 0 && image.height != 0 && image.depth == 1 && image.array_layers != 0 &&
+                image.selected_mip == 0 && image.mip_count != 0 && !image.native_payload().empty();
+        }
+
+        /** @brief 检查已核验的空槽代码图像为单层单纹素的 RGBA8 资源。 */
+        static bool valid_code_image(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 && image.width == 1 &&
+                image.height == 1 && image.depth == 1 && image.array_layers == 1 && image.selected_mip == 0 &&
+                (image.dxgi_format == 28 || image.dxgi_format == 29) && image.native_payload().size() == 4;
+        }
+
+        bool valid() const {
+            if (declared && code_image_selected) {
+                return false;
+            }
+            const bool selected = declared || code_image_selected;
+            return texture ? selected && !diagnostic && (declared ? valid_image(*texture) : valid_code_image(*texture))
+                           : selected == diagnostic.has_value();
+        }
+    };
+    /** @brief 以地图原坐标投影的静态日光遮挡深度。四叉树使用已解释的叶片参数和同一逆深度域。 */
+    struct SceneProjectedSunDepth {
+        AssetRef source;
+        std::array<std::array<float, 4>, 3> projection{};
+        std::uint32_t extent = 0, tile_extent = 0;
+        /// @brief 连续二维瓦片根表。每瓦片最多四个树头，索引 0 表示缺失。
+        std::vector<std::array<std::uint32_t, 4>> tiles;
+        /// @brief 树头保存首节点索引、深度缩放和偏移。节点保存四个子索引、常量叶或平面叶。
+        std::vector<std::array<std::uint32_t, 4>> nodes;
+        /// @brief 已替换根项的实际分区来源。未取得原运行状态的候选不进入集合。
+        std::vector<AssetRef> streaming_sources;
+        std::uint32_t streamed_roots = 0;
+    };
+
     /** @brief 来自源地图的动态照明表和各水瓦片使用的源遮罩。 */
     struct SceneWaterOptics {
         AssetRef source;
@@ -393,6 +660,61 @@ namespace qcodex::asset {
         std::optional<SceneWaterImage> hg_phase;
         /// @brief 原方向流使用的线性二维法线图及 mip 后缀。
         std::vector<SceneWaterImage> moving_normals;
+        /// @brief 浅水投影调制与局部动画共用的原 WaterVis 主遮罩，保留原 mip 链。
+        std::vector<SceneWaterImage> projected_foam_masks;
+        /// @brief 局部泡沫的原粗方向及细节图，保留从最高可读原级别开始的连续 mip。
+        std::vector<SceneWaterImage> local_foam_images;
+        /// @brief 局部泡沫使用的帧相位图，只有已核验原绑定时才冻结 mip 0。
+        std::optional<SceneWaterImage> local_foam_phase;
+        /// @brief 缺失表示旧快照。当前 World 的空槽保留独立声明状态。
+        std::optional<SceneWaterBaseSurface> base_surface;
+        /// @brief WaterVis 薄膜剖面遮罩及原 t36 查表。遮罩保留原连续 mip，查表仅用第零级。
+        std::vector<SceneWaterImage> thin_film_masks;
+        std::optional<SceneWaterImage> thin_film_lut;
+        /// @brief 水面按主光中心半角着色时，原常量缓冲发布的平滑度倍率。
+        std::optional<float> center_half_smoothness_scale;
+        /// @brief 与原方向光对齐的静态遮挡深度，保留到离屏和桌面帧共同使用。
+        std::optional<SceneProjectedSunDepth> static_sun_depth;
+
+        /// @brief 检查原相位图可直接作为线性二维纹理采样。
+        static bool valid_local_foam_phase(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 && !image.srgb &&
+                image.width != 0 && image.height != 0 && image.depth == 1 && image.array_layers == 1 &&
+                image.selected_mip == 0 && image.mip_count != 0 && !image.native_payload().empty();
+        }
+
+        /// @brief 检查当前光学剖面是否声明局部泡沫动画。
+        bool uses_local_foam_phase() const {
+            return std::ranges::any_of(profiles, [](const SceneWaterOpticalProfile &profile) {
+                return profile.surface_response && profile.surface_response->foam &&
+                    profile.surface_response->foam->local && profile.surface_response->foam->local->animation_enabled;
+            });
+        }
+    };
+    /** @brief 原瓦片水深图及其红通道转换。 */
+    struct SceneWaterTileDepth {
+        /// @brief 指向 SceneWater::depth_maps 的索引。仅在来源已冻结时有效。
+        std::optional<std::uint32_t> image;
+        /// @brief 纹理数组的原层号，代码图使用唯一的第零层。
+        std::uint32_t layer = 0;
+        /// @brief 把线性红通道转换为原水面程序深度值的乘数与偏移。
+        Vec2 scale_bias{1, 0};
+        /// @brief 原选择器走安装内代码图路径。
+        bool code_image = false;
+        /// @brief 图像或选层无法冻结的内容原因。
+        std::optional<DataDiagnostic> diagnostic;
+    };
+    /** @brief 水块引用的原岸线线段表区间。 */
+    struct SceneWaterShoreRange {
+        std::uint32_t first = 0, count = 0;
+    };
+    /** @brief 原水面的岸线距离衰减，线段和区间均采用原地图单位。 */
+    struct SceneWaterWaveShore {
+        /// @brief 波幅从零恢复到全幅的起止岸线距离。
+        Vec2 fade_distance{};
+        /// @brief 每行按 x0、y0、x1、y1 保存原地图平面内的线段端点。
+        std::vector<std::array<float, 4>> segments;
     };
     /** @brief 水面基态在地图坐标中的一个有覆盖纹理的水块。 */
     struct SceneWaterTile {
@@ -402,10 +724,18 @@ namespace qcodex::asset {
         std::optional<SceneWaterHeight> height;
         /// @brief 按原生表顺序的光学层，空表示当前水块只准备覆盖和高度。
         std::vector<SceneWaterOpticalLayer> optical_layers;
-        /// @brief 近网格静态岸线分支的波幅过渡区间，距离以原地图单位计。
+        /// @brief 普通近网格的默认波幅过渡区间，距离以原地图单位计。
         std::optional<Vec2> wave_fade_distance;
         /// @brief 原水块基态流向采样输入，缺失表示未准备到该输入。
         std::optional<SceneWaterFlow> flow;
+        /// @brief 原片段水深输入。顶点使用同一来源时也从此项取值，旧归档可缺失。
+        std::optional<SceneWaterTileDepth> depth;
+        /// @brief 顶点使用独立原水深时保留其来源与解码参数。若已声明且读取失败，诊断随原项保留。
+        std::optional<SceneWaterTileDepth> wave_depth;
+        /// @brief 该水块用来计算波幅衰减的原岸线线段区间。
+        std::optional<SceneWaterShoreRange> wave_shore;
+        /// @brief 薄膜厚度消费的第二路原水深图与解码系数。
+        std::optional<SceneWaterTileDepth> thin_film_depth;
     };
     /** @brief 由原始水体的覆盖与高度确定的静态参考数据。 */
     struct SceneWater {
@@ -422,10 +752,55 @@ namespace qcodex::asset {
         std::vector<SceneWaterImage> flow_maps;
         /// @brief 原 RG 流向值到地图流速的作者倍率，使用原渲染器的默认系数。
         std::optional<float> flow_velocity_scale;
-        /// @brief 原流向 mip 的基准宽度。缺失表示尚未核验原帧计算条件。
-        std::uint32_t flow_texture_extent = 0;
+        /// @brief WaterSystem 的原方形纹理基准尺寸，用于流向 mip 与基态高度求差。零表示旧快照缺失。
+        std::uint32_t texture_extent = 0;
         /// @brief 普通视图原移动法线的淡出起止距离，单位同地图坐标。
         std::optional<Vec2> moving_normal_distance;
+        /// @brief 水深图的原生 mip 链及冻结来源，供瓦片深度索引引用。
+        std::vector<SceneWaterImage> depth_maps;
+        /// @brief 原 WaterSystem 岸线表及普通视图默认衰减距离。
+        std::optional<SceneWaterWaveShore> wave_shore;
+
+        /** @brief 检查归档中的岸线输入及各水块引用仍可供顶点计算使用。 */
+        bool valid_wave_shore() const {
+            if (wave_shore) {
+                const auto &[distance, segments] = *wave_shore;
+                if (!std::isfinite(distance[0]) || !std::isfinite(distance[1]) || distance[0] < 0 ||
+                    distance[1] <= distance[0] || segments.empty() || segments.size() > UINT32_MAX ||
+                    !std::ranges::all_of(segments, [](const auto &segment) {
+                        return std::ranges::all_of(segment, [](float coordinate) {
+                            return std::isfinite(coordinate);
+                        });
+                    })) {
+                    return false;
+                }
+            }
+            return std::ranges::all_of(tiles, [&](const SceneWaterTile &tile) {
+                return !tile.wave_shore || (wave_shore && tile.wave_shore->count != 0 &&
+                    std::uint64_t(tile.wave_shore->first) + tile.wave_shore->count <= wave_shore->segments.size());
+            });
+        }
+
+        /** @brief 检查瓦片水深保留完整原二维 mip 及可读载荷。 */
+        static bool valid_depth_image(const ImageData &image) {
+            return (image.dimension == ImageDimension::d2 || image.dimension == ImageDimension::d2_array) &&
+                image.depth == 1 && image.array_layers != 0 && image.selected_mip == 0 && image.mip_count != 0 &&
+                image.native_mips().size() == image.mip_count && !image.native_payload().empty();
+        }
+
+        /** @brief 校验瓦片水深层号、系数及代码图选择。 */
+        bool valid_tile_depth(const SceneWaterTileDepth &depth) const {
+            if (!depth.image) {
+                return depth.diagnostic && !depth.diagnostic->code.empty();
+            }
+            if (depth.diagnostic || *depth.image >= depth_maps.size() || !std::isfinite(depth.scale_bias[0]) ||
+                !std::isfinite(depth.scale_bias[1])) {
+                return false;
+            }
+            const auto &texture = depth_maps[*depth.image];
+            return !texture.source.asset_id.empty() && depth.layer < texture.image.array_layers &&
+                (depth.code_image ? texture.constant_red() == 0 : valid_depth_image(texture.image));
+        }
 
         /** @brief 水面反射使用原 64×64 线性 RGBA8 或 RGBA16F 单 mip。 */
         static bool valid_environment_brdf(const SceneWaterImage &texture) {
@@ -435,6 +810,15 @@ namespace qcodex::asset {
                 image.width == 64 && image.height == 64 && image.depth == 1 && image.array_layers == 1 &&
                 image.mip_count == 1 && image.selected_mip == 0 && texel_bytes &&
                 image.native_payload().size() == 64 * 64 * texel_bytes;
+        }
+
+        /** @brief 确认薄膜查表保留原 64×64 BC7 sRGB 第零级。 */
+        static bool valid_thin_film_lut(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 && image.srgb &&
+                image.width == 64 && image.height == 64 && image.depth == 1 && image.array_layers == 1 &&
+                image.dxgi_format == 99 && image.mip_count == 7 && image.selected_mip == 0 &&
+                image.native_payload().size() == 4096;
         }
 
         /** @brief 方向散射表必须保留原 64×64×16 BC4 mip0 及其物理来源。 */
@@ -451,6 +835,24 @@ namespace qcodex::asset {
                 *first < image.mip_count && mips.size() == image.mip_count - *first && mips.front().level == *first &&
                 !image.native_payload().empty() &&
                 (image.dxgi_format == 28 || image.dxgi_format == 77 || image.dxgi_format == 98);
+        }
+
+        /** @brief 浅水投影使用隐式 LOD，校验留存的原二维 mip 链及来源。 */
+        static bool valid_projected_foam_mask(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 &&
+                image.selected_mip == 0 && image.mip_count != 0 &&
+                image.native_mips().size() == image.mip_count && !image.native_payload().empty();
+        }
+
+        /** @brief 检查供局部泡沫和薄膜隐式 LOD 采样的二维图像及连续原 mip。 */
+        static bool valid_local_foam_image(const SceneWaterImage &texture) {
+            const auto &image = texture.image;
+            const auto first = image.selected_mip;
+            const auto &mips = image.native_mips();
+            return !texture.source.asset_id.empty() && image.dimension == ImageDimension::d2 && first &&
+                *first < image.mip_count && mips.size() == image.mip_count - *first && mips.front().level == *first &&
+                !image.native_payload().empty();
         }
 
         /** @brief 校验使用中的光学层索引、UV 与原始数据来源。 */
@@ -479,23 +881,60 @@ namespace qcodex::asset {
                             [&](const SceneWaterOpticalProfile &profile) {
                 const auto &surface = profile.surface_response;
                 const auto &normal = profile.moving_normal;
+                const auto *local = surface && surface->foam && surface->foam->local ? &*surface->foam->local : nullptr;
+                const auto *motion = local && local->motion ? &*local->motion : nullptr;
+                const auto *detail = local && local->detail ? &*local->detail : nullptr;
                 return (!surface || !surface->color_texture ||
                            *surface->color_texture < optics->surface_colors.size()) &&
-                    (!normal || !normal->texture || *normal->texture < optics->moving_normals.size());
+                    (!surface || !surface->foam || !surface->foam->projected || !surface->foam->projected->texture ||
+                        *surface->foam->projected->texture < optics->projected_foam_masks.size()) &&
+                    (!motion || ((!motion->animated_mask.texture ||
+                                    *motion->animated_mask.texture < optics->projected_foam_masks.size()) &&
+                                    (!motion->direction.texture ||
+                                        *motion->direction.texture < optics->local_foam_images.size()))) &&
+                    (!detail || !detail->image.texture || *detail->image.texture < optics->local_foam_images.size()) &&
+                    (!normal || !normal->texture || *normal->texture < optics->moving_normals.size()) &&
+                    (!profile.thin_film || !profile.thin_film->texture ||
+                        *profile.thin_film->texture < optics->thin_film_masks.size());
             }) &&
                         std::ranges::all_of(optics->surface_colors,
                             [](const SceneWaterImage &texture) {
                 return !texture.source.asset_id.empty() && texture.image.selected_mip &&
                     texture.image.dimension == ImageDimension::d2 && !texture.image.native_payload().empty();
             }) && std::ranges::all_of(optics->moving_normals, valid_moving_normal) &&
+                        std::ranges::all_of(optics->projected_foam_masks, valid_projected_foam_mask) &&
+                        std::ranges::all_of(optics->local_foam_images, valid_local_foam_image) &&
+                        std::ranges::all_of(optics->thin_film_masks, valid_local_foam_image) &&
+                        (!optics->local_foam_phase || SceneWaterOptics::valid_local_foam_phase(*optics->local_foam_phase)) &&
+                        (!optics->base_surface || optics->base_surface->valid()) &&
+                        (!optics->center_half_smoothness_scale ||
+                            (std::isfinite(*optics->center_half_smoothness_scale) &&
+                                *optics->center_half_smoothness_scale >= 0.0f)) &&
                         (!optics->environment_brdf || valid_environment_brdf(*optics->environment_brdf)) &&
+                        (!optics->thin_film_lut || valid_thin_film_lut(*optics->thin_film_lut)) &&
                         (!optics->hg_phase || valid_hg_phase(*optics->hg_phase)) && std::isfinite(optics->mask_uv[0]) &&
                         std::isfinite(optics->mask_uv[1]) && std::ranges::any_of(tiles, [](const SceneWaterTile &tile) {
                 return !tile.optical_layers.empty();
             })));
         }
     };
-    /** @brief 两组原始场景记录一致确定的静态主方向光。 */
+    /** @brief 原始方向光的圆盘尺寸及直接镜面响应。 */
+    struct SceneDirectionalDisk {
+        /// @brief 光源圆盘的角半径，单位为弧度。
+        float angular_radius = 0;
+        /// @brief 作者给出的直接镜面响应倍率。
+        float specular_scale = 1;
+
+        bool operator==(const SceneDirectionalDisk &) const = default;
+
+        /** @brief 校验进入着色程序的有限角度和镜面倍率。 */
+        bool valid() const {
+            return std::isfinite(angular_radius) && angular_radius >= 0 &&
+                angular_radius <= std::numbers::pi_v<float> && std::isfinite(specular_scale) && specular_scale >= 0;
+        }
+    };
+
+    /** @brief 原始场景记录确定的静态主方向光。 */
     struct SceneDirectionalLight {
         AssetRef source;
         /// @brief 对应同一光照值的原始场景记录 ID。
@@ -507,15 +946,18 @@ namespace qcodex::asset {
         float intensity = 0;
         /// @brief 原始强度进入工作台相对辐亮度的倍率。场景快照同时保留未缩放的原始强度。
         float preview_radiance_scale = 1;
+        /// @brief 原始格式已核验的圆盘参数，未提供时保留既有方向光行为。
+        std::optional<SceneDirectionalDisk> disk;
 
         /// @brief 校验冻结来源、原始记录身份和可送入渲染的线性光照值。
         bool valid() const {
             const auto length = std::hypot(direction[0], direction[1], direction[2]);
             return !source.asset_id.empty() && !record_ids.empty() && std::isfinite(length) &&
                 std::abs(length - 1.0f) <= 0.01f && std::isfinite(intensity) && intensity >= 0 &&
-                std::isfinite(preview_radiance_scale) && preview_radiance_scale > 0 &&
+                std::isfinite(preview_radiance_scale) && preview_radiance_scale > 0 && (!disk || disk->valid()) &&
                 std::ranges::all_of(linear_rgb, [&](float channel) {
-                return std::isfinite(channel) && channel >= 0 && std::isfinite(channel * (intensity * preview_radiance_scale));
+                return std::isfinite(channel) && channel >= 0 &&
+                    std::isfinite(channel * (intensity * preview_radiance_scale));
             });
         }
     };
@@ -524,6 +966,10 @@ namespace qcodex::asset {
         std::uint16_t selector = 0;
         /// @brief 非零选择器无法冻结对应灯值时保持空并报告原因。
         std::optional<SceneDirectionalLight> light;
+        /// @brief 原环境行声明的太阳角直径，单位为度。旧归档或未核验的来源可缺失。
+        std::optional<float> sun_angular_diameter_degrees;
+        /// @brief 原太阳直射水面平滑度倍率，包含已核验的光源模式选择。
+        std::optional<float> water_sun_smoothness_scale;
     };
     /** @brief 与普通环境区域共用原始相机选择的静态方向光数据。 */
     struct SceneDirectionalLighting {
@@ -889,13 +1335,120 @@ namespace qcodex::asset {
     enum class SceneWeatherRainInterpolation : std::uint8_t {
         linear,
         step,
-        cubic
+        cubic,
+        cubic_segment
     };
-    /** @brief 降雨节点。三次多项式使用原始相位作为自变量，系数按次数降序排列。 */
+    /** @brief 降雨节点及其到后继节点的原始插值。 */
     struct SceneWeatherRainKnot {
         float phase = 0, value = 0;
         SceneWeatherRainInterpolation interpolation = SceneWeatherRainInterpolation::linear;
+        /// @brief cubic 保存原相位的降序系数。cubic_segment 保存局部相位的三项系数及区间宽度的倒数。
         std::array<float, 4> polynomial{};
+        /** @brief 在已选择的节点区间内，按原插值计算未饱和的采样值。
+         * @param[in] sample_phase 以原天气时钟归一化后的相位，范围为当前节点至后继节点。
+         * @param[in] next 相位大于当前节点的后继节点。
+         */
+        [[nodiscard]] float sample_segment(float sample_phase, const SceneWeatherRainKnot &next) const {
+            using Interpolation = SceneWeatherRainInterpolation;
+            switch (interpolation) {
+            case Interpolation::linear:
+                // MP bcd813f / SP bb5a10f 在节点间隔小于 0.001 时保持前值。
+                if (const float width = next.phase - phase; width >= 0.001f) {
+                    return value + (sample_phase - phase) / width * (next.value - value);
+                }
+                return value;
+            case Interpolation::step:
+                return value;
+            case Interpolation::cubic: {
+                // MP bcd8159 / SP bb5a129 按整条曲线的相位计算旧布局。
+                const float squared = sample_phase * sample_phase;
+                return squared * polynomial[0] * sample_phase + squared * polynomial[1] +
+                    sample_phase * polynomial[2] + polynomial[3];
+            }
+            case Interpolation::cubic_segment: {
+                // MP 0b500529–0b500552 先以该区间归一化，再加回左节点值。
+                const float local_phase = (sample_phase - phase) * polynomial[3];
+                return ((polynomial[0] * local_phase + polynomial[1]) * local_phase + polynomial[2]) *
+                    local_phase + value;
+            }
+            }
+            return value;
+        }
+    };
+    /** @brief 取原降雨首通道，使用端点延拓及区间自己的插值。空通道取零。 */
+    inline float sample_scene_weather_rain(std::span<const SceneWeatherRainKnot> knots, float phase) {
+        if (knots.empty()) {
+            return 0.f;
+        }
+        const auto next = std::ranges::upper_bound(knots, phase, {}, &SceneWeatherRainKnot::phase);
+        if (next == knots.begin()) {
+            return std::clamp(knots.front().value, 0.f, 1.f);
+        }
+        const auto &left = *std::prev(next);
+        return std::clamp(next == knots.end() ? left.value : left.sample_segment(phase, *next), 0.f, 1.f);
+    }
+    /** @brief 降水体在活动天气行中的来源，及可从天气时钟重放的降雨与积累。 */
+    struct SceneWeatherRegionRain {
+        static constexpr std::size_t steps = 128;
+        std::uint16_t volume = 0, cache_index = 0, accumulation_index = 0;
+        AssetRef rain_source, accumulation_source;
+        std::vector<SceneWeatherRainKnot> rain_knots;
+        /// @brief 从原状态重置后，按 1/128 相位步进得到的累计状态。只在发布帧时饱和及限制上限。
+        std::array<float, steps + 1> accumulation{};
+        /** @brief 原累计组图像或白图回退在二维页使用的投影。 */
+        struct Projection {
+            Vec2 extent, scale, offset;
+            float border = 1.f;
+            /// @brief 缺席表示原白图。存在时保存原 Image 的物理来源。
+            std::optional<AssetRef> image;
+
+            [[nodiscard]] bool valid() const {
+                const auto finite = [](const Vec2 &value) {
+                    return std::isfinite(value[0]) && std::isfinite(value[1]);
+                };
+                return finite(extent) && finite(scale) && finite(offset) && std::isfinite(border) &&
+                    (!image || !image->asset_id.empty());
+            }
+        };
+        /** @brief 原二维天气页输入。原位 0–1 与位 2 各自消耗覆盖。 */
+        struct NearestPage {
+            std::uint32_t layer_flags;
+            float base_wetness, puddle_amount;
+            std::optional<Projection> precipitation_projection;
+        };
+        std::optional<NearestPage> nearest_page;
+
+        [[nodiscard]] bool valid() const {
+            return !rain_source.asset_id.empty() && !accumulation_source.asset_id.empty() &&
+                (!nearest_page || (nearest_page->layer_flags <= 7u && std::isfinite(nearest_page->base_wetness) &&
+                    std::isfinite(nearest_page->puddle_amount) && (!nearest_page->precipitation_projection ||
+                        nearest_page->precipitation_projection->valid()))) &&
+                std::ranges::all_of(accumulation, [](float value) { return std::isfinite(value); }) &&
+                std::ranges::adjacent_find(rain_knots, std::ranges::greater_equal{}, &SceneWeatherRainKnot::phase) ==
+                    rain_knots.end() &&
+                std::ranges::all_of(rain_knots, [](const SceneWeatherRainKnot &knot) {
+                    return std::isfinite(knot.phase) && std::isfinite(knot.value) &&
+                        knot.interpolation <= SceneWeatherRainInterpolation::cubic_segment &&
+                        std::ranges::all_of(knot.polynomial, [](float value) { return std::isfinite(value); });
+                });
+        }
+
+        /** @brief 返回区域发布用降雨强度和积累，未施加像素空间权重。 */
+        [[nodiscard]] Vec2 sample(float phase) const {
+            if (!std::isfinite(phase)) {
+                return {};
+            }
+            const float sample_phase = std::clamp(phase, 0.f, 1.f);
+            const float position = sample_phase * static_cast<float>(steps);
+            const auto cell = static_cast<std::size_t>(position);
+            float amount = accumulation[cell];
+            if (cell < steps) {
+                const float blend = position - static_cast<float>(cell);
+                amount = (1.f - blend) * amount + blend * accumulation[cell + 1];
+            }
+            // MP 087a6734 饱和累计结果，0879d0aa–0879d0b7 在进入区域帧记录前限制上界。
+            return {sample_scene_weather_rain(rain_knots, sample_phase), std::clamp(amount, 0.f, 0.9f)};
+        }
     };
     /** @brief 从地图选出的表面降雨曲线。端点以外延续原端点值。 */
     struct SceneWeatherRainCurve {
@@ -910,7 +1463,7 @@ namespace qcodex::asset {
                 knots.end() &&
                 std::ranges::all_of(knots, [](const SceneWeatherRainKnot &knot) {
                 return std::isfinite(knot.phase) && std::isfinite(knot.value) &&
-                    knot.interpolation <= SceneWeatherRainInterpolation::cubic &&
+                    knot.interpolation <= SceneWeatherRainInterpolation::cubic_segment &&
                     std::ranges::all_of(knot.polynomial, [](float coefficient) {
                     return std::isfinite(coefficient);
                 });
@@ -1084,6 +1637,22 @@ namespace qcodex::asset {
                     *secondary_projection_image_index != 0xffff && secondary_projection->valid()));
         }
     };
+    /** @brief 可由原天气页累加的区域积水输入。 */
+    struct SceneWeatherVolumePuddleInput {
+        /// @brief 原区域积水强度。缺席表示归档只保留了覆盖位。
+        std::optional<float> amount;
+        /// @brief 即使贡献为零，该体仍可占用原 B 通道的基础覆盖额度。
+        bool claims_base = false;
+        /// @brief 使用三维格、优先级及首组投影计算区域覆盖。
+        bool spatial = false;
+        /// @brief 原首组投影的乘数通道。二维页可选 R、G 或 B，三维页可选 R 或 G。
+        std::optional<std::uint8_t> projection_channel;
+    };
+    /** @brief 原二维天气页的基底湿润和积水强度，及基底湿润的首图乘数通道。 */
+    struct SceneWeatherVolumeNearestWetness {
+        std::array<float, 2> amounts{};
+        std::optional<std::uint8_t> projection_channel;
+    };
     /** @brief 同一原天气行和原体序号的边界及空间天气槽声明。 */
     struct SceneWeatherVolume {
         SceneWeatherVolumeBounds bounds;
@@ -1091,10 +1660,24 @@ namespace qcodex::asset {
         float classified_layer_amount = 0.f, lower_layer_amount = 0.f;
         /// @brief 独立于实际帧页选择的来源参数。v103 及以前缺席。
         std::optional<SceneWeatherVolumeClassifiedInput> classified_input;
+        /// @brief 缺席表示原页生产方式未核验，或该区域需要未支持的投影采样。
+        std::optional<SceneWeatherVolumePuddleInput> puddle_input;
+        /// @brief 已核验原区域不参与运行时累计时的二维页 R 输入。
+        std::optional<SceneWeatherVolumeNearestWetness> nearest_wetness;
 
         [[nodiscard]] bool valid() const {
             return bounds.valid() && std::isfinite(classified_layer_amount) && std::isfinite(lower_layer_amount) &&
-                (!classified_input || classified_input->valid());
+                (!classified_input || classified_input->valid()) &&
+                (!nearest_wetness || (classified_input && puddle_input && !puddle_input->spatial &&
+                    std::isfinite(nearest_wetness->amounts[0]) && std::isfinite(nearest_wetness->amounts[1]) &&
+                    (!nearest_wetness->projection_channel || (*nearest_wetness->projection_channel <= 1 &&
+                        classified_input->projection_image_index != 0xffff)))) &&
+                (!puddle_input || (classified_input &&
+                    (!puddle_input->amount || std::isfinite(*puddle_input->amount)) &&
+                    (puddle_input->claims_base || (!puddle_input->spatial && puddle_input->amount == 0.f)) &&
+                    (!puddle_input->projection_channel || (puddle_input->amount && puddle_input->claims_base &&
+                        *puddle_input->projection_channel <= (puddle_input->spatial ? 1u : 2u) &&
+                        classified_input->projection_image_index != 0xffff))));
         }
     };
     /** @brief World 内一个原始天气行及可用于预览的表面天气输入。 */
@@ -1105,8 +1688,8 @@ namespace qcodex::asset {
         float base_wetness = 0;
         /// @brief 仅在所选原曲线与运行时相位无关时保存其降雨输入。
         std::optional<SceneWeatherRain> constant_rain;
-        /// @brief 原天气配置是否启用表面天气。关闭时原生帧使用零湿度和降雨权重。
-        bool surface_enabled = true;
+        /// @brief 作者是否启用表面天气。缺席表示旧归档未核对作者开关。
+        std::optional<bool> surface_enabled = true;
         /// @brief 原曲线存在变化时保留节点和来源。
         std::optional<SceneWeatherRainCurve> rain_curve;
         /// @brief 原状态具备有效时长时保留其时钟参数。
@@ -1121,6 +1704,65 @@ namespace qcodex::asset {
         std::optional<std::uint16_t> spatial_volume_count;
         /// @brief 已冻结的区域体，按原体索引排列。作者计数非零而列表为空时，表示来源准备尚未闭合。
         std::vector<SceneWeatherVolume> spatial_volumes;
+        /// @brief 基底湿度是否已核对，包括作者关闭时的零值。降雨曲线和空间默认值分别保存。
+        bool surface_parameters_verified = true;
+        /// @brief 已验证的原区域降雨输入。空间覆盖和地图表面消费由帧执行路径决定。
+        std::vector<SceneWeatherRegionRain> regional_rain;
+        /// @brief 原配置的基底积水，范围 [0, 1]。缺席表示原字段未核对。
+        std::optional<float> base_puddles;
+
+        /** @brief 是否有可重放积水覆盖额度的完整原区域序列。 */
+        [[nodiscard]] bool has_puddle_volume_inputs() const {
+            return surface_enabled == true && spatial_volume_count == spatial_volumes.size() &&
+                !spatial_volumes.empty() &&
+                spatial_volumes.front().puddle_input &&
+                std::ranges::all_of(spatial_volumes, [&](const SceneWeatherVolume &volume) {
+                    return volume.puddle_input && volume.puddle_input->amount &&
+                        volume.puddle_input->spatial == spatial_volumes.front().puddle_input->spatial;
+                });
+        }
+
+        /** @brief 二维页 R 的完整直接输入，保留同一覆盖序列内的零强度体。 */
+        [[nodiscard]] bool has_nearest_wetness() const {
+            return surface_enabled == true && spatial_volume_count == spatial_volumes.size() &&
+                !spatial_volumes.empty() && std::ranges::all_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
+                    return volume.nearest_wetness.has_value();
+                }) && std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
+                    return volume.nearest_wetness->amounts[0] != 0.f ||
+                        volume.puddle_input->claims_base;
+                });
+        }
+
+        /** @brief 完整区域序列是否使用原三维天气页。 */
+        [[nodiscard]] bool uses_spatial_puddles() const {
+            return has_puddle_volume_inputs() && spatial_volumes.front().puddle_input->spatial;
+        }
+
+        /** @brief 完整的二维积水区域序列是否声明首组投影。 */
+        [[nodiscard]] bool uses_projected_nearest_puddles() const {
+            return has_puddle_volume_inputs() && !spatial_volumes.front().puddle_input->spatial &&
+                std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
+                    return volume.puddle_input->projection_channel.has_value();
+                });
+        }
+
+        /** @brief 是否需要发布区域积水值或处理对全局积水的覆盖。 */
+        [[nodiscard]] bool has_prepared_puddles() const {
+            return has_puddle_volume_inputs() &&
+                (base_puddles.value_or(0.f) > 0.f ||
+                    std::ranges::any_of(spatial_volumes, [](const SceneWeatherVolume &volume) {
+                        const auto &puddle = *volume.puddle_input;
+                        return *puddle.amount != 0.f;
+                    }));
+        }
+
+        /** @brief 可直接以全局值或已核对的区域混合发布的积水基底。 */
+        [[nodiscard]] std::optional<float> prepared_base_puddles() const {
+            if (spatial_volume_count == 0 || has_puddle_volume_inputs()) {
+                return base_puddles;
+            }
+            return {};
+        }
     };
     /** @brief 俯视天气深度树节点。四个子节点按 X 位后接 Y 位的象限序号排列。 */
     struct SceneWeatherDepthNode {
@@ -1275,7 +1917,86 @@ namespace qcodex::asset {
         std::optional<DataDiagnostic> diagnostic;
     };
 
-    /** @brief 原地形合成的图像引用。每行按合成输入顺序保存图像表索引，空槽使用原流程的空图像分支。 */
+    /// @brief 地形高 LOD 绘制共用的原 16 位索引。每个网格使用连续的顶点区间及相同索引数。
+    struct SceneTerrainPatchTopology {
+        std::uint32_t patch_count = 0, vertices_per_patch = 0;
+        std::vector<std::uint16_t> indices;
+
+        [[nodiscard]] bool valid() const {
+            const auto vertex_count = std::uint64_t{patch_count} * vertices_per_patch;
+            if (!patch_count || !vertices_per_patch || indices.empty() || vertex_count > 65536 ||
+                indices.size() % (std::uint64_t{patch_count} * 3) != 0) {
+                return false;
+            }
+            const auto indices_per_patch = indices.size() / patch_count;
+            const auto all_indices = std::span(indices);
+            for (std::uint32_t patch = 0; patch < patch_count; ++patch) {
+                const auto vertices_begin = patch * vertices_per_patch;
+                const auto vertices_end = vertices_begin + vertices_per_patch;
+                const auto patch_indices = all_indices.subspan(patch * indices_per_patch, indices_per_patch);
+                if (!std::ranges::all_of(patch_indices, [vertices_begin, vertices_end](std::uint16_t index) {
+                        return index >= vertices_begin && index < vertices_end;
+                    })) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    };
+
+    /// @brief 原地形的 R16_UNORM 高度图。有效 texel 按原行顺序紧密排列，小端字节序。
+    struct SceneTerrainHeightPage {
+        std::uint16_t width = 0, height = 0;
+        /// @brief 非驻留页的完整原流键。驻留页为空。
+        std::optional<std::uint64_t> stream_key;
+        std::vector<std::uint8_t> texels;
+        std::optional<DataDiagnostic> diagnostic;
+
+        [[nodiscard]] bool valid() const {
+            if (diagnostic) {
+                return texels.empty() && !diagnostic->code.empty();
+            }
+            return width != 0 && width == height && texels.size() == std::uint64_t{width} * height * 2;
+        }
+    };
+
+    /// @brief 同一原配置下的高度页树。节点顺序与文件一致，重复索引指向同一图像。
+    struct SceneTerrainHeightBank {
+        std::uint8_t selector = 0, levels = 0;
+        Vec2 extent{};
+        std::vector<std::optional<std::uint32_t>> nodes;
+    };
+
+    /// @brief 原地形位移来源。高度为 bias + scale × 原 UNORM16 值，均使用文件地图单位。
+    struct SceneTerrainHeightSource {
+        AssetRef source;
+        Vec3 bounds_midpoint{}, bounds_half_size{};
+        float height_bias = 0, height_scale = 0;
+        std::vector<SceneTerrainHeightBank> banks;
+        std::vector<SceneTerrainHeightPage> pages;
+
+        [[nodiscard]] bool valid() const {
+            const auto finite = [](float value) {
+                return std::isfinite(value);
+            };
+            if (source.asset_id.empty() || !std::ranges::all_of(bounds_midpoint, finite) ||
+                !std::ranges::all_of(bounds_half_size, finite) || bounds_half_size[0] <= 0 ||
+                bounds_half_size[1] <= 0 || !finite(height_bias) || !finite(height_scale) || height_scale <= 0 ||
+                !std::ranges::all_of(pages, &SceneTerrainHeightPage::valid)) {
+                return false;
+            }
+            return std::ranges::all_of(banks, [this, finite](const SceneTerrainHeightBank &bank) {
+                return bank.levels > 0 && bank.levels <= 8 &&
+                    bank.nodes.size() == ((1u << (bank.levels * 2)) - 1) / 3 &&
+                    std::ranges::all_of(bank.extent, finite) &&
+                    std::ranges::all_of(bank.nodes, [this](const auto &node) {
+                        return !node || *node < pages.size();
+                    });
+            });
+        }
+    };
+
+    /** @brief 原地形合成和高 LOD 绘制输入。图像行按合成顺序引用同一原索引表。 */
     struct SceneTerrainTextureBindings {
         AssetRef source;
         bool enabled = false;
@@ -1286,8 +2007,18 @@ namespace qcodex::asset {
         std::vector<std::array<std::optional<std::uint16_t>, 6>> projected_decals;
         /// @brief 原区域顺序。早期归档尚未读取区域表时保留空的 optional。
         std::optional<std::vector<SceneTerrainDecalRegion>> projected_decal_regions;
+        /// @brief 已放置投影贴花使用的原生图像，沿用 images 的原索引。失败槽保留图像诊断。
+        std::vector<std::shared_ptr<const ImageData>> projected_decal_textures;
+        /// @brief 同一地形根的高 LOD 索引源。未声明索引或早期归档时为空。
+        std::optional<SceneTerrainPatchTopology> high_lod_topology;
+        /// @brief 独立冻结的同源高度页资产。旧归档或没有该资产时为空。
+        std::optional<SceneTerrainHeightSource> height_source;
 
         [[nodiscard]] bool valid() const {
+            if ((high_lod_topology && (!enabled || !high_lod_topology->valid())) ||
+                (height_source && (!enabled || !height_source->valid()))) {
+                return false;
+            }
             const auto valid_row = [&](const auto &row) {
                 return std::ranges::all_of(row, [&](const auto index) {
                     return !index || (*index < images.size() && images[*index]);
@@ -1320,8 +2051,23 @@ namespace qcodex::asset {
                     }
                 }
             }
+            if (!projected_decal_textures.empty()) {
+                if (projected_decal_textures.size() != images.size() || !projected_decal_regions) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < projected_decal_textures.size(); ++i) {
+                    const auto &texture = projected_decal_textures[i];
+                    if (texture && (!images[i] ||
+                            (!texture->diagnostic &&
+                                (!texture->selected_mip || texture->native_payload().empty() ||
+                                    texture->dimension != ImageDimension::d2 || texture->array_layers != 1)))) {
+                        return false;
+                    }
+                }
+            }
             return !source.asset_id.empty() && (enabled || (images.empty() && layers.empty() &&
-                    procedural_decals.empty() && projected_decals.empty() && !projected_decal_regions)) &&
+                    procedural_decals.empty() && projected_decals.empty() && !projected_decal_regions &&
+                    projected_decal_textures.empty())) &&
                 std::ranges::all_of(images, [](const auto &image) {
                     return !image || !image->asset_id.empty();
                 }) && std::ranges::all_of(layers, valid_row) && std::ranges::all_of(procedural_decals, valid_row) &&
@@ -1399,7 +2145,7 @@ namespace qcodex::asset {
         }
         [[nodiscard]] std::optional<float> common_base_wetness() const {
             if (rows.empty() || !std::ranges::all_of(rows, [&](const SceneWeatherRow &row) {
-                return row.base_wetness == rows.front().base_wetness;
+                return row.surface_parameters_verified && row.base_wetness == rows.front().base_wetness;
             })) {
                 return {};
             }
@@ -1431,7 +2177,13 @@ namespace qcodex::asset {
                 const auto &row = rows[i];
                 if (row.row != i || row.state.asset_id.empty() || row.configuration.asset_id.empty() ||
                     !std::isfinite(row.base_wetness) || row.base_wetness < 0 || row.base_wetness > 1 ||
-                    (!row.surface_enabled && (row.base_wetness != 0 || row.constant_rain || row.rain_curve))) {
+                    (row.base_puddles && (!std::isfinite(*row.base_puddles) ||
+                        *row.base_puddles < 0.f || *row.base_puddles > 1.f ||
+                        (*row.base_puddles != 0.f && row.surface_enabled != true))) ||
+                    (row.surface_parameters_verified && !row.surface_enabled.has_value()) ||
+                    (!row.surface_parameters_verified && row.spatial_defaults) ||
+                    ((!row.surface_parameters_verified || !row.surface_enabled.value_or(false)) &&
+                        (row.base_wetness != 0 || row.constant_rain || row.rain_curve))) {
                     return false;
                 }
                 if (!row.spatial_volumes.empty() && (!row.spatial_volume_count ||
@@ -1450,7 +2202,7 @@ namespace qcodex::asset {
                     }
                 }
                 if (row.spatial_defaults && (!row.spatial_defaults->valid() ||
-                    (!row.surface_enabled && (row.spatial_defaults->lower_layer_amount != 0 ||
+                    (!row.surface_enabled.value_or(false) && (row.spatial_defaults->lower_layer_amount != 0 ||
                         row.spatial_defaults->classified_layer_amount != 0 || row.spatial_defaults->height_mask_amount != 0)))) {
                     return false;
                 }
@@ -1481,6 +2233,15 @@ namespace qcodex::asset {
                         (layer.sampling && !layer.sampling->valid()) ||
                         !std::ranges::all_of(layer.surface_weights, &SceneWeatherSpatialSurface::valid)) {
                         return false;
+                    }
+                }
+                for (const auto &rain : row.regional_rain) {
+                    if (rain.volume >= row.spatial_volumes.size() || !rain.valid()) {
+                        return false;
+                    }
+                    if (rain.nearest_page && rain.nearest_page->precipitation_projection &&
+                        rain.nearest_page->precipitation_projection->image) {
+                        layer_sources.push_back(&*rain.nearest_page->precipitation_projection->image);
                     }
                 }
                 if (row.rain_curve && (row.constant_rain || !row.rain_curve->valid())) {
@@ -1531,6 +2292,8 @@ namespace qcodex::asset {
     };
     /** @brief 天空间接光的 SVD 重建输入，空间范围使用原地图坐标。 */
     struct SceneSkySvd {
+        /// @brief 选择随原来源布局冻结的列高、球谐回退与块图求值规则。
+        enum class SourceLayout : std::uint8_t { environment_frame, direct_world };
         SceneImageSource detail_mask, height_map, coefficients, basis;
         Vec2 minimum_xy{}, maximum_xy{};
         /// @brief 评估高度与系数图之前沿原空间材质法线偏移的距离。
@@ -1556,6 +2319,8 @@ namespace qcodex::asset {
         std::optional<std::uint32_t> baked_volume_blend_radius;
         /// @brief 作者开启边界重投影时，依原顺序保存三组对回退球谐 RGB 的投影权重。
         std::optional<std::array<Vec3, 3>> boundary_projection;
+        /// @brief v152 起保留 World 直属接光的求值布局，旧归档使用环境帧布局。
+        SourceLayout source_layout = SourceLayout::environment_frame;
 
         [[nodiscard]] bool valid() const {
             const auto finite = [](const auto &values) {
@@ -1592,7 +2357,8 @@ namespace qcodex::asset {
                         image_matches(variant.coefficients, ImageDimension::d3, 96, 1, 8) &&
                         image_matches(variant.basis, ImageDimension::d2_array, 10, 6, 1);
                 });
-            return finite(minimum_xy) && finite(maximum_xy) && minimum_xy[0] < maximum_xy[0] &&
+            return (source_layout == SourceLayout::environment_frame || source_layout == SourceLayout::direct_world) &&
+                finite(minimum_xy) && finite(maximum_xy) && minimum_xy[0] < maximum_xy[0] &&
                 minimum_xy[1] < maximum_xy[1] && std::isfinite(normal_offset) && normal_offset >= 0.f &&
                 finite(column_height_ranges) && finite(height_uv) && finite(basis_uv) && finite(depth_uv) &&
                 finite(coefficient_bias) && finite(coefficient_scale) && std::ranges::all_of(basis_bias, finite) &&
@@ -1652,6 +2418,7 @@ namespace qcodex::asset {
     /** @brief 供反射探针着色共享的原生输入，包含源分区和线性查表图。 */
     struct SceneReflectionProbes {
         std::vector<SceneReflectionProbePartition> partitions;
+        /// @brief 提供方使用角度、粗糙度查找路径时成对保存的原图。仅冻结八面体源时留空。
         SceneImageSource angular_lut, roughness_lut;
         std::vector<SceneImageSource> octahedra;
         /// @brief 原 t35/space2 GGX 能量表，线性 RGBA16F，B 与 A 分别乘加到反射率。
@@ -1661,10 +2428,10 @@ namespace qcodex::asset {
         static bool valid_octahedron(const SceneImageSource &input) {
             const auto &image = input.image;
             const auto &mips = image.native_mips();
-            if (input.source.asset_id.empty() || image.dimension != ImageDimension::d2 || image.dxgi_format != 95 ||
-                image.srgb || image.width != 256 || image.height != 256 || image.depth != 1 ||
-                image.array_layers != 1 || image.selected_mip != 0 || image.mip_count != 6 ||
-                mips.size() != image.mip_count) {
+            const bool planar = image.dimension == ImageDimension::d2 || image.dimension == ImageDimension::d2_array;
+            if (input.source.asset_id.empty() || !planar || image.dxgi_format != 95 || image.srgb ||
+                image.width != 256 || image.height != 256 || image.depth != 1 || image.array_layers != 1 ||
+                image.selected_mip != 0 || image.mip_count != 6 || mips.size() != image.mip_count) {
                 return false;
             }
             for (std::size_t level = 0; level < mips.size(); ++level) {
@@ -1691,8 +2458,10 @@ namespace qcodex::asset {
         }
 
         bool valid() const {
-            return !partitions.empty() && valid_lut(angular_lut, ImageDimension::d3, 32, 32, 32) &&
-                valid_lut(roughness_lut, ImageDimension::d2, 64, 1, 1) &&
+            const bool has_lookup = valid_lut(angular_lut, ImageDimension::d3, 32, 32, 32) &&
+                valid_lut(roughness_lut, ImageDimension::d2, 64, 1, 1);
+            const bool no_shape_lookup = angular_lut.source.asset_id.empty() && roughness_lut.source.asset_id.empty();
+            return !partitions.empty() && (has_lookup || no_shape_lookup) &&
                 std::ranges::all_of(octahedra, valid_octahedron) &&
                 (!environment_brdf || valid_lut(*environment_brdf, ImageDimension::d2, 64, 64, 1)) &&
                 std::ranges::all_of(partitions, [&](const SceneReflectionProbePartition &input) {
@@ -2472,7 +3241,10 @@ namespace qcodex::asset {
             if (directional_lighting &&
                 (directional_lighting->collision.asset_id.empty() || directional_lighting->rows.empty() ||
                     !std::ranges::all_of(directional_lighting->rows, [](const SceneDirectionalLightSelection &row) {
-                return !row.light || (row.selector && row.light->valid());
+                return (!row.light || (row.selector && row.light->valid())) &&
+                    (!row.sun_angular_diameter_degrees || std::isfinite(*row.sun_angular_diameter_degrees)) &&
+                    (!row.water_sun_smoothness_scale || (row.light &&
+                        std::isfinite(*row.water_sun_smoothness_scale)));
             }) || !std::ranges::all_of(sky_regions, [&](const SceneSkyRegion &region) {
                 return region.row < directional_lighting->rows.size();
             }))) {
@@ -2605,6 +3377,18 @@ namespace qcodex::asset {
                 operation_failure = invalid("Scene water optical layer refers to invalid source parameters or texture");
                 return false;
             }
+            if (water && !water->valid_wave_shore()) {
+                operation_failure = invalid("Scene water has an invalid native wave shoreline input");
+                return false;
+            }
+            if (water && std::ranges::any_of(water->tiles, [&](const SceneWaterTile &tile) {
+                return (tile.depth && !water->valid_tile_depth(*tile.depth)) ||
+                    (tile.wave_depth && !water->valid_tile_depth(*tile.wave_depth)) ||
+                    (tile.thin_film_depth && !water->valid_tile_depth(*tile.thin_film_depth));
+            })) {
+                operation_failure = invalid("Scene water has an invalid native tile depth input");
+                return false;
+            }
             if (water && std::ranges::any_of(water->flow_maps, [](const SceneWaterImage &texture) {
                 const auto &image = texture.image;
                 const bool flow = image.dxgi_format == 83 && !image.srgb && image.selected_mip == 0 &&
@@ -2621,7 +3405,7 @@ namespace qcodex::asset {
             if (water && water->moving_normal_distance) {
                 const auto &distance = *water->moving_normal_distance;
                 if (!std::isfinite(distance[0]) || !std::isfinite(distance[1]) || distance[0] < 0 ||
-                    distance[1] <= distance[0] || water->flow_texture_extent == 0 || !water->flow_velocity_scale) {
+                    distance[1] <= distance[0] || water->texture_extent == 0 || !water->flow_velocity_scale) {
                     operation_failure = invalid("Scene water has invalid native moving-normal frame parameters");
                     return false;
                 }
@@ -2762,6 +3546,41 @@ namespace qcodex::asset {
         std::uint32_t slot, variant;
     };
 
+    /** @brief 原始载具坐标中的车体运动输入。前向为原始变换的前向列。 */
+    struct VehicleTrackBodyMotion {
+        Vec3 angular_velocity, linear_velocity, forward;
+    };
+
+    /** @brief 原生悬挂查询的一次结果。命中距离以米计，无命中和待完成分别保留原查询状态。 */
+    struct VehicleSuspensionContact {
+        enum class State {
+            hit,
+            miss,
+            pending
+        };
+
+        State state;
+        float distance_metres = 0.0f;
+    };
+
+    /** @brief 原负重轮程序从有效实体读取的种子和侧别健康值。 */
+    struct VehicleRoadWheelState {
+        /// @brief 原载具实体的 32 位随机种子输入。
+        std::uint32_t entity_seed;
+        /// @brief 左、右原区域的归一化健康值，范围为 [0, 1]。
+        std::array<float, 2> side_health;
+    };
+
+    /** @brief 履带重放的一步。时间以秒计，轮速输入沿用来源回调的顺序和标量单位。 */
+    struct VehicleTrackMotionStep {
+        float delta_seconds;
+        std::variant<std::array<float, 2>, VehicleTrackBodyMotion> motion;
+        /// @brief 左、右侧各按原编译图的负重轮顺序排列。空值沿用上一帧输入状态。
+        std::optional<std::array<std::vector<VehicleSuspensionContact>, 2>> suspension_contacts;
+        /// @brief 本步原负重轮局部写入所需的运行时输入。空值保留上次已回放的局部写入。
+        std::optional<VehicleRoadWheelState> road_wheel_state;
+    };
+
     /** @brief 场景外观、图像、引用和已声明的原生选择值。 */
     struct SceneReadOptions {
         bool materials = false, shaders = false, images = false;
@@ -2778,5 +3597,13 @@ namespace qcodex::asset {
         std::optional<std::uint32_t> environment_member;
         /// @brief 原生槽中的显式选择。每个槽至多一项，未列出的槽继续按来源准备。
         std::vector<SceneVariantSelection> variant_selections;
+        /// @brief 同安装中显式选取的原始载具配置。提供方核对它指向当前载具后为未指定槽准备部件。
+        std::optional<AssetRef> vehicle_context;
+        /// @brief 左、右履带各一项归一化相位。显式值替换参考帧中的对应原生材质参数。
+        std::optional<std::array<float, 2>> vehicle_track_phases;
+        /// @brief 从原始参考状态依序重放至预览帧，与显式相位互斥。支持的运动输入由来源提供方核验。
+        std::vector<VehicleTrackMotionStep> vehicle_track_motion;
+        /// @brief 角色来源声明的徽章部件包 URI；由提供方核对类别、素材与当前场景类型。
+        std::vector<std::string> character_patch_bundles;
     };
 } // namespace qcodex::asset

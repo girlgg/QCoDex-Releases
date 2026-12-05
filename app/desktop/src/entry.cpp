@@ -26,6 +26,7 @@
 #include "preview/installation_identity.hpp"
 #include "shell/viewport_preferences.hpp"
 #include "shell/download_preferences.hpp"
+#include "shell/update_controller.hpp"
 #include "rendering/vulkan_bridge.hpp"
 #include "rendering/render_controller.hpp"
 #include "tasks/transfer_tasks.hpp"
@@ -69,6 +70,7 @@ namespace qcodex::desktop {
             this->resource_library.reset();
             this->name_dictionary.reset();
             this->download_preferences.reset();
+            this->updater.reset();
             this->preview_preferences.reset();
             this->preferences.reset();
             this->viewport_preferences.reset();
@@ -96,6 +98,7 @@ namespace qcodex::desktop {
         std::unique_ptr<SequenceController> sequence_editor;
         std::unique_ptr<DictionaryController> name_dictionary;
         std::unique_ptr<DownloadPreferences> download_preferences;
+        std::unique_ptr<UpdateController> updater;
         std::unique_ptr<PreviewPreferences> preview_preferences;
         std::unique_ptr<MediaWorkspace> media;
         std::unique_ptr<CharactersController> character_roster;
@@ -232,6 +235,8 @@ namespace qcodex::desktop {
             *(this->name_dictionary = std::make_unique<DictionaryController>(dictionary, catalog, jobs));
         auto &download_preferences =
             *(this->download_preferences = std::make_unique<DownloadPreferences>(settings, jobs));
+        auto &updater = *(this->updater = std::make_unique<UpdateController>(
+                              jobs, session_options.data_root, std::string(version)));
         auto images = std::make_shared<ImageStore>();
         auto &preview_preferences =
             *(this->preview_preferences = std::make_unique<PreviewPreferences>(settings.root() / L"previewers", jobs));
@@ -489,6 +494,7 @@ namespace qcodex::desktop {
             preferences,
             viewport_preferences,
             download_preferences,
+            updater,
             dock,
             &master_inspector,
             &source_navigation,
@@ -557,6 +563,7 @@ namespace qcodex::desktop {
                      {"characters", &character_roster},
                      {"weapons", &weapon_roster},
                      {"downloads", &download_preferences},
+                     {"updates", this->updater.get()},
                      {"viewportPreferences", &viewport_preferences},
                      {"renderJobs", this->render_jobs.get()},
                      {"tasks", &transfer_tasks},

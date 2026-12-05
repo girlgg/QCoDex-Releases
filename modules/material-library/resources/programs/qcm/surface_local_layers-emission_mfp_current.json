@@ -1,7 +1,7 @@
 {
   "program": "emission_mfp_current",
   "manifest": {
-    "source": "surface_local_masked_mfp.hlsl",
+    "source": "surface_local_displaced_emission.hlsl",
     "shading_model": "surface_lit",
     "ray_surface": true,
     "blend": "opaque",
@@ -18,7 +18,8 @@
       "qcm_map_transport",
       "qcm_thin_surface",
       "qcm_local_layers",
-      "qcm_mfp_surface"
+      "qcm_mfp_surface",
+      "qcm_local_mfp_emission"
     ],
     "id": "material.surface_local_layers",
     "version": 1,
@@ -358,6 +359,55 @@
           0
         ],
         "editable": false
+      },
+      {
+        "name": "l0_atlas_rate",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "l0_atlas_phase",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "layer_displacement_uv",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          1,
+          1
+        ],
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "second_layer_view_offset",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "second_layer_displacement_scale",
+        "type": "f32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "preview_third_layer_height",
+        "type": "f32",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "required": false,
+        "editable": true
       },
       {
         "name": "source_sample_policy",
@@ -740,6 +790,74 @@
           "address_u": "clamp",
           "address_v": "clamp",
           "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "layer_displacement",
+        "view": "native",
+        "default": [
+          0.5,
+          0.5,
+          0,
+          0
+        ],
+        "required": false,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l2_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l2_entity_height",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l1_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
           "filter": "linear"
         }
       },

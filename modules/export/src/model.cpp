@@ -81,12 +81,30 @@ namespace qcodex::exporting::detail {
             options.image_options.mip = config.image.mip;
         }
         ModelExport result;
+        const auto prepare_lod = [&](asset::SourceModel &source, diagnostics::Failure &failure) {
+            if (config.allow_reference_pose) {
+                if (!source.model.validate(failure)) {
+                    return false;
+                }
+                for (auto &mesh : source.model.meshes) {
+                    if (mesh.skin && mesh.skin->reference_pose_only) {
+                        auto warning = localization::message(
+                            "message.model.exported_mesh_as_reference_pose", {mesh.skin->reference_pose_only->message});
+                        if (std::ranges::find(result.warnings, warning) == result.warnings.end()) {
+                            result.warnings.push_back(std::move(warning));
+                        }
+                        mesh.skin.reset();
+                    }
+                }
+            }
+            return require_exportable_model(source, failure);
+        };
         asset::SourceModel read_1;
         if (!catalog.model(source_data.installation, ref, read_1, operation_failure, options, stop)) {
             return false;
         }
         result.documents.push_back(std::move(read_1));
-        if (!require_exportable_model(result.documents.front(), operation_failure)) {
+        if (!prepare_lod(result.documents.front(), operation_failure)) {
             return false;
         }
 
@@ -115,7 +133,7 @@ namespace qcodex::exporting::detail {
                             "message.model.the_requested_lod_does_not_exist_silent_substitution_is_not_allowed"));
                         return false;
                     }
-                    if (!require_exportable_model(source, operation_failure)) {
+                    if (!prepare_lod(source, operation_failure)) {
                         return false;
                     }
 

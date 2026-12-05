@@ -1,0 +1,27 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.tinted_packed_surface",
+    "version": 1,
+    "name": "Tinted packed surface",
+    "description": "Opaque surface with authored tint, tangent normal, smoothness and occlusion",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "tinted_packed_surface.hlsl",
+    "vertex_entry": "tinted_packed_vertex",
+    "deferred_surface": true,
+    "ray_surface": false,
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "tint", "type": "vec3f", "default": [0.5, 0.5, 0.5], "required": true},
+      {"name": "uv_scale", "type": "vec2f", "default": [1, 1]},
+      {"name": "overlay_response", "type": "u32", "default": 0}
+    ],
+    "texture": [
+      {"name": "normal_occlusion", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "color_smoothness", "required": true, "view": "native", "default": [0, 0, 0, 1],
+        "sampler_share_with": "normal_occlusion"}
+    ]
+  }
+}

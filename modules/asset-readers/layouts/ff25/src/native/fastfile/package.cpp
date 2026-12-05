@@ -193,7 +193,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
         std::deque<LoadedZone> native_zones, loaded_zones;
         std::vector<std::deque<LoadedZone>> dependency_chains;
-        std::map<std::tuple<std::uint64_t, std::uint32_t, std::uint64_t>, PackageGraph::ResolvedAsset> resolved_assets;
+        std::map<PackageGraph::ResolutionKey, PackageGraph::ResolvedAsset> resolved_assets;
         std::shared_ptr<const PackageInputs> inputs;
         std::shared_ptr<memory::Budget> cpu;
         bool structure_headers_consulted;
@@ -368,6 +368,144 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
         bool material_dependency(std::uint32_t kind, bool material_image) {
             return kind == 10u || kind == 13u || (kind == zone::image_kind && material_image);
+        }
+
+        /**
+         * @brief 逐值核验同一干员模型的预览输入，包含各 LOD 的表面、流声明与常驻输入。
+         * @note 普通字节直接比较。名称引用核对原生类型与键，内嵌字段继续比较绑定值。
+         * 所有 XModelSurfs 都需展开比较，材质以原生材质键为准。
+         */
+        bool equal_operator_models(const PackageGraph &left_graph,
+            zone::View left,
+            const PackageGraph &right_graph,
+            zone::View right,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            using ObjectPair = std::pair<zone::View, zone::View>;
+            std::vector<ObjectPair> pending{{left, right}};
+            std::set<ObjectPair> compared;
+            const auto reject = [&](std::string_view reason) {
+                failure = {"ambiguous_dependency", reason};
+                return false;
+            };
+            const auto fields = [](const zone::Storage &storage, zone::View object) {
+                const zone::BindingKey begin{object.allocation, object.offset};
+                const zone::BindingKey end{object.allocation, object.offset + object.size};
+                std::vector<std::size_t> offsets;
+                for (auto binding = storage.bindings.lower_bound(begin);
+                    binding != storage.bindings.end() && binding->first < end;
+                    ++binding) {
+                    offsets.push_back(binding->first.second - object.offset);
+                }
+                for (auto ref = storage.asset_references.lower_bound(begin);
+                    ref != storage.asset_references.end() && ref->first < end;
+                    ++ref) {
+                    offsets.push_back(ref->first.second - object.offset);
+                }
+                std::ranges::sort(offsets);
+                offsets.erase(std::ranges::unique(offsets).begin(), offsets.end());
+                return offsets;
+            };
+            const auto ready = [](const zone::Storage &storage, zone::View object) {
+                const auto unresolved = storage.unresolved_bindings.lower_bound({object.allocation, object.offset});
+                return !storage.default_clones.contains(object) &&
+                    (unresolved == storage.unresolved_bindings.end() ||
+                        unresolved->first >= zone::BindingKey{object.allocation, object.offset + object.size});
+            };
+            const auto literal_key = [](const zone::AssetReference &ref, ByteSpan field) {
+                const auto wire = zone::decode<std::uint64_t>(field);
+                const auto key = wire & zone::name_mask;
+                return !ref.name && !ref.address_query && ref.key == wire && key != 0u &&
+                    key != zone::name_mask && key != 0x3fffffffffffffffull;
+            };
+            while (!pending.empty()) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto pair = pending.back();
+                pending.pop_back();
+                if (!compared.insert(pair).second) {
+                    continue;
+                }
+                const auto [left_object, right_object] = pair;
+                const LoadedZone *left_owner, *right_owner;
+                ByteSpan left_bytes, right_bytes;
+                if (!left_graph.origin(left_object, left_owner, failure) ||
+                    !right_graph.origin(right_object, right_owner, failure) ||
+                    !left_graph.bytes(left_object, left_bytes, failure) ||
+                    !right_graph.bytes(right_object, right_bytes, failure)) {
+                    return false;
+                }
+                const auto &left_storage = left_owner->session->storage();
+                const auto &right_storage = right_owner->session->storage();
+                if (left_bytes.size() != right_bytes.size() || !ready(left_storage, left_object) ||
+                    !ready(right_storage, right_object)) {
+                    return reject("XModel occurrences have different object lengths or unresolved native bindings");
+                }
+                const auto offsets = fields(left_storage, left_object);
+                if (offsets != fields(right_storage, right_object)) {
+                    return reject("XModel occurrences have different native binding layouts");
+                }
+                std::size_t start = 0;
+                for (const auto offset : offsets) {
+                    if (offset < start || offset + 8u > left_bytes.size() ||
+                        !std::ranges::equal(left_bytes.subspan(start, offset - start),
+                            right_bytes.subspan(start, offset - start))) {
+                        return reject("XModel occurrences have different native object fields");
+                    }
+                    start = offset + 8u;
+                    const auto left_ref = left_storage.asset_references.find(
+                        {left_object.allocation, left_object.offset + offset});
+                    const auto right_ref = right_storage.asset_references.find(
+                        {right_object.allocation, right_object.offset + offset});
+                    const bool asset_field = left_ref != left_storage.asset_references.end();
+                    if (asset_field != (right_ref != right_storage.asset_references.end()) ||
+                        (asset_field && left_ref->second.kind != right_ref->second.kind)) {
+                        return reject("XModel occurrences bind different native asset types");
+                    }
+                    std::optional<zone::View> left_child, right_child;
+                    if (asset_field) {
+                        const auto kind = left_ref->second.kind;
+                        const bool native_name_pair = literal_key(left_ref->second, left_bytes.subspan(offset, 8u)) &&
+                            literal_key(right_ref->second, right_bytes.subspan(offset, 8u));
+                        if (native_name_pair && left_ref->second.key != right_ref->second.key) {
+                            return reject("XModel occurrences reference different native asset keys");
+                        }
+                        if (native_name_pair && kind != 7u) {
+                            continue;
+                        }
+                        if (!left_graph.asset_field(left_object, offset, kind, left_child, failure) ||
+                            !right_graph.asset_field(right_object, offset, kind, right_child, failure)) {
+                            return false;
+                        }
+                        if (kind == 10u && left_child && right_child) {
+                            ByteSpan left_material, right_material;
+                            std::uint64_t left_key, right_key;
+                            if (!left_graph.bytes(*left_child, left_material, failure) ||
+                                !right_graph.bytes(*right_child, right_material, failure) ||
+                                !u64(left_material, 0, left_key, failure) || !u64(right_material, 0, right_key, failure)) {
+                                return false;
+                            }
+                            if (!left_key || left_key != right_key) {
+                                return reject("XModel occurrences bind different native material keys");
+                            }
+                            continue;
+                        }
+                    } else if (!left_graph.resolve(left_object, offset, left_child, failure) ||
+                        !right_graph.resolve(right_object, offset, right_child, failure)) {
+                        return false;
+                    }
+                    if (!left_child || !right_child) {
+                        return reject("XModel occurrence has no verified value for a native binding");
+                    }
+                    pending.emplace_back(*left_child, *right_child);
+                }
+                if (!std::ranges::equal(left_bytes.subspan(start), right_bytes.subspan(start))) {
+                    return reject("XModel occurrences have different native object fields");
+                }
+            }
+            return true;
         }
     }
     /** @brief 同步请求内的按类型引用决议；不把共享池 token 或外部流键作为资产身份。 */
@@ -667,7 +805,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             asset::AssetRef &reference,
             std::shared_ptr<const asset::ISourceLease> &selection_inputs,
             diagnostics::Failure &failure,
-            bool material_image = false) {
+            bool material_image = false,
+            bool operator_model = false) {
             QCODEX_MEASURE_SCOPE(Ff25::ResolvePackageDependency);
             if (cancel.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
@@ -721,7 +860,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 source_scope->established && dependency_selection == PackageRequest::DependencySelection::equal_values;
             const bool compare_images = compare_preview_inputs && kind == zone::image_kind && !material_image;
             const bool compare_surfaces = compare_preview_inputs && kind == 7u;
-            const bool compare_values = compare_color_grades || compare_images || compare_surfaces;
+            const bool compare_models = operator_model && kind == 8u;
+            const bool compare_values = compare_color_grades || compare_images || compare_surfaces || compare_models;
             std::set<std::pair<std::filesystem::path, std::uint64_t>> declared, indexed;
             for (const auto &match : source_scope->declared(type->hash, key)) {
                 declared.emplace(source_scope->directory_paths[match.source], match.ordinal);
@@ -993,6 +1133,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         equal = equal_images(*selected_graph, selected_header, *other, other_header, failure);
                     } else if (compare_surfaces) {
                         equal = equal_surface_sets(*selected_graph, selected_header, *other, other_header, failure);
+                    } else if (compare_models) {
+                        equal = equal_operator_models(
+                            *selected_graph, selected_header, *other, other_header, failure, cancel);
                     } else {
                         equal = equal_resident_color_grades(
                             *selected_graph, selected_header, *other, other_header, failure);
@@ -1371,10 +1514,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::optional<zone::View> &output,
         diagnostics::Failure &failure,
         const LoadedZone *origin,
-        bool material_image) const {
+        bool material_image,
+        bool operator_model) const {
         key &= zone::name_mask;
-        const auto identity =
-            std::tuple{(origin ? origin->session : native_zones.front().session)->storage().owner, kind, key};
+        const ResolutionKey identity{
+            (origin ? origin->session : native_zones.front().session)->storage().owner, kind, key, operator_model};
         if (const auto found = resolved_assets.find(identity); found != resolved_assets.end()) {
             output = found->second.target;
             return true;
@@ -1395,7 +1539,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 reference,
                 selection_inputs,
                 failure,
-                material_image)) {
+                material_image,
+                operator_model)) {
             return false;
         }
         if (output) {
@@ -1517,8 +1662,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::uint64_t key,
         std::optional<zone::View> &operation_output,
         diagnostics::Failure &operation_failure,
-        bool material_image) const {
+        NameReference use) const {
         const auto &chain = native_zones;
+        const bool material_image = use == NameReference::material_image;
+        const bool operator_model = use == NameReference::operator_model;
         std::vector<const LoadedZone *> newer;
         const auto unresolved = [&](localization::Text reason) {
             return diagnostics::Failure{"dependency_unresolved",
@@ -1576,7 +1723,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             if (clone && !request.expired()) {
                 std::optional<zone::View> real;
-                if (!external_asset(kind, key, real, operation_failure, &loaded, material_image)) {
+                if (!external_asset(kind, key, real, operation_failure, &loaded, material_image, operator_model)) {
                     return false;
                 }
                 if (real) {
@@ -1607,7 +1754,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
         }
         std::optional<zone::View> external;
-        if (!external_asset(kind, key, external, operation_failure, nullptr, material_image)) {
+        if (!external_asset(kind, key, external, operation_failure, nullptr, material_image, operator_model)) {
             return false;
         }
         if (external) {
@@ -1746,12 +1893,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return false;
         }
         const auto masked = raw & zone::name_mask;
+        const bool require_unique = !material_dependency(kind, material_image);
         if (ref && ref->unresolved) {
             // 字面量材质引用保留原生类型与键，冻结目录可以独立核验真正的注册头。
             // 内嵌、名称及原生地址查找仍需要原加载状态。
             const bool literal = !ref->name && ref->key == raw && masked && masked != zone::name_mask &&
                 masked != 0x3fffffffffffffffull;
-            if (literal && material_dependency(kind, material_image)) {
+            if (literal && !require_unique) {
                 for (const auto &loaded : chain) {
                     std::optional<zone::View> target;
                     if (!loaded.session->assets_by_identity(kind, masked, target, operation_failure, {}, false)) {
@@ -1771,7 +1919,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     }
                 }
             }
-            if (literal && material_dependency(kind, material_image) && !request.expired()) {
+            if (literal && !require_unique && !request.expired()) {
                 std::optional<zone::View> target;
                 if (!external_asset(kind, raw, target, operation_failure, &owner, material_image)) {
                     return false;
@@ -1828,7 +1976,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return true;
         }
         std::optional<zone::View> target;
-        if (!s.assets_by_identity(kind, ref->key, target, operation_failure, ref->before)) {
+        if (!s.assets_by_identity(kind, ref->key, target, operation_failure, ref->before, require_unique)) {
             return false;
         }
         const auto found_owner = std::ranges::find_if(chain, [&](const auto &loaded) {
@@ -1839,7 +1987,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!target) {
             for (std::size_t n = end; n-- > 1;) {
                 std::optional<zone::View> previous;
-                if (!chain[n].session->assets_by_identity(kind, ref->key, previous, operation_failure)) {
+                if (!chain[n].session->assets_by_identity(kind, ref->key, previous, operation_failure, {}, require_unique)) {
                     return false;
                 }
                 target = std::move(previous);
@@ -1848,7 +1996,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 }
             }
         }
-        if (!target && !external_asset(kind, ref->key, target, operation_failure, &owner)) {
+        if (!target && !external_asset(kind, ref->key, target, operation_failure, &owner, material_image)) {
             return false;
         }
         if (!target) {
@@ -2246,7 +2394,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             graph->inputs->append(std::move(dependency.selection_inputs));
             graph->resolved_assets.emplace(
-                std::tuple{graph->native_zones.front().session->storage().owner, dependency.kind, dependency.key},
+                PackageGraph::ResolutionKey{
+                    graph->native_zones.front().session->storage().owner, dependency.kind, dependency.key, false},
                 PackageGraph::ResolvedAsset{std::move(dependency.reference), dependency.header});
         }
         if (!graph->append(parent, operation_failure)) {
@@ -2797,7 +2946,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             graph->inputs->append(std::move(dependency.selection_inputs));
             graph->resolved_assets.emplace(
-                std::tuple{graph->native_zones.front().session->storage().owner, dependency.kind, dependency.key},
+                PackageGraph::ResolutionKey{
+                    graph->native_zones.front().session->storage().owner, dependency.kind, dependency.key, false},
                 PackageGraph::ResolvedAsset{std::move(dependency.reference), dependency.header});
         }
         if (request) {

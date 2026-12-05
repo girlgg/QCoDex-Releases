@@ -161,12 +161,36 @@ namespace qcodex::asset_readers::ff25::native {
                     .shape = {ParameterScalar::u32, 1},
                     .tail = std::vector<std::uint32_t>{4u}}},
         }};
+        if (group.empty() && program == "ff25.map_world_layers.b2dfc222e3d0") {
+            // PSB2DFC2 %6247–6254 直接读取原 R84 的前两个 f32。
+            static const MaterialParameters weather_response{{
+                {"surface_weather_response",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 2},
+                        .tail = std::vector<float>{},
+                        .resource = 84,
+                        .offset = 72u,
+                        .decode = ParameterDecode::f32,
+                        .lanes = {0, 1}}},
+            }};
+            return &weather_response;
+        }
         if (group.empty() &&
             (program == "ff25.local_layers.mfp_screen_current" ||
                 program == "ff25.local_layers.mfp_screen_relocated" ||
-                program == "ff25.local_layers.model_local_mfp_reference" ||
                 program == "ff25.local_layers.side_mfp_screen_current")) {
             return &mfp_screen_parameters;
+        }
+        if (group.empty() && program == "ff25.local_layers.model_masked_mfp_reference") {
+            // R74 使用已核验的独立深度 UV。保留原光泽乘积次序和默认视图中的 FLAGS18 响应。
+            constexpr std::uint32_t native_depth_mask_uv = 1u << 17u;
+            static const MaterialParameters model_masked_mfp_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{4u | 128u | 256u | 512u | native_depth_mask_uv}}},
+            }};
+            return &model_masked_mfp_parameters;
         }
         if (group.empty() &&
             (program == "ff25.local_layers.mfp_screen_tint_remap" ||
@@ -180,6 +204,17 @@ namespace qcodex::asset_readers::ff25::native {
             }};
             return &mfp_screen_tint_remap_parameters;
         }
+        if (group.empty() && (program == "ff25.local_layers.model_local_side_reference" ||
+                program == "ff25.local_layers.model_local_directional_emission_reference")) {
+            // 原 PS02b8 辅助模式一先求 G 的乘积，再应用有理光泽折叠。
+            static const MaterialParameters model_side_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{256u}}},
+            }};
+            return &model_side_parameters;
+        }
         // 仅自身双层 provider 发布：4 保留屏幕 MFP，256 选择已证 product-first G-fit。
         static const MaterialParameters side_mfp_two_parameters{{
             {"source_sample_policy",
@@ -187,7 +222,81 @@ namespace qcodex::asset_readers::ff25::native {
                     .shape = {ParameterScalar::u32, 1},
                     .tail = std::vector<std::uint32_t>{260u}}},
         }};
-        if (group.empty() && program == "ff25.local_layers.side_mfp_two_screen_current") {
+        if (group.empty() && program == "ff25.local_layers.model_atlas_emission_reference") {
+            static const MaterialParameters atlas_emission_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{260u | 32768u}}},
+                {"l0_atlas_rate",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 1},
+                        .resource = 88,
+                        .layer = 0u,
+                        .decode = ParameterDecode::f16,
+                        .lanes = {7}}},
+                {"l0_atlas_phase",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 1},
+                        .resource = 95,
+                        .layer = 0u,
+                        .decode = ParameterDecode::f16,
+                        .lanes = {0}}},
+            }};
+            return &atlas_emission_parameters;
+        }
+        if (group.empty() && program == "ff25.local_layers.model_view_emission_reference") {
+            static const MaterialParameters view_emission_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{260u | 65536u}}},
+                {"second_layer_view_offset",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 1},
+                        .resource = 102,
+                        .layer = 1u,
+                        .decode = ParameterDecode::f16,
+                        .lanes = {0}}},
+            }};
+            return &view_emission_parameters;
+        }
+        if (group.empty() && program == "ff25.local_layers.model_displaced_emission_reference") {
+            static const MaterialParameters displaced_emission_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{260u | 16384u}}},
+                {"layer_displacement_uv",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 4},
+                        .resource = 25,
+                        .offset = 56u,
+                        .decode = ParameterDecode::f32,
+                        .lanes = {0, 1, 2, 3}}},
+                {"second_layer_displacement_scale",
+                    MaterialParameter{.source = MaterialParameter::Source::constant,
+                        .shape = {ParameterScalar::f32, 1},
+                        .resource = 103,
+                        .layer = 1u,
+                        .decode = ParameterDecode::f32,
+                        .lanes = {2}}},
+            }};
+            return &displaced_emission_parameters;
+        }
+        if (group.empty() && (program == "ff25.local_layers.model_local_mfp_reference" ||
+                program == "ff25.local_layers.model_local_four_mfp_reference")) {
+            // 保留原 PS4afaa 活动 FLAGS18 的独立逆反射，未启用的层不读取该响应。
+            static const MaterialParameters model_local_mfp_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{260u | 512u}}},
+            }};
+            return &model_local_mfp_parameters;
+        }
+        if (group.empty() && (program == "ff25.local_layers.side_mfp_two_screen_current" ||
+                program == "ff25.local_layers.model_local_emission_reference")) {
             return &side_mfp_two_parameters;
         }
         if (group.empty() &&
@@ -232,15 +341,15 @@ namespace qcodex::asset_readers::ff25::native {
         if (group.empty() && program == "ff25.local_layers.masked_local_mfp") {
             return &masked_retro_product_gloss_mfp_parameters;
         }
-        // 自身746双层资格要求 EXEC28 关闭，原 PS 绕过 UV saturate；
-        // 保留采样厚度策略值2，不从旧局部取样策略引入无条件截断。
+        // 原 EXEC28 关闭时跳过 UV saturate。两个入口保留 R78 alpha 采样厚度。
         static const MaterialParameters sampled_mfp_parameters{{
             {"source_sample_policy",
                 MaterialParameter{.source = MaterialParameter::Source::literal,
                     .shape = {ParameterScalar::u32, 1},
                     .tail = std::vector<std::uint32_t>{2u}}},
         }};
-        if (group.empty() && program == "ff25.local_layers.sampled_side_two_relocated_scene") {
+        if (group.empty() && (program == "ff25.local_layers.sampled_side_one_relocated_scene" ||
+                program == "ff25.local_layers.sampled_side_two_relocated_scene")) {
             return &sampled_mfp_parameters;
         }
         // 自身 c06a：64保留角向可见度，2保留原厚度下限；
@@ -296,8 +405,46 @@ namespace qcodex::asset_readers::ff25::native {
         if (group.empty() && program == "ff25.local_layers.visibility_mfp_two_sp") {
             return &visibility_mfp_parameters;
         }
+        if (group.empty() && program == "ff25.local_layers.model_transmission_film_reference") {
+            // Ready 带原透明厚度，C8 覆盖模式一固定为单位覆盖，直接使用程序的本地视角核。
+            static const MaterialParameters transmission_film_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{4u | 16u | 64u}}},
+                {"source_film_uses_authored_fresnel",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{1u}}},
+            }};
+            return &transmission_film_parameters;
+        }
+        if (group.empty() && program == "ff25.local_layers.opaque_film_short_prefix") {
+            // 68 选局部表面和角向可见性，保留该原通道的不透明、无 Ready 执行。
+            static const MaterialParameters opaque_film_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{68u}}},
+                {"source_film_uses_authored_fresnel",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{1u}}},
+            }};
+            return &opaque_film_parameters;
+        }
+        if (group.empty() && program == "ff25.local_layers.directional_mfp_ready_layers") {
+            // 715d 使用原覆盖常量一，4ec85 的辅助模式一按乘积优先拟合光泽。
+            static const MaterialParameters ready_layer_parameters{{
+                {"source_sample_policy",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{204u | 256u | 2048u}}}
+            }};
+            return &ready_layer_parameters;
+        }
         if (group.empty() && program == "ff25.local_layers.directional_one_mfp_relocated") {
-            // 原 90f0 在 prefix.X21 关闭时提供常量一；204 保留既有方向 MFP 策略。
+            // 90f0 使用原覆盖常量一，204 保留方向 MFP 策略。
             static const MaterialParameters directional_constant_alpha{{
                 {"source_sample_policy",
                     MaterialParameter{.source = MaterialParameter::Source::literal,
@@ -2303,6 +2450,12 @@ namespace qcodex::asset_readers::ff25::native {
                         .shape = {ParameterScalar::u32, 1},
                         .tail = std::vector<std::uint32_t>{1u}}},
             }},
+            {{
+                {"source_refracted_groups",
+                    MaterialParameter{.source = MaterialParameter::Source::literal,
+                        .shape = {ParameterScalar::u32, 1},
+                        .tail = std::vector<std::uint32_t>{1u}}},
+            }},
         };
         struct Entry {
             std::string_view program, group;
@@ -2379,12 +2532,15 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.covered_transmission_side", "", 4},
             {"ff25.local_layers.covered_transmission_side_relocated_scene", "", 4},
             {"ff25.local_layers.directional_mfp_current", "", 5},
+            {"ff25.local_layers.directional_mfp_ready_layers", "", 5},
             {"ff25.local_layers.directional_one_mfp_current", "", 5},
             {"ff25.local_layers.directional_one_mfp_object_frame", "", 5},
+            {"ff25.local_layers.directional_one_mfp_ready_entity_depth", "", 7},
             {"ff25.local_layers.fb94_emission_mfp_current", "", 7},
             {"ff25.local_layers.fb94_mfp_screen_current", "", 7},
             {"ff25.local_layers.grouped_basic", "", 0},
             {"ff25.local_layers.grouped_directional", "", 64},
+            {"ff25.local_layers.grouped_refracted", "", 65},
             {"ff25.local_layers.local_directional", "", 5},
             {"ff25.local_layers.local_directional_ready_zero", "", 6},
             {"ff25.local_layers.local_directional_ready_zero_relocated_scene", "", 6},
@@ -2402,8 +2558,16 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_current", "", 0},
             {"ff25.local_layers.mfp_screen_four_tint_remap", "", 0},
             {"ff25.local_layers.mfp_screen_tint_remap", "", 0},
+            {"ff25.local_layers.model_atlas_emission_reference", "", 7},
+            {"ff25.local_layers.model_displaced_emission_reference", "", 7},
+            {"ff25.local_layers.model_local_directional_emission_reference", "", 0},
+            {"ff25.local_layers.model_local_emission_reference", "", 7},
+            {"ff25.local_layers.model_local_four_mfp_reference", "", 0},
             {"ff25.local_layers.model_local_mfp_reference", "", 0},
             {"ff25.local_layers.model_local_side_reference", "", 0},
+            {"ff25.local_layers.model_masked_mfp_reference", "", 5},
+            {"ff25.local_layers.model_transmission_film_reference", "", 4},
+            {"ff25.local_layers.model_view_emission_reference", "", 7},
             {"ff25.local_layers.object_frame_local_side", "", 2},
             {"ff25.local_layers.opaque_local_visibility_dual", "", 7},
             {"ff25.local_layers.opaque_local_visibility_relocated_scene", "", 7},
@@ -2699,6 +2863,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.map_world_layers.9d328e2a5cf6", "", 0},
             {"ff25.map_world_layers.a34fd7450e28", "", 0},
             {"ff25.map_world_layers.ae80e6bbf9f4", "", 0},
+            {"ff25.map_world_layers.b2dfc222e3d0", "", 0},
             {"ff25.map_world_layers.b4dc1a69925b", "", 0},
             {"ff25.map_world_layers.b505809e52d3", "", 0},
             {"ff25.map_world_layers.b533c2234181", "", 0},

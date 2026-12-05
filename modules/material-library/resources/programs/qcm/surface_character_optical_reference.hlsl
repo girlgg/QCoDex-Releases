@@ -1,7 +1,7 @@
 // Source-qualified scalar and chromatic optical programmes. The programme selector is
 // read-only and has no native bit semantics. Shared reference stages use the
 // same real material pass-planner resources; no authored lamp defaults enter.
-SurfaceThinTransmissionAttributes evaluate_character_optical(Surface s, out float4 side_response) {
+SurfaceThinTransmissionAttributes evaluate_character_optical(Surface s, out float4 side_response, out float2 uv) {
     // Own Y20 supplies the original literal unit tile while retaining authored angle.
     uint4 uv_words = params.r85;
     // 此纯数值 helper 的 clamp 入口为30；自身原 PS 的真实选择位是28。
@@ -9,15 +9,18 @@ SurfaceThinTransmissionAttributes evaluate_character_optical(Surface s, out floa
     if ((uv_words.y & (1u << 20u)) != 0u) {
         uv_words.z = (uv_words.z & 0xffc00000u) | 0x001e03c0u;
     }
-    precise float2 uv = qcm_thin_surface_uv(s.uv, uv_words, params.r89, 0.0);
+    uv = qcm_thin_surface_uv(s.uv, uv_words, params.r89, 0.0);
     precise float4 color = sample_color(uv);
     precise float4 normal = sample_normal(uv);
+    bool tint_enabled = (params.r85.x & (1u << 12u)) != 0u;
+    bool separate_tint = tint_enabled && params.optical_file_forward != 0u;
     float4 mask = 1.0;
-    if ((params.r85.x & ((1u << 10u) | (1u << 12u))) != 0u) {
+    if ((params.r85.x & (1u << 10u)) != 0u || (tint_enabled && !separate_tint)) {
         mask = sample_weight_mask(uv);
     }
     float4 side = 0.0;
-    if ((params.r85.x & (1u << 14u)) != 0u) {
+    bool sampled_side = (params.r85.x & ((1u << 14u) | (1u << 17u))) != 0u;
+    if (sampled_side) {
         side = sample_side(uv);
     }
     precise float gate = sample_gate(s.uv).r;
@@ -28,8 +31,17 @@ SurfaceThinTransmissionAttributes evaluate_character_optical(Surface s, out floa
     precise float3 world_n = qcm_thin_surface_world_normal_source(local_n, s.raw_world_normal,
         s.world_tangent.xyz, s.world_tangent.w, s.front_facing, params.c8.y);
     precise float length_squared = dot(world_n, world_n);
-    precise float tint_mask = (params.r85.x & (1u << 12u)) != 0u ? mask.r : 1.0;
-    a.color = qcm_thin_surface_color(color.rgb,params.r88,tint_mask);
+    precise float tint_mask = 1.0;
+    if (tint_enabled) {
+        // PS3ec1 and PS1bbe bind R76 at packet +320; R74 controls coverage.
+        tint_mask = separate_tint ? sample_tint_mask(uv).r : mask.r;
+    }
+    if (params.optical_directional != 0u && (params.r85.x & (1u << 31u)) != 0u) {
+        precise float3 tint = qcm_thin_surface_rgb_bytes(params.r88.x) * asfloat(0x3b808081u);
+        a.color = qcm_layer_masked_nonlinear_tint(color.rgb, tint, tint_mask);
+    } else {
+        a.color = qcm_thin_surface_color(color.rgb,params.r88,tint_mask);
+    }
     a.encoded_reflectance = qcm_thin_surface_encoded_s(color.a, params.r86);
     a.smoothness = saturate(qcm_thin_surface_smoothness_source(normal.r, params.r86));
     a.normal_xy = basis_xy;
@@ -67,12 +79,15 @@ SurfaceThinTransmissionAttributes evaluate_character_optical(Surface s, out floa
         precise float side_amount = (params.r85.x & (1u << 24u)) != 0u ? 1.0 : side.r;
         side_response = qcm_character_optical_side(a.color, params.r86, params.r87, params.r93, side_amount);
     }
-    return SurfaceThinTransmissionAttributes_make(a, length_squared > 0.0 && all(isfinite(side_response)));
+    return SurfaceThinTransmissionAttributes_make(a, length_squared > 0.0 && all(isfinite(side_response))
+        && (!sampled_side || engine_side_is_resident()) && (!separate_tint || engine_tint_mask_is_resident())
+        && (params.optical_directional == 0u || engine_direction_map_is_resident()));
 }
 
 SurfaceThinTransmissionAttributes evaluate_material(Surface s) {
     float4 side_response;
-    return evaluate_character_optical(s, side_response);
+    float2 uv;
+    return evaluate_character_optical(s, side_response, uv);
 }
 
 bool character_optical_configuration() {
@@ -97,19 +112,44 @@ float3 character_optical_angular(float3 value, float cosine) {
 float2 character_optical_energy_uv(float cosine, float smoothness) {
     return float2(cosine, smoothness) * 0.984375 + 0.0078125;
 }
+bool character_optical_power5() {
+    return params.optical_file_forward != 0u && (params.c8.w & (1u << 13u)) == 0u;
+}
+
 float2 character_optical_energy(float cosine, float smoothness) {
-    return brdf_energy_texture.SampleLevel(brdf_energy_sampler,
-        character_optical_energy_uv(cosine, smoothness), 0.0).rg;
+    float4 energy = brdf_energy_texture.SampleLevel(brdf_energy_sampler,
+        character_optical_energy_uv(cosine, smoothness), 0.0);
+    return character_optical_power5() ? energy.ba : energy.rg;
+}
+
+float character_optical_coat_roughness(float smoothness, float variance) {
+    precise float coat_smoothness = saturate(smoothness * params.optical_lobe_controls.x);
+    precise float roughness = max(1.0 - coat_smoothness, asfloat(0x3cf5c28fu));
+    return qcm_native_filtered_roughness(variance, roughness);
 }
 
 qcm_ThinLightingResponse character_optical_lighting(Surface s, SurfaceThinTransmissionAttributes a,
-    float roughness, float3 f0, qcm_ThinEnergy view_energy, float4 side_response) {
+    float roughness, float3 f0, qcm_ThinEnergy view_energy, float4 side_response, float2 uv, float variance) {
     qcm_ThinLightingResponse total = (qcm_ThinLightingResponse)0;
     precise float3 n = a.local.world_normal;
     precise float3 v = s.view_dir;
     precise float nv = saturate(dot(n, v));
+    bool directional = params.optical_directional != 0u;
+    qcm_CharacterOpticalAxes axes = (qcm_CharacterOpticalAxes)0;
+    precise float coat_roughness = roughness;
+    precise float3 coat_tint = 0.0;
+    precise float3 reflection_normal = n;
+    if (directional) {
+        axes = qcm_character_optical_axes(sample_direction_map(uv), params.r93.x,
+            n, s.raw_world_normal, s.world_tangent, s.front_facing, params.c8.y, params.optical_lobe_controls.y);
+        coat_roughness = character_optical_coat_roughness(a.local.smoothness, variance);
+        coat_tint = params.optical_coat_tint.rgb + params.optical_coat_tint.a * thin_diffuse_color(a);
+        // PS62fc %7132–7168 uses R84.b to bend the normal for the first reflection.
+        precise float3 view_plane = cross(cross(axes.coat, v), axes.coat);
+        reflection_normal = normalize(n + axes.anisotropy * (view_plane - n));
+    }
     if (frame.environment.y > 0.0) {
-        precise float3 reflected = scene_specular_environment(qcm_thin_reflection(n,v),roughness);
+        precise float3 reflected = scene_specular_environment(qcm_thin_reflection(reflection_normal,v),roughness);
         precise float2 lobes = qcm_thin_environment_diffuse(nv,roughness,0.0,0.0);
         precise float3 incoming = sh_irradiance(n) * frame.environment.y;
         total.diffuse = ((lobes.x * incoming) * view_energy.remainder) * a.local.layer_coverage;
@@ -128,9 +168,23 @@ qcm_ThinLightingResponse character_optical_lighting(Surface s, SurfaceThinTransm
         float3 l; float attenuation;
         scene_light_sample(light,s.world_position,l,attenuation);
         precise float raw_nl = dot(l,n);
-        precise float2 front_rg = character_optical_energy(raw_nl,1.0-roughness);
+        precise float2 front_energy = character_optical_energy(raw_nl,1.0-roughness);
+        precise float3 directional_distribution = 0.0;
+        precise float3 half_sum = l + v;
+        if (directional && raw_nl > 0.0 && dot(half_sum, half_sum) > 0.0) {
+            precise float3 h = normalize(half_sum);
+            precise float nh = dot(n, h);
+            precise float coat_axis = dot(axes.coat, h);
+            precise float base_axis = dot(axes.base, h);
+            precise float coat = qcm_character_optical_directional_lobe(coat_roughness, nh * nh,
+                coat_axis * coat_axis, nv, raw_nl, axes.anisotropy);
+            precise float base = qcm_character_optical_directional_lobe(1.0 - a.local.smoothness, nh * nh,
+                base_axis * base_axis, nv, raw_nl, axes.anisotropy);
+            directional_distribution = coat_tint * coat + base;
+        }
         qcm_ThinLightingResponse response = qcm_character_optical_front(n,v,l,roughness,f0,
-            a.local.micro_shadow,view_energy.multiscatter,front_rg,side_response,
+            a.local.micro_shadow,view_energy.multiscatter,front_energy,side_response,
+            character_optical_power5(),directional,directional_distribution,
             a.local.thin_film,thin_film_texture,brdf_energy_sampler);
         if (params.character_optical_programme == 1u && raw_nl < 0.0) {
             // Own auxiliary RGB, distinct from transmission, is literal0 under the qualified x16-clear arm.
@@ -162,6 +216,15 @@ void fs_preparation(VertexOutput input, bool front_facing:SV_IsFrontFace) {
     precise float alpha = params.character_optical_programme == 1u ? 1.0
         : qcm_oit_prepass_opacity(a.local.layer_coverage,
             (params.c8.y & (1u << 22u)) != 0u ? character_optical_angular(a.local.transmission,nv) : a.local.transmission);
+    if (params.optical_directional != 0u) {
+        precise float3 gn = normalize(s.raw_world_normal * select(front_facing,1.0,-1.0));
+        precise float variance = qcm_native_geometric_variance(gn,params.preview_optical_raster_filter_scale);
+        precise float coat = character_optical_coat_roughness(a.local.smoothness,variance);
+        precise float3 f0 = qcm_thin_reflectance(a.local.encoded_reflectance,a.local.color);
+        precise float throughput = qcm_character_optical_coat_throughput(a.local.layer_coverage,
+            coat,f0.g,thin_diffuse_color(a));
+        alpha = 1.0 - (1.0 - alpha) * throughput;
+    }
     qcm_VbtDeposit deposit;
     if (params.character_optical_programme == 2u) {
         precise float3 angular = (params.c8.y & (1u << 22u)) != 0u
@@ -193,7 +256,8 @@ struct CharacterOpticalOutput {float4 color:SV_Target0;float3 auxiliary:SV_Targe
 CharacterOpticalOutput fs_accumulation(VertexOutput input,bool front_facing:SV_IsFrontFace,uint sample_index:SV_SampleIndex) {
     Surface s = engine_surface(input,front_facing);
     float4 side_response;
-    SurfaceThinTransmissionAttributes a = evaluate_character_optical(s, side_response);
+    float2 uv;
+    SurfaceThinTransmissionAttributes a = evaluate_character_optical(s, side_response, uv);
     precise float3 geometric_n = normalize(s.raw_world_normal * select(front_facing,1.0,-1.0));
     precise float variance = qcm_native_geometric_variance(geometric_n,params.preview_optical_raster_filter_scale);
     precise float roughness = qcm_native_filtered_roughness(variance,max(1.0-a.local.smoothness,asfloat(0x3cf5c28fu)));
@@ -225,8 +289,22 @@ CharacterOpticalOutput fs_accumulation(VertexOutput input,bool front_facing:SV_I
         ? character_optical_angular(a.local.transmission,nv) : a.local.transmission;
     precise float alpha = params.character_optical_programme==1u ? 1.0
         : qcm_oit_lit_opacity(a.local.layer_coverage,angular,energy.specular,0.0);
-    qcm_ThinLightingResponse lighting = character_optical_lighting(s,a,roughness,f0,energy,side_response);
+    if (params.optical_directional != 0u) {
+        precise float coat = character_optical_coat_roughness(a.local.smoothness,variance);
+        precise float throughput = qcm_character_optical_coat_throughput(a.local.layer_coverage,
+            coat,f0.g,thin_diffuse_color(a));
+        alpha = 1.0 - (1.0 - alpha) * throughput;
+    }
+    qcm_ThinLightingResponse lighting = character_optical_lighting(s,a,roughness,f0,energy,side_response,uv,variance);
     precise float3 lit = lighting.specular + lighting.diffuse*thin_diffuse_color(a);
+    if ((params.r85.x & (1u << 9u)) != 0u) {
+        // Native PS3ec1 folds the first-layer emission into RGB before draw coverage.
+        qcm_LocalUnitEmission emission = qcm_local_unit_emission(params.r85.x, params.r87.y,
+            params.emissive_bit20_scale, params.emissive_scale, sample_emission(uv).rgb,
+            all(isfinite(uv)), engine_emission_is_resident());
+        if (!emission.valid) { discard; }
+        lit += emission.value * a.local.layer_coverage;
+    }
     precise float3 rgb_opacity = 0.0;
     precise float discard_opacity = alpha;
     if (params.character_optical_programme == 2u) {

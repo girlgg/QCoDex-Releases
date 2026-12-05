@@ -13,7 +13,8 @@
     "libs": ["terrain_coverage", "terrain_raster_inputs", "terrain_atlas_inputs"],
     "param": [
       { "name": "mask_uv", "type": "vec4f", "default": [1, 1, 0, 0] },
-      { "name": "raster_uv", "type": "vec4f", "default": [0, 0, 0, 0] }
+      { "name": "raster_uv", "type": "vec4f", "default": [0, 0, 0, 0] },
+      { "name": "coarse_uv", "type": "vec4f", "default": [0, 0, 0, 0] }
     ],
     "texture": [
       { "name": "color", "required": true, "view": "native", "default": [1, 1, 1, 1] },
@@ -48,6 +49,35 @@
       },
       {
         "name": "authored_normal",
+        "required": false,
+        "view": "linear",
+        "default": [0, 0, 0, 0],
+        "load_only": true
+      },
+      { "name": "coarse_coverage", "required": false, "view": "linear", "default": [0, 0, 0, 0], "load_only": true },
+      {
+        "name": "coarse_atlas_color",
+        "required": false,
+        "view": "native",
+        "default": [0, 0, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "coarse_atlas_surface",
+        "required": false,
+        "view": "linear",
+        "default": [0, 0.5, 1, 0],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "coarse_atlas_normal_xz",
+        "required": false,
+        "view": "linear",
+        "default": [0.5, 0.5, 0, 1],
+        "sampler": { "address_u": "clamp", "address_v": "clamp", "filter": "linear" }
+      },
+      {
+        "name": "coarse_authored_normal",
         "required": false,
         "view": "linear",
         "default": [0, 0, 0, 0],

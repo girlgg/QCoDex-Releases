@@ -8,12 +8,15 @@
     "shading_model": "standard",
     "blend": "opaque",
     "source": "terrain_atlas_paged_receiver.hlsl",
-    "libs": ["uv_derivative_normal", "weathering_projection", "terrain_receiver_response", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
+    "vertex_entry": "terrain_receiver_vertex",
+    "libs": ["uv_derivative_normal", "placed_tangent_basis", "weathering_projection", "terrain_atlas_diagnostic", "terrain_receiver_response", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
     "ray_surface": false,
     "param": [
       { "name": "height_scale_bias", "type": "vec2f", "default": [0, 0], "required": true },
       { "name": "receiver_fade", "type": "vec2f", "default": [1, 1], "required": true },
+      { "name": "local_surface_enabled", "type": "u32", "default": 0, "required": false },
       { "name": "weather_enabled", "type": "u32", "default": 0, "required": false },
+      { "name": "weather_instance_relative_height", "type": "u32", "default": 0, "required": false },
       { "name": "weather_uv_scales", "type": "vec2f", "default": [1, 1], "required": false },
       { "name": "weather_tint", "type": "vec4f", "default": [0, 0, 0, 0], "required": false },
       { "name": "weather_normal_range", "type": "vec2f", "default": [0, 1], "required": false },
@@ -45,7 +48,11 @@
       { "name": "weather_mask", "required": false, "view": "native", "default": [1, 1, 1, 1],
         "sampler_share_with": "weather_noise" },
       { "name": "weather_surface", "required": false, "view": "native", "default": [0, 0.5, 0.5, 0.5],
-        "sampler_share_with": "weather_noise" }
+        "sampler_share_with": "weather_noise" },
+      { "name": "local_normal_occlusion", "required": false, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler": { "address_u": "repeat", "address_v": "repeat", "filter": "linear" } },
+      { "name": "local_color_smoothness", "required": false, "view": "native", "default": [0, 0, 0, 0.5],
+        "sampler_share_with": "local_normal_occlusion" }
     ]
   }
 }

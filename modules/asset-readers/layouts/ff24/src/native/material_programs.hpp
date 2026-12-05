@@ -6,6 +6,10 @@ namespace qcodex::asset_readers::ff24::native {
     inline constexpr std::string_view d280_secondary_colour_mapping_id = "ff24.native-d280-secondary-colour-layer";
     /// @brief 具备原 R50 权重的 PS0251 次级色层同样请求当前网格的第二套 UV。
     inline constexpr std::string_view ps0251_secondary_colour_mapping_id = "ff24.native-0251-secondary-colour-layer";
+    /** @brief 为未登记材质恢复已核验的 FF24 8FC、81445E 和 B350 原生 World 阶段程序。
+     * @note 同时核对原颜色与深度的完整 VS/PS 身份。各程序继续独立校验 World 引用、记录及原始输入。
+     */
+    void assign_verified_world_programs(MaterialTechset &);
     /** @brief 返回已解释的原生 color PS 身份；不表示 VS、prepass、记录或绘制输入已准备。
      * @return 借用静态程序声明的摘要；未识别时为空，不根据显示标签推断来源身份。
      */

@@ -29,6 +29,10 @@ namespace qcodex::asset_readers::model {
         instance.state.two_sided = input.two_sided;
         instance.state.blend = input.blend;
         instance.state.depth = input.depth;
+        if (input.blend.value_or(material::BlendMode::opaque) == material::BlendMode::opaque &&
+            input.depth.value_or(material::DepthMode::read_write) == material::DepthMode::read_write) {
+            instance.program = "opaque";
+        }
         instance.textures.emplace("color", material::TextureRef{input.color, material::TextureView::native, {}});
         const bool use_normal = input.normal && available(*input.normal);
         if (use_normal) {
@@ -39,11 +43,15 @@ namespace qcodex::asset_readers::model {
             instance.textures.emplace(
                 "tint_mask", material::TextureRef{*input.tint_mask, material::TextureView::linear, {}});
         }
-        const auto tint = input.tint_mask_expected && !use_tint_mask ? asset::Vec3{1, 1, 1} : input.tint;
+        const bool missing_tint_mask = input.tint_mask_expected && !use_tint_mask;
+        const auto tint = missing_tint_mask ? asset::Vec3{1, 1, 1} : input.tint;
         instance.params["uv_scale"] = std::vector<float>(input.scale.begin(), input.scale.end());
         instance.params["uv_offset"] = std::vector<float>(input.offset.begin(), input.offset.end());
         instance.params["uv_angle"] = std::vector<float>{input.angle};
         instance.params["tint"] = std::vector<float>(tint.begin(), tint.end());
+        if (input.nonlinear_tint && !missing_tint_mask) {
+            instance.params["nonlinear_tint"] = std::vector<std::uint32_t>{1u};
+        }
         instance.params["reflectance_word"] = std::vector<std::uint32_t>{input.reflectance_word};
         instance.params["normal_word"] = std::vector<std::uint32_t>{input.normal_word};
         instance.params["normal_enabled"] = std::vector<std::uint32_t>{use_normal ? 1u : 0u};
@@ -93,6 +101,7 @@ namespace qcodex::asset_readers::model {
         asset::MaterialVertexPreparation vertex;
         vertex.mesh_index = mesh_index;
         vertex.algorithm = instance.algorithm;
+        vertex.program = instance.program;
         vertex.inputs.emplace();
         vertex.selected = true;
         return vertex;

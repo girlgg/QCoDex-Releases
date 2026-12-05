@@ -36,6 +36,8 @@ namespace qcodex::preview {
                     std::int64_t number = 0;
                     valid = serialization::read_integer_value(value, number) && number >= field.minimum &&
                         number <= field.maximum;
+                } else if (field.type == ParameterType::string) {
+                    valid = value.is_string() && !value.get_string().empty();
                 } else if (field.type == ParameterType::array) {
                     valid = value.is_array();
                 }

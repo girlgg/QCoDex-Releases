@@ -17,8 +17,14 @@ EngineFragmentOutput EngineFragmentOutput_make(float4 color,uint coverage) {
 struct Surface {
     float3 world_position;
     float3 model_position;
+    /** @brief 实例原点在来源坐标系中的 Y，位于视口归一化之前。 */
+    float source_instance_y;
     uint baked_sample;
     float2 lightmap_uv;
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+    float4 vertex_irradiance;
+    float4 irradiance_highlight;
+#endif
     float3 mesh_normal;
     bool mesh_normal_available;
     float4 mesh_tangent;
@@ -53,8 +59,13 @@ EngineFragmentOutput engine_fragment(Surface s);
 Surface engine_surface(VertexOutput input, bool front_facing) {
     Surface s = (Surface)0;
     s.world_position = input.world_position; s.model_position = input.model_position; s.baked_sample = input.baked_sample;
+    s.source_instance_y = input.source_instance_y;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     s.lightmap_uv = input.lightmap_uv;
+#endif
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+    s.vertex_irradiance = input.vertex_irradiance;
+    s.irradiance_highlight = input.irradiance_highlight;
 #endif
     s.mesh_normal = input.mesh_normal; s.mesh_normal_available = true;
     s.mesh_tangent = input.mesh_tangent; s.mesh_tangent_available = true;

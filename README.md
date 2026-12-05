@@ -13,6 +13,8 @@ Download the Windows x64 portable ZIP from [Releases](https://github.com/girlgg/
 - Select your own game installation. The Windows portable ZIP includes the Oodle 8 x64 runtime required by some asset sources.
 - Back up your existing `config/`, `data/` and projects before upgrading. The release page lists any version-specific upgrade steps.
 
+Starting with 0.5.5, the portable app can check for updates under **Help → Check for Updates**. When upgrading from 0.5.4 or earlier, extract the full ZIP into a new writable folder and migrate your backed-up data. See [portable deployment and updates](docs/dependency-deployment.md#部署).
+
 QCoDex supports image, model, material, animation and map previews, plus exports for supported models, images and audio. Features depend on the source format and the available assets. Some Frostbite / BF6 previews are partial. See [preview support](docs/preview-documents.md), [desktop controls](docs/ui-operations.md) and [CLI exports](docs/export-cli.md).
 
 ## Build from source
@@ -34,7 +36,7 @@ For a local source build to read Oodle-compressed assets, place a lawfully obtai
 
 | Path | Contents |
 | --- | --- |
-| `app/` | Desktop and CLI entry points, runtime assembly and shared application operations |
+| `app/` | Desktop and CLI entry points, runtime assembly, shared application operations and the portable updater |
 | `modules/` | Asset formats, catalogs, previews, materials and exports |
 | `libraries/` | Shared libraries, Vulkan rendering and dependency adapters |
 | `cmake/`, `scripts/` | Build configuration and Windows tools |

@@ -23,6 +23,7 @@ namespace qcodex::cli::composition_output {
         std::optional<application::AssetReferenceDescription> asset;
         std::optional<asset::BoneTransform> placement;
         std::vector<std::uint32_t> bone_map;
+        std::string role;
     };
     struct WriteOptions : serialization::JsonWriteOptions {
         std::uint8_t indentation_width = 2;
@@ -136,7 +137,8 @@ namespace qcodex::cli {
                 row.diagnostic,
                 row.asset,
                 row.placement,
-                row.bone_map});
+                row.bone_map,
+                row.role});
         }
         return write_json<composition_output::WriteOptions{}>(output,
             glz::obj{"status",
@@ -167,6 +169,8 @@ namespace qcodex::cli {
                 full.roots,
                 "weapon_skeleton",
                 full.weapon_skeleton,
+                "character_skeleton",
+                full.character_skeleton,
                 "export",
                 exported},
             failure);

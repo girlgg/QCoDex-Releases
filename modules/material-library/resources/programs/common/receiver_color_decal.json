@@ -1,0 +1,38 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.receiver_color_decal",
+    "version": 1,
+    "name": "Receiver color and smoothness decal",
+    "description": "Blend the authored base color, metalness and smoothness into the opaque receiver before lighting",
+    "shading_model": "unlit",
+    "blend": "premultiplied",
+    "vertex_entry": "receiver_color_vertex",
+    "fragment_entry": "receiver_color_fragment",
+    "receiver_overlay": {"depth_bias_constant": 200, "depth_bias_slope": 0.1, "writes_color": true},
+    "source": "receiver_color_decal.hlsl",
+    "libs": ["placed_tangent_basis"],
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "color_mode", "type": "u32", "default": 0},
+      {"name": "uv_transform", "type": "vec4f", "default": [0, 0, 1, 1]},
+      {"name": "tint", "type": "vec3f", "default": [1, 1, 1]},
+      {"name": "smoothness_scale", "type": "f32", "default": 1},
+      {"name": "coverage_scale", "type": "f32", "default": 1},
+      {"name": "metalness", "type": "f32", "default": 0},
+      {"name": "metalness_from_mask", "type": "u32", "default": 0}
+    ],
+    "texture": [
+      {"name": "surface_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "filter": "linear"}},
+      {"name": "authored_color", "required": false, "view": "native", "default": [1, 1, 1, 0],
+        "sampler_share_with": "surface_mask"},
+      {"name": "view_warp", "required": false, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "surface_mask"},
+      {"name": "coverage", "required": false, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "surface_mask"}
+    ]
+  }
+}

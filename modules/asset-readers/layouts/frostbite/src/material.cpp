@@ -140,7 +140,6 @@ namespace qcodex::asset_readers::frostbite {
         constexpr std::array<std::uint8_t, 16> base_color_header{
             0x02, 0x6b, 0x03, 0xba, 0x9b, 0xec, 0x30, 0xcd, 0x3d, 0xd5, 0x84, 0xcc, 0x01, 0x00, 0xbb, 0x54};
         constexpr std::string_view lens_algorithm = "builtin.iridescent_lens_color";
-        constexpr std::string_view hair_algorithm = "builtin.hair_card_color";
         constexpr std::string_view masked_hair_algorithm = "builtin.masked_hair_card_color";
         constexpr std::string_view eye_algorithm = "builtin.eye_surface_color";
         constexpr std::string_view teeth_algorithm = "builtin.teeth_surface";
@@ -151,6 +150,7 @@ namespace qcodex::asset_readers::frostbite {
         constexpr std::string_view optic_algorithm = "builtin.optic_transmission";
         constexpr std::string_view glass_algorithm = "builtin.palette_glass_transmission";
         constexpr std::string_view mask_glass_algorithm = "builtin.glass_mask_transmission";
+        constexpr std::string_view window_algorithm = "builtin.window_mask_transmission";
         constexpr std::string_view vertex_emission_algorithm = "builtin.premultiplied_vertex_color";
         constexpr std::string_view textured_emission_algorithm = "builtin.textured_emission_coverage";
         constexpr std::string_view layered_transparent_algorithm = "builtin.layered_transparent_color";
@@ -159,9 +159,12 @@ namespace qcodex::asset_readers::frostbite {
         constexpr std::string_view foliage_surface_algorithm = "builtin.foliage_card_surface";
         constexpr std::string_view decal_algorithm = "builtin.surface_decal_color";
         constexpr std::string_view decal_surface_algorithm = "builtin.mesh_decal_surface";
+        constexpr std::string_view receiver_normal_decal_algorithm = "builtin.receiver_normal_decal";
+        constexpr std::string_view receiver_color_decal_algorithm = "builtin.receiver_color_decal";
         constexpr std::string_view cable_surface_algorithm = "builtin.cable_surface";
         constexpr std::string_view console_display_algorithm = "builtin.console_display_surface";
         constexpr std::string_view packed_normal_surface_algorithm = "builtin.packed_normal_smoothness_surface";
+        constexpr std::string_view bark_detail_surface_algorithm = "builtin.bark_detail_surface";
         constexpr std::string_view layered_tiling_surface_algorithm = "builtin.layered_tiling_surface";
         constexpr std::string_view layered_mapped_surface_algorithm = "builtin.layered_mapped_surface";
         constexpr std::string_view face_masked_surface_algorithm = "builtin.face_masked_surface";
@@ -170,6 +173,8 @@ namespace qcodex::asset_readers::frostbite {
         constexpr std::string_view layered_tint_algorithm = "builtin.layered_tint_color";
         constexpr std::string_view vehicle_coat_algorithm = "builtin.vehicle_coat_color";
         constexpr std::string_view vehicle_coat_surface_algorithm = "builtin.vehicle_coat_surface";
+        constexpr std::string_view vehicle_weathered_surface_algorithm = "builtin.vehicle_weathered_surface";
+        constexpr std::string_view regional_detail_surface_algorithm = "builtin.regional_detail_surface";
         constexpr std::string_view character_normals_algorithm = "builtin.character_layered_normals";
         constexpr std::string_view character_region_surface_algorithm = "builtin.character_region_surface";
         constexpr std::string_view character_nonregional_surface_algorithm = "builtin.character_nonregional_surface";
@@ -384,10 +389,12 @@ namespace qcodex::asset_readers::frostbite {
             std::uint64_t required_collection = 0,
             std::optional<bool> *two_sided = nullptr,
             bool *matches_candidate = nullptr,
-            std::set<std::uint64_t> *verified_terminals = nullptr) {
+            std::set<std::uint64_t> *verified_terminals = nullptr,
+            std::span<const ShaderMirrorPair> mirror_pairs = {}) {
             asset::AssetRef state_owner;
             std::set<std::uint64_t> keys;
-            if (!read.material_permutations(owner, key, technique, keys, state_owner, failure, required_collection)) {
+            if (!read.material_permutations(
+                    owner, key, technique, keys, state_owner, failure, required_collection, mirror_pairs)) {
                 return false;
             }
             if (matches_candidate) {
@@ -701,8 +708,8 @@ namespace qcodex::asset_readers::frostbite {
             auto data = color_material(key,
                 "Frostbite iridescent lens color",
                 lens_algorithm,
-                "The original GBuffer lens color is viewable. Deferred lighting and the other native targets are unresolved.");
-            data.texture_slots = {{0, mask}, {1, iridescence}};
+                "The original GBuffer lens color is viewable. Native deferred lighting, frame mip bias, sampler anisotropy and additional GBuffer targets remain unresolved.");
+            data.texture_slots = {{32, mask}, {33, iridescence}};
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.params.emplace("attenuation", std::vector<float>{attenuation});
             instance.textures.emplace("lens_mask", material::TextureRef{mask});
@@ -714,6 +721,7 @@ namespace qcodex::asset_readers::frostbite {
         struct HairInputs {
             View texture;
             std::vector<float> first_color, second_color, coverage, third_color, third_color_cutoff;
+            std::vector<float> strand_shift;
         };
 
         View parameter_bytes(std::span<const DepotParameter> fields, std::string_view header, std::size_t size) {
@@ -736,7 +744,7 @@ namespace qcodex::asset_readers::frostbite {
                 key != 0x17a9536d6da69d5c && key != 0xb46d44fdf9dec906 && key != 0xb46d44fe81656bee &&
                 key != 0x10f1bb4682849fcb && key != 0x2d04eb95cd04e64d && key != 0x2d04eb9642d7cd8b &&
                 key != 0x2a5d5c1001442f24 && key != 0x126ca865d11b565e && key != 0x37c64bf7e7dcf86a &&
-                key != 0x83bbe25de7130cd0) {
+                key != 0x83bbe25de7130cd0 && key != 0x6d8cd9d21a0729b7) {
                 return false;
             }
             const auto coverage = parameter_bytes(fields, "730814e98506c18aa5e1f2de0180070e", 16);
@@ -975,10 +983,23 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         /** @brief 核对访问三套局部 UV 及 t15 低字节的原始 GBuffer 终端、采样器与绑定表。 */
-        bool face_masked_permutation(
-            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
+        bool face_masked_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool source_parts,
+            bool &instance_parts,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource fixed_vertex[]{{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/9b1d5a4b-801d-3fd0-6e83-baddf40060cf",
+                "c363c057e0cacaae8d22694bddad072dd9c3bcbe53a241921e78ad6cef6ce1e4"}};
+            static constexpr NativeResource part_vertex[]{{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/1092b3eb-a9a7-f54b-39bd-7d836f72a030",
+                "5295f68118c85f24ce69e03aacbea51b49c9e26e781e0aac13d37fd584370eb3"}};
+            constexpr std::uint64_t part_terminal = 0xf93a234fd2fd289e;
             static constexpr NativePermutation terminals[]{
-                {0x6c99a775302a63d0, "5c9dcdd0fa855cd1b1b50c380ce0a1c31796979312af472b9dd67f093ad52c65"}};
+                {0x6c99a775302a63d0, "5c9dcdd0fa855cd1b1b50c380ce0a1c31796979312af472b9dd67f093ad52c65", fixed_vertex},
+                {part_terminal, "d5c8fe437844fc1585628e1dbdacf0605557018dd384f4a98c9d419099d9f6f6", part_vertex},
+            };
             static constexpr NativeResource sources[]{
                 {"native:frostbite:res:250047b2",
                     "expressionshader/permutationshareddata/11785234566506735172",
@@ -999,24 +1020,137 @@ namespace qcodex::asset_readers::frostbite {
                     "expressionshader/bindingset/3145314611154297880",
                     "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
                 {"native:frostbite:res:0e2b02f7",
-                    "shaders/bytecode/9b1d5a4b-801d-3fd0-6e83-baddf40060cf",
-                    "c363c057e0cacaae8d22694bddad072dd9c3bcbe53a241921e78ad6cef6ce1e4"},
-                {"native:frostbite:res:0e2b02f7",
                     "shaders/bytecode/2c7548ca-7b6a-578a-7c7d-2223f2aefac2",
                     "963e53d3eff328f9e7a2e6e7f21c4cc23f72bf92a2bbbdf1280e163172bd2bbb"}};
-            return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure);
+            const auto allowed = std::span{terminals}.first(source_parts ? std::size(terminals) : 1);
+            std::set<std::uint64_t> resolved;
+            if (!verified_program(
+                    read, owner, key, 0x9aa440ed54361fc0, allowed, sources, failure, 0, nullptr, nullptr, &resolved)) {
+                return false;
+            }
+            instance_parts = resolved.contains(part_terminal);
+            return true;
         }
 
         constexpr std::uint64_t packed_tiled_single_region_key = 0x0c20693b3cf58b77;
+        constexpr std::uint64_t packed_tiled_regional_placement_key = 0x024ea5319fc30b71;
+        constexpr std::uint64_t packed_tiled_concrete_receiver_key = 0x621f3ed4656fdbe5;
+        constexpr std::uint64_t packed_tiled_wood_debris_key = 0x52544ce2b6ba0e95;
+        constexpr std::uint64_t packed_tiled_roof_debris_key = 0x15c764abeea65dd9;
+        constexpr std::uint64_t packed_tiled_curtain_key = 0xb058ad6ed2a1066a;
+
+        bool packed_tiled_debris(std::uint64_t key) {
+            return key == packed_tiled_wood_debris_key || key == packed_tiled_roof_debris_key;
+        }
+
+        /** @brief 核对可直接用逐顶点值传递的原始平面选择值。 */
+        bool flat_material_selectors(const MeshSectionSource &section, const asset::MeshData &mesh) {
+            const auto &selectors = section.vertex_material_selectors;
+            return selectors.size() == mesh.positions.size() &&
+                std::ranges::none_of(mesh.triangles, [&](const auto &triangle) {
+                return selectors[triangle[0]] != selectors[triangle[1]] ||
+                    selectors[triangle[0]] != selectors[triangle[2]];
+            });
+        }
+
+        /** @brief 原生 t40 与 b504/b480/b512 的 UV 比例、混合权重、光滑度倍率。 */
+        struct PackedTiledOverlay {
+            View texture;
+            std::vector<float> controls;
+            /// @brief b1[10..17] 八个原始区域使用同一层时的非金属细节数组下标。
+            std::uint32_t nonmetal_detail_layer = 0;
+        };
+
+        /** @brief 原 b336 路径使用的 b340 染色和 t32 局部贴花。 */
+        struct PackedTiledColorDecal {
+            View texture;
+            std::vector<float> tint;
+        };
 
         /** @brief 已核验的静态底层、按金属度选取的细节数组及所用 Set0 参数。 */
         struct PackedTiledInputs {
             std::array<View, 3> textures;
             std::vector<float> tint, tile_scale, gloss_and_normal;
+            /// @brief 留空时由原法线贴图的 B 通道提供金属度。
+            std::optional<float> constant_metalness;
+            /// @brief 由原生面区域选择的染色 RGB 和归一化非金属细节数组层。
+            std::vector<asset::Vec4> palette;
+            std::optional<PackedTiledOverlay> overlay;
+            std::optional<PackedTiledColorDecal> color_decal;
+            /// @brief 原 Set0 的背面法线开关，双面原生排列需要核验此输入。
+            std::optional<bool> flip_backface_normals;
+            /// @brief 由原金属度模式 1 选择 t34.B 作为局部遮蔽值。
+            bool packed_occlusion;
+            /// @brief 原 b384 启用使用世界高度和 t37 蒙版的静态天气层。
+            bool projected_weather;
+            /// @brief c4e318d2 的原作者开关决定染色是否乘以 t34.A。
+            std::optional<bool> tint_uses_packed_alpha;
         };
 
+        /** @brief 核对灯具局部表面的原始延迟排列、输入绑定及光栅剔除。 */
+        bool packed_tiled_fixture_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            std::optional<bool> &two_sided,
+            bool &selected,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource vertex_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/4185950863051153076",
+                    "b85a6d00ff08b683873676ec957f2887dfb65806cae417e8b2277195a3711ef3"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1bce8c1e-3798-d699-3fcc-91df68f1aca4",
+                    "753f2f4113d559bfc30ddc33e8ae31b6ee746fcd44da8cac1e5236b218c73510"},
+            };
+            static constexpr NativeResource alternate_vertices[]{
+                vertex_sources[0],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/f7515d01-dafd-ad35-1453-c865dd7fb512",
+                    "76ae88328346950f41e829ce1c6cbd6ca4748293a513ad54e9ae880b455836b8"},
+            };
+            static constexpr NativeResource two_sided_vertices[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/4410165161362074947",
+                    "4aaa0d51000289d44a4d128001077d5f7e93a7a1cf6c39e410376ed2c959c600"},
+                vertex_sources[1],
+            };
+            static constexpr NativePermutation variants[]{
+                {0x8ffafa9f629ea9ec,
+                    "60b58786276c98a2ff0c3827b788091700589a8387b250fc6902a1f61bc703de",
+                    vertex_sources,
+                    false},
+                {0x2ca876c4bb34ead8,
+                    "0aaad45e9f1dd79bcccc7955d8fa5186af57a8a2dc5ae7497b8e2d51c0560c46",
+                    alternate_vertices,
+                    false},
+                {0x86b05ec117fee46b,
+                    "fc1a8faefdff1853788baad10825601391d995c00b2925aaff6f01253b59245f",
+                    two_sided_vertices,
+                    true},
+            };
+            static constexpr NativeResource bindings[]{
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/9898519002816952343",
+                    "f64c30d741547dc0aaf312c9cf442ca0f92465b389cfcf0b5e27304fbe2dc4ad"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/1125303692174757447",
+                    "68a8e16f4d1110d5f3bb2a74a131719c8a9a246a06e805f8b1ff03277fa44583"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/79046ad9-3698-c4ef-95fb-ad5f2fbc6e88",
+                    "8d2daff70c31a87b911b8055b87638bdfeaef410d3676d436a9088490b352db5"},
+            };
+            return verified_program(
+                read, owner, key, 0x9aa440ed54361fc0, variants, bindings, failure, 0, &two_sided, &selected);
+        }
+
         std::optional<PackedTiledInputs> packed_tiled_inputs(
-            std::span<const DepotParameter> fields, bool single_region) {
+            std::span<const DepotParameter> fields, std::uint64_t key) {
             const auto flag = [&](std::string_view header) -> std::optional<std::uint32_t> {
                 const auto value = parameter_bytes(fields, header, 4);
                 if (value.empty()) {
@@ -1024,29 +1158,133 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 return little<std::uint32_t>(value, 0);
             };
-            // b304/b320/b336 控制额外色层，b384/b440 控制外观覆盖。b496/b500 不叠加 t40。
+            const bool fabric = key == packed_tiled_curtain_key;
+            const bool regional_placement = key == packed_tiled_regional_placement_key;
+            // PS0838b722 以原 TEXCOORD7.x 分别索引 b1[0..7] 的染色和 b1[10..17] 的非金属细节层。
+            const auto tint_mode = flag("c19d6930b22ab99b4a4fc3a10180d673");
+            const auto detail_mode = flag("5eefb185488ca405321179340180f2d7");
+            const auto overlay_mode = flag("2698ffa3513122654a4fc3a101804c69");
+            const auto weather_mode = flag("406ff3bc9313ed234a4fc3a10180e151");
+            const bool standard = !fabric && !regional_placement && key != packed_tiled_single_region_key &&
+                key != packed_tiled_concrete_receiver_key && !packed_tiled_debris(key);
+            const bool overlays_color = standard && overlay_mode == 1u;
+            const bool projected_weather = standard && weather_mode == 1u;
+            const bool region_detail = fabric || (standard && !overlays_color && detail_mode == 1u);
+            const bool regional_tint = fabric || regional_placement || (standard && tint_mode == 1u);
+            const auto metalness_mode = flag("7f8b3e00079bc9ad3211793401808767");
+            // 0838b722 与 c4e318d2 的静态模式 1、2 共用各自 Set0 中的作者金属度字段。
+            const bool standard_constant_metalness =
+                standard && !overlays_color && (metalness_mode == 1u || metalness_mode == 2u);
+            const auto expected_metalness_mode = packed_tiled_debris(key) || overlays_color ? 2u : 0u;
+            const auto weather_seed = flag("4cb0daa50f9531b0321179340180b748");
+            const auto color_decal_mode = flag("ca77437c64ac657b4a4fc3a101807cfe");
+            const auto has_color_decal = projected_weather && color_decal_mode == 1u;
+            // b304 控制额外色层，b320 控制区域染色。仅处理已验证的无旋转、无坡度 t40 覆层。
             constexpr std::string_view inactive[]{"6c4ef04a0ee203a54a4fc3a101808d41",
-                "c19d6930b22ab99b4a4fc3a10180d673",
-                "ca77437c64ac657b4a4fc3a101807cfe",
-                "4cb0daa50f9531b0321179340180b748",
-                "406ff3bc9313ed234a4fc3a10180e151",
                 "2db90c04951494dd4a4fc3a101800519",
-                "7f8b3e00079bc9ad3211793401808767",
-                "5eefb185488ca405321179340180f2d7",
                 "44b7934d6b906bbb4a4fc3a1018067da",
-                "2698ffa3513122654a4fc3a101804c69",
                 "0074f300749a1bfc4a4fc3a10180256b"};
             if (!std::ranges::all_of(inactive,
                     [&](auto header) {
                 return flag(header) == 0u;
             }) ||
+                tint_mode != (regional_tint ? 1u : 0u) || detail_mode != (region_detail || overlays_color ? 1u : 0u) ||
+                overlay_mode != (overlays_color ? 1u : 0u) || (overlays_color && tint_mode != 0u) ||
+                weather_mode != (projected_weather ? 1u : 0u) ||
+                (projected_weather && (overlays_color || region_detail || regional_tint || metalness_mode != 0u)) ||
+                color_decal_mode != (has_color_decal ? 1u : 0u) ||
+                (has_color_decal && flag("1922dda33c59a7c84a4fc3a10180cfe3") != 0u) || !weather_seed ||
+                (projected_weather ? *weather_seed > 1u : *weather_seed != (overlays_color ? 1u : 0u)) ||
                 flag("38aae746110bc643321179340180b25b") != 4u || flag("6928d72a7c9bd3a44a4fc3a101801587") != 1u ||
-                (single_region && flag("c58756868bcf95ea4a4fc3a10180aa2d") != 0u)) {
+                (!standard_constant_metalness && metalness_mode != expected_metalness_mode) ||
+                (key == packed_tiled_single_region_key && flag("c58756868bcf95ea4a4fc3a10180aa2d") != 0u) ||
+                (regional_placement && flag("c58756868bcf95ea4a4fc3a10180aa2d") != 1u) ||
+                (key == packed_tiled_roof_debris_key && flag("ab31582a443bba774a4fc3a10180f8a5") != 1u)) {
                 return {};
+            }
+            std::optional<float> constant_metalness;
+            std::vector<asset::Vec4> palette;
+            auto tint = parameter_floats(parameter_bytes(fields, "0dddf51df5687210f11af82501806a68", 12));
+            if (tint.empty()) {
+                return {};
+            }
+            if (regional_tint || region_detail) {
+                if (flag("590bfad819fb58aa54d0b8560180ab8c") != 1u || flag("ef730470fcf63d484a4fc3a10180c868") != 0u) {
+                    return {};
+                }
+                if (fabric) {
+                    // PS90c0cd7c 的模式 0 从 b1[28].y 选择常量零。
+                    constant_metalness = 0.f;
+                }
+                const auto tints = parameter_bytes(fields, "3fea9f0d00b05a29f11af8250880bbc2", 124);
+                const auto layers = parameter_bytes(fields, "ea369d930227d891321179340880c532", 116);
+                if ((regional_tint && tints.empty()) || (region_detail && layers.empty())) {
+                    return {};
+                }
+                for (std::size_t region = 0; region < 8; ++region) {
+                    const auto offset = region * 16;
+                    const auto region_tint = regional_tint ? parameter_floats(tints.subspan(offset, 12)) : tint;
+                    // PS1df1dca2 的 b1188 为零时，非金属使用第 0 层，金属使用第 1 层。
+                    const auto layer = region_detail ? little<std::uint32_t>(layers, offset) : 0u;
+                    if (layer > 7u || !std::ranges::all_of(region_tint, [](float value) {
+                        return std::isfinite(value) && value >= 0.f && value <= 1.f;
+                    })) {
+                        return {};
+                    }
+                    palette.push_back({region_tint[0], region_tint[1], region_tint[2], float(layer) / 7.f});
+                }
+            }
+            if (packed_tiled_debris(key) || overlays_color || standard_constant_metalness) {
+                const auto value = parameter_floats(parameter_bytes(fields, "6e6027dae19bababc1b1a0140180b320", 4));
+                if (value.empty() || !std::isfinite(value.front()) || value.front() < 0.f || value.front() > 1.f) {
+                    return {};
+                }
+                constant_metalness = value.front();
+            }
+            std::optional<PackedTiledOverlay> overlay;
+            if (overlays_color) {
+                const auto layers = parameter_bytes(fields, "ea369d930227d891321179340880c532", 116);
+                const auto texture = parameter_bytes(fields, "b466bf7d040c0e143dd584cc0100da39", 32);
+                if (layers.empty() || texture.empty() || flag("74ef24bc0309e52c4a4fc3a10180786e") != 0u) {
+                    return {};
+                }
+                const auto layer = little<std::uint32_t>(layers, 0);
+                if (layer > 7u) {
+                    return {};
+                }
+                for (std::size_t region = 1; region < 8; ++region) {
+                    if (little<std::uint32_t>(layers, 16 * region) != layer) {
+                        return {};
+                    }
+                }
+                constexpr std::string_view overlay_fields[]{"a7e5bca55d2930e4c1b1a0140180c350",
+                    "05a21dbbd4f2d1dec1b1a0140180e2bc",
+                    "2b7264d227fd57c2c1b1a0140180e9c7"};
+                std::vector<float> values;
+                for (const auto header : overlay_fields) {
+                    const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                    if (value.empty() || !std::isfinite(value.front()) || value.front() < 0.f) {
+                        return {};
+                    }
+                    values.push_back(value.front());
+                }
+                if (values[0] <= 0.f || values[1] > 1.f || values[2] > 1.f) {
+                    return {};
+                }
+                overlay = PackedTiledOverlay{texture, std::move(values), layer};
+            }
+            std::optional<PackedTiledColorDecal> color_decal;
+            if (has_color_decal) {
+                const auto texture = parameter_bytes(fields, "9335168cb97f729c3dd584cc0100fb0b", 32);
+                auto values = parameter_floats(parameter_bytes(fields, "5eb54af6e721b29bf11af8250180368a", 12));
+                if (texture.empty() || values.empty()) {
+                    return {};
+                }
+                values.push_back(1.0f);
+                color_decal = PackedTiledColorDecal{texture, std::move(values)};
             }
             const auto offset = parameter_floats(parameter_bytes(fields, "b01185d85f103ff14169ab39018062d8", 8));
             auto scale = parameter_floats(parameter_bytes(fields, "7557ebe4e5f3a3134169ab390180c930", 8));
-            auto tint = parameter_floats(parameter_bytes(fields, "0dddf51df5687210f11af82501806a68", 12));
             constexpr std::string_view controls[]{"f629acdbdf638d22c1b1a01401805c19",
                 "b8e9d8d5594b9323c1b1a01401805c19",
                 "22054f100fe716bdc1b1a014018016e1",
@@ -1054,6 +1292,11 @@ namespace qcodex::asset_readers::frostbite {
             std::vector<float> detail;
             for (const auto header : controls) {
                 const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                if (value.empty() && regional_placement && header == controls[0]) {
+                    // 原 Set0 未写入 b1164，程序以 0.0001 为下限。
+                    detail.push_back(0.f);
+                    continue;
+                }
                 if (value.empty()) {
                     return {};
                 }
@@ -1062,7 +1305,7 @@ namespace qcodex::asset_readers::frostbite {
             const std::array textures{parameter_bytes(fields, "9ac1d6e03e85e2a93dd584cc010035ec", 32),
                 parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32),
                 parameter_bytes(fields, "736eef00261a79d53dd584cc01002d26", 32)};
-            if (tint.empty() || scale.empty() || offset.empty() ||
+            if (scale.empty() || offset.empty() ||
                 std::ranges::any_of(offset,
                     [](float value) {
                 return value != 0.f;
@@ -1070,84 +1313,193 @@ namespace qcodex::asset_readers::frostbite {
                 std::ranges::any_of(textures, &View::empty)) {
                 return {};
             }
-            return PackedTiledInputs{textures, std::move(tint), std::move(scale), std::move(detail)};
+            const auto backface = flag("590bfad819fb58aa54d0b8560180ab8c");
+            std::optional<bool> flip_backface_normals;
+            if (backface && *backface <= 1u) {
+                flip_backface_normals = *backface == 1u;
+            }
+            const auto tint_alpha = flag("ab31582a443bba774a4fc3a10180f8a5");
+            std::optional<bool> tint_uses_packed_alpha;
+            if (tint_alpha && *tint_alpha <= 1u) {
+                tint_uses_packed_alpha = *tint_alpha == 1u;
+            }
+            return PackedTiledInputs{textures,
+                std::move(tint),
+                std::move(scale),
+                std::move(detail),
+                constant_metalness,
+                std::move(palette),
+                std::move(overlay),
+                std::move(color_decal),
+                flip_backface_normals,
+                standard && metalness_mode == 1u,
+                projected_weather,
+                tint_uses_packed_alpha};
+        }
+
+        /** @brief 核对 PS1df1dca2 的静态局部表面与原始 t41 布局。 */
+        bool packed_tiled_static_region_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool include_level_variants,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource standard[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/1881252255216332000",
+                    "1f963cde6b924cc44763fffdcb8796cc80bf6d0a9cf7cbc5ec7c01d10a26da16"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/4506868922802730573",
+                    "d130e8b4eec6bb3b8b2c6bcd461fd3781742712b9e64d9a9f88d0ee7dbbb3dba"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17191068649800743405",
+                    "d8fe15650b307ceadc2308dc0f9a752ac96edb2a58492c2cf07e6f05b02b65d5"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/22fab32d-d2f2-5416-9eb1-42b684c91863",
+                    "f05bea39463735dbd42b7cad7d106a27966edb90c2d81a924449054371550cf9"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1df1dca2-19bd-159b-1370-a0c33063844d",
+                    "02f1449e990bd88e56235f57400ef107b6393ac60fc74ba15fdea42f374a6a40"},
+            };
+            static constexpr NativeResource directional[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/3522627628527236173",
+                    "dace93c6205e41b20d2ead73abf99515d1eb39bbbd02cfb6badaefbc310188cf"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/1249576811094321778",
+                    "ca63a1c7add144e932f2cd8785fbb6f7005827e92514b058c230595aea6508d4"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/6311157918212349282",
+                    "46dd79bb4b166f6e519e1a7e52897d498d21c7ce950371bd975251ddf0d8ba12"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/40f537e3-6767-9c72-b3ae-087676f9b013",
+                    "7017ee208fe317ce7bc5d1345f3554632fdd5816e8ae3c14ce78825b0f3ff6ee"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/075d3306-55b6-99cd-2fa0-589f7c064335",
+                    "431b0e28317c9ab13b043d1cea45d43be674f4682981d5ceb68d0bdbda34b00d"},
+            };
+            static constexpr NativeResource regional_placement[]{
+                standard[0],
+                standard[1],
+                standard[2],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/baceddc6-8a72-6e45-4490-96add4e6076f",
+                    "3b6bda7b5b38eecad3185865c5792698c05ea0add523a3c9a64fb93f5885f4e0"},
+                standard[4],
+            };
+            static constexpr NativeResource mirrored[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/15991276924924576922",
+                    "4e741968e967e66a770c78cb42d0bf8ebea4a0010b7e05ed648fe0a1138c7f34"},
+                standard[1],
+                standard[2],
+                standard[3],
+                standard[4],
+            };
+            // 原 Mesh:MirroredTransform 只反转前面绕序，场景放置沿用对应的 Vulkan 绕序。
+            static constexpr ShaderMirrorPair mirror_pairs[]{{0x934f2febc4723cb0, 0x29a0ce820852392e}};
+            static constexpr NativePermutation terminals[]{
+                {0x934f2febc4723cb0, "5177a770d2e52aa1c7f896f4b4957e72d51c0ef0b27a99e5c4d5cb42c61ec8ae", standard},
+                {0x29a0ce820852392e, "e4fcfc1b37ab1c9f66d50f368852d39160e75d5d87dfeef4d381349b0c5106a6", mirrored},
+                {0xe4d58074c76f8bce, "9696d602d7527eb3cd99d3948a27172d14ad2cddfc34a5b6df2ce0972017c59e", directional},
+                {0x2d5a414929a69f3a,
+                    "709703325577a2a771e18fb0d5de17edf8b8d84811907197ec408fb67e8d16e9",
+                    regional_placement},
+            };
+            static constexpr NativeResource inputs[]{
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/13152620173523788502",
+                    "6cf77213ede8e3b4baad099b1dd58860e37d3da8d4c7fed6c6f233cc0fffb41a"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+            };
+            const std::span<const NativePermutation> native_terminals{terminals};
+            return verified_program(read,
+                owner,
+                key,
+                0x9aa440ed54361fc0,
+                include_level_variants ? native_terminals : native_terminals.first(2),
+                inputs,
+                failure,
+                0,
+                nullptr,
+                nullptr,
+                nullptr,
+                mirror_pairs);
+        }
+
+        /** @brief 核对静态首区程序中始终不贡献混合权重的原 t36 遮罩。 */
+        bool packed_tiled_reference_mask(ContentRead &read,
+            const asset::AssetRef &owner,
+            View reference,
+            diagnostics::Failure &failure) {
+            Body texture;
+            std::string digest;
+            if (!texture_source(read, owner, reference, texture, failure) ||
+                !crypto::sha256(std::as_bytes(View(texture.bytes)), digest, failure, read.stop())) {
+                return false;
+            }
+            // 原始 BC3 纹理的 t36.R 非负。在无实例覆盖的参考路径中，原程序加严格为正的下限再比较。
+            return digest == "69caa34024739311061ece96db01607484f833c17d6196adccdf709649d3f6f0" ||
+                unavailable_content(failure, "Frostbite static tiled projection mask differs from the verified source");
         }
 
         /** @brief 核对原程序与读取相同放置矩阵的 VS/PS，以及 Set0 数组和原物理资源布局。 */
-        bool packed_tiled_permutation(
-            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
-            if (key == packed_tiled_single_region_key) {
-                static constexpr NativeResource standard[]{
-                    {"native:frostbite:res:250047b2",
-                        "expressionshader/permutationshareddata/1881252255216332000",
-                        "1f963cde6b924cc44763fffdcb8796cc80bf6d0a9cf7cbc5ec7c01d10a26da16"},
-                    {"native:frostbite:res:a19b025d",
-                        "expressionshader/bindingset/4506868922802730573",
-                        "d130e8b4eec6bb3b8b2c6bcd461fd3781742712b9e64d9a9f88d0ee7dbbb3dba"},
-                    {"native:frostbite:res:a19b025d",
-                        "expressionshader/bindingset/17191068649800743405",
-                        "d8fe15650b307ceadc2308dc0f9a752ac96edb2a58492c2cf07e6f05b02b65d5"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/22fab32d-d2f2-5416-9eb1-42b684c91863",
-                        "f05bea39463735dbd42b7cad7d106a27966edb90c2d81a924449054371550cf9"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/1df1dca2-19bd-159b-1370-a0c33063844d",
-                        "02f1449e990bd88e56235f57400ef107b6393ac60fc74ba15fdea42f374a6a40"},
-                };
-                static constexpr NativeResource directional[]{
-                    {"native:frostbite:res:250047b2",
-                        "expressionshader/permutationshareddata/3522627628527236173",
-                        "dace93c6205e41b20d2ead73abf99515d1eb39bbbd02cfb6badaefbc310188cf"},
-                    {"native:frostbite:res:a19b025d",
-                        "expressionshader/bindingset/1249576811094321778",
-                        "ca63a1c7add144e932f2cd8785fbb6f7005827e92514b058c230595aea6508d4"},
-                    {"native:frostbite:res:a19b025d",
-                        "expressionshader/bindingset/6311157918212349282",
-                        "46dd79bb4b166f6e519e1a7e52897d498d21c7ce950371bd975251ddf0d8ba12"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/40f537e3-6767-9c72-b3ae-087676f9b013",
-                        "7017ee208fe317ce7bc5d1345f3554632fdd5816e8ae3c14ce78825b0f3ff6ee"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/075d3306-55b6-99cd-2fa0-589f7c064335",
-                        "431b0e28317c9ab13b043d1cea45d43be674f4682981d5ceb68d0bdbda34b00d"},
-                };
-                static constexpr NativePermutation terminals[]{
-                    {0x934f2febc4723cb0, "5177a770d2e52aa1c7f896f4b4957e72d51c0ef0b27a99e5c4d5cb42c61ec8ae", standard},
-                    {0xe4d58074c76f8bce,
-                        "9696d602d7527eb3cd99d3948a27172d14ad2cddfc34a5b6df2ce0972017c59e",
-                        directional},
-                };
-                static constexpr NativeResource inputs[]{
-                    {"native:frostbite:res:7d98f632",
-                        "expressionshader/inputlayout/10790490811521236243",
-                        "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+        bool packed_tiled_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool part_primary_uv_verified,
+            bool projected_weather,
+            std::optional<bool> &two_sided,
+            bool &has_tint_alpha_selector,
+            diagnostics::Failure &failure) {
+            if (key == packed_tiled_curtain_key) {
+                static constexpr NativeResource sources[]{
                     {"native:frostbite:res:6a5be5db",
                         "expressionshader/bindingsignature/7474415705776073301",
                         "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                    {"native:frostbite:res:7d98f632",
+                        "expressionshader/inputlayout/10790490811521236243",
+                        "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                    {"native:frostbite:res:250047b2",
+                        "expressionshader/permutationshareddata/349390476412405160",
+                        "4f1abb492ea711f87b3801d6dae6296b6c65eed0848141bdfd63ff63166d33c9"},
                     {"native:frostbite:res:a19b025d",
-                        "expressionshader/bindingset/13152620173523788502",
-                        "6cf77213ede8e3b4baad099b1dd58860e37d3da8d4c7fed6c6f233cc0fffb41a"},
-                    {"native:frostbite:res:589bb36e",
-                        "expressionshader/passbinding/8213971517",
-                        "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                        "expressionshader/bindingset/16171113903612062209",
+                        "9add65f45c921819c4ddb9cc7066a609fc15022ace73f90fa36c9f6503dd2114"},
+                    {"native:frostbite:res:a19b025d",
+                        "expressionshader/bindingset/873635316803841787",
+                        "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                    {"native:frostbite:res:a19b025d",
+                        "expressionshader/bindingset/3145314611154297880",
+                        "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+                    {"native:frostbite:res:0e2b02f7",
+                        "shaders/bytecode/49d44bd0-788a-d5ce-7586-a9fddd90381e",
+                        "a960d877455bba0f34266e6b8c3513ffaf0bafbc8d583a477013ae113b19add5"},
+                    {"native:frostbite:res:0e2b02f7",
+                        "shaders/bytecode/90c0cd7c-e495-48cf-df16-2d64ae1e0ac9",
+                        "53910e5faaeaa65db40ccc9d6b3ee1fdb81845b23f679b7e5d41da01d824e1f9"},
                 };
-                return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminals, inputs, failure);
+                static constexpr NativePermutation terminals[]{
+                    {0x739df39cc2d94812, "424a898261d7f8645d700f80aa7aaee41ce10fc6a2118f079569340b9b80a73a"}};
+                return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure);
             }
-            static constexpr NativePermutation terminals[]{
-                {0xe57f5b94703afe90, "64093af41d74a5185b88918a5c87960966bac66b81d1c75818b0b00bff1369a4"}};
+            if (key == packed_tiled_single_region_key || key == packed_tiled_regional_placement_key) {
+                return packed_tiled_static_region_permutation(read, owner, key, true, failure);
+            }
             static constexpr NativeResource sources[]{
-                {"native:frostbite:res:250047b2",
-                    "expressionshader/permutationshareddata/6535056110236248164",
-                    "c1fdf9d92ff4d15c84b0df17a6fb57bc011aff2ad60a353d5007f0389d96bdfb"},
                 {"native:frostbite:res:6a5be5db",
                     "expressionshader/bindingsignature/7474415705776073301",
                     "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
                 {"native:frostbite:res:7d98f632",
                     "expressionshader/inputlayout/10790490811521236243",
                     "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
-                {"native:frostbite:res:a19b025d",
-                    "expressionshader/bindingset/16066739610448982045",
-                    "b1387bc99c899467fc39537f9dbdb358033c98439ff498bdd69da3b128ea3c1a"},
                 {"native:frostbite:res:a19b025d",
                     "expressionshader/bindingset/873635316803841787",
                     "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
@@ -1156,10 +1508,382 @@ namespace qcodex::asset_readers::frostbite {
                     "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
                 {"native:frostbite:res:0e2b02f7",
                     "shaders/bytecode/f2e69eb0-b3bf-d5f0-ecd3-b2a3e55c0a38",
-                    "c1ac591e7f9a2e04e8578b2609265b09559717c962dc902d96bb71e89a02ac78"},
+                    "c1ac591e7f9a2e04e8578b2609265b09559717c962dc902d96bb71e89a02ac78"}};
+            static constexpr NativeResource standard[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/6535056110236248164",
+                    "c1fdf9d92ff4d15c84b0df17a6fb57bc011aff2ad60a353d5007f0389d96bdfb"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/16066739610448982045",
+                    "b1387bc99c899467fc39537f9dbdb358033c98439ff498bdd69da3b128ea3c1a"},
                 {"native:frostbite:res:0e2b02f7",
                     "shaders/bytecode/0838b722-67fe-f4f5-b690-323baf3d95c6",
                     "20caedbbe80c2493fd469d43d444c452faa119b4479ae3db38cf5fe9376f6f1f"}};
+            static constexpr NativeResource part_vertex[]{standard[0],
+                standard[1],
+                standard[2],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/49d44bd0-788a-d5ce-7586-a9fddd90381e",
+                    "a960d877455bba0f34266e6b8c3513ffaf0bafbc8d583a477013ae113b19add5"}};
+            // 定义相同的 VS/PS、绑定和深度状态。共享记录字节 111 中的 CullMode 从后面裁剪改为不裁剪。
+            static constexpr NativeResource both_faces[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/14023096807535388327",
+                    "8b93780bee7800a864a0d97497148953359293d57e23dc5766dcc4807d42443a"},
+                standard[1],
+                standard[2],
+            };
+            static constexpr NativeResource part_both_faces[]{
+                both_faces[0], both_faces[1], both_faces[2], part_vertex[3]};
+            // Mesh:MirroredTransform 反转 FrontCounterClockwise，沿用相同的着色程序、绑定和裁剪模式。
+            static constexpr NativeResource mirrored[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/13246264355521270272",
+                    "a3a7a9cf76f6788b433e15d799f45df29c5f4f3d317d6250e8998fb328fd1182"},
+                standard[1],
+                standard[2]};
+            static constexpr NativeResource mirrored_part[]{mirrored[0], mirrored[1], mirrored[2], part_vertex[3]};
+            static constexpr NativeResource mirrored_both_faces[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/1458079010445287942",
+                    "81da3fa736ce12966a67d882af07fb9471fa10cbfb8afd18537c16082a72c0d7"},
+                standard[1],
+                standard[2]};
+            static constexpr ShaderMirrorPair mirror_pairs[]{
+                {0xe57f5b94703afe90, 0x8bef27de5e6fda02},
+                {0x022d9d277d796230, 0x6c7c343d3c7130f8},
+                {0xc0135bb237e15199, 0xba1602d041b2f9a3},
+            };
+            static constexpr NativeResource selectable_tint[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/1100641080489543287",
+                    "2b1dca625e2c38fed4effe7024634331de61cc92fb1389760dad10f5c797bde5"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/6545283765163170042",
+                    "b85600aea7befa8c96f4b65ee62e940dea4fe0b54a0ae2f370f467f173626f2d"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/c4e318d2-ec5f-4aea-d40d-9f5a9fbad448",
+                    "ba7c347534a010384ef3b0cba689cbdb2f3bbf82ecacb1911ef8c91abaedf58e"}};
+            static constexpr NativeResource part_selectable_tint[]{
+                selectable_tint[0], selectable_tint[1], selectable_tint[2], part_vertex[3]};
+            static constexpr NativeResource two_sided_selectable_tint[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/8195619228606191585",
+                    "96e7fb55f2c8ab6d4dbc89cb7d837328228d8a914ea97efe8145e140a5d750a7"},
+                selectable_tint[1],
+                selectable_tint[2],
+            };
+            static constexpr NativeResource part_two_sided_selectable_tint[]{
+                two_sided_selectable_tint[0], selectable_tint[1], selectable_tint[2], part_vertex[3]};
+            static constexpr NativePermutation roof_debris_terminal{0x49907c58fc315a05,
+                "6309ca39802e43d78fedf6d7662208b8fe4b1f11da032a099faf69d238345d81",
+                selectable_tint,
+                false};
+            static constexpr NativePermutation terminals[]{
+                {0xe57f5b94703afe90,
+                    "64093af41d74a5185b88918a5c87960966bac66b81d1c75818b0b00bff1369a4",
+                    standard,
+                    false},
+                {0xc0135bb237e15199,
+                    "0e4b7fcf268e98fa89d1d472433d3b948a106d0e2ab1412e55b8bc16acbd08e9",
+                    both_faces,
+                    true},
+                roof_debris_terminal,
+                {0x682d24353809b540,
+                    "f25e59cc1010c55a727694039defe4f2879730adcaef4e69f77a0d909aa8cd43",
+                    two_sided_selectable_tint,
+                    true},
+                {0x8bef27de5e6fda02,
+                    "75edd3de1db601fe4052a6be5dae26a7236dc4376a108ad6a1783625479f9b59",
+                    mirrored,
+                    false},
+                {0xba1602d041b2f9a3,
+                    "ec371303716b5d30e5702e6578e25421684a1123f691b0d2281ca087f72c0f0c",
+                    mirrored_both_faces,
+                    true},
+                {0x022d9d277d796230,
+                    "fd7a00c16712b643648813f97d3c49a559877092ed9f0f8640a5abd152b25d21",
+                    part_vertex,
+                    false},
+                {0x6b2ac0c202a031c8,
+                    "884112c4ad3741b4adb3173383cac5f2eb9a80ec4c64c241ca58a5776a73529a",
+                    part_both_faces,
+                    true},
+                {0x6c7c343d3c7130f8,
+                    "94b4c4459942294a9c4c5f8deeea2fe2fc4bec41628cee9f891ee14caa8fe1d8",
+                    mirrored_part,
+                    false},
+                {0x70d13810952aafb1,
+                    "4c82edae15c957796eb5637dacf3e2edf3c118f97382d5f693258f77633d93dc",
+                    part_selectable_tint,
+                    false},
+                {0x67cfb482327dc074,
+                    "2f36513041763a8e1e95fc7a267f67583d836e435b8e48a5911985168bc9abc2",
+                    part_two_sided_selectable_tint,
+                    true},
+            };
+            if (projected_weather) {
+                // e57f5b94703afe90 的原 VS 从 t7 提供天气蒙版 UV，PS 声明共用全局参数组。
+                return verified_program(read,
+                    owner,
+                    key,
+                    0x9aa440ed54361fc0,
+                    std::span{terminals}.first(1),
+                    sources,
+                    failure,
+                    global_color_collection,
+                    &two_sided);
+            }
+            if (key == packed_tiled_roof_debris_key) {
+                has_tint_alpha_selector = true;
+                return verified_program(
+                    read, owner, key, 0x9aa440ed54361fc0, std::span{&roof_debris_terminal, 1}, sources, failure);
+            }
+            if (key != packed_tiled_concrete_receiver_key) {
+                // 49d44bd0 的原 t4 主 UV 用于已核验的局部表面。
+                const auto variants = std::span{terminals}.first(part_primary_uv_verified ? std::size(terminals) : 6);
+                std::set<std::uint64_t> verified;
+                if (!verified_program(read,
+                        owner,
+                        key,
+                        0x9aa440ed54361fc0,
+                        variants,
+                        sources,
+                        failure,
+                        0,
+                        &two_sided,
+                        nullptr,
+                        &verified,
+                        mirror_pairs)) {
+                    return false;
+                }
+                constexpr std::uint64_t alpha_selecting_terminals[]{
+                    roof_debris_terminal.key, 0x682d24353809b540, 0x70d13810952aafb1, 0x67cfb482327dc074};
+                const auto selects_alpha = [&](auto terminal) {
+                    return std::ranges::contains(alpha_selecting_terminals, terminal);
+                };
+                has_tint_alpha_selector = std::ranges::any_of(verified, selects_alpha);
+                if (has_tint_alpha_selector && !std::ranges::all_of(verified, selects_alpha)) {
+                    return unavailable_content(
+                        failure, "Frostbite packed tiled surface has differing native tint branches");
+                }
+                return true;
+            }
+
+            // Contaminated ShaderState 记录 3525 的镜像 Bool 与 0／3 选择共用 t34、t35、t39 局部表面。
+            static constexpr NativePermutation concrete_terminals[]{
+                terminals[0],
+                {0x8bef27de5e6fda02, "75edd3de1db601fe4052a6be5dae26a7236dc4376a108ad6a1783625479f9b59"},
+                {0x7c98d78a24031f47, "7cd888610e1437ba4b50f77d35bc020b1795d6af7bc85cfdb66f4c90363b94d3"},
+                {0xa70ab0f5d8512485, "6827063844ef3cf396c2dc9bd9c0be3722785b362c1bfa46c5121295b3a4f6a6"},
+            };
+            static constexpr NativeResource concrete_sources[]{
+                {"native:frostbite:res:e2e6955b",
+                    "game/glaciermp/levels/mp_contaminated/mp_contaminated_win32_shaderstate_db",
+                    "c4cd8031f1368db9e34b4a55fc75410256c161e4b5f45b75a67b3e765e1b6a49"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/13246264355521270272",
+                    "a3a7a9cf76f6788b433e15d799f45df29c5f4f3d317d6250e8998fb328fd1182"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/11470641005129011176",
+                    "a7358f2aafc78e88da0c753a0f125a30ec9345f7e671667ae15732900ecf0e5e"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/15364496684545039272",
+                    "8903e65e2324e6d5fb50231f64a2e77dc0e99db7d11c9c6f46013b2203071787"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17196064905627430236",
+                    "0caf7d5e538a90f72ddea9710baeff5cd75d92d9d117829c72aed69e92c377ad"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5882165977357739701",
+                    "d6df9daf48a5a189c4bda4470c8030fce3de231f19180dbacf5265f4817c666f"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/d4fe325a-29c4-29b6-0cb4-3a11d4bed875",
+                    "2390fd84821d5673daaf30dbdd57b48fe7edc30b2f3bd7fb65f0ccc01dc69cef"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/d5b532e4-6fbf-bf01-6847-3e936bd255b2",
+                    "c3759dfa8d182b763fe8c74ef14b12e679232e40ebb979ce6a61e465ee461b54"},
+            };
+            std::vector<NativeResource> dependencies(std::begin(sources), std::end(sources));
+            dependencies.insert(dependencies.end(), std::begin(concrete_sources), std::end(concrete_sources));
+            return verified_program(read, owner, key, 0x9aa440ed54361fc0, concrete_terminals, dependencies, failure);
+        }
+
+        /** @brief 固定放置树皮的主色、法线和细节数组输入。 */
+        struct BarkDetailInputs {
+            std::array<View, 3> textures;
+            std::vector<float> tint, strength, detail_scale, base_scale;
+            std::uint32_t detail_layer;
+        };
+
+        constexpr std::uint64_t wind_bark_reference_key = 0x1f21a787d192793f;
+
+        /** @brief 解析 8063022f 的 Set0，原高度和三维投影均关闭时使用局部表面。 */
+        std::optional<BarkDetailInputs> bark_detail_inputs(std::span<const DepotParameter> fields) {
+            const auto height = parameter_bytes(fields, "2db90c04951494dd4a4fc3a101800519", 4);
+            const auto projection = parameter_bytes(fields, "406ff3bc9313ed234a4fc3a10180e151", 4);
+            const auto layer = parameter_bytes(fields, "d07fd253fa8747073211793401801010", 4);
+            if (height.empty() || little<std::uint32_t>(height, 0) || projection.empty() ||
+                little<std::uint32_t>(projection, 0) || layer.empty()) {
+                return {};
+            }
+            BarkDetailInputs result;
+            result.textures = {parameter_bytes(fields, "7f338d81b5f362193dd584cc01009543", 32),
+                parameter_bytes(fields, "42b20e16592c89a63dd584cc010035ec", 32),
+                parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32)};
+            result.tint = parameter_floats(parameter_bytes(fields, "0417b321e81cdabaf11af82501808335", 12));
+            result.strength = parameter_floats(parameter_bytes(fields, "5f6abae2a6b39a8dc1b1a01401807182", 4));
+            result.detail_scale = parameter_floats(parameter_bytes(fields, "7557ebe4e5f3a3134169ab390180c930", 8));
+            result.base_scale = parameter_floats(parameter_bytes(fields, "a25393345e97c4f24169ab3901800229", 8));
+            if (result.tint.empty() || result.strength.empty() || result.detail_scale.empty() ||
+                result.base_scale.empty() || std::ranges::any_of(result.textures, &View::empty)) {
+                return {};
+            }
+            result.detail_layer = little<std::uint32_t>(layer, 0);
+            return result;
+        }
+
+        /** @brief 按原始终端核对固定树皮放置和 t8 部件区段的树皮技术。 */
+        bool bark_detail_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool source_parts,
+            bool &instance_parts,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource sources[]{
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/2646113608467827474",
+                    "52ddbdb972bc5cd71c9236e1bae01364f429b86f1ae6a60ffb121624c9367d81"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/16659362828019563276",
+                    "5b96b52a82c66516a605b485e8be8b6a32baf0def1b4d3405375e959865ffa4b"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/8063022f-cbd2-7cf8-bcc4-42eb1e82bf49",
+                    "7635f353c62f89d3b337eb5f4577e10fc3e2bc44d6ee5f47645a2b208ad40de6"},
+            };
+            static constexpr NativeResource alternate_rasters[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/11193905717300526631",
+                    "c2ae19b68dfa0bac2cb3b905500a7f9928e35e924e0f590d03184d540a8756ea"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/11739182875320397697",
+                    "5fce988e055d42be948aff3464e452001054e2d1d51ce745bddc1e0f6e546c17"},
+            };
+            // VS6b43db66 直接读取半精度位置、切线基和 UV0，黄杨篱和棕榈树干共用这条原始路径。
+            static constexpr NativeResource fixed_placement_sources[]{
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490812574096554",
+                    "8fb90c855501003abcdc82ca8e8da0ac930b6757a9994cc2608db676c23c625b"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/6b43db66-10d1-0cb4-888a-d4e24f7c87bc",
+                    "bd3069a80dbc812c61e6d624f3b204efd766d9c2ec879bb2a49c0f3e8a15050a"},
+                alternate_rasters[0],
+                alternate_rasters[1],
+            };
+            static constexpr NativeResource section_layout{"native:frostbite:res:7d98f632",
+                "expressionshader/inputlayout/10790490811521236243",
+                "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"};
+            static constexpr NativeResource rigid_vertex[]{
+                section_layout,
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/4904e1d9-c8f5-5caa-6920-8997b1113824",
+                    "f3e1f00bd1a46d783e473844b62abe6c97cd559cab0682bfdee7f92552d0dda3"},
+            };
+            static constexpr NativeResource part_sources[]{
+                section_layout,
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1bb720f0-41d3-7940-48d4-3802badb18d0",
+                    "491812231457230b3d9f42c3a824c72adc583c259f70a1c2ba2ebe4a06af4b3b"},
+                alternate_rasters[0],
+                alternate_rasters[1],
+            };
+            static constexpr NativePermutation terminals[]{
+                {0xa7cc010a6357a453, "1b45631bd26ca6c06f4f78f061cf4f440f497fcf83591ecee17d5e8ca0049ddc", rigid_vertex},
+                {0x35108e3b1a4e4d64,
+                    "b08295ea1ff5595abcf95581e8cb3ace9fb39dba982b24a591f1058e16262fa1",
+                    fixed_placement_sources},
+                {0x443af95295322b72,
+                    "e03887cb23dec5de72216c43b35d9ccb27243be57a65dd0953d2fea4512fc49b",
+                    fixed_placement_sources},
+                {0x7191c3ec69ec35c8,
+                    "7c5d1f6ff1eefba1964a3c5a3fd09b0aa1049e1baa4150b313df7692e47ea3ec",
+                    fixed_placement_sources},
+                {0x0ab601c90b727413, "587589f904f892cb16cbfd1c2b657f3d74a16913cd2362a1f26e078326ac6a11", part_sources},
+                {0xc5725eddb7954da7, "7d147209672e2821151ca3e7b8f3014ab5c4f821923c9331c723395a7ce4bba1", part_sources},
+                {0x057c7fe4927f127b, "24e1628716cf75ab69c64f14f5b37068bb7c62effcd8fac94749ef53c577e052", part_sources},
+            };
+            const auto fixed = std::span{terminals}.first(4);
+            const auto allowed = source_parts ? std::span<const NativePermutation>{terminals} : fixed;
+            std::set<std::uint64_t> resolved;
+            if (!verified_program(
+                    read, owner, key, 0x9aa440ed54361fc0, allowed, sources, failure, 0, nullptr, nullptr, &resolved)) {
+                return false;
+            }
+            instance_parts = std::ranges::any_of(resolved, [&](auto terminal) {
+                return !std::ranges::contains(fixed, terminal, &NativePermutation::key);
+            });
+            return true;
+        }
+
+        /** @brief 核对原风动排列共用的树皮像素程序。参考表面沿用原初始几何，未求值风动顶点。 */
+        bool wind_bark_reference_permutation(
+            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
+            static constexpr NativeResource sources[]{
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490812574096554",
+                    "8fb90c855501003abcdc82ca8e8da0ac930b6757a9994cc2608db676c23c625b"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/16659362828019563276",
+                    "5b96b52a82c66516a605b485e8be8b6a32baf0def1b4d3405375e959865ffa4b"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/6770276143561426018",
+                    "ab745080326b5af80474e0285ffe4bf5466b61ccdc711d98e6af4e6e64a2c09d"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/2821546812294046773",
+                    "c052370c49670867331c9bb37289878829d379bda8140a5e3e801ccae0af48c2"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/fdee5c85-943d-8b73-97b8-33ca6ea1ece3",
+                    "ea4a14b907f3950707133a9d99a616c248b3e899c37e21831e7ec98866325258"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/8063022f-cbd2-7cf8-bcc4-42eb1e82bf49",
+                    "7635f353c62f89d3b337eb5f4577e10fc3e2bc44d6ee5f47645a2b208ad40de6"},
+            };
+            static constexpr NativeResource wind_raster[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/17544555420273378018",
+                    "2f9f8b418135b38983ec2e62e5b9ed264c8f2984b4fbb51d9128d6c623782180"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/2273657560218601467",
+                    "3619cfdd01249cb25cb894ee4569eecd37f6bba87643ed81ecaa0ee32798d6bb"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/17931542025012673249",
+                    "8f7416d9361a0db53b3ab487d377ff388c630b9ad045bd88f40bf9840158304c"},
+            };
+            static constexpr NativePermutation terminals[]{
+                {0x06041875be38816d,
+                    "62666d27680f7379721129baea9b046d6dae74870ce604a84e5b36c88de2ff24",
+                    std::span{wind_raster}.subspan(0, 1)},
+                {0x24f977c91183142f,
+                    "f71f3b0ebee12400a05b2d38547606bfde4db6aeca3e6ed42ccaf8d799882be7",
+                    std::span{wind_raster}.subspan(1, 1)},
+                {0xe4a14a7fb99f63dd,
+                    "50d6ad8cd5a31c073552178a829e9466ac0d6e94410d4d9bd18d33f4389980c9",
+                    std::span{wind_raster}.subspan(2, 1)},
+            };
             return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure);
         }
 
@@ -1173,6 +1897,16 @@ namespace qcodex::asset_readers::frostbite {
             std::vector<asset::Vec4> palette;
             std::vector<std::uint32_t> layers;
             std::uint32_t replace_tint;
+            /// @brief 由原 b312 控制的图集光滑度倍率，图集启用时使用。
+            float atlas_smoothness_scale = 1.0f;
+            /// @brief 原图集颜色混合权重使用主法线和第二层法线的混合 Alpha。
+            bool atlas_normal_alpha_weight = false;
+            /// @brief 原图集颜色混合权重额外乘以修边后的法线 Alpha。
+            bool atlas_trim_alpha_weight = false;
+            /// @brief 原主染色权重乘以第二层的实际混合遮罩。
+            bool tint_uses_alternate_mask = false;
+            /// @brief 原 b384 或 b1160 启用由世界位置与本地蒙版共同驱动的天气层。
+            bool projected_weather = false;
         };
 
         constexpr std::string_view layered_mapped_textures[]{"auxiliary_color",
@@ -1188,7 +1922,7 @@ namespace qcodex::asset_readers::frostbite {
 
         /** @brief 解析 PS 2d1f0d9f 与 f892ace6 共用的 Set0。仅接受已解释的静态组合。 */
         std::optional<LayeredMappedInputs> layered_mapped_inputs(
-            std::span<const DepotParameter> fields, std::optional<std::uint8_t> selector) {
+            std::span<const DepotParameter> fields, std::optional<std::uint8_t> selector, bool standard_program) {
             const auto flag = [&](std::string_view header) -> std::optional<std::uint32_t> {
                 const auto value = parameter_bytes(fields, header, 4);
                 if (value.empty()) {
@@ -1196,16 +1930,11 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 return little<std::uint32_t>(value, 0);
             };
-            // 未接入的图集倍率、投影 UV、全局覆盖和高度分支必须关闭。
-            constexpr std::string_view inactive[]{"93f2cace1e0016264a4fc3a10180dfbe",
-                "9ad75ed9fddb69cd4a4fc3a10180f90a",
+            // 未接入的投影 UV、全局覆盖和高度分支必须关闭。
+            constexpr std::string_view inactive[]{"9ad75ed9fddb69cd4a4fc3a10180f90a",
                 "bb2ad4d748c798994a4fc3a10180fecd",
-                "68d97d17c2a3685b4a4fc3a10180c560",
                 "27a5b55d5ac9c9db4a4fc3a10180d379",
-                "e78f1dfd5fd0b6404a4fc3a101805e19",
-                "df6cf5451c176f3b4a4fc3a10180d270",
                 "4cb0daa50f9531b0321179340180b748",
-                "406ff3bc9313ed234a4fc3a10180e151",
                 "2db90c04951494dd4a4fc3a101800519"};
             if (!std::ranges::all_of(inactive, [&](auto header) {
                 return flag(header) == 0u;
@@ -1222,15 +1951,33 @@ namespace qcodex::asset_readers::frostbite {
             const auto alternate = flag("263992bae725fc034a4fc3a101803b79");
             const auto remap_alternate = flag("c6ea224ece151dc84a4fc3a101806c55");
             const auto auxiliary_color = flag("54becf4c3e30ae964a4fc3a10180b372");
+            const auto atlas_smoothness = flag("93f2cace1e0016264a4fc3a10180dfbe");
+            const auto atlas_alpha_weight = flag("e78f1dfd5fd0b6404a4fc3a101805e19");
+            const auto atlas_trim_weight = flag("68d97d17c2a3685b4a4fc3a10180c560");
+            const auto alternate_tint_weight = flag("df6cf5451c176f3b4a4fc3a10180d270");
+            const auto weather = flag("406ff3bc9313ed234a4fc3a10180e151");
             if (!tint_table || *tint_table > 1 || !replace || *replace > 1 || !metalness_mode || *metalness_mode > 2 ||
                 !atlas || *atlas > 1 || !trim || *trim > 1 || !trim_tint || *trim_tint > 1 || !packed_tint ||
                 *packed_tint > 1 || !alternate || *alternate > 1 || !remap_alternate || *remap_alternate > 1 ||
-                !auxiliary_color || *auxiliary_color > 1) {
+                !auxiliary_color || *auxiliary_color > 1 || !atlas_smoothness || *atlas_smoothness > 1u ||
+                !atlas_alpha_weight || *atlas_alpha_weight > (standard_program ? 1u : 0u) || !atlas_trim_weight ||
+                *atlas_trim_weight > 1u || !alternate_tint_weight ||
+                *alternate_tint_weight > (standard_program ? 1u : 0u) || !weather || *weather > 1 ||
+                (*weather && *metalness_mode != (standard_program ? 2u : 0u))) {
                 return {};
             }
             LayeredMappedInputs inputs;
+            inputs.projected_weather = *weather != 0;
             inputs.layers = {*atlas, *trim, *alternate, *packed_tint};
             inputs.replace_tint = *replace;
+            // b312 与复杂终端的 b1088 共享 t33.A 光滑度倍率。
+            inputs.atlas_smoothness_scale = *atlas_smoothness ? 2.0f : 1.0f;
+            // 普通终端可用第二法线层的混合 Alpha 调制图集颜色。
+            // 修边启用时，普通终端的 b340 与复杂终端的 b1116 均使用 t34.R 混合后的法线 Alpha。
+            inputs.atlas_normal_alpha_weight = *atlas && *alternate && *atlas_alpha_weight;
+            inputs.atlas_trim_alpha_weight = *atlas && *trim && *atlas_trim_weight;
+            inputs.tint_uses_alternate_mask = *alternate && *alternate_tint_weight;
+            const bool uses_alternate_normal = *alternate != 0;
             if (*auxiliary_color) {
                 // b220 缩放 t32.A，b236 给同一混合权重的带符号光滑度增量。
                 const auto weight = parameter_floats(parameter_bytes(fields, "ee88d6615aa0ecf8c1b1a0140180c2e0", 4));
@@ -1244,7 +1991,8 @@ namespace qcodex::asset_readers::frostbite {
             // b284 的模式零从法线贴图的 B 通道读取金属度。模式一和二从 b300 读取金属度，模式一另由 B 提供遮蔽。
             const auto constant_metalness =
                 parameter_floats(parameter_bytes(fields, "6e6027dae19bababc1b1a0140180b320", 4));
-            if (constant_metalness.empty()) {
+            // 普通程序的 mode 2 在原常量金属度为零时保留天气层的零金属响应。
+            if (constant_metalness.empty() || (*weather && standard_program && constant_metalness.front() != 0.0f)) {
                 return {};
             }
             inputs.metalness = {static_cast<float>(*metalness_mode), constant_metalness.front()};
@@ -1262,7 +2010,7 @@ namespace qcodex::asset_readers::frostbite {
                     }
                 }
             }
-            if (*alternate && *remap_alternate) {
+            if (uses_alternate_normal && *remap_alternate) {
                 inputs.mask_curve = parameter_floats(parameter_bytes(fields, "4b79548b3143d9afa5e1f2de0180999e", 16));
                 inputs.secondary_alpha_curve =
                     parameter_floats(parameter_bytes(fields, "59c31d3b8f3f7ef9a5e1f2de01801e0c", 16));
@@ -1321,9 +2069,9 @@ namespace qcodex::asset_readers::frostbite {
                 *trim != 0,
                 *trim != 0,
                 *trim != 0,
+                uses_alternate_normal,
                 *alternate != 0,
-                *alternate != 0,
-                *alternate != 0,
+                uses_alternate_normal,
                 true,
                 true};
             for (std::size_t index = 0; index < inputs.textures.size(); ++index) {
@@ -1338,64 +2086,51 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         constexpr std::uint64_t layered_mapped_transformer_key = 0xbbd6554e8eff276e;
-        /** @brief 正楼的原始区域控制。负值表示已核验几何未使用的区域。 */
-        struct LayeredMappedRoofRegion {
-            std::uint64_t key;
-            std::array<int, 4> modes;
-            std::uint32_t destruction_mask;
-            bool world_projection;
-        };
-
-        constexpr LayeredMappedRoofRegion layered_mapped_roof_regions[]{
-            {0xb58d1bbb61ed15ff, {1, 1, -1, -1}, 1, true},
-            {0xa5234d38eb1e275a, {0, 0, -1, -1}, 1, false},
-            {0x874c0beea7319319, {4, 4, -1, -1}, 1, true},
-            {0x44828accc04f15cc, {4, 2, 5, 5}, 1, true},
-            {0xd79029320ec04fef, {4, -1, -1, -1}, 0, true},
-            {0xadceab91af414564, {1, -1, -1, -1}, 1, true},
-            {0x47452670e72d9a3e, {1, -1, -1, -1}, 1, true},
-            {0x18efbb83dcc0e1ca, {1, -1, -1, -1}, 1, true},
-        };
-
-        /** @brief 核对未修改实例参考表面会读取的原始区域范围及额外全局覆盖门控。 */
-        bool layered_mapped_static_region_controls(std::span<const DepotParameter> fields,
-            std::span<const std::uint8_t> selectors,
-            const LayeredMappedRoofRegion *roof) {
-            const auto world_projection = roof && roof->world_projection;
+        /** @brief 核对原始活动区域的静态表面分支，并返回作者的世界投影声明。
+         *  @return 投影开关。活动区域或全局门控超出已核验范围时返回空值。
+         */
+        std::optional<bool> layered_mapped_static_region_projection(
+            std::span<const DepotParameter> fields, std::span<const std::uint8_t> selectors, bool transformer) {
+            const auto projection = parameter_bytes(fields, "c58756868bcf95ea4a4fc3a10180aa2d", 4);
+            if (projection.empty() || little<std::uint32_t>(projection, 0) > 1u || selectors.empty()) {
+                return {};
+            }
+            const bool world_projection = little<std::uint32_t>(projection, 0) != 0;
             const std::pair<std::string_view, std::uint32_t> controls[]{
-                {"fb80301a5119adaf4a4fc3a10180f6d5", 0},                // b1244：帧覆盖混合关闭。
-                {"c58756868bcf95ea4a4fc3a10180aa2d", world_projection}, // b1252：原始世界投影层声明。
-                {"fc84b5bcac9fdfe771b982f601804311", 1},                // b1264：保留已核验的静态覆盖控制。
+                {"fb80301a5119adaf4a4fc3a10180f6d5", 0}, // b1244：帧覆盖混合关闭。
+                {"fc84b5bcac9fdfe771b982f601804311", 1}, // b1264：保留已核验的静态覆盖控制。
             };
             for (const auto &[header, expected] : controls) {
                 const auto value = parameter_bytes(fields, header, 4);
                 if (value.empty() || little<std::uint32_t>(value, 0) != expected) {
-                    return false;
+                    return {};
                 }
             }
             const auto modes = parameter_bytes(fields, "e15d6e855b5625ac321179340880d04b", 116);
-            if (modes.empty() || selectors.empty()) {
+            if (modes.empty()) {
+                return {};
+            }
+            if (transformer) {
+                if (world_projection || little<std::uint32_t>(modes, 0) != 2u ||
+                    little<std::uint32_t>(modes, 16) != 2u || std::ranges::any_of(selectors, [](std::uint8_t selector) {
+                    return selector > 1u;
+                })) {
+                    return {};
+                }
                 return false;
             }
-            if (!roof) {
-                return little<std::uint32_t>(modes, 0) == 2u && little<std::uint32_t>(modes, 16) == 2u &&
-                    std::ranges::all_of(selectors, [](std::uint8_t selector) {
-                    return selector <= 1u;
-                });
-            }
-            // 屋顶区域的烟灰与破坏遮罩分别来自 b576 和 b832。
+            // 原生区域的烟灰与破坏遮罩分别来自 b576 和 b832。
             const auto soot = parameter_bytes(fields, "292f6fe55fefa5554a4fc3a10880976f", 116);
             const auto destruction = parameter_bytes(fields, "0e2b4c894149d98f4a4fc3a1088098a1", 116);
             if (soot.empty() || destruction.empty()) {
-                return false;
+                return {};
             }
-            return std::ranges::all_of(selectors, [&](std::uint8_t selector) {
+            const auto verified = std::ranges::all_of(selectors, [&](std::uint8_t selector) {
                 const auto offset = 16u * selector;
-                return selector < roof->modes.size() && roof->modes[selector] >= 0 &&
-                    little<std::uint32_t>(modes, offset) == static_cast<std::uint32_t>(roof->modes[selector]) &&
-                    little<std::uint32_t>(soot, offset) == 0u &&
-                    little<std::uint32_t>(destruction, offset) == roof->destruction_mask;
+                return selector < 4u && little<std::uint32_t>(modes, offset) <= 5u &&
+                    little<std::uint32_t>(soot, offset) == 0u && little<std::uint32_t>(destruction, offset) <= 1u;
             });
+            return verified ? std::optional{world_projection} : std::nullopt;
         }
 
         /** @brief 核对复杂表面的两个原始终端及其各自的软件顶点读取、资源表和全局参数集合。 */
@@ -1403,6 +2138,7 @@ namespace qcodex::asset_readers::frostbite {
             const asset::AssetRef &owner,
             std::uint64_t key,
             bool float_position,
+            bool projected_weather,
             diagnostics::Failure &failure) {
             static constexpr NativeResource ordinary[]{
                 {"native:frostbite:res:250047b2",
@@ -1483,15 +2219,23 @@ namespace qcodex::asset_readers::frostbite {
             };
             const auto programs = std::span{terminals};
             const auto compatible = float_position ? programs.last<2>() : programs.first<2>();
-            return verified_program(
-                read, owner, key, 0x9aa440ed54361fc0, compatible, common, failure, global_color_collection);
+            const auto expected = std::span<const NativePermutation>{compatible};
+            return verified_program(read,
+                owner,
+                key,
+                0x9aa440ed54361fc0,
+                projected_weather ? expected.first(1) : expected,
+                common,
+                failure,
+                global_color_collection);
         }
 
         /** @brief 核对同一局部表面的普通与烘焙光照终端以及实际 VS、PS、绑定和输入布局。 */
         bool layered_mapped_permutations(ContentRead &read,
             const asset::AssetRef &owner,
             std::uint64_t key,
-            bool float_position,
+            const MeshSectionSource &section,
+            bool &reference_parts,
             diagnostics::Failure &failure) {
             static constexpr NativeResource ordinary[]{
                 {"native:frostbite:res:250047b2",
@@ -1509,6 +2253,22 @@ namespace qcodex::asset_readers::frostbite {
                 {"native:frostbite:res:0e2b02f7",
                     "shaders/bytecode/2d1f0d9f-6dc1-7df6-926a-53f9074f43ae",
                     "3b7690be41df0cdcab2fcdd362052d273aa6108b90223f9e5b037645d9b8cdb8"}};
+            // 1092b3eb 与普通 9b1d5a4b 读取相同 Half2 UV 与切线架，另从 t10 和 t66 读取部件可见性。
+            static constexpr NativeResource part_reference[]{ordinary[0],
+                ordinary[1],
+                ordinary[2],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1092b3eb-a9a7-f54b-39bd-7d836f72a030",
+                    "5295f68118c85f24ce69e03aacbea51b49c9e26e781e0aac13d37fd584370eb3"},
+                ordinary[4]};
+            // 两组镜像排列原样保留 VS、PS 和绑定，仅切换原正面绕序。
+            static constexpr NativeResource mirrored_state{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/7547584996896203041",
+                "fa3bd42b82b0921a9b3bddc4d96261c67d785e7ca5705e4ad3ba9055269eaa21"};
+            static constexpr NativeResource mirrored_ordinary[]{
+                mirrored_state, ordinary[1], ordinary[2], ordinary[3], ordinary[4]};
+            static constexpr NativeResource mirrored_part_reference[]{
+                mirrored_state, part_reference[1], part_reference[2], part_reference[3], part_reference[4]};
             static constexpr NativeResource baked[]{
                 {"native:frostbite:res:250047b2",
                     "expressionshader/permutationshareddata/2094329951679101440",
@@ -1540,9 +2300,24 @@ namespace qcodex::asset_readers::frostbite {
                     "shaders/bytecode/89ed9cc7-082d-229e-ef45-f1dd480fa0f1",
                     "734c6efdfdbe3847cbcec60f140645a2466f0d92a5ab4192b7d901ed8f1cadbc"},
                 baked[4]};
-            constexpr NativePermutation terminals[]{
-                {0x8101b779a9fbcbf3, "80d0ae80a23623548b4e9d6db05d82bb22a16f2408fe9769652b8b7ef754a7ad", ordinary},
+            constexpr std::uint64_t ordinary_terminal = 0x8101b779a9fbcbf3;
+            constexpr std::uint64_t mirrored_terminal = 0xcbc4a5fd7ef9f42e;
+            constexpr std::uint64_t part_terminal = 0x5fac0a70bdc4fff3;
+            constexpr std::uint64_t mirrored_part_terminal = 0x10573ce477693abe;
+            constexpr ShaderMirrorPair mirror_pairs[]{
+                {ordinary_terminal, mirrored_terminal}, {part_terminal, mirrored_part_terminal}};
+            constexpr NativePermutation half_terminals[]{
+                {ordinary_terminal, "80d0ae80a23623548b4e9d6db05d82bb22a16f2408fe9769652b8b7ef754a7ad", ordinary},
                 {0xf17ad508e76d4d58, "2de12bc5bdd9beeb8b11776e9e7982ca5c5e6f41b282b71533a0f5bf8113ae7d", baked},
+                {mirrored_terminal,
+                    "7738ad3d54a08122d5846d6d7c4c57aea3899348cfcaeea6ba2388571360815a",
+                    mirrored_ordinary},
+                {part_terminal, "c19349379e3708365300806a718ae10956a20a2e0e575344aae1a470c0f0a9ed", part_reference},
+                {mirrored_part_terminal,
+                    "e79139d4bbcd2747bf94cc0459db55f250068bf93de8aec7847c11a007894105",
+                    mirrored_part_reference},
+            };
+            constexpr NativePermutation float_terminals[]{
                 {0x9b02b0ce06e0aa31,
                     "980e379d9438574e600722797d583536156b9d5e0531bf176fbe9999bf40b59c",
                     float_ordinary},
@@ -1556,10 +2331,28 @@ namespace qcodex::asset_readers::frostbite {
                 {"native:frostbite:res:7d98f632",
                     "expressionshader/inputlayout/10790490811521236243",
                     "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"}};
-            const auto programs = std::span{terminals};
-            const auto compatible = float_position ? programs.last<2>() : programs.first<2>();
-            return verified_program(
-                read, owner, key, 0x9aa440ed54361fc0, compatible, common, failure, global_color_collection);
+            const auto half_programs =
+                std::span{half_terminals}.first(section.software_part_streams[9] ? std::size(half_terminals) : 3);
+            const auto compatible = section.software_float_position_tangent_uv0
+                ? std::span<const NativePermutation>{float_terminals}
+                : half_programs;
+            std::set<std::uint64_t> verified;
+            if (!verified_program(read,
+                    owner,
+                    key,
+                    0x9aa440ed54361fc0,
+                    compatible,
+                    common,
+                    failure,
+                    global_color_collection,
+                    nullptr,
+                    nullptr,
+                    &verified,
+                    mirror_pairs)) {
+                return false;
+            }
+            reference_parts = verified.contains(part_terminal) || verified.contains(mirrored_part_terminal);
+            return true;
         }
 
         std::optional<HairInputs> hair_inputs(std::span<const DepotParameter> fields) {
@@ -1567,6 +2360,7 @@ namespace qcodex::asset_readers::frostbite {
                 parameter_floats(parameter_bytes(fields, "6e1aae7c84d3c48ef11af8250180f09d", 12)),
                 parameter_floats(parameter_bytes(fields, "9e94bbdadb943e4ff11af8250180c017", 12)),
                 parameter_floats(parameter_bytes(fields, "b2cc352c0b8c02f0c1b1a0140180f4f5", 4)),
+                {},
                 {},
                 {}};
             if (result.texture.empty() || result.first_color.empty() || result.second_color.empty() ||
@@ -1576,8 +2370,18 @@ namespace qcodex::asset_readers::frostbite {
             return result;
         }
 
-        bool hair_permutation(
-            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
+        /** @brief 已核验的透明毛发排列所需的软件 UV 与原始图像。 */
+        struct HairPermutationBindings {
+            bool float_primary_uv = false;
+            bool strand_direction = false;
+            bool strand_response = false;
+        };
+
+        bool hair_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            HairPermutationBindings &bindings,
+            diagnostics::Failure &failure) {
             static constexpr NativeResource original[]{
                 {"native:frostbite:res:250047b2",
                     "expressionshader/permutationshareddata/1640384715978671804",
@@ -1619,6 +2423,20 @@ namespace qcodex::asset_readers::frostbite {
                 {"native:frostbite:res:0e2b02f7",
                     "shaders/bytecode/7c5098e1-38d1-503a-495b-07416a442a73",
                     "9e73325b4a170d4f38a807b32326c34306651ebe6dbbb38cb5cecfd522f54708"}};
+            static constexpr NativeResource detailed_standard[]{alternate[0],
+                alternate[1],
+                alternate[2],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/a080bc34-5b5f-d4e3-41b1-136924a7c091",
+                    "9dbffa97df4517fb1353a038071e6024d67edec4bebb83c6c1725288ec516038"}};
+            static constexpr NativeResource detailed_alternate[]{alternate[0],
+                alternate[1],
+                alternate[2],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/3750c7f6-65bb-3d8b-4384-fa7816295a2e",
+                    "cefcd3f836e4dbd32dd13f219c09905f3a2abcb1c987ea26d0f4868d155e47bc"}};
+            static constexpr NativeResource detailed_with_direction[]{
+                original[0], original[1], original[2], detailed_alternate[3]};
             constexpr NativePermutation variants[]{
                 {0x41d71704a0ac1918, "0ea9f6f83459aeda4b76eb7891fe18171dc5af7ece89a399948ac03ea056cadf", original},
                 {0xe49fd6012388682e, "95ba6a80d93e37b91cd8e3fb1d7495e455dccb09ce6e35ae2292069a384b7684", original},
@@ -1633,67 +2451,66 @@ namespace qcodex::asset_readers::frostbite {
                 {0x57d7fb7ff1432f48,
                     "113a3b950441b06dc86b55e596c8aeb8b9cda4f02fdb82e69ae48dba73083b1a",
                     alternate_float_uv},
-            };
-            return verified_program(read, owner, key, 0x0e0f76171ce3ac90, variants, {}, failure);
-        }
-
-        /** @brief 核对读取实例 LOD 与 B 通道第三色阈值的原生高清毛发排列。 */
-        bool detailed_hair_permutation(
-            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
-            static constexpr NativeResource original_vertex[]{{"native:frostbite:res:0e2b02f7",
-                "shaders/bytecode/a080bc34-5b5f-d4e3-41b1-136924a7c091",
-                "9dbffa97df4517fb1353a038071e6024d67edec4bebb83c6c1725288ec516038"}};
-            static constexpr NativeResource alternate_vertex[]{{"native:frostbite:res:0e2b02f7",
-                "shaders/bytecode/3750c7f6-65bb-3d8b-4384-fa7816295a2e",
-                "cefcd3f836e4dbd32dd13f219c09905f3a2abcb1c987ea26d0f4868d155e47bc"}};
-            static constexpr NativeResource shared_standard_vertex[]{original_vertex[0],
-                {"native:frostbite:res:250047b2",
-                    "expressionshader/permutationshareddata/1834167549922280652",
-                    "7c11627b7ee11c119d69282f5a775ee993919ef7cd3883280388a962a74bd5ae"},
-                {"native:frostbite:res:a19b025d",
-                    "expressionshader/bindingset/16277885324273060704",
-                    "bc0ce8e5dc6907cdc683698f08bc967780d9801ae5b70c5d72b2f634845d5c86"},
-                {"native:frostbite:res:0e2b02f7",
-                    "shaders/bytecode/4b9114a9-076f-7478-5345-21aa5f0aedfb",
-                    "e071e74f78bdb44c508aac67f10c54552284cac23b68174bd0a94ded6d653986"}};
-            static constexpr NativeResource shared_alternate_vertex[]{
-                alternate_vertex[0], shared_standard_vertex[1], shared_standard_vertex[2], shared_standard_vertex[3]};
-            // aa146d0c 使用同一实例 LOD 与三色计算，从原始 t33 读取毛发卡片。
-            static constexpr NativeResource shared_alternate_pixel[]{alternate_vertex[0],
-                {"native:frostbite:res:250047b2",
-                    "expressionshader/permutationshareddata/1640384715978671804",
-                    "ce7ea71a5f52fcfa39a93b7399d44cc616526b370154c343ec7bb70ba33e5d3a"},
-                {"native:frostbite:res:a19b025d",
-                    "expressionshader/bindingset/3747131486832905070",
-                    "f438a444b88279a279790b4cae262ad46802848400afbda0ae490695ce76230e"},
-                {"native:frostbite:res:0e2b02f7",
-                    "shaders/bytecode/aa146d0c-6913-5f6e-43b0-6fc5ce27b06c",
-                    "7bc1249624a8db862a775323a373ea81b80d34d16ee3e8706658cd9bc9314fec"}};
-            constexpr NativePermutation variants[]{
                 {0xecefc78819a0407c,
                     "4d139308fb82c828dcd834c14680c9a921e32b91c84473aba43f733b6524f98b",
-                    shared_standard_vertex},
+                    detailed_standard},
                 {0xc64701a42b805e74,
                     "95536fdce2cfed1625f7108d735e7e013dfe0badfab56ffd4e664468370a5418",
-                    shared_alternate_vertex},
+                    detailed_alternate},
                 {0xbc07b744d67a359a,
                     "06022cd517b82bd8a329f8f55be07c0d6a4ee1143b4b32d939aac24c0d62e47d",
-                    shared_alternate_pixel},
+                    detailed_with_direction},
             };
             constexpr NativeResource sources[]{{"native:frostbite:res:6a5be5db",
                                                    "expressionshader/bindingsignature/7474415705776073301",
                                                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/12355601745",
+                    "982771a37f517164e086fdb2054636c6b9d76ee10197b058fe35f5004812f5b8"},
                 {"native:frostbite:res:a19b025d",
                     "expressionshader/bindingset/873635316803841787",
                     "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
                 {"native:frostbite:res:a19b025d",
                     "expressionshader/bindingset/6037756176328689780",
                     "c4d90ad0470845f1cd8e557b177bbd9a7fd2b98c2f5ce45562c8f9b57cf5fc28"}};
-            return verified_program(read, owner, key, 0x0e0f76171ce3ac90, variants, sources, failure);
+            std::set<std::uint64_t> terminals;
+            if (!verified_program(read,
+                    owner,
+                    key,
+                    0x0e0f76171ce3ac90,
+                    variants,
+                    sources,
+                    failure,
+                    0,
+                    nullptr,
+                    nullptr,
+                    &terminals)) {
+                return false;
+            }
+            constexpr std::uint64_t float_uv[]{0xecefc78819a0407c, 0xc64701a42b805e74, 0xbc07b744d67a359a};
+            const auto float_branches = std::ranges::count_if(terminals, [&](auto terminal) {
+                return std::ranges::contains(float_uv, terminal);
+            });
+            if (float_branches != 0 && std::cmp_not_equal(float_branches, terminals.size())) {
+                return unavailable_content(failure, "Frostbite hair has differing native UV routes");
+            }
+            constexpr std::uint64_t direction_branches[]{0x41d71704a0ac1918,
+                0xe49fd6012388682e,
+                0x8a0ab227b2f4713f,
+                0x95b554c5fddea44d,
+                0x7913ecfc1239775e,
+                0xbc07b744d67a359a};
+            const auto strand_branches = std::ranges::count_if(terminals, [&](auto terminal) {
+                return std::ranges::contains(direction_branches, terminal);
+            });
+            bindings = {float_branches != 0,
+                strand_branches != 0,
+                strand_branches != 0 && std::cmp_equal(strand_branches, terminals.size())};
+            return true;
         }
 
         /** @brief Set2 的实例首字由 LodIndexNode 按当前网格层级写入。 */
-        bool detailed_hair_tint(std::span<const DepotParameter> fields, std::uint32_t lod, HairInputs &inputs) {
+        bool hair_instance_tint(std::span<const DepotParameter> fields, std::uint32_t lod, HairInputs &inputs) {
             const auto enabled = parameter_bytes(fields, "7d166aaed99ffea24a4fc3a101804913", 4);
             if (enabled.empty()) {
                 return false;
@@ -1709,6 +2526,22 @@ namespace qcodex::asset_readers::frostbite {
             }
             inputs.third_color_cutoff.front() = 1.0f - inputs.third_color_cutoff.front();
             return true;
+        }
+
+        /** @brief 从原 AA146D0C 的 Set0 cb1[4].xyz 读取 t32.RG 参与的发丝方向偏移。 */
+        std::vector<float> hair_strand_shift(std::span<const DepotParameter> fields) {
+            constexpr std::string_view coefficients[]{"808aaf7aba0dc0f7c1b1a01401802a4e",
+                "7616e7c8969b3e27c1b1a0140180c588",
+                "1ccf48c3d315fa5dc1b1a0140180e805"};
+            std::vector<float> shift;
+            for (auto header : coefficients) {
+                const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                if (value.empty()) {
+                    return {};
+                }
+                shift.push_back(value.front());
+            }
+            return shift;
         }
 
         /** @brief 核对屏蔽额外染色后的原生毛发底色，以及同一区段的深度覆盖分支。 */
@@ -1759,26 +2592,51 @@ namespace qcodex::asset_readers::frostbite {
                 verified_program(read, owner, key, 0x602e16aa6ff86201, depth_variants, depth_sources, failure);
         }
 
-        asset::MaterialData hair_material(
-            std::uint64_t key, std::uint32_t image, HairInputs inputs, bool masked, bool detailed) {
+        asset::MaterialData hair_material(std::uint64_t key,
+            std::uint32_t card,
+            std::optional<std::uint32_t> strand_direction,
+            HairInputs inputs,
+            bool masked) {
+            const bool strand_prepared = strand_direction && !inputs.strand_shift.empty();
+            std::string_view support =
+                "The authored instance LOD, tint and coverage use the verified constant SkyFadeSampler path. Native strand shading and frame mip bias remain unresolved.";
+            if (masked) {
+                support =
+                    "The authored GBuffer color and original depth cutout are viewable. Native strand shading and frame mip bias remain unresolved.";
+            } else if (strand_prepared) {
+                support =
+                    "The original t32 shift and both directional strand lobes use the three original skinned directions "
+                    "and neutral forward-lighting constants. Active environment response, clustered lighting, "
+                    "reflections, shadows and frame mip bias remain unresolved.";
+            }
             auto data = color_material(key,
                 masked ? "Frostbite masked hair card color" : "Frostbite hair card color and coverage",
                 masked ? masked_hair_algorithm : hair_algorithm,
-                masked
-                    ? "The authored GBuffer color and original depth cutout are viewable. Native lighting and global mip bias remain unresolved."
-                    : detailed
-                    ? "The authored instance LOD, tint and coverage are viewable. Native distance fade and lighting remain unresolved."
-                    : "The authored tint and coverage are viewable. Native instance tint, distance fade and lighting remain unresolved.");
-            data.texture_slots.push_back({0, image});
+                support);
+            if (strand_direction) {
+                data.texture_slots.push_back({32, *strand_direction});
+            }
+            data.texture_slots.push_back({33, card});
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.params.emplace("first_color", std::move(inputs.first_color));
             instance.params.emplace("second_color", std::move(inputs.second_color));
             instance.params.emplace("coverage_multiplier", std::move(inputs.coverage));
+            if (!masked) {
+                // 26763170: 未装配 Fog 的 SkyFadeSampler 初始曲线为零。
+                instance.params.emplace("sky_fade", std::vector{1.0f});
+            }
             if (!inputs.third_color.empty()) {
                 instance.params.emplace("third_color", std::move(inputs.third_color));
                 instance.params.emplace("third_color_cutoff", std::move(inputs.third_color_cutoff));
             }
-            instance.textures.emplace("hair_card", material::TextureRef{image});
+            instance.textures.emplace("hair_card", material::TextureRef{card});
+            if (strand_prepared) {
+                instance.params.emplace("primary_strand_light", std::vector<std::uint32_t>{1});
+                // hair_permutation 已核对带 t32 的 aa146d0c 排列及其原始前向 PassBinding。
+                instance.params.emplace("neutral_secondary_strand_light", std::vector<std::uint32_t>{1});
+                instance.params.emplace("strand_shift", std::move(inputs.strand_shift));
+                instance.textures.emplace("strand_direction", material::TextureRef{*strand_direction});
+            }
             return data;
         }
 
@@ -1846,8 +2704,9 @@ namespace qcodex::asset_readers::frostbite {
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.params.emplace("sclera_color", std::move(sclera_color));
             constexpr std::string_view names[]{"iris", "sclera", "sclera_mask"};
+            constexpr std::uint32_t registers[]{38, 40, 37};
             for (std::uint32_t i = 0; i < images.size(); ++i) {
-                data.texture_slots.push_back({i, images[i]});
+                data.texture_slots.push_back({registers[i], images[i]});
                 instance.textures.emplace(names[i], material::TextureRef{images[i]});
             }
             return data;
@@ -2150,6 +3009,43 @@ namespace qcodex::asset_readers::frostbite {
                 little<std::uint32_t>(output_mode, 0) == 0 && character_region_static_masks(fields);
         }
 
+        /** @brief 84689a1a 按 Color0.B 读取的四组选项。原始 Set1/Set2 与 SPO 使用相同的完整参数标识。 */
+        struct CharacterPatchBinding {
+            std::string_view enabled, color, normal;
+            std::string_view color_texture, normal_texture;
+            std::uint32_t color_slot, normal_slot;
+        };
+        constexpr CharacterPatchBinding character_patch_bindings[]{
+            {"b3b7820f5dcc614e4a4fc3a1018029b0",
+                "3feadd523507b4583dd584cc0100d385",
+                "102f3160edb44b593dd584cc0100d385",
+                "morale_color",
+                "morale_normal",
+                9,
+                8},
+            {"5b28a9756558604e4a4fc3a1018029b0",
+                "dbc0eb37e2a955f53dd584cc0100d485",
+                "582982c517f1aaf53dd584cc0100d485",
+                "class_color",
+                "class_normal",
+                7,
+                4},
+            {"54d510a891f0634e4a4fc3a1018029b0",
+                "81b913cf02c476713dd584cc0100d485",
+                "88f5b213a1b609713dd584cc0100d485",
+                "faction_color",
+                "faction_normal",
+                6,
+                3},
+            {"82a1d9e106b0624e4a4fc3a1018029b0",
+                "395439f36eaa17cc3dd584cc0100d185",
+                "9b0bfb6b9b0568cd3dd584cc0100d185",
+                "platoon_color",
+                "platoon_normal",
+                5,
+                2},
+        };
+
         bool character_region_permutation(ContentRead &read,
             const asset::AssetRef &owner,
             std::uint64_t key,
@@ -2174,6 +3070,15 @@ namespace qcodex::asset_readers::frostbite {
                     "shaders/bytecode/f4efa0c2-fdaa-691b-433e-f52114579357",
                     "17eb9516dfea4a0acf1d29ee54500f302d34c422a43fb8ceafe14e0ea000d50f"},
             };
+            static constexpr NativeResource patch_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/58d52b74-b562-efd0-4c97-b304c4a827f2",
+                "cc03d71051310a96ecfc1bd72f0eb4617b2912082fe24a7d2bc2b76fd707d754"};
+            static constexpr NativeResource dual_uv_layout{"native:frostbite:res:7d98f632",
+                "expressionshader/inputlayout/10790490811945521139",
+                "cd3ac45eb4ca09bf4087e97d943472e51035dc4f379ded986e0b3cc259051876"};
+            static constexpr NativeResource dual_uv_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/2ec27da3-bc3a-b659-781d-4635d57fd1b0",
+                "f3aa7af0b950ef796f6b2506ac93ae5581288d3410bb5a143d2e7bf63ed69f72"};
             constexpr NativeResource shared[]{
                 {"native:frostbite:res:7d98f632",
                     "expressionshader/inputlayout/10790490811521236243",
@@ -2199,15 +3104,9 @@ namespace qcodex::asset_readers::frostbite {
                     original_layout[1],
                     original_layout[2],
                     original_layout[3],
-                    {"native:frostbite:res:7d98f632",
-                        "expressionshader/inputlayout/10790490811945521139",
-                        "cd3ac45eb4ca09bf4087e97d943472e51035dc4f379ded986e0b3cc259051876"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/2ec27da3-bc3a-b659-781d-4635d57fd1b0",
-                        "f3aa7af0b950ef796f6b2506ac93ae5581288d3410bb5a143d2e7bf63ed69f72"},
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/58d52b74-b562-efd0-4c97-b304c4a827f2",
-                        "cc03d71051310a96ecfc1bd72f0eb4617b2912082fe24a7d2bc2b76fd707d754"},
+                    dual_uv_layout,
+                    dual_uv_vertex,
+                    patch_vertex,
                     shared[0],
                     shared[1],
                     shared[2],
@@ -2250,8 +3149,19 @@ namespace qcodex::asset_readers::frostbite {
                     "shaders/bytecode/eb439908-2441-9e1d-5d23-41acaa13fdaf",
                     "a742732478f3d142c4bf621a0493a1b11130d0e45ddf049722f7f0d4ff0613fe"},
             };
+            static constexpr NativeResource nonregional_patch_layout[]{
+                original_layout[0],
+                original_layout[1],
+                original_layout[2],
+                patch_vertex,
+            };
+            // 此 VS 在同一实例偏移解出 t13 UV0 与 t18 Color0，非区域徽章只使用第一组 UV。
+            static constexpr NativeResource nonregional_dual_uv_layout[]{
+                original_layout[0], original_layout[1], original_layout[2], dual_uv_layout, dual_uv_vertex};
             constexpr NativePermutation alternate_variants[]{
                 {variants[0].key, variants[0].sha256, original_layout},
+                {variants[1].key, variants[1].sha256, nonregional_dual_uv_layout},
+                {variants[2].key, variants[2].sha256, nonregional_patch_layout},
                 {0x8ae3d17d124a70ca,
                     "37763558c38a03b87a2356cd1110d30fada9974a1a4d5eacb0de7eff72ca3b0a",
                     four_weight_vertex},
@@ -2445,11 +3355,12 @@ namespace qcodex::asset_readers::frostbite {
             return data;
         }
 
-        /** @brief 9a344f41 原始主表面及其八组细节法线层号。 */
+        /** @brief 原始角色主表面及其八组细节法线层号。 */
         struct CharacterDetailInputs {
             std::array<View, 4> textures;
             std::array<std::uint32_t, 8> slices{};
             std::vector<float> detail_scale;
+            bool alpha_metalness = false;
         };
 
         std::optional<CharacterDetailInputs> character_detail_inputs(std::span<const DepotParameter> fields) {
@@ -2575,6 +3486,63 @@ namespace qcodex::asset_readers::frostbite {
                 read, owner, key, 0x9aa440ed54361fc0, variants, sources, failure, 0, nullptr, &selected);
         }
 
+        /** @brief 核验 5b283a8a 排列。原始延迟光照使用 t39.a 分配漫反射与镜面反射。 */
+        bool character_alpha_metalness_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &selected,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource reference_vertices[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/98ab57b7-e992-aa3b-c25a-78832b7669a4",
+                    "f8d756b7b61dfc6945ee7075d185d97284d5ccf5981610daa6e27605698d6982"},
+            };
+            constexpr NativeResource alternate_vertices[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/b3f42b96-b27c-5bed-cf36-ee49853860e0",
+                    "4e49ea0fe8bc0e9d7822f1cdd90e9d52811e7f664112248dd0574f01c55b64fd"},
+            };
+            const NativePermutation variants[]{
+                {0x3908f3d39b37f1e5,
+                    "7e9445f5711a5d981f356b184c956645a289e1e7fdc8160df932082d4e6debf0",
+                    reference_vertices},
+                {0x971bb346e60770e1,
+                    "22cbbaf5a08f2aaa428990dc61745f77f1ec71bda750406e0d962238cde08d1f",
+                    alternate_vertices},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/15019299472181303092",
+                    "769ecb551e4bc0fa8ad9053dbc15639ffa43ea3816ea979dd32c23a10f40faf1"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811945521139",
+                    "cd3ac45eb4ca09bf4087e97d943472e51035dc4f379ded986e0b3cc259051876"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/6618147062169185031",
+                    "1fc7c3e7ad307fcaae897b54f31bd81731d2e3cd4a3678b860630ba659accfcb"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17866101826804321404",
+                    "27401b25c17490c59f6d53ec653467d8f030054692743b4810987bc946d5b459"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/894551715856838116",
+                    "3bc965a12af9acbe5979d49b0ef5a5277061a2e1416a7c5f9152da8102b636ff"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/5b283a8a-7f7e-c415-2c1f-06e832012c70",
+                    "6b1808bc3b5451f25c05a7bf7877f7944aab2b91030edf7f71a2750c7195a4ac"},
+                {"native:frostbite:res:f434940d",
+                    "common/shaders/shaderparametercollection/character/spc_character",
+                    "e3efe045899f8bb633f237a1c6b16425d92727cc0a8cee6188d949ccae398684"},
+                {depot_type,
+                    "shaderblockdepot_spc_e346f018-e892-4668-a81a-373e2f06f50a",
+                    "a66ceb9af2183dab1697145ad6b0d305468ec0de222c02a7d89a172194a3d598"},
+            };
+            return verified_program(
+                read, owner, key, 0x9aa440ed54361fc0, variants, sources, failure, 0, nullptr, &selected);
+        }
+
         asset::MaterialData character_detail_material(std::uint64_t key,
             CharacterDetailInputs source,
             const std::array<std::uint32_t, 4> &images,
@@ -2582,14 +3550,21 @@ namespace qcodex::asset_readers::frostbite {
             auto data = color_material(key,
                 "Frostbite character detail surface",
                 character_detail_surface_algorithm,
-                "Original color, main and array detail tangent normals, detail smoothness and source occlusion are "
-                "evaluated in the reference pose. Runtime overlays, packed deferred channels, native emissive, "
-                "directional visibility, anisotropy and frame mip bias remain unresolved.");
+                source.alpha_metalness
+                    ? "Original color, main and array detail tangent normals, detail smoothness and metalness are "
+                      "evaluated in the reference pose. Runtime overlays, native emissive, directional visibility, "
+                      "anisotropy and frame mip bias remain unresolved."
+                    : "Original color, main and array detail tangent normals, detail smoothness and source occlusion are "
+                      "evaluated in the reference pose. Runtime overlays, packed deferred channels, native emissive, "
+                      "directional visibility, anisotropy and frame mip bias remain unresolved.");
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.params.emplace("detail_slices_low", std::vector(source.slices.begin(), source.slices.begin() + 4));
             instance.params.emplace("detail_slices_high", std::vector(source.slices.begin() + 4, source.slices.end()));
             instance.params.emplace("detail_scale", std::move(source.detail_scale));
             instance.params.emplace("native_frame", std::vector<std::uint32_t>{native_frame});
+            if (source.alpha_metalness) {
+                instance.params.emplace("metalness_from_alpha", std::vector{1u});
+            }
             constexpr std::array registers{40u, 39u, 41u, 42u};
             constexpr std::array names{"color", "normal_ao", "detail_layers", "regions"};
             for (std::size_t index = 0; index < images.size(); ++index) {
@@ -3071,6 +4046,7 @@ namespace qcodex::asset_readers::frostbite {
             std::vector<asset::Vec4> palette;
             bool uses_environment_reflectance = false;
             bool uses_deposit_response = true;
+            bool uses_projected_weather = false;
         };
 
         std::optional<GlassInputs> glass_inputs(std::span<const DepotParameter> fields) {
@@ -3083,9 +4059,12 @@ namespace qcodex::asset_readers::frostbite {
                 little<std::uint32_t>(use_vertex_alpha, 0) > 1) {
                 return {};
             }
-            // 当前局部透射路径要求启用涂膜，并关闭未准备的额外表面叠加。
+            // 局部透射路径要求启用涂膜，并核对独立天气及额外表面分支。
+            const auto weather = parameter_bytes(fields, "406ff3bc9313ed234a4fc3a10180e151", 4);
+            if (weather.empty() || little<std::uint32_t>(weather, 0) > 1) {
+                return {};
+            }
             constexpr std::pair<std::string_view, std::uint32_t> controls[]{
-                {"406ff3bc9313ed234a4fc3a10180e151", 0},
                 {"2db90c04951494dd4a4fc3a101800519", 0},
                 {"c0a497ccfb13edfb4a4fc3a101803d51", 1},
             };
@@ -3096,6 +4075,7 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             GlassInputs result;
+            result.uses_projected_weather = little<std::uint32_t>(weather, 0) != 0;
             const auto environment_reflectance =
                 parameter_floats(parameter_bytes(fields, "ed7d2cc57ebf8f03c1b1a0140180111c", 4));
             if (environment_reflectance.empty()) {
@@ -3163,14 +4143,16 @@ namespace qcodex::asset_readers::frostbite {
             if (result.uses_deposit_response) {
                 constexpr std::string_view deposit[]{
                     "8338fe2f196342d7c1b1a0140180ef08", "789cc9bc2cbf9c2fc1b1a01401805edd"};
-                if (result.textures.front().empty() || !scalars(deposit, result.masks)) {
+                if (result.uses_projected_weather || result.textures.front().empty() ||
+                    !scalars(deposit, result.masks)) {
                     return {};
                 }
             } else {
-                // PS8b08c855 的 Target1 无沉积响应，且此处仅准备作者关闭额外叠加的支路。
+                // PS8b08c855 的 Target1 无沉积响应。天气启用时仅接入作者关闭附加叠加及介电环境项的路径。
                 const auto additional_overlay = parameter_bytes(fields, "b794734f13282f234a4fc3a10180d7b0", 4);
                 if (additional_overlay.empty() || little<std::uint32_t>(additional_overlay, 0) != 0 ||
-                    !result.vertex_alpha_tint.empty()) {
+                    !result.vertex_alpha_tint.empty() ||
+                    (result.uses_projected_weather && result.uses_environment_reflectance)) {
                     return {};
                 }
                 result.masks.resize(4);
@@ -3193,16 +4175,15 @@ namespace qcodex::asset_readers::frostbite {
             constexpr NativeResource forward_ibl_binding{"native:frostbite:res:589bb36e",
                 "expressionshader/passbinding/12355601745",
                 "982771a37f517164e086fdb2054636c6b9d76ee10197b058fe35f5004812f5b8"};
+            constexpr NativeResource rigid_glass_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/8aba98f5-6f7f-d4d1-0d28-7ac18d92bbb6",
+                "de591f12cdfef5c91bb34ef26590d1d13cb67ec754a25d447e4e52f1d87b7d16"};
             const auto source_inputs = [&](std::span<const NativeResource> sources) {
                 return inputs.uses_environment_reflectance ? sources : sources.first(sources.size() - 2);
             };
             if (!inputs.uses_deposit_response) {
                 // PS8b08c855 共享三组绑定。刚性顶点程序在两个终端中分别核验。
-                static constexpr NativeResource uncoated_vertices[]{
-                    {"native:frostbite:res:0e2b02f7",
-                        "shaders/bytecode/8aba98f5-6f7f-d4d1-0d28-7ac18d92bbb6",
-                        "de591f12cdfef5c91bb34ef26590d1d13cb67ec754a25d447e4e52f1d87b7d16"},
-                };
+                static constexpr NativeResource uncoated_vertices[]{rigid_glass_vertex};
                 static constexpr NativeResource colored_vertices[]{
                     {"native:frostbite:res:0e2b02f7",
                         "shaders/bytecode/34878b2d-bf97-88a9-9d82-ecf1605ffb3b",
@@ -3244,7 +4225,7 @@ namespace qcodex::asset_readers::frostbite {
                     variants,
                     source_inputs(sources),
                     failure,
-                    0,
+                    inputs.uses_projected_weather ? global_color_collection : 0,
                     nullptr,
                     selected);
             }
@@ -3282,6 +4263,11 @@ namespace qcodex::asset_readers::frostbite {
                     "shaders/bytecode/71827e6b-9977-8867-c7a0-1185b8d5256d",
                     "20358d744fe5526fd403d9df0821746bfc18fef98c80b073fbe7328aefe52c66"},
             };
+            // 这两个终端保留同一原始像素程序和绑定集，以 8aba98f5 提供刚性实例的局部玻璃输入。
+            static constexpr NativeResource rigid_transmission[]{
+                two_sided_transmission[0], two_sided_transmission[1], rigid_glass_vertex};
+            static constexpr NativeResource rigid_radiance[]{
+                two_sided_radiance[0], two_sided_radiance[1], rigid_glass_vertex};
             // EF038B4E 重排同一组切线基、UV、颜色和实例标识，并把同一实例缓冲区移到 t3。
             // 两个排列的局部透射按同一公式准备，额外辐亮度通道仍单独报告。
             constexpr NativeResource lightmap_vertices{"native:frostbite:res:0e2b02f7",
@@ -3330,6 +4316,12 @@ namespace qcodex::asset_readers::frostbite {
                 {0xb96217636b98962e,
                     "40f28d391705c17c0e5b98be342ffe3789fc015d0af298585bf1faf5b04f761b",
                     lightmap_radiance},
+                {0x4e479125f00ca9de,
+                    "64f663260bbdccf68c0453c0b0278292605c7d18aed7002c737ab2b1d536aa78",
+                    rigid_transmission},
+                {0x23eb6710e0c68274,
+                    "f544a8a646149ba3bd7591cf59bf0eb86ec7007290556e8165e4d72a5b358365",
+                    rigid_radiance},
             };
             constexpr NativeResource sources[]{
                 {"native:frostbite:res:a19b025d",
@@ -3347,8 +4339,15 @@ namespace qcodex::asset_readers::frostbite {
                 forward_ibl_signature,
                 forward_ibl_binding,
             };
+            // 这两个原始刚性玻璃实例关闭逐顶点叠色，局部透射无需读取替代排列的颜色权重。
+            const std::span<const NativePermutation> candidates(variants);
+            const auto verified_variants =
+                (key == 0xb3ea0296c8d50088 || key == 0x715738fcc015e1df) && inputs.vertex_alpha_tint.empty()
+                ? candidates
+                : candidates.first(candidates.size() - 2);
             // 71702999 的逐顶点叠色关闭时，Target1 中作者 b324 只通过该乘数调节介电反射。
-            return verified_program(read, owner, key, 0x0e0f76171ce3ac90, variants, source_inputs(sources), failure);
+            return verified_program(
+                read, owner, key, 0x0e0f76171ce3ac90, verified_variants, source_inputs(sources), failure);
         }
 
         asset::MaterialData glass_material(
@@ -3356,7 +4355,9 @@ namespace qcodex::asset_readers::frostbite {
             auto data = color_material(key,
                 "Frostbite palette glass transmission",
                 glass_algorithm,
-                inputs.uses_environment_reflectance
+                inputs.uses_projected_weather
+                    ? "The original film and projected-weather normal contribute to glass transmission. Native reflected radiance and frame-dependent texture mip bias remain unresolved."
+                    : inputs.uses_environment_reflectance
                     ? "Preview uses the original neutral environment constants for glass transmission. Active environment reflectance, native reflected radiance and the alternate transparent pass remain unresolved."
                     : "The original glass transmission coefficient is composited over the preview. Native reflected radiance and the alternate transparent pass remain unresolved.");
             auto &instance = *data.adaptation->candidates.front().instance;
@@ -3375,7 +4376,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             constexpr std::string_view names[]{"deposit_mask", "film_map", "glass_normal", "detail_mask"};
             for (std::uint32_t i = inputs.uses_deposit_response ? 0 : 1; i < images.size(); ++i) {
-                data.texture_slots.push_back({i, images[i]});
+                data.texture_slots.push_back({inputs.uses_projected_weather ? 35 + i : i, images[i]});
                 instance.textures.emplace(names[i], material::TextureRef{images[i]});
             }
             return data;
@@ -3390,23 +4391,26 @@ namespace qcodex::asset_readers::frostbite {
             std::vector<asset::Vec4> palette;
         };
 
-        /** @brief 原生玻璃使用同一蒙版的两次 UV 取样和作者指定的最小反射率。 */
+        /** @brief 原生玻璃的两次蒙版取样、作者指定的反射下限和方向光法线扰动。 */
         struct WindowTransmissionInputs {
-            View mask;
-            float normal_strength, mask_scale, reflectance, reflectance_scale;
+            std::array<View, 2> masks;
+            float normal_strength, mask_scale, reflectance, reflectance_scale, light_bend;
             bool uses_neutral_environment;
         };
 
-        std::optional<WindowTransmissionInputs> window_transmission_inputs(std::span<const DepotParameter> fields) {
+        std::optional<WindowTransmissionInputs> window_transmission_inputs(
+            std::uint64_t key, std::span<const DepotParameter> fields) {
+            const auto uses_independent_masks = key == 0xdb48a88bf67491eb || key == 0xca13a8ff38da6fae ||
+                key == 0x568ccc4303c0d0b6 || key == 0x1bcd2ec2a8f7363d;
             const auto first_mask = parameter_bytes(fields, "aa7aeb55db3959c73dd584cc01001b22", 32);
             const auto second_mask = parameter_bytes(fields, "605e7130afff65b13dd584cc0100a700", 32);
-            if (first_mask.empty() || !std::ranges::equal(first_mask, second_mask)) {
+            if (first_mask.empty() || second_mask.empty() ||
+                (!uses_independent_masks && !std::ranges::equal(first_mask, second_mask))) {
                 return {};
             }
             constexpr std::string_view disabled_controls[]{
                 "406ff3bc9313ed234a4fc3a10180e151",
                 "2db90c04951494dd4a4fc3a101800519",
-                "4c526ca181e4b5b5c1b1a0140180c071",
                 "6c4832aec023af254a4fc3a10180a84c",
             };
             for (const auto control : disabled_controls) {
@@ -3423,6 +4427,9 @@ namespace qcodex::asset_readers::frostbite {
             const auto reflectance = parameter_floats(parameter_bytes(fields, "8879f00763432ca0c1b1a014018027b4", 4));
             const auto reflectance_scale =
                 parameter_floats(parameter_bytes(fields, "a220fb80fb2e7934c1b1a0140180b60a", 4));
+            const auto light_bend = parameter_floats(parameter_bytes(fields, "4c526ca181e4b5b5c1b1a0140180c071", 4));
+            const auto expected_tint_strength = uses_independent_masks ? 0.5f : 1.0f;
+            const auto expected_light_bend = uses_independent_masks ? 0.5f : 0.0f;
             const auto bounded_tint = [](float channel) {
                 return channel >= 0.0f && channel <= 0.5f;
             };
@@ -3430,16 +4437,18 @@ namespace qcodex::asset_readers::frostbite {
             // 反射下限较低时使用原生中性前向常量，附加项仅剩 0.16 * saturate(0.5 - mask)^2。
             if (first_tint.empty() || second_tint.empty() || !std::ranges::all_of(first_tint, bounded_tint) ||
                 !std::ranges::all_of(second_tint, bounded_tint) || tint_strength.empty() ||
-                tint_strength.front() != 1.0f || normal.empty() || normal.front() < 0.0f || mask_scale.empty() ||
-                mask_scale.front() < 0.0f || reflectance.empty() || reflectance.front() < 0.04f ||
+                tint_strength.front() != expected_tint_strength || light_bend.empty() ||
+                light_bend.front() != expected_light_bend || normal.empty() || normal.front() < 0.0f ||
+                mask_scale.empty() || mask_scale.front() < 0.0f || reflectance.empty() || reflectance.front() < 0.04f ||
                 reflectance.front() > 1.0f || reflectance_scale.empty() || reflectance_scale.front() < 0.0f) {
                 return {};
             }
-            return WindowTransmissionInputs{first_mask,
+            return WindowTransmissionInputs{{first_mask, second_mask},
                 normal.front(),
                 mask_scale.front(),
                 reflectance.front(),
                 reflectance_scale.front(),
+                light_bend.front(),
                 reflectance.front() < 0.5f};
         }
 
@@ -4251,8 +5260,11 @@ namespace qcodex::asset_readers::frostbite {
             return rgb;
         }
 
-        bool cable_permutation(
-            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
+        bool cable_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            diagnostics::Failure &failure,
+            bool *matches_static_surface = nullptr) {
             // PS 449907 的 cb1[0].rgb 来自 BindingSet 449906 的首字段，原始输出为 saturate(rgb)。
             constexpr std::uint64_t binding = 5005167967634118441;
             constexpr NativeShaderProgram pixels[]{{"e32c295349516d5bd4cb5c6ea7ccf98e",
@@ -4279,8 +5291,20 @@ namespace qcodex::asset_readers::frostbite {
             constexpr NativeResource sources[]{{"native:frostbite:res:a19b025d",
                 "expressionshader/bindingset/5005167967634118441",
                 "cb5b0a01c7b0dad35cf765525243f2b030163665730272ce3bfbe63b5d695ea9"}};
-            return verified_bound_program(
-                read, owner, key, 0x9aa440ed54361fc0, binding, pixels, vertices, sources, failure);
+            // B11cfc5b 将 Float3 位置和独立 Half4 法线用于无风参考表面。
+            constexpr std::string_view static_surface_vertices[]{"5bfc1cb11b76fb0d855b36fd6c2fbe53"};
+            return verified_bound_program(read,
+                owner,
+                key,
+                0x9aa440ed54361fc0,
+                binding,
+                pixels,
+                vertices,
+                sources,
+                failure,
+                0,
+                static_surface_vertices,
+                matches_static_surface);
         }
 
         asset::MaterialData cable_material(std::uint64_t key, std::vector<float> pigment) {
@@ -4288,6 +5312,19 @@ namespace qcodex::asset_readers::frostbite {
                 std::move(pigment),
                 "Frostbite authored cable color",
                 "The original GBuffer base color is viewable on the source mesh. Native wind pose, roughness, lighting, and the other targets are unresolved.");
+        }
+
+        /** @brief 准备无风参考线缆的原始均匀颜色、光滑度和静态几何法线。 */
+        asset::MaterialData uniform_cable_material(std::uint64_t key, std::vector<float> pigment, float smoothness) {
+            auto data = color_material(key,
+                "Frostbite authored cable surface",
+                "builtin.uniform_opaque_surface",
+                "The original uniform color, geometric normal and smoothness are prepared. Runtime wind deformation "
+                "and the original packed auxiliary GBuffer outputs remain unresolved.");
+            auto &instance = *data.adaptation->candidates.front().instance;
+            instance.params.emplace("color", std::move(pigment));
+            instance.params.emplace("smoothness", std::vector{smoothness});
+            return data;
         }
 
         /** @brief 游戏缆索排列使用源 t32 RG 法线和 A 染色权重、t33 底色以及原始光滑度。 */
@@ -4348,7 +5385,7 @@ namespace qcodex::asset_readers::frostbite {
             auto data = color_material(key,
                 "Frostbite authored cable surface",
                 cable_surface_algorithm,
-                "Original color, tangent normal and smoothness use the source textures. The remaining GBuffer outputs and source view mip bias are unresolved.");
+                "Original color, tangent normal and smoothness use the source textures. Camera depth requires the verified source technique. Original stencil updates, the separate shadow technique, remaining GBuffer outputs and source view mip bias remain unresolved.");
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.textures.emplace("cable_surface", material::TextureRef{indices[0]});
             instance.textures.emplace("cable_color", material::TextureRef{indices[1]});
@@ -4429,10 +5466,11 @@ namespace qcodex::asset_readers::frostbite {
             auto data = color_material(key,
                 "Frostbite packed normal and smoothness surface",
                 packed_normal_surface_algorithm,
-                weather ? "Original packed normal, smoothness and metalness use the authored weather textures and "
-                          "verified global defaults. Runtime weather, sampling bias and native GBuffer outputs remain unresolved."
-                        : "Original color, tangent normal and smoothness are rendered from the authored surface. "
-                          "Native auxiliary GBuffer fields, view mip bias and lighting are unresolved.");
+                weather
+                    ? "Original packed normal, smoothness and metalness use the authored weather textures and "
+                      "verified global defaults. Runtime weather, sampling bias and native GBuffer outputs remain unresolved."
+                    : "Original color, tangent normal and smoothness are rendered from the authored surface. "
+                      "Native auxiliary GBuffer fields, view mip bias and lighting are unresolved.");
             auto &instance = *data.adaptation->candidates.front().instance;
             instance.state.two_sided = true;
             instance.textures.emplace("normal_smoothness", material::TextureRef{indices[0]});
@@ -4440,6 +5478,160 @@ namespace qcodex::asset_readers::frostbite {
             data.texture_slots = {{35, indices[0]}, {36, indices[1]}};
             data.base_color = indices[1];
             return data;
+        }
+
+        /** @brief PS d386af7c 的无覆盖局部表面。原 t32 为法线与遮蔽，t33 为基色与光滑度。 */
+        struct TintedPackedSurfaceInputs {
+            std::array<View, 2> textures;
+            std::vector<float> tint;
+            std::vector<float> uv_scale;
+        };
+
+        std::optional<TintedPackedSurfaceInputs> tinted_packed_surface_inputs(std::span<const DepotParameter> fields) {
+            constexpr std::string_view disabled[]{"ad37ab1d799d55413211793401806c42",
+                "406ff3bc9313ed234a4fc3a10180e151",
+                "f29d8c567bb015094a4fc3a10180bfc2",
+                "2db90c04951494dd4a4fc3a101800519"};
+            for (const auto header : disabled) {
+                const auto value = parameter_bytes(fields, header, 4);
+                if (value.empty() || little<std::uint32_t>(value, 0) != 0) {
+                    return {};
+                }
+            }
+            TintedPackedSurfaceInputs inputs{
+                {parameter_bytes(fields, "f1bcfe107be942a73dd584cc010035ec", 32),
+                    parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32)},
+                parameter_floats(parameter_bytes(fields, "0dddf51df5687210f11af82501806a68", 12)),
+                {},
+            };
+            if (inputs.tint.empty() || std::ranges::any_of(inputs.textures, &View::empty)) {
+                return {};
+            }
+            return inputs;
+        }
+
+        /** @brief PS 0f5c1059 的原始局部泥土，原 t37/t38 保留法线、遮蔽、色彩和光滑度。 */
+        std::optional<TintedPackedSurfaceInputs> overlay_tinted_surface_inputs(std::span<const DepotParameter> fields) {
+            constexpr std::string_view disabled[]{"1683f5f60ef7d5a54a4fc3a10180a585",
+                "be744882ccee51a94a4fc3a10180951e",
+                "b289950bdfc229f04a4fc3a101803a5f",
+                "18064bb3bbff50e93211793401802e46",
+                "2db90c04951494dd4a4fc3a101800519",
+                "4cb0daa50f9531b0321179340180b748",
+                "406ff3bc9313ed234a4fc3a10180e151",
+                "f29d8c567bb015094a4fc3a10180bfc2",
+                "b794734f13282f234a4fc3a10180d7b0"};
+            for (const auto header : disabled) {
+                const auto value = parameter_bytes(fields, header, 4);
+                if (value.empty() || little<std::uint32_t>(value, 0) != 0) {
+                    return {};
+                }
+            }
+            // 编译程序仍读取细节贴图。当前四个作者强度为零，纹素值不改变局部表面输出。
+            constexpr std::string_view detail_strengths[]{"3cd1b3be170a8dd7c1b1a01401800df2",
+                "9ead7d23033a797dc1b1a0140180884e",
+                "fc1fb331359e23b1c1b1a01401806405",
+                "aecc91a88f566592c1b1a01401809b3f"};
+            for (const auto header : detail_strengths) {
+                const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                if (value.empty() || value.front() != 0.f) {
+                    return {};
+                }
+            }
+            TintedPackedSurfaceInputs inputs{
+                {parameter_bytes(fields, "6654b3e626fc97a63dd584cc010035ec", 32),
+                    parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32)},
+                parameter_floats(parameter_bytes(fields, "0417b321e81cdabaf11af82501808335", 12)),
+                parameter_floats(parameter_bytes(fields, "a25393345e97c4f24169ab3901800229", 8)),
+            };
+            if (inputs.tint.empty() || inputs.uv_scale.empty() || std::ranges::any_of(inputs.textures, &View::empty)) {
+                return {};
+            }
+            return inputs;
+        }
+
+        /** @brief 核对原双面绘制、局部半精度顶点程序及三个原始绑定集。 */
+        bool tinted_packed_surface_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &matched,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/d1241238-dfd6-1557-cec0-0a976bb9db14",
+                    "221a32ac398ad5be2604500f6696b8bab9c028209b995af9d83f230805cc8615"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/d386af7c-7c98-5acc-1a42-810f93c8d63d",
+                    "da80268cdc7e95e919b685923094233f51aabb74612972c262af29b479d8f8f6"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/3985827816618433797",
+                    "189280adb8983d55e12fb961aa6397ab88ac74e4b79270d8c0d9eee975abe4f2"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/10134153318956745403",
+                    "ea50271cc4fdfc5df49bf07f0b3c4affa94e9dab77ec3316fa068b2d7398c6fc"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            constexpr NativePermutation terminals[]{
+                {0x0a325f358dd8caae, "ead547506a1595ea2b1630e160b350fc598489ed3846a61eb972a7c9b88e7907"},
+            };
+            return verified_program(
+                read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure, 0, nullptr, &matched);
+        }
+
+        /** @brief 核对局部覆盖染色、视向修正与原始刚性顶点排列。 */
+        bool overlay_tinted_surface_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &matched,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/5d41d1b4-71e4-caa0-8a4d-e7dd3c48fa4a",
+                    "d3254750d5608b0d137191e6338449ee58c13743d3e3a76491144f1db545f807"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/0f5c1059-1797-b27e-32e2-0045132f6d61",
+                    "78e34fad9173766493c0a27a6e5ec49375d8b28ae41e428f043afebb0ee7194a"},
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/12325200417661763369",
+                    "276255217095c12c1a25928138337078f69fffad989acdcd0beaefa576a65357"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/6698812139157728601",
+                    "60b3545ddef65c549e9717a260f8fcf7cd571551e229aec5730981d20ad9fb9e"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            constexpr NativePermutation terminals[]{
+                {0x8b5f1091e3656fa4, "eb2fb52b27838443740c26812f718d12a9e9681244ff150f92fa5b6724df098d"},
+            };
+            return verified_program(
+                read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure, 0, nullptr, &matched);
         }
 
         /** @brief 核验使用原始世界坐标、已放置法线和 t32 网格贴图的静态不透明排列。 */
@@ -4515,18 +5707,40 @@ namespace qcodex::asset_readers::frostbite {
         /** @brief 原始接收面距离以源场景单位表示，天气分支来自当前作者选择。 */
         struct TerrainReceiverInputs {
             asset::Vec2 fade;
-            bool weather;
+            bool weather, use_local_normal;
         };
 
+        /** @brief 原生接收面在地形混合前读取 t35.RGB 和 t36.RGBA 的局部源。 */
+        std::optional<std::array<View, 2>> terrain_receiver_local_surface(std::span<const DepotParameter> fields) {
+            const auto normal = parameter_bytes(fields, "6654b3e626fc97a63dd584cc010035ec", 32);
+            const auto color = parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32);
+            const auto tint = parameter_floats(parameter_bytes(fields, "0417b321e81cdabaf11af82501808335", 12));
+            constexpr std::array switches{"1683f5f60ef7d5a54a4fc3a10180a585", "be744882ccee51a94a4fc3a10180951e"};
+            if (normal.empty() || color.empty() || tint.size() != 3 ||
+                std::ranges::any_of(tint,
+                    [](float value) {
+                return value != 0.5f;
+            }) ||
+                std::ranges::any_of(switches, [&](std::string_view header) {
+                const auto flag = parameter_bytes(fields, header, 4);
+                return flag.empty() || little<std::uint32_t>(flag, 0) != 0;
+            })) {
+                return {};
+            }
+            return std::array{normal, color};
+        }
+
         std::optional<TerrainReceiverInputs> terrain_receiver_inputs(std::span<const DepotParameter> fields) {
-            constexpr std::array zero_controls{"18064bb3bbff50e93211793401802e46",
-                "2db90c04951494dd4a4fc3a101800519",
-                "ca8d5170e72bd1d24a4fc3a101809e57"};
+            constexpr std::array zero_controls{"18064bb3bbff50e93211793401802e46", "2db90c04951494dd4a4fc3a101800519"};
             for (const auto header : zero_controls) {
                 const auto bytes = parameter_bytes(fields, header, 4);
                 if (bytes.empty() || little<std::uint32_t>(bytes, 0)) {
                     return {};
                 }
+            }
+            const auto disable_local_normal = parameter_bytes(fields, "ca8d5170e72bd1d24a4fc3a101809e57", 4);
+            if (disable_local_normal.empty() || little<std::uint32_t>(disable_local_normal, 0) > 1) {
+                return {};
             }
             const auto weather = parameter_bytes(fields, "406ff3bc9313ed234a4fc3a10180e151", 4);
             const auto mask_selector = parameter_bytes(fields, "4cb0daa50f9531b0321179340180b748", 4);
@@ -4543,11 +5757,357 @@ namespace qcodex::asset_readers::frostbite {
             const asset::Vec2 fade{std::bit_cast<float>(little<std::uint32_t>(horizontal, 0)),
                 std::bit_cast<float>(little<std::uint32_t>(vertical, 0))};
             if (std::ranges::any_of(fade, [](float value) {
-                return !(value > 0.0f) || !std::isfinite(value);
+                return std::signbit(value) || !std::isfinite(value);
             })) {
                 return {};
             }
-            return TerrainReceiverInputs{fade, !weather.empty() && little<std::uint32_t>(weather, 0) != 0};
+            return TerrainReceiverInputs{fade,
+                !weather.empty() && little<std::uint32_t>(weather, 0) != 0,
+                little<std::uint32_t>(disable_local_normal, 0) == 0};
+        }
+
+        /** @brief PS 87390c3e 的原始局部纹理与独立颜色、光滑度、法线和遮蔽强度。 */
+        struct TerrainDetailReceiverInputs {
+            std::array<View, 4> textures;
+            std::vector<float> tint, uv_scales, detail_strength;
+        };
+
+        std::optional<TerrainDetailReceiverInputs> terrain_detail_receiver_inputs(
+            std::span<const DepotParameter> fields) {
+            // 此路径使用切线空间 t37、原实例缩放的细节 UV，并且关闭天气和全局平面高度变化。
+            constexpr std::pair<std::string_view, std::uint32_t> flags[]{
+                {"1683f5f60ef7d5a54a4fc3a10180a585", 1},
+                {"be744882ccee51a94a4fc3a10180951e", 0},
+                {"b289950bdfc229f04a4fc3a101803a5f", 0},
+                {"6928d72a7c9bd3a44a4fc3a101801587", 1},
+                {"4cb0daa50f9531b0321179340180b748", 0},
+                {"406ff3bc9313ed234a4fc3a10180e151", 0},
+            };
+            if (std::ranges::any_of(flags, [&](const auto &flag) {
+                const auto bytes = parameter_bytes(fields, flag.first, 4);
+                return bytes.empty() || little<std::uint32_t>(bytes, 0) != flag.second;
+            })) {
+                return {};
+            }
+            const auto alpha_min = parameter_floats(parameter_bytes(fields, "3d7e8a8daa931abcc1b1a01401803998", 4));
+            const auto alpha_max = parameter_floats(parameter_bytes(fields, "9db0a76b38ee04bdc1b1a01401803998", 4));
+            if (alpha_min.empty() || alpha_max.empty() || alpha_min.front() != 0.0f || alpha_max.front() != 1.0f) {
+                return {};
+            }
+
+            constexpr std::array texture_fields{"cacbb34996cff4da3dd584cc0100df02",
+                "b5c6cf9be796f3903dd584cc01002d5d",
+                "6654b3e626fc97a63dd584cc010035ec",
+                "026b03ba9bec30cd3dd584cc0100bb54"};
+            TerrainDetailReceiverInputs input;
+            for (std::size_t slot = 0; slot < texture_fields.size(); ++slot) {
+                input.textures[slot] = parameter_bytes(fields, texture_fields[slot], 32);
+                if (input.textures[slot].empty()) {
+                    return {};
+                }
+            }
+            input.tint = parameter_floats(parameter_bytes(fields, "0417b321e81cdabaf11af82501808335", 12));
+            input.uv_scales = parameter_floats(parameter_bytes(fields, "a25393345e97c4f24169ab3901800229", 8));
+            const auto detail_uv = parameter_floats(parameter_bytes(fields, "7557ebe4e5f3a3134169ab390180c930", 8));
+            if (input.tint.empty() || input.uv_scales.empty() || detail_uv.empty()) {
+                return {};
+            }
+            input.uv_scales.append_range(detail_uv);
+            constexpr std::array strength_fields{"3cd1b3be170a8dd7c1b1a01401800df2",
+                "9ead7d23033a797dc1b1a0140180884e",
+                "fc1fb331359e23b1c1b1a01401806405",
+                "aecc91a88f566592c1b1a01401809b3f"};
+            for (const auto field : strength_fields) {
+                const auto value = parameter_floats(parameter_bytes(fields, field, 4));
+                if (value.empty()) {
+                    return {};
+                }
+                input.detail_strength.push_back(value.front());
+            }
+            return input;
+        }
+
+        /** @brief 原始地形 ColorMap 混合模式及对应的亮度、坡度与作者强度。 */
+        struct TerrainColorProjectionInputs {
+            std::uint32_t mode;
+            std::vector<float> ranges, strength;
+        };
+
+        std::optional<TerrainColorProjectionInputs> terrain_color_projection_inputs(std::span<const DepotParameter> fields) {
+            const auto mode = parameter_bytes(fields, "2e8872c11c290d7532117934018074d1", 4);
+            const auto coordinate_source = parameter_bytes(fields, "86bb87a241747934321179340180630d", 4);
+            if (mode.empty() || coordinate_source.empty() ||
+                little<std::uint32_t>(coordinate_source, 0) != 0) {
+                return {};
+            }
+            const auto blend = little<std::uint32_t>(mode, 0);
+            if (blend == 2) {
+                const auto strength = parameter_floats(parameter_bytes(fields, "61d24ca73849ea58c1b1a0140180a093", 4));
+                if (strength.empty()) {
+                    return {};
+                }
+                return TerrainColorProjectionInputs{blend, {}, {strength.front(), 0.0f}};
+            }
+            if (blend != 1) {
+                return {};
+            }
+            constexpr std::array headers{"a782c50d5038e53bc1b1a01401801f81",
+                "95595c6f51fdfb3ac1b1a01401801f81",
+                "6a320a56c7b61f8ac1b1a0140180bbd7",
+                "0d1a87746110018bc1b1a0140180bbd7",
+                "96121ee01cda76b6c1b1a014018068c8",
+                "ef9c5fa9b4fc0c6ec1b1a0140180cf5e"};
+            std::array<float, headers.size()> values;
+            for (std::size_t n = 0; n < headers.size(); ++n) {
+                const auto value = parameter_floats(parameter_bytes(fields, headers[n], 4));
+                if (value.empty()) {
+                    return {};
+                }
+                values[n] = value.front();
+            }
+            if (values[0] == values[1] || values[2] == values[3]) {
+                return {};
+            }
+            return TerrainColorProjectionInputs{blend, {values.begin(), values.begin() + 4},
+                {values.begin() + 4, values.end()}};
+        }
+
+        /** @brief 读取在原始 UV0 上直接混合地形图集的 t34.R，限制为已核验的作者分支。 */
+        View terrain_receiver_mix_mask(std::span<const DepotParameter> fields) {
+            constexpr std::pair<std::string_view, std::uint32_t> controls[]{
+                {"18064bb3bbff50e93211793401802e46", 0},
+                {"1ebdf4d61eac3ff54a4fc3a101809044", 1},
+                {"2db90c04951494dd4a4fc3a101800519", 0},
+                {"ca8d5170e72bd1d24a4fc3a101809e57", 0},
+            };
+            for (const auto &[field, expected] : controls) {
+                const auto value = parameter_bytes(fields, field, 4);
+                if (value.empty() || little<std::uint32_t>(value, 0) != expected) {
+                    return {};
+                }
+            }
+            return parameter_bytes(fields, "2b3c692428a5a59c3dd584cc01001009", 32);
+        }
+
+        /** @brief 核验遮罩接收面的 VS、PS、两种原始排列与共用地形绑定表。 */
+        bool terrain_receiver_mask_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &matched,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource mirrored[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/11005444573766831506",
+                "74ca386470b76cd8c0ae2f2a6eafd5e386231cc011cb7c7154e871d0336c4414"}};
+            constexpr NativeResource regular[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/4574484956928191585",
+                "32837851d9ff583de67678230c1e057dcaaf5e463c1a1769539e512e639cf6a8"}};
+            const NativePermutation permutations[]{
+                {0x4235b8c0ae35e47f, "34f6c57ef97b62ec303542d009a3df6f74716f2cdefaf7701bebff899fe9c006", mirrored},
+                {0xdb7be5fbbeb97569, "ecca85a8401369ad1a5ac126fa0810ad683315e36acca4fda4418b41df997bbf", regular},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/5d41d1b4-71e4-caa0-8a4d-e7dd3c48fa4a",
+                    "d3254750d5608b0d137191e6338449ee58c13743d3e3a76491144f1db545f807"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/36b57e13-ab6e-1cb3-0b58-349e57f20639",
+                    "2529466230cddb7f84fb1faf39fe93309d37c0f95316a332de81b9eb9876edb7"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/15751079717667468023",
+                    "1b61301d8813241e6904a9e7e3cd908f1a93328ec6dff65931431cfd7367f98d"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            return verified_program(
+                read, owner, key, 0x9aa440ed54361fc0, permutations, sources, failure, 0, nullptr, &matched);
+        }
+
+        /** @brief 核对同一个原生像素程序、实读顶点排列与地形 Set0–2、PassBinding。 */
+        bool terrain_detail_receiver_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &matched,
+            bool &has_directional_lightmap,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource direct_state[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/16551497745325092183",
+                "4202ccfe5c3d9cac55add5fee5d69814396dd6f3e07dd4f1856e5a3d44f44034"}};
+            constexpr NativeResource alternate_state[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/9945664664418703408",
+                "1407286c1c3fd0a1f1e4d3a054b581f24f631e059131c9087d88ae45a91c7fbd"}};
+            constexpr NativeResource lightmap_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/8909069541829822595",
+                    "80b388829ac521cd67065d9544afc63aab3c83c2cdbe2b0b950fefe59dd33ed0"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/f573955a-59ff-06a9-b641-5849fa262550",
+                    "1208f82ef8f4e6e3fda931fc600115ea2c95a6b65f5eccca6fef096425dbc3e1"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/68fa716e-ef65-57a2-c21d-27dd46f72d8c",
+                    "60016a0a00b738101efd150e610546a0d6ba8aeec03e3cbc931d789620f8ad18"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17196064905627430236",
+                    "0caf7d5e538a90f72ddea9710baeff5cd75d92d9d117829c72aed69e92c377ad"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5882165977357739701",
+                    "d6df9daf48a5a189c4bda4470c8030fce3de231f19180dbacf5265f4817c666f"},
+            };
+            constexpr std::uint64_t lightmapped = 0x82db52c52cf83d74;
+            const NativePermutation terminals[]{
+                {0x6a083f93bf6ba60b, "aabddb28c7b4658905bb19380fe25a1e682639e0b337cbfa36589bed4bbe37ec", direct_state},
+                {0x229e55ed8b8a6f6f,
+                    "fcbf55082c63d5e2421d3bbd465fa14c155452cd54f429879bd16ce7327df51d",
+                    alternate_state},
+                {lightmapped, "cb1322238e9cf1c6d038d77257bb583d98eef30b04fa77b94980c3707287e4d8", lightmap_sources},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/35be7b45-7101-320e-bebc-2811b5d2b2d2",
+                    "b3db172cc54b90fa81fecb2e92aee723ff6e7ec618fa6eb992369a382cb7b139"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/87390c3e-362d-11d0-902e-62a390209e32",
+                    "e8bc61d2754d86754a4cc20e6d209f8a2fdea8cd99b9687694b4b355cc8454e1"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/138151710563329260",
+                    "d844beee15ce8672665a4cb3257022a776865af21e69943f4c03ba94052f8459"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            std::set<std::uint64_t> resolved;
+            if (!verified_program(read,
+                    owner,
+                    key,
+                    0x9aa440ed54361fc0,
+                    terminals,
+                    sources,
+                    failure,
+                    0,
+                    nullptr,
+                    &matched,
+                    &resolved)) {
+                return false;
+            }
+            has_directional_lightmap = resolved.contains(lightmapped);
+            return true;
+        }
+
+        /** @brief 核对使用世界 ColorMap 的原生静态表面和完整来源绑定。 */
+        bool terrain_color_projection_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &matched,
+            bool &has_directional_lightmap,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource regular_state[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/16587263704185760289",
+                "66b69124061c6c7b94a8851f60bdf9ba1d826bdd27a2fbb969a2643d62d67fe7"}};
+            constexpr NativeResource alternate_state[]{{"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/4363410192962928420",
+                "f8a750789ab8ca1249d77526df8d001696533f339ed890d5dc6505d570f8078f"}};
+            constexpr NativeResource lightmap_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/8115953546794219925",
+                    "a170ae181fcbcbed37fbcc7fb3542150ff2e3dc8e84d4d4e0c76f53f393902dd"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/79a56a49-35be-bc4c-c6c0-ed095b9c4131",
+                    "b2b14ef0e34bc4303d81186691e68dea20f30ae02bc36fdd642fb8a4a2100f3c"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/4e814bf1-5f96-b0eb-c8f5-bb98186fad48",
+                    "d90553637ce740df5b9ac21f2cbf5f71c7da1bf45630b2fc14089758e17847b9"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/f573955a-59ff-06a9-b641-5849fa262550",
+                    "1208f82ef8f4e6e3fda931fc600115ea2c95a6b65f5eccca6fef096425dbc3e1"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17196064905627430236",
+                    "0caf7d5e538a90f72ddea9710baeff5cd75d92d9d117829c72aed69e92c377ad"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5882165977357739701",
+                    "d6df9daf48a5a189c4bda4470c8030fce3de231f19180dbacf5265f4817c666f"},
+            };
+            constexpr std::uint64_t lightmapped_terrain = 0x86f39779859554c7;
+            constexpr std::uint64_t lightmapped_chart = 0xed4b476a3addd964;
+            const NativePermutation terminals[]{
+                {0xeeb822fff88960be,
+                    "84de0520a750000b61b10af85e2c3a88e55ef85930740e5db1a22b2c27e0b602",
+                    regular_state},
+                {0x56a7369c59344148,
+                    "2d1c1fbf9fbabf7693b678ef79882f292142a8c84cf2b90d66c6f21ac06094d9",
+                    alternate_state},
+                {lightmapped_terrain,
+                    "c1e3842ac8f53541032fa10379da853e51b359346354910f1132302fccccb8c8",
+                    lightmap_sources},
+                {lightmapped_chart,
+                    "9a78d3e0ff52d01b602c886f64b4d38d6bc9087c432f7a74f0e7367a2975c688",
+                    lightmap_sources},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/35be7b45-7101-320e-bebc-2811b5d2b2d2",
+                    "b3db172cc54b90fa81fecb2e92aee723ff6e7ec618fa6eb992369a382cb7b139"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/36f44866-fbf0-8ed2-085e-5e2f3f61567f",
+                    "fdb64d941dacd67816a32f2f6a5c31a10c218e9ce4804a9127404f24bb192535"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17733001589226849057",
+                    "c9df884828407c4168b792c66e5c6b8e6e13a9ade358f4bfe34ff14422995783"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            std::set<std::uint64_t> resolved;
+            if (!verified_program(read,
+                    owner,
+                    key,
+                    0x9aa440ed54361fc0,
+                    terminals,
+                    sources,
+                    failure,
+                    0,
+                    nullptr,
+                    &matched,
+                    &resolved)) {
+                return false;
+            }
+            has_directional_lightmap = resolved.contains(lightmapped_terrain) || resolved.contains(lightmapped_chart);
+            return true;
         }
 
         /** @brief 核对接收面的原生 technique、顶点与像素代码、Set0–2 和虚拟纹理 PassBinding。 */
@@ -4641,6 +6201,76 @@ namespace qcodex::asset_readers::frostbite {
             }
             has_directional_lightmap = terminals.contains(directional_lightmap_terminal);
             has_part_visibility = terminals.contains(part_visibility_terminal);
+            return true;
+        }
+
+        /** @brief 核验带局部彩色和切线法线的地形接收面，并保留原生光照图排列的缺口。 */
+        bool terrain_local_surface_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &has_directional_lightmap,
+            diagnostics::Failure &failure) {
+            constexpr NativeResource static_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/7217930234919418970",
+                    "2d1b1b7eddacf54925a51a4a7e22ac123d617621f5c35677fb0f8a751fa177aa"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/35be7b45-7101-320e-bebc-2811b5d2b2d2",
+                    "b3db172cc54b90fa81fecb2e92aee723ff6e7ec618fa6eb992369a382cb7b139"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/5bbe10b9-14a2-1686-30e5-23916637aa62",
+                    "670059ca0ee2927f5126ad53e5c0bbf5c1247fb5c68923be4ce17bf4dc369ed2"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            constexpr NativeResource lightmap_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/8714724256611118566",
+                    "e46af0afa887aa184b9748a7f9c30fa59703628ea968fc48f7e5bc1e4103359a"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/4e814bf1-5f96-b0eb-c8f5-bb98186fad48",
+                    "d90553637ce740df5b9ac21f2cbf5f71c7da1bf45630b2fc14089758e17847b9"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/f573955a-59ff-06a9-b641-5849fa262550",
+                    "1208f82ef8f4e6e3fda931fc600115ea2c95a6b65f5eccca6fef096425dbc3e1"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/50a70bcb-81b8-5d57-ff45-aa81f7795af0",
+                    "968cbd1541ae317a99f9569a0a0fdfa6f05782d9d07b7d6a8a846791de1897be"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17196064905627430236",
+                    "0caf7d5e538a90f72ddea9710baeff5cd75d92d9d117829c72aed69e92c377ad"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5882165977357739701",
+                    "d6df9daf48a5a189c4bda4470c8030fce3de231f19180dbacf5265f4817c666f"},
+            };
+            constexpr std::uint64_t direct = 0x0570ab0021aa7be2;
+            constexpr std::uint64_t lightmapped = 0x0829fe7d20cb3997;
+            constexpr std::uint64_t mirrored_lightmapped = 0x49841f438b65cb95;
+            const NativePermutation active[]{
+                {direct, "0c95d85e0b9d36843621028f268315de4c2d2df3909765c953b897178d6e0669", static_sources},
+                {lightmapped, "478bf4ef3b9925f32a890c9465d66cb2a82c20b20c711227fefbd27d10f286f0", lightmap_sources},
+                {mirrored_lightmapped,
+                    "b11b6197e89fbcadabd8bf346e7369c943db38a6af2be6c974992419536ddbbd",
+                    lightmap_sources},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/7040084843453619507",
+                    "64b08aab0efca32f87747599498e0c275a6ca7b0fd95887bfd2857094b9d18a9"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+            };
+            std::set<std::uint64_t> terminals;
+            if (!verified_program(
+                    read, owner, key, 0x9aa440ed54361fc0, active, sources, failure, 0, nullptr, nullptr, &terminals)) {
+                return false;
+            }
+            has_directional_lightmap = terminals.contains(lightmapped) || terminals.contains(mirrored_lightmapped);
             return true;
         }
 
@@ -4911,7 +6541,7 @@ namespace qcodex::asset_readers::frostbite {
             return {};
         }
 
-        /** @brief 2164243d 和 048108a2 共用的原始天气覆层字段。贴图视图借用当前 Depot。 */
+        /** @brief 原始投影天气覆层字段。贴图视图借用当前 Depot。 */
         struct ProjectedWeatherSource {
             std::array<View, 3> textures;
             std::vector<float> polynomial;
@@ -4920,20 +6550,29 @@ namespace qcodex::asset_readers::frostbite {
             float mask_bias;
             float normal_strength;
             std::vector<float> coverage_range;
+            bool instance_relative_height;
+            bool use_mask_uv_projection;
         };
 
-        std::optional<ProjectedWeatherSource> projected_weather_source(std::span<const DepotParameter> fields) {
-            // 这条分支按原始世界 XZ 投影，使用绝对高度；附加作者高度衰减关闭。
-            constexpr std::array zero_controls{"f29d8c567bb015094a4fc3a10180bfc2",
-                "b794734f13282f234a4fc3a10180d7b0",
+        std::optional<ProjectedWeatherSource> projected_weather_source(std::span<const DepotParameter> fields,
+            std::uint32_t select_seed_at = 1,
+            bool allow_relative_height = false,
+            bool allow_mask_uv_projection = false) {
+            // 其余投影和附加高度衰减必须按原始控制关闭。
+            constexpr std::array zero_controls{"b794734f13282f234a4fc3a10180d7b0",
                 "ef730470fcf63d484a4fc3a10180c868",
-                "16c14c1b04543e484a4fc3a10180bf1a",
-                "040190b244f81e024a4fc3a10180489c"};
+                "16c14c1b04543e484a4fc3a10180bf1a"};
             for (const auto header : zero_controls) {
                 const auto control = parameter_bytes(fields, header, 4);
                 if (control.empty() || little<std::uint32_t>(control, 0)) {
                     return {};
                 }
+            }
+            const auto projection = parameter_bytes(fields, "f29d8c567bb015094a4fc3a10180bfc2", 4);
+            const auto height_basis = parameter_bytes(fields, "040190b244f81e024a4fc3a10180489c", 4);
+            if (projection.empty() || little<std::uint32_t>(projection, 0) > (allow_mask_uv_projection ? 1u : 0u) ||
+                height_basis.empty() || little<std::uint32_t>(height_basis, 0) > (allow_relative_height ? 1u : 0u)) {
+                return {};
             }
             const std::array textures{parameter_bytes(fields, "d6f89e10acf65afe3dd584cc01008535", 32),
                 parameter_bytes(fields, "052b3906c96aa68a3dd584cc0100bb5d", 32),
@@ -4958,8 +6597,9 @@ namespace qcodex::asset_readers::frostbite {
                 return {};
             }
             // 作者二元选择的三次多项式在输入准备时求值。
-            const auto seed_value =
-                little<std::uint32_t>(selector, 0) ? (seed[0] + seed[2]) + (seed[1] + seed[3]) : seed[3];
+            const float seed_value = little<std::uint32_t>(selector, 0) >= select_seed_at
+                ? (seed[0] + seed[2]) + (seed[1] + seed[3])
+                : seed[3];
             const float lower = 1.0f - coverage.front();
             const float upper = (std::max)(lower, 1.0f - coverage_end.front());
             return ProjectedWeatherSource{textures,
@@ -4968,7 +6608,9 @@ namespace qcodex::asset_readers::frostbite {
                 height_gate.front(),
                 offset.front() * std::clamp(seed_value, 0.0f, 1.0f),
                 normal.front(),
-                {lower, upper}};
+                {lower, upper},
+                little<std::uint32_t>(height_basis, 0) != 0,
+                little<std::uint32_t>(projection, 0) != 0};
         }
 
         /** @brief 绑定天气覆层共用的原始全局尺度、染色和作者控制。 */
@@ -5000,6 +6642,296 @@ namespace qcodex::asset_readers::frostbite {
             instance.params.emplace("weather_mask_bias", std::vector{source.mask_bias});
             instance.params.emplace("weather_normal_strength", std::vector{source.normal_strength});
             return true;
+        }
+
+        /** @brief 保留 62a3d008 静态无发光分支的局部纹理、原区域和磨损参数。 */
+        struct VehicleWeatheredInputs {
+            std::array<View, 5> images;
+            std::vector<float> texture_controls, surface_controls, regions;
+            std::uint32_t use_secondary_color_uv;
+        };
+
+        std::optional<VehicleWeatheredInputs> vehicle_weathered_inputs(std::span<const DepotParameter> fields) {
+            // Set2 b8/b100 关闭 t32 的原发光分支。Set0 b12 保留原软件顶点提供的切线架。
+            constexpr std::array zero_flags{"a570de647ab3b60d4a4fc3a101801df1",
+                "d1e8ce3f3e8cd6fa4a4fc3a10180917e",
+                "302db56a2ed423394a4fc3a10180a7ee"};
+            const auto flag = [&](std::string_view header) -> std::optional<std::uint32_t> {
+                const auto field = parameter_bytes(fields, header, 4);
+                return field.empty() ? std::nullopt : std::optional{little<std::uint32_t>(field, 0)};
+            };
+            const auto secondary_color = flag("4a248f377b468eba4a4fc3a1018051e5");
+            if (!secondary_color || *secondary_color > 1u || flag("c08fa2a5f8e3e1d24a4fc3a1018007f0") != 1u ||
+                !std::ranges::all_of(zero_flags, [&](auto name) {
+                return flag(name) == 0u;
+            })) {
+                return {};
+            }
+            const auto scalar_list = [&](std::span<const std::string_view> headers, bool unit_interval) {
+                std::vector<float> values;
+                for (const auto header : headers) {
+                    const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                    if (value.empty() || value.front() < 0.0f || (unit_interval && value.front() > 1.0f)) {
+                        return std::vector<float>{};
+                    }
+                    values.push_back(value.front());
+                }
+                return values;
+            };
+            constexpr std::string_view texture_fields[]{"2c593a24861c60ebc1b1a0140180049b",
+                "02ab0ca3007fe28dc1b1a0140180d198",
+                "8338fe2f196342d7c1b1a0140180ef08",
+                "789cc9bc2cbf9c2fc1b1a01401805edd"};
+            constexpr std::string_view surface_fields[]{"aaa45caa763618dbc1b1a01401809efe",
+                "d173e8da64715906c1b1a014018006b8",
+                "eff38c82b5892c03c1b1a01401804387",
+                "671c6ba899987bd4c1b1a0140180f9d7"};
+            constexpr std::string_view region_fields[]{"c2054f667d5abd7ac1b1a014018094cb",
+                "0bf8b338e1e4980cc1b1a014018073aa",
+                "b3fa5b25f31e26c9c1b1a0140180943e",
+                "0fe53b4d8b47e34fc1b1a0140180b9f8"};
+            const auto outer_wear = parameter_floats(parameter_bytes(fields, "5aaa919f455007aec1b1a0140180c2a9", 4));
+            VehicleWeatheredInputs inputs{{},
+                scalar_list(texture_fields, false),
+                scalar_list(surface_fields, true),
+                scalar_list(region_fields, true),
+                *secondary_color};
+            // 有界区域与 Set2 b20=0 时，原外层遮罩的起止均为一，t37.A 的归一化值不会使其通过。
+            if (outer_wear.empty() || outer_wear.front() != 0.0f || inputs.texture_controls.empty() ||
+                inputs.texture_controls[2] > 1.0f || inputs.texture_controls[3] > 1.0f ||
+                inputs.surface_controls.empty() || inputs.regions.empty()) {
+                return {};
+            }
+            constexpr std::string_view image_fields[]{"026b03ba9bec30cd3dd584cc0100bb54",
+                "e2357396f9604ca73dd584cc010035ec",
+                "fb8f6f0c501942f83dd584cc0100b6f0",
+                "8c5e45dd59b236073dd584cc010031e0",
+                "191d4355018e9eeb3dd584cc01006b09"};
+            std::ranges::transform(image_fields, inputs.images.begin(), [&](auto header) {
+                return parameter_bytes(fields, header, 32);
+            });
+            return std::ranges::any_of(inputs.images, &View::empty) ? std::nullopt : std::optional{std::move(inputs)};
+        }
+
+        /** @brief 核验 62a3d008 的局部表面与实际区段支持的普通或部件参考顶点。 */
+        bool vehicle_weathered_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool section_parts,
+            bool &matches,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource ordinary_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/c0dbc794-f6c5-72c1-caf3-4d0a00fe4211",
+                "eef6e31ab60aa51e1c784e729d295b85742a64e795e878f91340cbe63d9dea76"};
+            static constexpr NativeResource part_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/ca314b18-0976-ba54-ed0e-0dce347f9c2b",
+                "58b7495814c07e5211f84d081f4802ab8da0265fc0c080388e90d257dbba8a20"};
+            static constexpr NativeResource ordinary[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/17341339965799825320",
+                    "bda402a38dba73cfd81c6b8dd1ff04a99702fd4d97f7b7ebc48ccb223c2d7385"},
+                ordinary_vertex,
+            };
+            static constexpr NativeResource alternate[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/505947709002953681",
+                    "76a544fe45f68993b5f2559795e322335e16e0bea133a3a513293a367ce38ccb"},
+                ordinary_vertex,
+            };
+            static constexpr NativeResource ordinary_parts[]{ordinary[0], part_vertex};
+            static constexpr NativeResource alternate_parts[]{alternate[0], part_vertex};
+            // C-17 残骸的镜像分支保留部件顶点程序，仅切换原正面绕序。
+            static constexpr NativeResource mirrored_parts[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/12074005982340599246",
+                    "51fb0475a9d88447f76f5bd5d6cb3e76021c1db1999e5af23c115cfee8da71f4"},
+                part_vertex,
+            };
+            static constexpr NativePermutation terminals[]{
+                {0xb3ac6c9511dd1afc, "a690f5431808cab68301e69d969ee978a5fcae37e57532a18b2cc49416e20e75", ordinary},
+                {0xa28614450b446ff5, "6052889753dd45d74259cccd0f01def4990f38cbb6d91d7940216951f4b28968", alternate},
+                {0x5f474246ef111ab0,
+                    "4071f47eeae6d757ba5824bb0039dea0cc135186729ce24003b3aa88cbad3b07",
+                    ordinary_parts},
+                {0x9ff3c86b51cf8096,
+                    "982d4f8e7961d3d32815f5851013c492855dd9b7dad9b324c0f23136420f65e0",
+                    alternate_parts},
+                {0x1a8810952dccffb4,
+                    "37a2dab1f1fdcdde33f4cc497e7014ff3f3dc76eaffc9468e3662a07d17637d4",
+                    mirrored_parts},
+            };
+            constexpr ShaderMirrorPair mirror_pairs[]{{0x9ff3c86b51cf8096, 0x1a8810952dccffb4}};
+            static constexpr NativeResource sources[]{
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/14986290363929252004",
+                    "cdb8610224a2515862e846fd42dddcfbec276be5402e5df009d9f82f93501a43"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/8527768776126132776",
+                    "af5644ab6875b0ffbe9cd30871462c1aa83d69325cf7cb3fb9f91f81e83d8a5c"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/62a3d008-3c28-47d9-2fd5-99643b9785a3",
+                    "695e8b68430c795a65b150a1ea832bd69065ff4fcf8527838bba542e0a7ae93c"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+            };
+            const std::span<const NativePermutation> programs{terminals};
+            return verified_program(read,
+                owner,
+                key,
+                0x9aa440ed54361fc0,
+                section_parts ? programs : programs.first(2),
+                sources,
+                failure,
+                global_color_collection,
+                nullptr,
+                &matches,
+                nullptr,
+                mirror_pairs);
+        }
+
+        /** @brief ef20fd90 的局部区域输入，作者选项来自 Set0 和 Set2。 */
+        struct RegionalDetailInputs {
+            std::array<View, 6> images;
+            std::vector<float> detail_uv_scale, detail_controls, texture_controls, surface_controls, regions;
+        };
+
+        std::optional<RegionalDetailInputs> regional_detail_inputs(std::span<const DepotParameter> fields) {
+            const auto word = [&](std::string_view header, std::uint32_t expected) {
+                const auto value = parameter_bytes(fields, header, 4);
+                return !value.empty() && little<std::uint32_t>(value, 0) == expected;
+            };
+            // b124 启用实例比例，b136 为零时由 t33.B 选 t32 的层。b140 保留原参考光滑度响应。
+            if (!word("6928d72a7c9bd3a44a4fc3a101801587", 1) || !word("5eefb185488ca405321179340180f2d7", 0) ||
+                !word("38aae746110bc643321179340180b25b", 0)) {
+                return {};
+            }
+            const auto scalars = [&](std::span<const std::string_view> headers) {
+                std::vector<float> values;
+                for (const auto header : headers) {
+                    const auto value = parameter_floats(parameter_bytes(fields, header, 4));
+                    if (value.empty() || value.front() < 0.0f) {
+                        return std::vector<float>{};
+                    }
+                    values.push_back(value.front());
+                }
+                return values;
+            };
+            constexpr std::string_view detail[]{"22054f100fe716bdc1b1a014018016e1",
+                "ae51f81092449fd2c1b1a0140180c9a7",
+                "671c6ba899987bd4c1b1a0140180f9d7"};
+            constexpr std::string_view texture[]{"2c593a24861c60ebc1b1a0140180049b",
+                "02ab0ca3007fe28dc1b1a0140180d198",
+                "8338fe2f196342d7c1b1a0140180ef08",
+                "789cc9bc2cbf9c2fc1b1a01401805edd"};
+            constexpr std::string_view surface[]{"aaa45caa763618dbc1b1a01401809efe",
+                "d173e8da64715906c1b1a014018006b8",
+                "eff38c82b5892c03c1b1a01401804387",
+                "5aaa919f455007aec1b1a0140180c2a9"};
+            constexpr std::string_view region[]{"c2054f667d5abd7ac1b1a014018094cb",
+                "0bf8b338e1e4980cc1b1a014018073aa",
+                "b3fa5b25f31e26c9c1b1a0140180943e",
+                "0fe53b4d8b47e34fc1b1a0140180b9f8"};
+            constexpr std::string_view images[]{"736eef00261a79d53dd584cc01002d26",
+                "9ac1d6e03e85e2a93dd584cc010035ec",
+                "026b03ba9bec30cd3dd584cc0100bb54",
+                "fb8f6f0c501942f83dd584cc0100b6f0",
+                "8c5e45dd59b236073dd584cc010031e0",
+                "191d4355018e9eeb3dd584cc01006b09"};
+            RegionalDetailInputs result{{},
+                parameter_floats(parameter_bytes(fields, "7557ebe4e5f3a3134169ab390180c930", 8)),
+                scalars(detail),
+                scalars(texture),
+                scalars(surface),
+                scalars(region)};
+            if (result.detail_uv_scale.empty() || result.detail_controls.empty() || result.texture_controls.empty() ||
+                result.surface_controls.empty() || result.regions.empty() || result.texture_controls[2] > 1.f ||
+                result.texture_controls[3] > 1.f || result.surface_controls[3] > 1.f) {
+                return {};
+            }
+            std::ranges::transform(images, result.images.begin(), [&](auto header) {
+                return parameter_bytes(fields, header, 32);
+            });
+            return std::ranges::any_of(result.images, &View::empty) ? std::nullopt : std::optional{std::move(result)};
+        }
+
+        /** @brief 核对 ef20fd90 的软件顶点程序、三个绑定集及原图区段是否需要 t10。 */
+        bool regional_detail_permutations(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool section_parts,
+            bool &matches,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource regular[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/10565875166805417633",
+                    "0c7b3a8b7e4414dd0db62824830b4f4b0617edb3aa60e51de92540974ad2047d"},
+            };
+            static constexpr NativeResource alternate[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/5815860791929913142",
+                    "eb3439f734813555907aa080d3fff2a65fd60ffeb320ddbbfa8c5358ccf5b8ae"},
+            };
+            static constexpr NativeResource parts_vertex{"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/48c90f4b-1d97-5981-269a-c28290275ebe",
+                "668519772b1b74ebf164c4d26bb9b863987cf89b53630e318ab4cddd0c3661f3"};
+            // 29a82562 保留原矩阵、局部 UV 与切线架，常规区段不读取 t10。
+            static constexpr NativeResource plain[]{regular[0],
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/29a82562-f53a-f3e8-3345-6fb5d2d301a7",
+                    "5fb923213dbdc1369d86d128c85228886725d79916e6d72f55929e228c93386f"}};
+            static constexpr NativeResource regular_parts[]{regular[0], parts_vertex};
+            static constexpr NativeResource alternate_parts[]{alternate[0], parts_vertex};
+            constexpr NativePermutation terminals[]{
+                {0xebe2330ca938cb69, "ba8a38a6e65489525c6fc4f0a3fb1a8e162a9174e9a54bce6ee94031046d6ac8", plain},
+                {0xeb3d465e50df1583, "fe662a77a6ecb4f54ce0731fb3d3c1263a61cff0191555a9fd9b159e3ea21d46", regular_parts},
+                {0xa98c3b1c033dcfdd,
+                    "a1e47ae854df2f32dbfb44b4fcbfb88c16a202b2bf3fc0dc87701768109014cb",
+                    alternate_parts},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/16335826498117390077",
+                    "24736459507bd46ed591dabfdb4bc284d14db54fa435e78ff07c534af6e5e3e6"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/2526149639687541824",
+                    "beeacd33f424c8a62bf0868bbbd5804b57be7f19aa350cb21b3387ff594f4e92"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/ef20fd90-0bd7-42b0-3aba-f6e8a764cdac",
+                    "54ecc6721a0f279b9e958be2de9206590bae41b7f369b55364bfbda21037395a"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8213971517",
+                    "c46d777d2942ff40b8ed3a53ac3558e2967adab574f92395b719ce6f97f3fab3"},
+            };
+            const std::span<const NativePermutation> programs{terminals};
+            return verified_program(read,
+                owner,
+                key,
+                0x9aa440ed54361fc0,
+                section_parts ? programs : programs.first(1),
+                sources,
+                failure,
+                global_color_collection,
+                nullptr,
+                &matches);
         }
 
         /** @brief 核对 52ec29e1 原始作者控制和静止参考状态的八个贴图槽。 */
@@ -5077,18 +7009,21 @@ namespace qcodex::asset_readers::frostbite {
             return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminals, sources, failure);
         }
 
-        /** @brief 静止干燥参考状态下将原始主法线及颜色光滑度接入共享表面。 */
+        /** @brief 干燥参考状态下按原始相位和 UV 采样主法线及颜色光滑度。 */
         asset::MaterialData stationary_track_material(
-            std::uint64_t key, const std::array<std::uint32_t, 8> &images, bool posed) {
+            std::uint64_t key, const std::array<std::uint32_t, 8> &images, bool posed, std::optional<float> phase) {
             auto material = color_material(key,
                 "Frostbite reference track surface",
                 primary_surface_algorithm,
-                "The original stationary track color, tangent-space normal and smoothness are evaluated. "
-                "Runtime scroll, dust, mud, rain, the packed GBuffer response and frame mip bias remain unresolved.");
+                "The original track color, tangent-space normal and smoothness use the selected track phase. "
+                "Simulation-driven scroll, dust, mud, rain, the packed GBuffer response and frame mip bias remain unresolved.");
             auto &instance = *material.adaptation->candidates.front().instance;
             instance.params.emplace("secondary_uv", std::vector<std::uint32_t>{0});
             instance.params.emplace("use_texture_occlusion", std::vector<std::uint32_t>{0});
             instance.params.emplace("geometry_roughness_aa", std::vector<std::uint32_t>{1});
+            if (phase) {
+                instance.params.emplace("paint_v_shift", std::vector<float>{*phase});
+            }
             if (posed) {
                 instance.params.emplace("use_posed_basis", std::vector<std::uint32_t>{1});
             }
@@ -5656,7 +7591,8 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 values[index] = value.front();
             }
-            return BackdropWaterInputs{textures, {values.begin(), values.begin() + 4}, {values.begin() + 4, values.end()}};
+            return BackdropWaterInputs{
+                textures, {values.begin(), values.begin() + 4}, {values.begin() + 4, values.end()}};
         }
 
         /** @brief 核验源 GBuffer 置换、软件顶点输入及 s0/s1/s2 与三个绑定集。 */
@@ -5664,10 +7600,9 @@ namespace qcodex::asset_readers::frostbite {
             ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
             constexpr NativePermutation variants[]{
                 {0x498c66042e231b18, "c4d331cd92fffe7da6eeae4dcb310820c1a263e78333a6cbce1ad1f99d9c2d78"}};
-            constexpr NativeResource sources[]{
-                {"native:frostbite:res:250047b2",
-                    "expressionshader/permutationshareddata/17806050537781998803",
-                    "1687913a516ad5a167052c02987bab35d87172c00322394314d81c70579ef3fc"},
+            constexpr NativeResource sources[]{{"native:frostbite:res:250047b2",
+                                                   "expressionshader/permutationshareddata/17806050537781998803",
+                                                   "1687913a516ad5a167052c02987bab35d87172c00322394314d81c70579ef3fc"},
                 {"native:frostbite:res:6a5be5db",
                     "expressionshader/bindingsignature/7474415705776073301",
                     "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
@@ -6356,6 +8291,63 @@ namespace qcodex::asset_readers::frostbite {
         }
 
         constexpr std::uint64_t foliage_software_card_key = 0xce3e29d0fd4be58d;
+        constexpr std::uint64_t uprooted_stump_foliage_key = 0x2a8739dcc2e770e8;
+
+        /** @brief 核对树桩枝叶的两条原始颜色终端、双面状态及配对的原始深度终端。 */
+        bool uprooted_stump_foliage_programs(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            std::uint64_t depth_key,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource rigid_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/6318140957856843896",
+                    "0f35b5fabb422581d03b27d7accb3e845dc535a924aff089365fc181a6ddea99"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/85da6386-37ed-01ee-8623-837ceeaf72c8",
+                    "4401ab285b42ad94c115981588514671f21a1bc0bf415acd4db2603bf32a472f"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1a1d7558-bf9b-929c-a239-a4ea9e46073e",
+                    "dafa11eced362ab040def2c1856ed399154744cd9b51184907fde0af358efc9e"},
+            };
+            static constexpr NativeResource baked_sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/14917145925831544946",
+                    "c876f166010eeb796fe80679ea09536052d2210992867425a0f8e44520a8acd5"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/b0d5c1cd-977f-fd14-4c43-28b2e9d32a26",
+                    "235ce62915003465eb3472e94859baa827bdd13e3ff351df25f98823f426143f"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/42c316a5-cc37-b40b-6a1e-cde617710879",
+                    "a315fd97c6b7ab0ef045748f6b2eeeb98af555dbe441b0c8539449681c337bc7"},
+            };
+            constexpr NativePermutation color[]{
+                {0x3bb0e42d83ba534b, "c4f70335099dc37a0149a737d9558c71dd53ed3a29391c4f8b526890ddebee52", rigid_sources},
+                {0xaf2d16652b114f99, "1ffbe1b3872e505307900a303c93be83f78d9f4ffcc850c1673f2bf3762a38ac", baked_sources},
+            };
+            constexpr NativeResource color_inputs[]{{"native:frostbite:res:a19b025d",
+                "expressionshader/bindingset/18175150859917343479",
+                "8c5fba868487a997cf9d2fed79adb1673a30cd2738717e8445d2e97b8026d882"}};
+            constexpr NativePermutation depth[]{
+                {0x6021da0b1b6cf423, "ddfed106d7a50c171a37267e6da2e225818ff6b02787c5fd651f6cad57a49afd"},
+            };
+            constexpr NativeResource depth_inputs[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/9419731163321714651",
+                    "5129c5bba53cffb6063e7940a660bef97d17ae0e9394197ba499d01af5d422d1"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5606650150682193290",
+                    "8eb9a09f8e27d80ae6bd19238b73c9d8355b6987885e2ee0ba0f28e000fc2b20"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/30ed4755-3e51-2f76-008d-41f727fabd5a",
+                    "9a9424788195ad568030212e9c2d94245193e02ba0bf0af70732d494759eefba"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/7ba48ff3-8190-9a30-6aa2-dfa09f1e5bda",
+                    "9c67c08d3f23a3a40c90d2561c371b294f8711b908920b451b81bc131e64b448"},
+            };
+            return verified_program(read, owner, key, 0x9aa440ed54361fc0, color, color_inputs, failure) &&
+                verified_program(read, owner, depth_key, 0x602e16aa6ff86201, depth, depth_inputs, failure);
+        }
 
         /** @brief 核验带独立植被遮蔽法线的卡片排列及其原始深度配对。 */
         bool foliage_software_card_programs(ContentRead &read,
@@ -6431,6 +8423,14 @@ namespace qcodex::asset_readers::frostbite {
             bool &surface_vertices_verified) {
             if (!section.depth_key) {
                 return unavailable_content(failure, "Frostbite foliage has no unique source depth section");
+            }
+            if (key == uprooted_stump_foliage_key) {
+                if (use_volume) {
+                    return unavailable_content(failure, "Frostbite stump foliage has an unverified volume tint branch");
+                }
+                surface_vertices_verified = true;
+                return uprooted_stump_foliage_programs(
+                    read, owner, key, *section.depth_key + (key - section.compiled_key), failure);
             }
             if (key == foliage_software_card_key) {
                 if (use_volume) {
@@ -6536,7 +8536,7 @@ namespace qcodex::asset_readers::frostbite {
                     : "The original color, placement tint, authored volume color variation and depth mask can be previewed. Native foliage lighting, wind and deferred targets remain unresolved.");
             data.base_color = images[0];
             data.texture_slots = {{0, images[0]}, {1, images[1]}};
-            if (key == foliage_software_card_key) {
+            if (key == foliage_software_card_key || key == uprooted_stump_foliage_key) {
                 data.texture_slots = {{34, images[0]}, {32, images[1]}};
             }
             auto &instance = *data.adaptation->candidates.front().instance;
@@ -6560,6 +8560,277 @@ namespace qcodex::asset_readers::frostbite {
                 instance.params.emplace("volume_tint", std::move(volume_color));
             }
             return data;
+        }
+
+        /** @brief e8c367db 仅写接收面法线与光滑度分支使用的 t34 和作者数据。 */
+        struct ReceiverNormalDecalInputs {
+            View mask;
+            std::vector<float> uv_transform;
+            float smoothness_scale, coverage_scale;
+        };
+
+        std::optional<ReceiverNormalDecalInputs> receiver_normal_decal_inputs(std::span<const DepotParameter> fields) {
+            constexpr std::pair<std::string_view, std::uint32_t> controls[]{
+                {"3f2bedc2258e97024a4fc3a101804821", 0}, // 不读取 t32。
+                {"a43555c8579184d74a4fc3a1018092c4", 0}, // 不对覆盖应用多项式。
+                {"f1ec3cb15dfbc3464a4fc3a10180050e", 1}, // t34 的蓝色给出光滑度。
+                {"22ccfdaf636f55054a4fc3a10180ee51", 0}, // 使用网格法线。
+                {"dfc8bc84db218f424a4fc3a1018058e3", 1}, // 光滑度来自纹理分支。
+                {"819f7ac74522df5b4a4fc3a10180702e", 1}, // t34 的 Alpha 给出覆盖。
+            };
+            for (const auto &[header, expected] : controls) {
+                const auto bytes = parameter_bytes(fields, header, 4);
+                if (bytes.empty() || little<std::uint32_t>(bytes, 0) != expected) {
+                    return {};
+                }
+            }
+            const auto mask = parameter_bytes(fields, "58dbc688c87c8a653dd584cc0100196a", 32);
+            auto offset = parameter_floats(parameter_bytes(fields, "8c6c7dd6eabdda204169ab390180ebb2", 8));
+            const auto scale = parameter_floats(parameter_bytes(fields, "eef86a89f8f127934169ab39018074ec", 8));
+            const auto smoothness = parameter_floats(parameter_bytes(fields, "690103ce2c517cc1c1b1a0140180a747", 4));
+            const auto coverage = parameter_floats(parameter_bytes(fields, "ee88d6615aa0ecf8c1b1a0140180c2e0", 4));
+            if (mask.empty() || offset.empty() || scale.empty() || smoothness.empty() || coverage.empty()) {
+                return {};
+            }
+            offset.insert(offset.end(), scale.begin(), scale.end());
+            return ReceiverNormalDecalInputs{mask, std::move(offset), smoothness.front(), coverage.front()};
+        }
+
+        bool receiver_normal_decal_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            bool &selected,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource mirrored_state[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/2338942338643292423",
+                    "8ba6fdd77c23b9c5fd1d585e62b64dbaaa3a8dd158e68d0f100dc2cacf7188d4"},
+            };
+            constexpr std::uint64_t mirrored_terminal = 0x545c5031ceb33cff;
+            // 两个终端只写目标 0 的 RGB，绕序选择由 Mesh:MirroredTransform 决定。
+            constexpr NativePermutation variants[]{
+                {0xba4ee714df75c295, "495b12959e8f5544afa4ff72bd92096a03e0666887399f8c7aaa45101f5667cc"},
+                {mirrored_terminal, "e800d183bf6f0a917a8539b3aa730455dc5a10ccfa14f44a549c3d93c04d23f0", mirrored_state},
+            };
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/633452318213664416",
+                    "d0090442fac9a569bd11abc75d0c4d6c98b0c199532369d1278b27b14f20a6f0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8879409781",
+                    "12aed90f48ba3e592e52d7ea51441afd2b38e25fb7683d585ee8184460429fa2"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/2033947170673034056",
+                    "a5927b9fa688bcc058dcad0c0ea5360c3d9e186227e5340296b52138aacda0f6"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/e8c367db-7e9c-c542-1674-c758d2fab789",
+                    "3de6102aec640fb69e840a45a2c015e155e1dc67361ed5e0a9554bb821804573"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/bcd190c8-c405-5929-ebae-638e74f14640",
+                    "ba13f5a02b40c1b5094af8e7cddb6636ec68f1aaa09e07f5f8fef26dcbd56698"},
+            };
+            std::set<std::uint64_t> terminals;
+            if (!verified_program(read,
+                    owner,
+                    key,
+                    0x22e9bcaf4a01760b,
+                    variants,
+                    sources,
+                    failure,
+                    0,
+                    nullptr,
+                    &selected,
+                    &terminals)) {
+                return false;
+            }
+            if (!terminals.contains(mirrored_terminal)) {
+                return true;
+            }
+            if (key != 0x6cf044455bd6537d || terminals.size() != 2) {
+                return unavailable_content(failure, "Frostbite receiver decal uses an unverified winding selection");
+            }
+            // 该原始技术记录按 Bool 的 false / true 分别选择常规和镜像绕序。
+            constexpr NativeResource selector{"native:frostbite:res:e2e6955b",
+                "game/glaciermp/levels/mp_contaminated/mp_contaminated_win32_shaderstate_db",
+                "c4cd8031f1368db9e34b4a55fc75410256c161e4b5f45b75a67b3e765e1b6a49"};
+            return verified_resource(read, owner, selector, failure);
+        }
+
+        asset::MaterialData receiver_normal_decal_material(
+            std::uint64_t key, std::uint32_t index, ReceiverNormalDecalInputs input) {
+            auto data = color_material(key,
+                "Frostbite receiver normal and smoothness decal",
+                receiver_normal_decal_algorithm,
+                "The deferred raster preview blends the authored normal and smoothness onto the opaque receiver. "
+                "Native attachment quantization and frame-dependent mip bias remain unresolved.");
+            data.texture_slots.push_back({34, index});
+            auto &instance = *data.adaptation->candidates.front().instance;
+            instance.params.emplace("uv_transform", std::move(input.uv_transform));
+            instance.params.emplace("smoothness_scale", std::vector{input.smoothness_scale});
+            instance.params.emplace("coverage_scale", std::vector{input.coverage_scale});
+            instance.textures.emplace("surface_mask", material::TextureRef{index});
+            return data;
+        }
+
+        /** @brief 已核验的作者输入分支，数值对应覆层程序的 color_mode。 */
+        enum class ReceiverColorMode : std::uint32_t {
+            uniform,
+            textured,
+            warped,
+            warped_color_alpha
+        };
+
+        std::optional<ReceiverColorMode> receiver_color_decal_mode(std::uint64_t key) {
+            switch (key) {
+            case 0xdf6ac5513f41e392:
+            case 0x1bf4122626ccb571: {
+                return ReceiverColorMode::uniform;
+            }
+            case 0x6cf044459296488a:
+            case 0x3bb5c0b9f9abeb2b: {
+                return ReceiverColorMode::textured;
+            }
+            case 0x33030096aa7717f6:
+            case 0x330300965de45b81: {
+                return ReceiverColorMode::warped;
+            }
+            case 0x6cf044453c8de66c: {
+                return ReceiverColorMode::warped_color_alpha;
+            }
+            default: {
+                return {};
+            }
+            }
+        }
+
+        /** @brief 校验决定采样和写入分支的原始 Set0 字段。
+         *  @param[out] metalness_from_mask 核验成功时写入 b64，1 表示金属度乘 t34.B。
+         */
+        bool receiver_color_decal_controls(
+            std::span<const DepotParameter> fields, ReceiverColorMode mode, std::uint32_t &metalness_from_mask) {
+            const auto flag = [&](std::string_view header, std::uint32_t value) {
+                const auto bytes = parameter_bytes(fields, header, 4);
+                return !bytes.empty() && little<std::uint32_t>(bytes, 0) == value;
+            };
+            const bool textured = mode == ReceiverColorMode::textured;
+            const bool warped_color_alpha = mode == ReceiverColorMode::warped_color_alpha;
+            const auto metalness_control = parameter_bytes(fields, "280ddeefa6a6a3ff4a4fc3a10180eacb", 4);
+            if (metalness_control.empty() || !flag("3f2bedc2258e97024a4fc3a101804821", 0) ||
+                !flag("a43555c8579184d74a4fc3a1018092c4", 0) ||
+                !flag("dfc8bc84db218f424a4fc3a1018058e3", warped_color_alpha ? 0u : 1u) ||
+                !flag("819f7ac74522df5b4a4fc3a10180702e", 1) ||
+                !flag("f1ec3cb15dfbc3464a4fc3a10180050e", textured ? 0u : 1u) ||
+                (mode != ReceiverColorMode::warped && !warped_color_alpha &&
+                    !flag("f3b1fa4258c10e4c4a4fc3a101800eb7", textured ? 1u : 0u))) {
+                return false;
+            }
+            const auto source = little<std::uint32_t>(metalness_control, 0);
+            if (source > (textured ? 1u : 0u)) {
+                return false;
+            }
+            metalness_from_mask = source;
+            return true;
+        }
+
+        /** @brief 核验原始材质只写光滑度 B、底色 RGB 和金属度 G 的终端，以及镜像选择。 */
+        bool receiver_color_decal_permutation(ContentRead &read,
+            const asset::AssetRef &owner,
+            std::uint64_t key,
+            ReceiverColorMode mode,
+            diagnostics::Failure &failure) {
+            static constexpr NativeResource authored[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/7711914360935951557",
+                    "e8a52a4ce02f539ea45ec5b9133930eb11c74fe5993f2c6fc3c2a8c652a8c1c3"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/5041170882305916083",
+                    "be2a1c189514b448b65218801a7781cdf3c9fc42ea519d5f2c3fdda072cd44fe"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/bcd190c8-c405-5929-ebae-638e74f14640",
+                    "ba13f5a02b40c1b5094af8e7cddb6636ec68f1aaa09e07f5f8fef26dcbd56698"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/8b67f091-568c-be78-0a4b-c572ad93048d",
+                    "8fd05065e90fd2ebc9167d6d48b505281fd7e6c0975a1023ea629371743a36f6"}};
+            static constexpr NativeResource mirrored[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/10279308048338580388",
+                    "149b39d20296fac3b022206be129de26b9b822240d122f93f61890008be35279"},
+                {"native:frostbite:res:e2e6955b",
+                    "game/glaciermp/levels/mp_contaminated/mp_contaminated_win32_shaderstate_db",
+                    "c4cd8031f1368db9e34b4a55fc75410256c161e4b5f45b75a67b3e765e1b6a49"},
+            };
+            static constexpr NativeResource warped[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/5693658756702100394",
+                    "a7c5b300a8a369989140b8059b8d45d6bb96b94fdd25ac3d10e9d2e7dddef5e1"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/7200113847556103976",
+                    "2ee71161b777fdded1d054380ee1387eac0d2a4f9232b55e314de82c2d62f588"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/e6b5f1fe-c059-394e-0d90-eea672fece00",
+                    "976df8a3ef07c6d5af79fa2bdac13c91e57ebb7f5af8a32dd441496e7bc06bfc"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/967d3d87-4319-a77b-375a-f174ddc3abaa",
+                    "27a877f5a845c640e2bc8e6513102264379583bfa086fe8a54d19309398aaae6"}};
+            static constexpr NativeResource common[]{
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:589bb36e",
+                    "expressionshader/passbinding/8879409781",
+                    "12aed90f48ba3e592e52d7ea51441afd2b38e25fb7683d585ee8184460429fa2"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/873635316803841787",
+                    "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/3145314611154297880",
+                    "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+            };
+            static constexpr NativePermutation author_terminals[]{
+                {0x3059a380a0c4f170, "cd311db77886859dfc1fa1cfa3a92a66cfd584437ffeeb3f8297311561bbdc1f", authored},
+                {0x6a58c1c3433e1085, "ab6b091d24a494c1f534eb772037ea9f46881ac0a1d2b00c957c632c35b98691", mirrored},
+            };
+            static constexpr NativePermutation warped_terminal[]{
+                {0xb6d93315b6d38b1c, "a9aa02137966130be0db5cf7598306e8877b3c9709000d8bf0603762d5cca445", warped},
+            };
+            static constexpr NativeResource warped_alternate_raster[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/17279513009212629989",
+                    "27b1fb58f89aecf183b9587062037bcc0584552b249e1a70a131a715cc43e425"},
+                {"native:frostbite:res:e2e6955b",
+                    "game/glaciermp/levels/mp_eastwood/mp_eastwood_win32_shaderstate_db",
+                    "42aac63ed3a6c49e3719efbc56edb9c5a573734dd8335711b5275bdccc177e87"},
+            };
+            if (mode == ReceiverColorMode::warped_color_alpha) {
+                constexpr NativePermutation terminals[]{warped_terminal[0],
+                    {0xcdf647c21be3c888,
+                        "af29561121fe2eaabbcba41737b8c1ea6c909cc33e543b59701d8526dd75ab90",
+                        warped_alternate_raster}};
+                return verified_program(read, owner, key, 0x22e9bcaf4a01760b, terminals, common, failure);
+            }
+            if (mode == ReceiverColorMode::warped) {
+                return verified_program(read, owner, key, 0x22e9bcaf4a01760b, warped_terminal, common, failure);
+            }
+            const auto count = mode == ReceiverColorMode::textured ? std::size(author_terminals) : 1u;
+            return verified_program(read,
+                owner,
+                key,
+                0x22e9bcaf4a01760b,
+                std::span<const NativePermutation>(author_terminals).first(count),
+                common,
+                failure);
         }
 
         /** @brief 原生贴花的局部表面输入。 */
@@ -6908,7 +9179,12 @@ namespace qcodex::asset_readers::frostbite {
                     "shaders/bytecode/72e8d76a-94df-b209-443a-82976c7f6a90",
                     "dc512f2d421e0bed844d69f646333ef759f8c85b10cf0ea4bc45d5c7df76bafa"},
             };
-            // 三个顶点程序保持 t5/t6 的 Half2 UV、t16 选择值和同一个像素绑定集。
+            static constexpr NativeResource alternate_cloth_vertices[]{
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/1fbca53b-4dc9-b90f-f1bf-3509ca6b76bc",
+                    "65c476fee6793c2902988d381d8c64c7f2cf2263442d85cd526b960b5b9aff6f"},
+            };
+            // 顶点排列共用 t5/t6 的 Half2 UV、t16 选择值和同一个像素绑定集。
             constexpr NativePermutation candidates[]{
                 {0x5c66880b4a8b9bb9,
                     "b26594287cc9888bfe2bc89b07458f9869ce9f914831d4edae35617b64bb6234",
@@ -6919,6 +9195,9 @@ namespace qcodex::asset_readers::frostbite {
                 {0x7fce9a6fa5775494,
                     "88ad3a7e327d096ddf471db96b9ad15b9c5a1fcafac3fe145b59feb1610b828c",
                     second_cloth_vertices},
+                {0xec3f6c3eee064a7a,
+                    "90b92c8a1ac61ddb2ab3cf207d2bfe1963594d1c47fe43e51bd4f5c5031b3085",
+                    alternate_cloth_vertices},
             };
             constexpr NativeResource bindings[]{
                 {"native:frostbite:res:250047b2",
@@ -7506,6 +9785,84 @@ namespace qcodex::asset_readers::frostbite {
             return data;
         }
 
+        /** @brief 读取 PS09290730 的原始局部表面，并核对关闭的作者覆层。 */
+        std::optional<std::array<View, 3>> plaster_reference_inputs(std::span<const DepotParameter> fields) {
+            constexpr std::pair<std::string_view, std::uint32_t> controls[]{
+                {"406ff3bc9313ed234a4fc3a10180e151", 0}, // b972，投影天气。
+                {"2db90c04951494dd4a4fc3a101800519", 0}, // b1056，附加屏幕方向衰减。
+                {"9b4373531ff8351f4a4fc3a101809421", 0}, // b1060，基底法线的作者染色权重。
+                {"8b76e92fc3e201c1321179340180de60", 0}, // b1088，使用 t35.R。
+                {"c58756868bcf95ea4a4fc3a10180aa2d", 1}, // b1092，原第二层遮罩路径。
+                {"3e4d45c2cbc7adf84a4fc3a101803e8b", 0}, // b1124，附加表面遮罩。
+                {"6e6027dae19bababc1b1a0140180b320", 0}, // b1132，常量金属度。
+                {"7f8b3e00079bc9ad3211793401808767", 2}, // b1136，取常量金属度。
+                {"6c4ef04a0ee203a54a4fc3a101808d41", 0}, // b1140，额外染色。
+                {"c19d6930b22ab99b4a4fc3a10180d673", 0}, // b1144，取 b976 的作者染色。
+            };
+            for (const auto &[header, word] : controls) {
+                const auto field = parameter_bytes(fields, header, 4);
+                if (field.empty() || little<std::uint32_t>(field, 0) != word) {
+                    return {};
+                }
+            }
+            constexpr std::string_view regional_flags[]{"de9df1f4f8afa0714a4fc3a108802faf",
+                "292f6fe55fefa5554a4fc3a10880976f",
+                "cbc367dcdaddb7e44a4fc3a1088014be"};
+            for (const auto header : regional_flags) {
+                const auto field = parameter_bytes(fields, header, 116);
+                if (field.empty() || std::ranges::any_of(field, [](std::uint8_t byte) {
+                        return byte != 0;
+                    })) {
+                    return {};
+                }
+            }
+            const auto tint = parameter_floats(parameter_bytes(fields, "0dddf51df5687210f11af82501806a68", 12));
+            if (tint != std::vector{0.5f, 0.5f, 0.5f}) {
+                return {};
+            }
+            const std::array inputs{parameter_bytes(fields, "713eaf1a645c18bd3dd584cc01009e95", 32),
+                parameter_bytes(fields, "9ac1d6e03e85e2a93dd584cc010035ec", 32),
+                parameter_bytes(fields, "026b03ba9bec30cd3dd584cc0100bb54", 32)};
+            if (std::ranges::any_of(inputs, &View::empty)) {
+                return {};
+            }
+            return inputs;
+        }
+
+        /** @brief 核对灰泥表面原始的 GBuffer 终端、软件顶点布局和三个绑定集。 */
+        bool plaster_reference_permutation(
+            ContentRead &read, const asset::AssetRef &owner, std::uint64_t key, diagnostics::Failure &failure) {
+            constexpr NativePermutation terminal[]{
+                {0x694114f8be39943f, "0ffc04afcfd44302aff0fc562d574e7f547584ab27b2b2da350167762670d8fe"}};
+            constexpr NativeResource sources[]{
+                {"native:frostbite:res:250047b2",
+                    "expressionshader/permutationshareddata/7894563703332053332",
+                    "aef92eef1b674a703e3982479d12df451d175bb1c59e45ca2ab6429bdc5670bc"},
+                {"native:frostbite:res:6a5be5db",
+                    "expressionshader/bindingsignature/7474415705776073301",
+                    "b088fc79799ae3957908f2fa053348755d1294ad7fcd92fd37ddd1b967824386"},
+                {"native:frostbite:res:7d98f632",
+                    "expressionshader/inputlayout/10790490811521236243",
+                    "fdee64a49b6ed219de5a6b6603932b4a3456ec272e5e65ef494801cf10008da0"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/9064291127212679874",
+                    "fd51eb9fe8f4fb597e97e1106e17fdb62a121ad55e4d7cf8e2ac60319dca0114"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/4506868922802730573",
+                    "d130e8b4eec6bb3b8b2c6bcd461fd3781742712b9e64d9a9f88d0ee7dbbb3dba"},
+                {"native:frostbite:res:a19b025d",
+                    "expressionshader/bindingset/17191068649800743405",
+                    "d8fe15650b307ceadc2308dc0f9a752ac96edb2a58492c2cf07e6f05b02b65d5"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/4142bac5-705a-e5d1-b6e6-821756fdb889",
+                    "7b5484d6b73474c3a9bcafd4c74edd8afade328fdaabd162c9992c598cfd3a74"},
+                {"native:frostbite:res:0e2b02f7",
+                    "shaders/bytecode/09290730-95db-ff72-98e2-441e5928b16a",
+                    "c20dfb5cf0c4fc9d081355f10075d6ffb04398f93157715c27261995e37de3b7"},
+            };
+            return verified_program(read, owner, key, 0x9aa440ed54361fc0, terminal, sources, failure);
+        }
+
         std::optional<std::array<View, 2>> fabric_inputs(std::span<const DepotParameter> fields) {
             // 原始 BindingSet0 将完整头绑定到 space0/t41 和 t43，像素程序按顶点整数选其一。
             const std::array textures{parameter_bytes(fields, "713eebc01c6e1f073dd584cc0100b320", 32),
@@ -7728,14 +10085,14 @@ namespace qcodex::asset_readers::frostbite {
 
     bool BundleMaterials::variation_table(
         const asset::AssetRef &ref, const Variations *&output, diagnostics::Failure &failure) {
-        constexpr auto variation_database = "native:frostbite:ebx:2efc3d4a4a26ebf0dc11859c3bc1f373";
+
         const BundleIdentity scope{ref.source_path, ref.object_key};
         if (auto found = variation_tables.find(scope); found != variation_tables.end()) {
             output = &found->second;
             return true;
         }
         std::vector<catalog::CatalogEntry> members;
-        if (!content.bundle_members(ref, variation_database, members, failure)) {
+        if (!content.bundle_members(ref, mesh_variation_database_type, members, failure)) {
             return false;
         }
         Variations result;
@@ -7770,6 +10127,8 @@ namespace qcodex::asset_readers::frostbite {
                 VariationKey key{{}, little<std::uint32_t>(entry, 28)};
                 std::ranges::copy(mesh, key.first.begin());
                 Variation row;
+                row.asset_id = body.ref.asset_id;
+                row.row = static_cast<std::uint32_t>(at / 40);
                 // Build 26325108：14509072E 从原始 +0x21 复制标志，网格实例在 145EB368A 接受条目后再更新标志。
                 row.instance_flag = entry[33];
                 for (std::size_t offset = 0; offset < slots.size(); offset += 40) {
@@ -7802,6 +10161,7 @@ namespace qcodex::asset_readers::frostbite {
         std::span<const asset::AssetRef *const> ancestors,
         const Ebx &ebx,
         std::uint32_t selector,
+        std::string_view selector_asset,
         const MeshSectionSource &section,
         std::uint32_t mesh_index,
         const asset::MeshData &mesh,
@@ -7863,6 +10223,17 @@ namespace qcodex::asset_readers::frostbite {
         }
         const auto compiled_key = section.compiled_key + selector;
         if (bind(*scope, *scope, compiled_key, section, mesh_index, mesh, appearance, failure)) {
+            appearance.model_slots.back().source = asset::MaterialBindingSource{
+                selected->second.asset_id,
+                group.asset_id,
+                scope->asset_id,
+                std::string(selector_asset),
+                hex_bytes(ebx.file_guid),
+                hex_bytes(ebx.bytes.subspan(object - 16, 16)),
+                selected->second.row,
+                slot,
+                selector,
+                compiled_key};
             return true;
         }
         if (failure.code == "unsupported_content" || failure.code == "missing_dependency" ||
@@ -7898,6 +10269,95 @@ namespace qcodex::asset_readers::frostbite {
         ProgramPreparation &output,
         diagnostics::Failure &failure) {
         auto &prepared = output.material;
+        if (const auto mode = geometry ? receiver_color_decal_mode(key) : std::nullopt) {
+            std::uint32_t metalness_from_mask = 0;
+            if (!geometry->section.software_primary_tangent_uv0 ||
+                !receiver_color_decal_controls(fields, *mode, metalness_from_mask)) {
+                return unavailable_content(
+                    failure, "Frostbite receiver color decal has an unverified geometry or author branch");
+            }
+            if (!receiver_color_decal_permutation(content, shader_scope, key, *mode, failure)) {
+                return false;
+            }
+            const bool warped_color_alpha = *mode == ReceiverColorMode::warped_color_alpha;
+            const bool warped = *mode == ReceiverColorMode::warped || warped_color_alpha;
+            auto uv = parameter_floats(parameter_bytes(fields, "8c6c7dd6eabdda204169ab390180ebb2", 8));
+            const auto scale = parameter_floats(parameter_bytes(fields, "eef86a89f8f127934169ab39018074ec", 8));
+            auto tint = warped ? std::vector{1.f, 1.f, 1.f}
+                               : parameter_floats(parameter_bytes(fields, "a0156baecd86dd20f11af8250180f0e8", 12));
+            auto smoothness = parameter_floats(parameter_bytes(fields, "690103ce2c517cc1c1b1a0140180a747", 4));
+            auto coverage = parameter_floats(parameter_bytes(fields, "ee88d6615aa0ecf8c1b1a0140180c2e0", 4));
+            auto metalness = parameter_floats(parameter_bytes(fields, "135c628239d1900ec1b1a014018008d9", 4));
+            if (uv.empty() || scale.empty() || tint.empty() || smoothness.empty() || coverage.empty() ||
+                metalness.empty()) {
+                return unavailable_content(failure, "Frostbite receiver color decal lacks its original author values");
+            }
+            uv.insert(uv.end(), scale.begin(), scale.end());
+
+            struct Input {
+                std::string_view field, name;
+                std::uint32_t shader_register, format;
+            };
+            constexpr Input uniform[]{{"58dbc688c87c8a653dd584cc0100196a", "surface_mask", 34, 98}};
+            constexpr Input textured[]{uniform[0], {"cd99721e7e4a380b3dd584cc01001887", "authored_color", 33, 99}};
+            constexpr Input projected[]{
+                {"58dbc688c87c8a653dd584cc0100196a", "surface_mask", 35, 98},
+                {"cd99721e7e4a380b3dd584cc01001887", "authored_color", 34, 72},
+                {"9452bd9248b9b20d3dd584cc01002b4d", "view_warp", 32, 72},
+                {"4de950192e683b843dd584cc01002742", "coverage", 33, 80},
+            };
+            std::span<const Input> inputs = uniform;
+            if (warped) {
+                inputs = std::span(projected).first(warped_color_alpha ? 3 : std::size(projected));
+            } else if (*mode == ReceiverColorMode::textured) {
+                inputs = textured;
+            }
+            std::array<View, 4> references;
+            std::array<std::uint32_t, 4> indices;
+            for (std::size_t i = 0; i < inputs.size(); ++i) {
+                references[i] = parameter_bytes(fields, inputs[i].field, 32);
+                if (references[i].empty()) {
+                    return unavailable_content(
+                        failure, "Frostbite receiver color decal lacks an original texture binding");
+                }
+            }
+            if (!images(depot,
+                    std::span(references).first(inputs.size()),
+                    appearance,
+                    std::span(indices).first(inputs.size()),
+                    failure)) {
+                return false;
+            }
+            for (std::size_t i = 0; i < inputs.size(); ++i) {
+                const auto &image = appearance.images[indices[i]].description;
+                if (image.dimension != asset::ImageDimension::d2 || image.dxgi_format != inputs[i].format) {
+                    return unavailable_content(
+                        failure, "Frostbite receiver color decal has an unverified original image view");
+                }
+            }
+            prepared = color_material(key,
+                "Frostbite receiver color and smoothness decal",
+                receiver_color_decal_algorithm,
+                "The deferred raster preview applies the authored smoothness, base color and metalness before lighting. "
+                "Color and metalness require a prepared original receiver. Native attachment quantization and frame "
+                "sampling bias remain unresolved.");
+            auto &instance = *prepared.adaptation->candidates.front().instance;
+            instance.params.emplace("color_mode", std::vector{static_cast<std::uint32_t>(*mode)});
+            instance.params.emplace("uv_transform", std::move(uv));
+            instance.params.emplace("tint", std::move(tint));
+            instance.params.emplace("smoothness_scale", std::move(smoothness));
+            instance.params.emplace("coverage_scale", std::move(coverage));
+            instance.params.emplace("metalness", std::move(metalness));
+            instance.params.emplace("metalness_from_mask", std::vector{metalness_from_mask});
+            for (std::size_t i = 0; i < inputs.size(); ++i) {
+                prepared.texture_slots.push_back({inputs[i].shader_register, indices[i]});
+                instance.textures.emplace(inputs[i].name, material::TextureRef{indices[i]});
+            }
+            if (*mode != ReceiverColorMode::uniform) {
+                prepared.base_color = indices[1];
+            }
+            return true;
+        }
         if (const auto grid = parameter_bytes(fields, "47291f083c2c00e73dd584cc0100e905", 32);
             geometry && !grid.empty()) {
             auto tint = parameter_floats(parameter_bytes(fields, "7a5df982976ef9dff11af82501805ced", 12));
@@ -7979,32 +10439,42 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
-        const auto roof_region = std::ranges::find(layered_mapped_roof_regions, key, &LayeredMappedRoofRegion::key);
-        const auto mapped_roof = roof_region != std::end(layered_mapped_roof_regions);
-        const auto mapped_interpolated = mapped_roof || key == layered_mapped_transformer_key;
-        const auto mapped_projection = mapped_roof && roof_region->world_projection;
         if (geometry && geometry->section.software_layered_uv_routes &&
             (geometry->section.software_primary_tangent_uv0 || geometry->section.software_float_position_tangent_uv0) &&
             (geometry->section.software_material_selector_bound ||
                 geometry->section.software_material_selector_default)) {
             const auto float_position = geometry->section.software_float_position_tangent_uv0;
-            const auto verified_regions = !mapped_interpolated ||
-                (float_position == mapped_roof && geometry->section.software_material_selector_bound &&
-                    layered_mapped_static_region_controls(
-                        fields, geometry->section.vertex_material_selectors, mapped_roof ? roof_region : nullptr));
-            if (auto inputs =
-                    verified_regions ? layered_mapped_inputs(fields, geometry->fabric_selector) : std::nullopt) {
-                diagnostics::Failure issue;
-                const auto verified = mapped_interpolated
-                    ? layered_mapped_interpolated_permutations(content, shader_scope, key, float_position, issue)
-                    : layered_mapped_permutations(content, shader_scope, key, float_position, issue);
+            const auto transformer = key == layered_mapped_transformer_key;
+            const auto projection =
+                geometry->section.software_material_selector_bound && (!transformer || !float_position)
+                ? layered_mapped_static_region_projection(
+                      fields, geometry->section.vertex_material_selectors, transformer)
+                : std::nullopt;
+            auto inputs = projection ? layered_mapped_inputs(fields, geometry->fabric_selector, false) : std::nullopt;
+            diagnostics::Failure issue;
+            const bool mapped_interpolated = inputs &&
+                layered_mapped_interpolated_permutations(
+                    content, shader_scope, key, float_position, inputs->projected_weather, issue);
+            const bool mapped_projection = mapped_interpolated && projection.value_or(false);
+            if (!mapped_interpolated) {
+                if (!issue.code.empty() && issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+                issue = {};
+                inputs = layered_mapped_inputs(fields, geometry->fabric_selector, true);
+            }
+            if (inputs) {
+                bool reference_parts = false;
+                const auto verified = mapped_interpolated ||
+                    layered_mapped_permutations(content, shader_scope, key, geometry->section, reference_parts, issue);
                 if (verified) {
-                    if (mapped_interpolated) {
-                        const ShaderResource *table;
-                        std::vector<DepotParameter> defaults;
-                        if (!global_parameter_defaults(content, shader_scope, table, defaults, failure)) {
-                            return false;
-                        }
+                    const ShaderResource *table = nullptr;
+                    std::vector<DepotParameter> defaults;
+                    if ((mapped_interpolated || inputs->projected_weather) &&
+                        !global_parameter_defaults(content, shader_scope, table, defaults, failure)) {
+                        return false;
                     }
                     std::vector<View> references;
                     for (const auto image : inputs->textures) {
@@ -8042,11 +10512,39 @@ namespace qcodex::asset_readers::frostbite {
                     if (mapped_projection) {
                         limitation += " The declared t45 world projection has zero coverage in this reference branch.";
                     }
+                    std::optional<ProjectedWeatherSource> weather;
+                    if (inputs->projected_weather) {
+                        weather = projected_weather_source(fields, 1, true, true);
+                        if (!weather || weather->instance_relative_height != (weather->height > 0.0f)) {
+                            return unavailable_content(
+                                failure, "Frostbite layered weather requires a verified height basis and threshold");
+                        }
+                        limitation += " The original t42 noise, t43 mask and t44 weather surface use ";
+                        limitation += weather->instance_relative_height
+                            ? "height relative to each source placement."
+                            : "absolute source height with a zero threshold.";
+                    }
+                    if (reference_parts) {
+                        limitation += " The original section and its t10 part indices supply the reference geometry. "
+                                      "Active per-instance part visibility remains unresolved.";
+                    }
                     prepared = color_material(
                         key, "Frostbite layered mapped surface", layered_mapped_surface_algorithm, limitation);
                     auto &instance = *prepared.adaptation->candidates.front().instance;
                     instance.params.emplace("tint", std::move(inputs->tint));
                     instance.params.emplace("atlas_color_weight", std::move(inputs->atlas_color_weight));
+                    if (inputs->atlas_smoothness_scale != 1.0f) {
+                        instance.params.emplace("atlas_smoothness_scale", std::vector{inputs->atlas_smoothness_scale});
+                    }
+                    if (inputs->atlas_normal_alpha_weight) {
+                        instance.params.emplace("atlas_normal_alpha_weight", std::vector{1u});
+                    }
+                    if (inputs->atlas_trim_alpha_weight) {
+                        instance.params.emplace("atlas_trim_alpha_weight", std::vector{1u});
+                    }
+                    if (inputs->tint_uses_alternate_mask) {
+                        instance.params.emplace("tint_uses_alternate_mask", std::vector{1u});
+                    }
                     if (mapped_interpolated) {
                         instance.params.emplace("interpolated_tangent_basis", std::vector{1u});
                     }
@@ -8081,6 +10579,8 @@ namespace qcodex::asset_readers::frostbite {
                         // t34/t37 的 R 遮罩按原生 BC4 或 BC7 视图采样。
                         const auto format = description.dxgi_format;
                         const auto original_view = format == formats[index] ||
+                            ((reference_parts || mapped_interpolated) && index < 2 && format == 98) ||
+                            ((reference_parts || mapped_interpolated) && index == 9 && format == 99) ||
                             ((index == 2 || index == 5) && (format == 98 || format == 99)) ||
                             (index == 4 && format == 98) || (index == 8 && format == 78);
                         if (description.dimension != asset::ImageDimension::d2 || !original_view) {
@@ -8100,6 +10600,37 @@ namespace qcodex::asset_readers::frostbite {
                         instance.textures.emplace(layered_mapped_textures[index], std::move(texture));
                         ++image;
                     }
+                    if (weather) {
+                        std::array<std::uint32_t, 3> weather_images;
+                        if (!images(depot, weather->textures, appearance, weather_images, failure) ||
+                            !bind_projected_weather_parameters(*table, defaults, *weather, instance, failure)) {
+                            return false;
+                        }
+                        if (weather->use_mask_uv_projection) {
+                            instance.params.emplace("weather_use_mask_uv_projection", std::vector{1u});
+                        }
+                        if (!weather->instance_relative_height) {
+                            instance.params.emplace("weather_instance_relative_height", std::vector{0u});
+                        }
+                        constexpr std::array weather_formats{80u, 71u, 98u};
+                        constexpr std::array names{"weather_noise", "weather_mask", "weather_surface"};
+                        for (std::uint32_t slot = 0; slot < weather_images.size(); ++slot) {
+                            const auto weather_image = weather_images[slot];
+                            const auto &description = appearance.images[weather_image].description;
+                            const auto format = description.dxgi_format;
+                            // 三个原像素排列均只读取 t43.R，保留已核验的 BC1、BC4 或 BC7 UNORM 视图。
+                            const auto original_view =
+                                format == weather_formats[slot] || (slot == 1 && (format == 80u || format == 98u));
+                            if (description.dimension != asset::ImageDimension::d2 || !original_view) {
+                                return unavailable_content(failure,
+                                    std::format("Frostbite layered weather t{} uses unverified DXGI image view {}",
+                                        42 + slot,
+                                        format));
+                            }
+                            prepared.texture_slots.push_back({42 + slot, weather_image});
+                            instance.textures.emplace(names[slot], material::TextureRef{weather_image});
+                        }
+                    }
                     if (mapped_projection) {
                         prepared.texture_slots.push_back({45, projection_images.front()});
                     }
@@ -8118,7 +10649,9 @@ namespace qcodex::asset_readers::frostbite {
                 ? face_masked_inputs(fields)
                 : std::nullopt) {
             diagnostics::Failure issue;
-            if (face_masked_permutation(content, shader_scope, key, issue)) {
+            bool instance_parts = false;
+            if (face_masked_permutation(
+                    content, shader_scope, key, geometry->section.software_part_streams[9], instance_parts, issue)) {
                 std::array<std::uint32_t, 4> source_images;
                 if (!images(depot, inputs->textures, appearance, source_images, failure)) {
                     return false;
@@ -8131,12 +10664,16 @@ namespace qcodex::asset_readers::frostbite {
                             failure, "Frostbite face-masked surface has an unverified image view");
                     }
                 }
-                prepared = color_material(key,
-                    "Frostbite face-masked surface",
-                    face_masked_surface_algorithm,
+                std::string coverage =
                     "The local color, smoothness, tint mask, packed metalness and tangent-space normal use the original "
-                    "textures and face selector. Native specular visibility, s1 anisotropy, frame mip bias, wetness and "
-                    "other techniques remain unresolved.");
+                    "textures and face selector. ";
+                if (instance_parts) {
+                    coverage += "The original section geometry is used as a reference without the live t10 part mask. ";
+                }
+                coverage +=
+                    "Native specular visibility, s1 anisotropy, frame mip bias, wetness and other techniques remain unresolved.";
+                prepared =
+                    color_material(key, "Frostbite face-masked surface", face_masked_surface_algorithm, coverage);
                 prepared.base_color = source_images[2];
                 auto &instance = *prepared.adaptation->candidates.front().instance;
                 instance.params.emplace("base_tint", std::move(inputs->base_tint));
@@ -8156,15 +10693,252 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
-        const auto single_region_tiled = key == packed_tiled_single_region_key;
-        const auto tiled_geometry = geometry && geometry->section.software_primary_tangent_uv0 &&
-            (!single_region_tiled ||
-                (geometry->section.software_material_selector_bound && geometry->fabric_selector == 0u));
-        if (auto inputs = tiled_geometry ? packed_tiled_inputs(fields, single_region_tiled) : std::nullopt) {
+        if (const auto inputs = geometry && geometry->section.software_primary_tangent_uv0
+                ? plaster_reference_inputs(fields)
+                : std::nullopt) {
             diagnostics::Failure issue;
-            if (packed_tiled_permutation(content, shader_scope, key, issue)) {
+            if (plaster_reference_permutation(content, shader_scope, key, issue)) {
+                std::array<std::uint32_t, 3> source_images;
+                if (!images(depot, *inputs, appearance, source_images, failure)) {
+                    return false;
+                }
+                const auto &mask = appearance.images[source_images[0]].description;
+                const auto &normal = appearance.images[source_images[1]].description;
+                const auto &color = appearance.images[source_images[2]].description;
+                // 无实例覆盖时，原比较式左侧为零。t35.R 非负，正下限使第二层权重始终为零。
+                if (mask.dimension != asset::ImageDimension::d2 || mask.dxgi_format != 78 ||
+                    normal.dimension != asset::ImageDimension::d2 || normal.dxgi_format != 98 ||
+                    color.dimension != asset::ImageDimension::d2 || color.dxgi_format != 99) {
+                    return unavailable_content(failure, "Frostbite plaster surface has unverified original image views");
+                }
+                prepared = color_material(key,
+                    "Frostbite plaster reference surface",
+                    primary_surface_algorithm,
+                    "Original t38 tangent normals and t39 color and smoothness are evaluated for the authored reference. "
+                    "Instance overrides, native view-dependent specular visibility and frame sampling remain unresolved.");
+                prepared.base_color = source_images[2];
+                prepared.texture_slots = {{35, source_images[0]}, {38, source_images[1]}, {39, source_images[2]}};
+                auto &instance = *prepared.adaptation->candidates.front().instance;
+                instance.params.emplace("secondary_uv", std::vector<std::uint32_t>{0});
+                instance.params.emplace("use_texture_occlusion", std::vector<std::uint32_t>{0});
+                instance.textures.emplace("normal", material::TextureRef{source_images[1]});
+                instance.textures.emplace("color_smoothness", material::TextureRef{source_images[2]});
+                return true;
+            }
+            if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                issue.code != "ambiguous_dependency") {
+                failure = std::move(issue);
+                return false;
+            }
+        }
+        if (auto inputs = geometry && geometry->section.software_primary_tangent_uv0 ? bark_detail_inputs(fields)
+                                                                                     : std::nullopt) {
+            diagnostics::Failure issue;
+            bool instance_parts = false;
+            const bool wind_reference = key == wind_bark_reference_key;
+            const bool verified = wind_reference
+                ? wind_bark_reference_permutation(content, shader_scope, key, issue)
+                : bark_detail_permutation(
+                      content, shader_scope, key, geometry->section.software_part_streams[7], instance_parts, issue);
+            if (verified) {
                 std::array<std::uint32_t, 3> source_images;
                 if (!images(depot, inputs->textures, appearance, source_images, failure)) {
+                    return false;
+                }
+                const auto &detail = appearance.images[source_images[0]].description;
+                const auto &normal = appearance.images[source_images[1]].description;
+                const auto &color = appearance.images[source_images[2]].description;
+                if (detail.dimension != asset::ImageDimension::d2_array || detail.dxgi_format != 98 ||
+                    inputs->detail_layer >= detail.array_layers || normal.dimension != asset::ImageDimension::d2 ||
+                    normal.dxgi_format != 98 || color.dimension != asset::ImageDimension::d2 ||
+                    color.dxgi_format != 99) {
+                    return unavailable_content(failure, "Frostbite bark surface has unverified original image views");
+                }
+                prepared = color_material(key,
+                    "Frostbite bark detail surface",
+                    bark_detail_surface_algorithm,
+                    wind_reference
+                        ? "The original color, tangent normal, detail array, smoothness and texture occlusion use the "
+                          "authored reference geometry. Per-instance MeshWind, WindAnimationBones, LOD fading, "
+                          "view-dependent specular occlusion, frame mip bias and lighting remain unresolved."
+                        : instance_parts
+                        ? "The original detail array, color, tangent normal, smoothness and texture occlusion use the "
+                          "authored section geometry. Native instance part visibility, LOD fading, view-dependent "
+                          "specular occlusion, frame mip bias and lighting remain unresolved."
+                        : "The original detail array, color, tangent normal, smoothness and texture occlusion are "
+                          "prepared. Native view-dependent specular occlusion, frame mip bias and lighting remain "
+                          "unresolved.");
+                prepared.base_color = source_images[2];
+                auto &instance = *prepared.adaptation->candidates.front().instance;
+                instance.params.emplace("tint", std::move(inputs->tint));
+                instance.params.emplace("detail_strength", std::move(inputs->strength));
+                instance.params.emplace("detail_uv_scale", std::move(inputs->detail_scale));
+                instance.params.emplace("base_uv_scale", std::move(inputs->base_scale));
+                instance.params.emplace("detail_layer", std::vector{inputs->detail_layer});
+                constexpr std::string_view names[]{"bark_detail", "bark_normal", "bark_color"};
+                for (std::size_t i = 0; i < source_images.size(); ++i) {
+                    prepared.texture_slots.push_back({33 + static_cast<std::uint32_t>(i), source_images[i]});
+                    instance.textures.emplace(names[i], material::TextureRef{source_images[i]});
+                }
+                return true;
+            }
+            if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                issue.code != "ambiguous_dependency") {
+                failure = std::move(issue);
+                return false;
+            }
+        }
+        if (geometry && geometry->section.software_primary_tangent_uv0) {
+            auto inputs = tinted_packed_surface_inputs(fields);
+            const bool overlay_response = !inputs;
+            if (overlay_response) {
+                inputs = overlay_tinted_surface_inputs(fields);
+            }
+            if (inputs) {
+                diagnostics::Failure issue;
+                bool matched = false;
+                const auto verified = overlay_response
+                    ? overlay_tinted_surface_permutation(content, shader_scope, key, matched, issue)
+                    : tinted_packed_surface_permutation(content, shader_scope, key, matched, issue);
+                if (verified && matched) {
+                    std::array<std::uint32_t, 2> indices;
+                    if (!images(depot, inputs->textures, appearance, indices, failure)) {
+                        return false;
+                    }
+                    const auto &normal = appearance.images[indices[0]].description;
+                    const auto &color = appearance.images[indices[1]].description;
+                    if (normal.dimension != asset::ImageDimension::d2 || normal.dxgi_format != 98 ||
+                        color.dimension != asset::ImageDimension::d2 || color.dxgi_format != 99) {
+                        return unavailable_content(
+                            failure, "Frostbite tinted surface has unverified original image views");
+                    }
+                    prepared = color_material(key,
+                        "Frostbite tinted packed surface",
+                        "builtin.tinted_packed_surface",
+                        overlay_response
+                            ? "The original local color overlay, tangent normal, smoothness and view-dependent "
+                              "occlusion retain the authored surface. Frame mip bias and auxiliary outputs remain unresolved."
+                            : "The original base color, tint, tangent normal, texture occlusion, smoothness and two-sided "
+                              "normal orientation use the authored local surface. Native view-dependent specular occlusion, "
+                              "frame mip bias and lighting remain unresolved.");
+                    prepared.base_color = indices[1];
+                    prepared.texture_slots = {
+                        {overlay_response ? 37u : 32u, indices[0]}, {overlay_response ? 38u : 33u, indices[1]}};
+                    auto &instance = *prepared.adaptation->candidates.front().instance;
+                    instance.state.two_sided = !overlay_response;
+                    instance.params.emplace("tint", std::move(inputs->tint));
+                    if (overlay_response) {
+                        instance.params.emplace("overlay_response", std::vector<std::uint32_t>{1});
+                        instance.params.emplace("uv_scale", std::move(inputs->uv_scale));
+                    }
+                    instance.textures.emplace("normal_occlusion", material::TextureRef{indices[0]});
+                    instance.textures.emplace("color_smoothness", material::TextureRef{indices[1]});
+                    return true;
+                }
+                if (!issue.code.empty() && issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+            }
+        }
+        bool single_region_tiled = key == packed_tiled_single_region_key;
+        const bool regional_placement_tiled = key == packed_tiled_regional_placement_key;
+        const bool fabric_tiled = key == packed_tiled_curtain_key;
+        const bool requires_single_region = single_region_tiled || packed_tiled_debris(key);
+        const auto tiled_geometry = geometry && geometry->section.software_primary_tangent_uv0 &&
+            (!requires_single_region ||
+                (geometry->section.software_material_selector_bound && geometry->fabric_selector == 0u));
+        auto tiled_inputs = tiled_geometry ? packed_tiled_inputs(fields, key) : std::nullopt;
+        // 原 b448 为零的平铺排列中，b376 的两个选择均令天气种子多项式的输入为零。
+        auto tiled_weather = tiled_inputs && tiled_inputs->projected_weather &&
+                geometry->section.software_layered_uv_routes &&
+                geometry->section.software_layered_uv_routes->back() == 0 &&
+                (!tiled_inputs->color_decal || (*geometry->section.software_layered_uv_routes)[2] == 2)
+            ? projected_weather_source(fields, 2, true, true)
+            : std::nullopt;
+        if (auto &inputs = tiled_inputs; inputs && (!inputs->projected_weather || tiled_weather) &&
+            (inputs->palette.empty() ||
+                (geometry->section.software_material_selector_bound &&
+                    flat_material_selectors(geometry->section, geometry->mesh)))) {
+            const bool regional_tiled = !inputs->palette.empty();
+            diagnostics::Failure issue;
+            const auto &routes = geometry->section.software_layered_uv_routes;
+            const bool shared_primary_uv = routes && (*routes)[1] == 0 && (*routes)[2] == 0;
+            // b336 为零。t40 颜色覆层使用 t4，天气蒙版路径只接收与 t4 共用来源的 t7。
+            const auto &original_routes = geometry->section.software_uv_routes;
+            const bool primary_uv_with_secondary =
+                original_routes && *original_routes == std::array<std::uint8_t, 2>{0, 1};
+            std::optional<bool> tiled_two_sided;
+            bool has_tint_alpha_selector = false;
+            auto verified = packed_tiled_permutation(content,
+                shader_scope,
+                key,
+                shared_primary_uv || primary_uv_with_secondary,
+                inputs->projected_weather,
+                tiled_two_sided,
+                has_tint_alpha_selector,
+                issue);
+            bool fixture_tiled = false;
+            if (!verified && issue.code == "unsupported_content" && !inputs->projected_weather && !regional_tiled &&
+                !inputs->overlay && !inputs->constant_metalness &&
+                !parameter_bytes(fields, "ea78da77a2ec9f33321179340180c430", 4).empty()) {
+                // 原灯具 VS 的 TEXCOORD3.xy 是同一 t4 Half2。
+                // PS79046ad9 的本地表面复用平铺算法。发光来自另一路实例缓冲。
+                diagnostics::Failure fixture_issue;
+                bool fixture_selected = false;
+                verified = packed_tiled_fixture_permutations(
+                               content, shader_scope, key, tiled_two_sided, fixture_selected, fixture_issue) &&
+                    fixture_selected;
+                if (verified) {
+                    fixture_tiled = true;
+                    has_tint_alpha_selector = false;
+                    issue = {};
+                } else if (!fixture_issue.code.empty()) {
+                    issue = std::move(fixture_issue);
+                }
+            }
+            const auto overlay_gate = parameter_bytes(fields, "c58756868bcf95ea4a4fc3a10180aa2d", 4);
+            const auto mask_channel = parameter_bytes(fields, "8b76e92fc3e201c1321179340180de60", 4);
+            const auto projection_mask = parameter_bytes(fields, "713eaf1a645c18bd3dd584cc01009e95", 32);
+            const bool projection_disabled = !overlay_gate.empty() && little<std::uint32_t>(overlay_gate, 0) == 0u;
+            const bool masked_static_reference = !overlay_gate.empty() && little<std::uint32_t>(overlay_gate, 0) == 1u &&
+                !mask_channel.empty() && little<std::uint32_t>(mask_channel, 0) == 0u && !projection_mask.empty();
+            if (!verified && issue.code == "unsupported_content" && !inputs->projected_weather &&
+                !single_region_tiled && !regional_placement_tiled && !fabric_tiled && !packed_tiled_debris(key) &&
+                key != packed_tiled_concrete_receiver_key && !inputs->overlay &&
+                (geometry->section.software_material_selector_bound ||
+                    geometry->section.software_material_selector_default) &&
+                geometry->fabric_selector == 0u &&
+                (projection_disabled || (!regional_tiled && !inputs->constant_metalness && masked_static_reference))) {
+                // 22fab32d 从 ElementStreamBuffers[14] 读取区域低字节。
+                // 原声明 33/0c/00/ff 经软件顶点提供方绑定类型化零缓冲，同样选择首区。
+                // 无实例覆盖时，b1060=0 或经核验的 t36 非负输入使原第二层贡献为零。
+                // b1040 只改变该层的采样和切线架，主层仍按已核验的 t34、t35、t41 执行。
+                // b1060=0 的首区保留 b960 的作者染色和 b1188 指定的非金属细节层。
+                // 原 PS 的 b1160 为 1 或 2 时从 b1164 取金属度，并仍按该值选择 t41 的细节层。
+                issue = {};
+                verified = packed_tiled_static_region_permutation(content, shader_scope, key, false, issue) &&
+                    (!masked_static_reference || packed_tiled_reference_mask(content, depot, projection_mask, issue));
+                single_region_tiled = verified;
+            }
+            if (verified) {
+                if (tiled_two_sided.value_or(false) && !inputs->flip_backface_normals) {
+                    return unavailable_content(
+                        failure, "Frostbite packed tiled surface has an unverified back-face author control");
+                }
+                if (has_tint_alpha_selector && !inputs->tint_uses_packed_alpha) {
+                    return unavailable_content(
+                        failure, "Frostbite packed tiled surface has an unverified tint weight control");
+                }
+                std::array<std::uint32_t, 3> source_images;
+                // PS79046ad9 通过 SampleBias 读取 t37、t38 与 t42，保留预览范围内的原生 mip 链。
+                if (!images(depot, inputs->textures, appearance, source_images, failure, fixture_tiled)) {
+                    return false;
+                }
+                std::array<std::uint32_t, 1> overlay_image;
+                if (inputs->overlay &&
+                    !images(depot, std::array{inputs->overlay->texture}, appearance, overlay_image, failure)) {
                     return false;
                 }
                 const auto &normal = appearance.images[source_images[0]].description;
@@ -8173,34 +10947,158 @@ namespace qcodex::asset_readers::frostbite {
                 // PS0838b722 的储物箱和远景卡车均使用 BC7 法线，分别搭配 BC7 和 BC3 sRGB 颜色。
                 // 木栅栏使用 BC5 法线和 BC3 sRGB 颜色。
                 // BC5 的原生 B=0、A=1，分别进入非金属分支和作者染色权重。
-                const bool verified_base = (normal.dxgi_format == 98 && color.dxgi_format == 99) ||
+                // PS79046ad9 的隐蔽灯条在 t38 绑定原始线性 BC7 颜色与光滑度。
+                const auto fixture_linear_color = fixture_tiled && color.dxgi_format == 98;
+                const bool verified_base =
+                    (normal.dxgi_format == 98 && (color.dxgi_format == 99 || fixture_linear_color)) ||
                     ((normal.dxgi_format == 98 || normal.dxgi_format == 83) && color.dxgi_format == 78);
                 if (!verified_base || normal.dimension != asset::ImageDimension::d2 ||
                     color.dimension != asset::ImageDimension::d2 ||
                     detail.dimension != asset::ImageDimension::d2_array || detail.dxgi_format != 98 ||
-                    detail.array_layers < 2) {
+                    detail.array_layers < (regional_tiled ? 8u : 2u) ||
+                    (inputs->overlay && inputs->overlay->nonmetal_detail_layer >= detail.array_layers)) {
                     return unavailable_content(failure, "Frostbite tiled surface has unverified original image views");
                 }
-                prepared = color_material(key,
-                    "Frostbite packed tiled surface",
-                    packed_tiled_surface_algorithm,
-                    single_region_tiled
-                        ? "The original t34, t35 and t41 surface runs in the unmodified-instance reference branch. "
-                          "Dynamic instance layering and soot, frame sampling and specular visibility, and directional "
-                          "irradiance remain unresolved."
-                        : "The original base color, metalness, tint, tangent normal and placement-scaled detail layers are "
-                          "prepared. Native anisotropy, frame mip bias, view-dependent specular visibility and other "
-                          "techniques remain unresolved.");
+                if (inputs->overlay) {
+                    const auto &overlay = appearance.images[overlay_image.front()].description;
+                    if (overlay.dimension != asset::ImageDimension::d2 || overlay.dxgi_format != 99) {
+                        return unavailable_content(
+                            failure, "Frostbite tiled surface has an unverified original t40 view");
+                    }
+                }
+                std::string_view limitation =
+                    "The original base color, metalness, tint, tangent normal and placement-scaled detail layers are "
+                    "prepared. Native anisotropy, frame mip bias, view-dependent specular visibility and other "
+                    "techniques remain unresolved.";
+                if (fixture_tiled) {
+                    limitation = "Original t37 packed normals and metalness, t38 color and smoothness, and t42 "
+                                 "detail layers are evaluated. The instance-controlled emission, native reflection "
+                                 "and frame sampling remain unresolved.";
+                } else if (single_region_tiled) {
+                    limitation = "The original t34, t35 and t41 surface runs in the unmodified-instance reference "
+                                 "branch. Dynamic instance layering and soot, frame sampling and specular visibility, "
+                                 "and directional irradiance remain unresolved.";
+                } else if (key == packed_tiled_concrete_receiver_key) {
+                    limitation = "The concrete receiver uses its original t34, t35 and t39 local material inputs. "
+                                 "Native directional lightmaps, dynamic instance overrides, sampler bias and "
+                                 "specular visibility remain unresolved.";
+                } else if (regional_placement_tiled) {
+                    limitation = "The authored unmodified local surface uses per-face tint, mapped metalness, "
+                                 "smoothness and tangent-space normals from t34, t35 and t41. Per-instance color "
+                                 "and projected overrides, frame sampling and specular visibility remain unresolved.";
+                } else if (fabric_tiled) {
+                    limitation = "The original two-sided local normals, region tint, region detail and smoothness are "
+                                 "prepared. The fabric-specific lighting and GBuffer interpretation, dynamic instance "
+                                 "overrides and frame sampling remain unresolved.";
+                } else if (packed_tiled_debris(key)) {
+                    limitation = "The original diffuse color, tangent normal and smoothness use "
+                                 "the original t34, t35 and t39 inputs and constant metalness. Native anisotropy, "
+                                 "frame mip bias and specular visibility remain unresolved.";
+                } else if (regional_tiled) {
+                    limitation = "The original flat vertex selector chooses the authored tint and nonmetal detail "
+                                 "layer. Native anisotropy, frame mip bias and specular visibility remain unresolved.";
+                } else if (inputs->projected_weather) {
+                    limitation = "The original t36 noise, t37 mask and t38 weather surface use the authored "
+                                 "height reference and t7 UV. Original runtime overrides, anisotropy, frame "
+                                 "mip bias and view-dependent specular visibility remain unresolved.";
+                } else if (inputs->overlay) {
+                    limitation = "The original t40 color overlay changes diffuse and smoothness over the original "
+                                 "t34, t35 and t39 surface. Native anisotropy, frame mip bias and specular "
+                                 "visibility remain unresolved.";
+                }
+                prepared =
+                    color_material(key, "Frostbite packed tiled surface", packed_tiled_surface_algorithm, limitation);
                 prepared.base_color = source_images[1];
                 auto &instance = *prepared.adaptation->candidates.front().instance;
                 instance.params.emplace("tint", std::move(inputs->tint));
                 instance.params.emplace("tile_scale", std::move(inputs->tile_scale));
                 instance.params.emplace("gloss_and_normal", std::move(inputs->gloss_and_normal));
-                const std::uint32_t registers[]{34, 35, single_region_tiled ? 41u : 39u};
+                if (inputs->constant_metalness) {
+                    instance.params.emplace("constant_metalness", std::vector{*inputs->constant_metalness});
+                }
+                if (tiled_two_sided.value_or(false)) {
+                    instance.state.two_sided = true;
+                    instance.params.emplace(
+                        "flip_backface_normals", std::vector{*inputs->flip_backface_normals ? 1u : 0u});
+                }
+                if (inputs->packed_occlusion) {
+                    instance.params.emplace("packed_occlusion", std::vector{1u});
+                }
+                if (has_tint_alpha_selector && !*inputs->tint_uses_packed_alpha) {
+                    instance.params.emplace("tint_uses_packed_alpha", std::vector{0u});
+                }
+                if (regional_tiled) {
+                    output.palette = std::move(inputs->palette);
+                    instance.params.emplace("use_region_palette", std::vector{1u});
+                }
+                if (fabric_tiled || fixture_tiled) {
+                    instance.params.emplace("receiver_source_enabled", std::vector{0u});
+                }
+                if (fabric_tiled) {
+                    // 原共享程序的光栅状态为 D3D12_CULL_MODE_NONE。先不发布未核验的织物接收面。
+                    instance.state.two_sided = true;
+                    instance.params.emplace("flip_backface_normals", std::vector{1u});
+                }
+                const auto registers = fixture_tiled
+                    ? std::array{37u, 38u, 42u}
+                    : std::array{34u, 35u, (single_region_tiled || regional_placement_tiled) ? 41u : 39u};
                 constexpr std::string_view names[]{"base_normal", "base_color", "detail"};
                 for (std::size_t n = 0; n < source_images.size(); ++n) {
                     prepared.texture_slots.push_back({registers[n], source_images[n]});
                     instance.textures.emplace(names[n], material::TextureRef{source_images[n]});
+                }
+                if (inputs->overlay) {
+                    instance.params.emplace("color_overlay_controls", std::move(inputs->overlay->controls));
+                    instance.params.emplace(
+                        "nonmetal_detail_layer", std::vector{inputs->overlay->nonmetal_detail_layer});
+                    prepared.texture_slots.push_back({40u, overlay_image.front()});
+                    instance.textures.emplace("color_overlay", material::TextureRef{overlay_image.front()});
+                }
+                if (inputs->color_decal) {
+                    std::array<std::uint32_t, 1> image;
+                    if (!images(depot, std::array{inputs->color_decal->texture}, appearance, image, failure)) {
+                        return false;
+                    }
+                    const auto &source = appearance.images[image.front()].description;
+                    if (source.dimension != asset::ImageDimension::d2 || source.dxgi_format != 99) {
+                        return unavailable_content(failure, "Frostbite packed tiled color decal requires its sRGB BC7 view");
+                    }
+                    instance.params.emplace("local_color_decal_tint", std::move(inputs->color_decal->tint));
+                    prepared.texture_slots.push_back({32u, image.front()});
+                    instance.textures.emplace("local_color_decal", material::TextureRef{image.front()});
+                }
+                if (tiled_weather) {
+                    const ShaderResource *table = nullptr;
+                    std::vector<DepotParameter> defaults;
+                    std::array<std::uint32_t, 3> weather_images;
+                    if (!global_parameter_defaults(content, shader_scope, table, defaults, failure) ||
+                        !images(depot, tiled_weather->textures, appearance, weather_images, failure) ||
+                        !bind_projected_weather_parameters(*table, defaults, *tiled_weather, instance, failure)) {
+                        return false;
+                    }
+                    if (tiled_weather->use_mask_uv_projection) {
+                        instance.params.emplace("weather_use_mask_uv_projection", std::vector{1u});
+                    }
+                    if (tiled_weather->instance_relative_height) {
+                        instance.params.emplace("weather_instance_relative_height", std::vector{1u});
+                    }
+                    constexpr std::array formats{80u, 71u, 98u};
+                    constexpr std::array texture_names{"weather_noise", "weather_mask", "weather_surface"};
+                    for (std::uint32_t slot = 0; slot < weather_images.size(); ++slot) {
+                        const auto image = weather_images[slot];
+                        const auto &description = appearance.images[image].description;
+                        const auto format = description.dxgi_format;
+                        // 已核验的 t37 按 BC1 或 BC4 UNORM 采样 R。
+                        if (description.dimension != asset::ImageDimension::d2 ||
+                            (format != formats[slot] && (slot != 1 || format != 80u))) {
+                            return unavailable_content(failure,
+                                std::format("Frostbite packed tiled weather t{} uses unverified DXGI image view {}",
+                                    36 + slot,
+                                    format));
+                        }
+                        prepared.texture_slots.push_back({36 + slot, image});
+                        instance.textures.emplace(texture_names[slot], material::TextureRef{image});
+                    }
                 }
                 return true;
             }
@@ -8249,10 +11147,148 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
-        if (const auto receiver = geometry ? terrain_receiver_inputs(fields) : std::nullopt) {
+        const auto receiver = geometry ? terrain_receiver_inputs(fields) : std::nullopt;
+        const bool positive_receiver_fade = receiver && receiver->fade[0] > 0.0f && receiver->fade[1] > 0.0f;
+        const auto terrain_mix_mask = geometry ? terrain_receiver_mix_mask(fields) : View{};
+        if (receiver || !terrain_mix_mask.empty()) {
             diagnostics::Failure issue;
-            bool has_directional_lightmap, has_part_visibility;
-            if (terrain_receiver_permutation(content,
+            if (auto detail = terrain_detail_receiver_inputs(fields)) {
+                bool matched = false;
+                bool lightmapped_detail = false;
+                bool projected_color = false;
+                bool masked_color = false;
+                auto projection = terrain_color_projection_inputs(fields);
+                bool verified = !positive_receiver_fade || !receiver->use_local_normal ||
+                    terrain_detail_receiver_permutations(
+                        content, shader_scope, key, matched, lightmapped_detail, issue);
+                if (verified && !matched && receiver && projection) {
+                    verified = terrain_color_projection_permutations(
+                        content, shader_scope, key, projected_color, lightmapped_detail, issue);
+                }
+                if (verified && !matched && !projected_color && !terrain_mix_mask.empty() && projection &&
+                    projection->mode == 1) {
+                    verified = terrain_receiver_mask_permutations(content, shader_scope, key, masked_color, issue);
+                }
+                if (!verified) {
+                    if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                        issue.code != "ambiguous_dependency") {
+                        failure = std::move(issue);
+                        return false;
+                    }
+                    matched = false;
+                    projected_color = false;
+                    masked_color = false;
+                    issue = {};
+                }
+                if (matched || projected_color || masked_color) {
+                    if (!geometry->section.software_primary_tangent_uv0 ||
+                        !geometry->section.software_layered_uv_routes) {
+                        return unavailable_content(failure,
+                            "Frostbite terrain detail requires the original tangent basis and t4/t5 UV streams");
+                    }
+                    const std::array textures{detail->textures[0],
+                        detail->textures[1],
+                        detail->textures[2],
+                        detail->textures[3],
+                        terrain_mix_mask};
+                    std::array<std::uint32_t, textures.size()> indices;
+                    const auto active_images =
+                        std::span(indices).first(masked_color ? indices.size() : indices.size() - 1);
+                    if (!images(depot,
+                            std::span(textures).first(active_images.size()),
+                            appearance,
+                            active_images,
+                            failure,
+                            true)) {
+                        return false;
+                    }
+                    constexpr std::array formats{98u, 98u, 98u, 99u, 98u};
+                    for (std::size_t slot = 0; slot < active_images.size(); ++slot) {
+                        const auto &image = appearance.images[indices[slot]].description;
+                        // 原始 Texture 格式 60 为 BC3，t37 的 B 和 Alpha 仍参加原响应。
+                        const auto normal_bc3 = !masked_color && slot == 2 && image.dxgi_format == 77;
+                        // 36f44866 的同一 t33 细节响应也接收原始线性 BC3 颜色与光滑度。
+                        const auto projected_detail_bc3 = projected_color && slot == 1 && image.dxgi_format == 77;
+                        const auto detail_srgb = !masked_color && slot == 1 && image.dxgi_format == 99;
+                        if (image.dimension != asset::ImageDimension::d2 ||
+                            (image.dxgi_format != formats[slot] && !normal_bc3 && !projected_detail_bc3 &&
+                                !detail_srgb)) {
+                            return unavailable_content(failure,
+                                std::format("Frostbite terrain detail texture {} has an unverified original format {}",
+                                    slot,
+                                    image.dxgi_format));
+                        }
+                    }
+                    std::string detail_status = projected_color
+                        ? "Original detail and packed surface maps blend with the authored ColorMap and terrain height. "
+                        : "Original t32/t33 detail, t37 normal and occlusion, and t38 color and smoothness blend by "
+                          "the authored terrain height and slope. ";
+                    if (masked_color) {
+                        detail_status =
+                            "Original UV0 t34.R blends the rock and terrain atlas color, normals, smoothness "
+                            "and occlusion after the authored ColorMap projection. ";
+                    }
+                    if (lightmapped_detail) {
+                        detail_status += "The native directional lightmap target is unresolved. ";
+                    }
+                    detail_status +=
+                        "Live virtual pages, frame mip bias and auxiliary GBuffer outputs remain unresolved.";
+                    prepared = color_material(key,
+                        "Frostbite terrain atlas detail receiver",
+                        terrain_detail_receiver_algorithm,
+                        detail_status);
+                    auto &resolution = prepared.adaptation->candidates.front();
+                    auto &instance = *resolution.instance;
+                    if (masked_color) {
+                        instance.params.emplace("use_terrain_mask", std::vector<std::uint32_t>{1});
+                    } else {
+                        instance.params.emplace(
+                            "receiver_fade", std::vector(receiver->fade.begin(), receiver->fade.end()));
+                    }
+                    instance.params.emplace("base_tint", std::move(detail->tint));
+                    instance.params.emplace("uv_scales", std::move(detail->uv_scales));
+                    instance.params.emplace("detail_strength", std::move(detail->detail_strength));
+                    if (projected_color || masked_color) {
+                        instance.params.emplace("project_color_map", std::vector{projection->mode});
+                        instance.params.emplace("use_local_terrain_normal",
+                            std::vector<std::uint32_t>{masked_color || receiver->use_local_normal});
+                        if (!projection->ranges.empty()) {
+                            instance.params.emplace("color_map_ranges", std::move(projection->ranges));
+                        }
+                        instance.params.emplace("color_map_strength", std::move(projection->strength));
+                    }
+                    constexpr std::array names{
+                        "detail_normal", "detail_color", "base_normal", "base_color", "terrain_mix_mask"};
+                    const std::array registers{32u, 33u, masked_color ? 38u : 37u, masked_color ? 39u : 38u, 34u};
+                    for (std::size_t slot = 0; slot < active_images.size(); ++slot) {
+                        instance.textures.emplace(names[slot], material::TextureRef{indices[slot]});
+                        prepared.texture_slots.push_back({registers[slot], indices[slot]});
+                    }
+                    prepared.base_color = indices[3];
+                    resolution.source_preparation = asset::MaterialSourcePreparation::not_requested;
+                    resolution.diagnostic = asset::DataDiagnostic{"terrain_receiver_source_unavailable",
+                        "The original terrain detail receiver requires a complete terrain atlas footprint."};
+                    return true;
+                }
+            }
+        }
+        if (positive_receiver_fade && receiver->use_local_normal) {
+            diagnostics::Failure issue;
+            bool has_directional_lightmap = false;
+            bool has_part_visibility = false;
+            auto local_surface = !receiver->weather ? terrain_receiver_local_surface(fields) : std::nullopt;
+            if (local_surface &&
+                !terrain_local_surface_permutation(content, shader_scope, key, has_directional_lightmap, issue)) {
+                if (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                    issue.code != "ambiguous_dependency") {
+                    failure = std::move(issue);
+                    return false;
+                }
+                local_surface.reset();
+                issue = {};
+            }
+            if (local_surface ||
+                terrain_receiver_permutation(content,
                     shader_scope,
                     key,
                     receiver->weather,
@@ -8260,7 +11296,7 @@ namespace qcodex::asset_readers::frostbite {
                     has_part_visibility,
                     issue)) {
                 const auto &section = geometry->section;
-                if (has_part_visibility && (!section.software_primary_tangent_uv0 || !section.software_section_parts)) {
+                if (has_part_visibility && (!section.software_primary_tangent_uv0 || !section.software_part_streams[9])) {
                     return unavailable_content(
                         failure, "Frostbite terrain receiver requires its original t10 part stream");
                 }
@@ -8270,10 +11306,18 @@ namespace qcodex::asset_readers::frostbite {
                     return unavailable_content(
                         failure, "Frostbite terrain weather has an unverified original vertex route");
                 }
+                if (local_surface && !section.software_primary_tangent_uv0) {
+                    return unavailable_content(
+                        failure, "Frostbite terrain blend requires original t2/t3 tangent data and t4 UV0");
+                }
                 prepared = color_material(key,
                     "Frostbite terrain atlas receiver",
                     terrain_receiver_algorithm,
-                    has_part_visibility
+                    local_surface
+                        ? "Original t35 normal and occlusion and t36 color and smoothness are blended with complete "
+                          "local terrain footprints. Native directional lightmaps, runtime page transitions and "
+                          "other GBuffer outputs are unresolved."
+                        : has_part_visibility
                         ? "Original reference part geometry and local terrain inputs can be previewed. Active part "
                           "visibility, runtime page selection and final atlas transfer remain unresolved."
                         : receiver->weather
@@ -8288,11 +11332,33 @@ namespace qcodex::asset_readers::frostbite {
                 auto &instance = *resolution.instance;
                 instance.params.emplace(
                     "receiver_fade", std::vector<float>(receiver->fade.begin(), receiver->fade.end()));
+                if (local_surface) {
+                    std::array<std::uint32_t, 2> indices;
+                    if (!images(depot, *local_surface, appearance, indices, failure, true)) {
+                        return false;
+                    }
+                    const auto &normal = appearance.images[indices[0]].description;
+                    const auto &color = appearance.images[indices[1]].description;
+                    if (normal.dimension != asset::ImageDimension::d2 || color.dimension != asset::ImageDimension::d2 ||
+                        normal.dxgi_format != 98 || color.dxgi_format != 99) {
+                        return unavailable_content(
+                            failure, "Frostbite terrain blend requires its linear and sRGB BC7 views");
+                    }
+                    instance.params.emplace("local_surface_enabled", std::vector<std::uint32_t>{1});
+                    instance.textures.emplace("local_normal_occlusion", material::TextureRef{indices[0]});
+                    instance.textures.emplace("local_color_smoothness", material::TextureRef{indices[1]});
+                    prepared.texture_slots = {{35, indices[0]}, {36, indices[1]}};
+                    prepared.base_color = indices[1];
+                }
                 if (receiver->weather) {
-                    auto weather = projected_weather_source(fields);
+                    // 2164243d 的 Set0 b96 启用时，像素高度减去 8c53dea7 提供的实例原点 Y。
+                    auto weather =
+                        projected_weather_source(fields, 1, !has_directional_lightmap && !has_part_visibility);
                     if (!weather) {
                         return unavailable_content(failure, "Frostbite terrain weather has unverified authored inputs");
                     }
+                    instance.params.emplace(
+                        "weather_instance_relative_height", std::vector{weather->instance_relative_height ? 1u : 0u});
                     const ShaderResource *table;
                     std::vector<DepotParameter> defaults;
                     if (!global_parameter_defaults(content, shader_scope, table, defaults, failure)) {
@@ -8331,7 +11397,142 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
-        if (const auto window = window_transmission_inputs(fields)) {
+        if (geometry && geometry->section.software_primary_tangent_uv0 &&
+            geometry->section.software_layered_uv_routes &&
+            geometry->section.software_coat_color.size() == geometry->mesh.positions.size() &&
+            (geometry->section.software_material_selector_default ||
+                (geometry->section.software_material_selector_bound &&
+                    flat_material_selectors(geometry->section, geometry->mesh)))) {
+            if (auto source = vehicle_weathered_inputs(fields)) {
+                bool matched = false;
+                diagnostics::Failure issue;
+                if (!vehicle_weathered_permutations(
+                        content, shader_scope, key, geometry->section.software_part_streams[9], matched, issue) &&
+                    (matched ||
+                        (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                            issue.code != "ambiguous_dependency"))) {
+                    failure = std::move(issue);
+                    return false;
+                }
+                if (matched) {
+                    const ShaderResource *table;
+                    std::vector<DepotParameter> defaults;
+                    std::array<std::uint32_t, 5> indices;
+                    if (!global_parameter_defaults(content, shader_scope, table, defaults, failure) ||
+                        !images(depot, source->images, appearance, indices, failure)) {
+                        return false;
+                    }
+                    auto dust = global_parameter_floats(*table, defaults, 192, 12);
+                    auto slope_dust = global_parameter_floats(*table, defaults, 180, 12);
+                    if (dust.empty() || slope_dust.empty()) {
+                        return unavailable_content(
+                            failure, "Frostbite vehicle weathering lacks the original global colors");
+                    }
+                    constexpr std::array formats{99u, 98u, 98u, 98u, 77u};
+                    for (std::size_t slot = 0; slot < indices.size(); ++slot) {
+                        const auto &image = appearance.images[indices[slot]].description;
+                        if (image.dimension != asset::ImageDimension::d2 || image.dxgi_format != formats[slot]) {
+                            return unavailable_content(
+                                failure, "Frostbite vehicle weathering has an unverified image view");
+                        }
+                    }
+                    prepared = color_material(key,
+                        "Frostbite weathered vehicle surface",
+                        vehicle_weathered_surface_algorithm,
+                        "The original static color, wear, local normal, metalness and smoothness use the authored per-instance "
+                        "defaults and source section geometry. Live per-instance part masks, native specular visibility and "
+                        "frame mip bias remain unresolved.");
+                    prepared.base_color = indices.front();
+                    auto &instance = *prepared.adaptation->candidates.front().instance;
+                    instance.params.emplace("use_secondary_color_uv", std::vector{source->use_secondary_color_uv});
+                    instance.params.emplace("texture_controls", std::move(source->texture_controls));
+                    instance.params.emplace("surface_controls", std::move(source->surface_controls));
+                    instance.params.emplace("regions", std::move(source->regions));
+                    instance.params.emplace("dust_color", std::move(dust));
+                    instance.params.emplace("slope_dust_color", std::move(slope_dust));
+                    constexpr std::array names{
+                        "color_smoothness", "normal_metal_occlusion", "detail_normal", "surface_noise", "region_mask"};
+                    for (std::uint32_t slot = 0; slot < indices.size(); ++slot) {
+                        prepared.texture_slots.push_back({33 + slot, indices[slot]});
+                        instance.textures.emplace(names[slot], material::TextureRef{indices[slot]});
+                    }
+                    return true;
+                }
+            }
+        }
+        if (geometry && geometry->section.software_primary_tangent_uv0 &&
+            geometry->section.software_layered_uv_routes) {
+            if (auto source = regional_detail_inputs(fields)) {
+                bool matched = false;
+                diagnostics::Failure issue;
+                if (!regional_detail_permutations(
+                        content, shader_scope, key, geometry->section.software_part_streams[9], matched, issue) &&
+                    (matched ||
+                        (issue.code != "unsupported_content" && issue.code != "missing_dependency" &&
+                            issue.code != "ambiguous_dependency"))) {
+                    failure = std::move(issue);
+                    return false;
+                }
+                if (matched) {
+                    // Set2 b0 为零时，归一化原噪声使磨损权重始终为零，t9 Alpha 不影响局部表面。
+                    if (source->surface_controls[2] != 0.0f &&
+                        geometry->section.software_coat_color.size() != geometry->mesh.positions.size()) {
+                        return unavailable_content(
+                            failure, "Frostbite regional detail requires the original t9 alpha for wear");
+                    }
+                    const ShaderResource *table;
+                    std::vector<DepotParameter> defaults;
+                    std::array<std::uint32_t, 6> indices;
+                    if (!global_parameter_defaults(content, shader_scope, table, defaults, failure) ||
+                        !images(depot, source->images, appearance, indices, failure, true)) {
+                        return false;
+                    }
+                    auto dust = global_parameter_floats(*table, defaults, 192, 12);
+                    auto slope_dust = global_parameter_floats(*table, defaults, 180, 12);
+                    if (dust.empty() || slope_dust.empty()) {
+                        return unavailable_content(
+                            failure, "Frostbite regional detail lacks the original global colors");
+                    }
+                    constexpr std::array formats{98u, 98u, 99u, 98u, 98u, 77u};
+                    for (std::size_t slot = 0; slot < indices.size(); ++slot) {
+                        const auto &image = appearance.images[indices[slot]].description;
+                        const auto is_array = slot == 0;
+                        if (image.dimension !=
+                                (is_array ? asset::ImageDimension::d2_array : asset::ImageDimension::d2) ||
+                            image.dxgi_format != formats[slot] || (is_array && image.array_layers < 2u)) {
+                            return unavailable_content(
+                                failure, "Frostbite regional detail has an unverified original image view");
+                        }
+                    }
+                    prepared = color_material(key,
+                        "Frostbite regional detail surface",
+                        regional_detail_surface_algorithm,
+                        "The local surface uses the original detail array, authored regions and instance transform. "
+                        "Live per-instance part masks, frame mip bias and native specular visibility remain unresolved.");
+                    prepared.base_color = indices[2];
+                    auto &instance = *prepared.adaptation->candidates.front().instance;
+                    instance.params.emplace("detail_uv_scale", std::move(source->detail_uv_scale));
+                    instance.params.emplace("detail_controls", std::move(source->detail_controls));
+                    instance.params.emplace("texture_controls", std::move(source->texture_controls));
+                    instance.params.emplace("surface_controls", std::move(source->surface_controls));
+                    instance.params.emplace("regions", std::move(source->regions));
+                    instance.params.emplace("dust_color", std::move(dust));
+                    instance.params.emplace("slope_dust_color", std::move(slope_dust));
+                    constexpr std::array names{"detail_array",
+                        "normal_metalness",
+                        "color_smoothness",
+                        "detail_normals",
+                        "surface_noise",
+                        "region_mask"};
+                    for (std::uint32_t slot = 0; slot < indices.size(); ++slot) {
+                        prepared.texture_slots.push_back({32 + slot, indices[slot]});
+                        instance.textures.emplace(names[slot], material::TextureRef{indices[slot]});
+                    }
+                    return true;
+                }
+            }
+        }
+        if (const auto window = window_transmission_inputs(key, fields)) {
             bool matched = false;
             diagnostics::Failure issue;
             if (!window_transmission_permutations(content, shader_scope, key, matched, issue) &&
@@ -8340,32 +11541,47 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
             if (matched) {
+                const auto distinct_masks = !std::ranges::equal(window->masks[0], window->masks[1]);
                 if (geometry &&
                     (!geometry->section.software_primary_tangent_uv0 || !geometry->section.software_uv_routes ||
-                        *geometry->section.software_uv_routes != std::array<std::uint8_t, 2>{0, 0})) {
-                    return unavailable_content(failure,
-                        "Frostbite window transmission requires the original shared primary UV and tangent basis");
+                        (*geometry->section.software_uv_routes)[0] != 0 ||
+                        (*geometry->section.software_uv_routes)[1] > (distinct_masks ? 1 : 0))) {
+                    return unavailable_content(
+                        failure, "Frostbite window transmission requires the original t4 and t5 UVs and tangent basis");
                 }
-                std::uint32_t image;
-                if (!images(depot, std::span(&window->mask, 1), appearance, std::span(&image, 1), failure)) {
+                const auto count = distinct_masks ? 2u : 1u;
+                std::array<std::uint32_t, 2> images_by_slot{};
+                const auto slots = std::span(images_by_slot).first(count);
+                if (!images(depot, std::span(window->masks).first(count), appearance, slots, failure, distinct_masks)) {
                     return false;
                 }
-                const auto &description = appearance.images[image].description;
-                if (description.dimension != asset::ImageDimension::d2 || description.dxgi_format != 98) {
+                if (std::ranges::any_of(slots, [&](auto image) {
+                    const auto &description = appearance.images[image].description;
+                    return description.dimension != asset::ImageDimension::d2 || description.dxgi_format != 98;
+                })) {
                     return unavailable_content(
-                        failure, "Frostbite window transmission requires its original linear BC7 mask");
+                        failure, "Frostbite window transmission requires its original linear BC7 masks");
                 }
                 prepared = color_material(key,
                     "Frostbite paired-mask window transmission",
-                    "builtin.window_mask_transmission",
-                    window->uses_neutral_environment
+                    window_algorithm,
+                    window->light_bend != 0.0f
+                        ? "Local transmission uses both original masks and the active preview directional light when available. Native reflected radiance, atmosphere, depth and frame mip bias remain unresolved."
+                        : window->uses_neutral_environment
                         ? "Preview uses the original neutral forward-lighting constants for local transmission. "
                           "Active environment reflectance, native reflected radiance, atmosphere, depth and frame mip bias remain unresolved."
                         : "The original achromatic transmission uses the shared mask, geometric frame and authored "
                           "reflectance. Native reflected radiance, atmosphere, depth and frame mip bias remain unresolved.");
-                prepared.texture_slots = {{36, image}, {37, image}};
+                prepared.texture_slots = {{36, slots.front()}, {37, slots.back()}};
                 auto &instance = *prepared.adaptation->candidates.front().instance;
-                instance.textures.emplace("pair_mask", material::TextureRef{image});
+                instance.textures.emplace("pair_mask", material::TextureRef{slots.front()});
+                if (distinct_masks) {
+                    instance.textures.emplace("secondary_mask", material::TextureRef{slots.back()});
+                    instance.params.emplace("independent_mask", std::vector<std::uint32_t>{1});
+                }
+                if (window->light_bend != 0.0f) {
+                    instance.params.emplace("light_bend", std::vector{window->light_bend});
+                }
                 instance.params.emplace("normal_strength", std::vector{window->normal_strength});
                 instance.params.emplace("mask_scale", std::vector{window->mask_scale});
                 instance.params.emplace("reflectance", std::vector{window->reflectance});
@@ -8373,7 +11589,8 @@ namespace qcodex::asset_readers::frostbite {
                 return true;
             }
         }
-        if (key == 0x46b4bbfd081e55ba || key == 0x61ac265eedad8001) {
+        if (key == 0x46b4bbfd081e55ba || key == 0x61ac265eedad8001 || key == 0x3300131084f19a46 ||
+            key == 0x232b2e2f91907342) {
             const auto setting = parameter_bytes(fields, "c2945646055d5c2f4a4fc3a101808c27", 4);
             if (fields.size() != 1 || setting.empty() || little<std::uint32_t>(setting, 0) != 0) {
                 return unavailable_content(failure, "Frostbite cable connector requires its original Set0 field");
@@ -8757,6 +11974,19 @@ namespace qcodex::asset_readers::frostbite {
                 mask_glass.reset();
             }
         }
+        auto receiver_normal_decal = geometry ? receiver_normal_decal_inputs(fields) : std::nullopt;
+        if (receiver_normal_decal) {
+            bool selected = false;
+            diagnostics::Failure issue;
+            if (!receiver_normal_decal_permutation(content, shader_scope, key, selected, issue) &&
+                (selected || issue.code != "unsupported_content")) {
+                failure = std::move(issue);
+                return false;
+            }
+            if (!selected) {
+                receiver_normal_decal.reset();
+            }
+        }
         auto glass = geometry ? glass_inputs(fields) : std::nullopt;
         if (glass && !glass->uses_deposit_response) {
             bool selected = false;
@@ -8803,6 +12033,15 @@ namespace qcodex::asset_readers::frostbite {
                 (selected || issue.code != "unsupported_content")) {
                 failure = std::move(issue);
                 return false;
+            }
+            if (!selected) {
+                issue = {};
+                if (!character_alpha_metalness_permutation(content, shader_scope, key, selected, issue) &&
+                    (selected || issue.code != "unsupported_content")) {
+                    failure = std::move(issue);
+                    return false;
+                }
+                character_detail->alpha_metalness = selected;
             }
             if (!selected) {
                 character_detail.reset();
@@ -8887,20 +12126,11 @@ namespace qcodex::asset_readers::frostbite {
             }
             prepared = lens_material(key, indices[0], indices[1], lens->attenuation);
         } else if (auto hair = hair_inputs(fields); geometry && hair) {
+            HairPermutationBindings bindings;
             diagnostics::Failure transparent_issue;
-            auto transparent = hair_permutation(content, shader_scope, key, transparent_issue);
-            if (!transparent && transparent_issue.code == "unsupported_content") {
-                diagnostics::Failure detailed_issue;
-                if (detailed_hair_permutation(content, shader_scope, key, detailed_issue)) {
-                    if (!detailed_hair_tint(fields, geometry->section.lod, *hair)) {
-                        return unavailable_content(failure, "Frostbite detailed hair lacks its original tint inputs");
-                    }
-                    transparent = true;
-                    output.software_float_primary_uv = true;
-                } else if (detailed_issue.code != "unsupported_content") {
-                    failure = std::move(detailed_issue);
-                    return false;
-                }
+            const auto transparent = hair_permutation(content, shader_scope, key, bindings, transparent_issue);
+            if (transparent && !hair_instance_tint(fields, geometry->section.lod, *hair)) {
+                return unavailable_content(failure, "Frostbite hair lacks its original instance tint inputs");
             }
             if (!transparent) {
                 const auto additional_tint = parameter_bytes(fields, "7d166aaed99ffea24a4fc3a101804913", 4);
@@ -8915,11 +12145,32 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
             }
-            std::uint32_t index;
-            if (!images(depot, std::span(&hair->texture, 1), appearance, std::span(&index, 1), failure)) {
+            output.software_float_primary_uv = bindings.float_primary_uv;
+            const auto direction = bindings.strand_direction || !transparent
+                ? parameter_bytes(fields, "41c861fc9efafb733dd584cc010056c6", 32)
+                : View{};
+            if ((bindings.strand_direction || !transparent) && direction.empty()) {
+                return unavailable_content(failure, "Frostbite hair lacks its original strand texture binding");
+            }
+            if (transparent && bindings.strand_response && geometry->section.lod < 2 &&
+                geometry->section.software_explicit_tangent_frame) {
+                hair->strand_shift = hair_strand_shift(fields);
+            }
+            const std::array references{hair->texture, direction};
+            std::array<std::uint32_t, references.size()> indices;
+            const auto image_count = direction.empty() ? 1u : 2u;
+            if (!images(depot,
+                    std::span(references).first(image_count),
+                    appearance,
+                    std::span(indices).first(image_count),
+                    failure)) {
                 return false;
             }
-            prepared = hair_material(key, index, std::move(*hair), !transparent, output.software_float_primary_uv);
+            prepared = hair_material(key,
+                indices[0],
+                direction.empty() ? std::nullopt : std::optional{indices[1]},
+                std::move(*hair),
+                !transparent);
         } else if (auto eye = eye_inputs(fields); geometry && eye) {
             std::array<std::uint32_t, 3> indices;
             if (geometry->section.second_uv.empty() && !geometry->section.software_float_uv_routes) {
@@ -9008,6 +12259,13 @@ namespace qcodex::asset_readers::frostbite {
             if (color_override.empty() || color_override.front() != 0.0f) {
                 return unavailable_content(failure, "Frostbite character detail surface has a global color override");
             }
+            if (character_detail->alpha_metalness) {
+                // cb3 byte 292 为零时，5b283a8a 的 %509 采用 Set2 byte 112 的作者零值。
+                const auto weather_enabled = global_parameter_floats(*global_table, global_fields, 292, 4);
+                if (weather_enabled.empty() || weather_enabled.front() != 0.0f) {
+                    return unavailable_content(failure, "Frostbite character detail surface has active weather layers");
+                }
+            }
             std::array<std::uint32_t, 4> indices;
             if (!images(depot, character_detail->textures, appearance, indices, failure)) {
                 return false;
@@ -9058,11 +12316,49 @@ namespace qcodex::asset_readers::frostbite {
         } else if (character_nonregional_inputs(fields)) {
             const ShaderResource *global_table;
             std::vector<DepotParameter> global_fields;
+            const bool patch_selection = geometry && std::ranges::any_of(patches, [](const auto &patch) {
+                return patch.has_value();
+            });
             if (!character_region_permutation(content, shader_scope, key, failure, true) ||
                 !global_parameter_defaults(content, shader_scope, global_table, global_fields, failure)) {
                 return false;
             }
-            prepared = character_nonregional_material(key, geometry != nullptr);
+            if (!patch_selection) {
+                prepared = character_nonregional_material(key, geometry != nullptr);
+            } else {
+                prepared = color_material(key,
+                    "Frostbite character patch surface",
+                    character_patch_surface_algorithm,
+                    "Original selected patch colors, gloss and tangent normals use workbench lighting. "
+                    "Native anisotropy, frame mip bias, weather, emissive response and directional visibility remain unresolved.");
+                auto &instance = *prepared.adaptation->candidates.front().instance;
+                std::uint32_t enabled = 0;
+                for (std::size_t n = 0; n < patches.size(); ++n) {
+                    const auto &patch = patches[n];
+                    if (!patch) {
+                        continue;
+                    }
+                    const std::array<View, 2> references{patch->textures[0], patch->textures[1]};
+                    std::array<std::uint32_t, 2> indices;
+                    if (!images(patch->source, references, appearance, indices, failure, true)) {
+                        return false;
+                    }
+                    const auto &binding = character_patch_bindings[n];
+                    const auto &color = appearance.images[indices[0]].description;
+                    const auto &normal = appearance.images[indices[1]].description;
+                    if (color.dimension != asset::ImageDimension::d2 || normal.dimension != asset::ImageDimension::d2 ||
+                        normal.srgb || normal.array_layers != 1 || color.array_layers != 1) {
+                        return unavailable_content(
+                            failure, "Frostbite patch requires two original 2D images and a linear normal map");
+                    }
+                    instance.textures.emplace(binding.color_texture, material::TextureRef{indices[0]});
+                    instance.textures.emplace(binding.normal_texture, material::TextureRef{indices[1]});
+                    prepared.texture_slots.push_back({binding.color_slot, indices[0]});
+                    prepared.texture_slots.push_back({binding.normal_slot, indices[1]});
+                    enabled |= 1u << n;
+                }
+                instance.params.emplace("enabled_patches", std::vector<std::uint32_t>{enabled});
+            }
         } else if (auto track = stationary_track_inputs(fields)) {
             if (!stationary_track_permutation(content, shader_scope, key, failure)) {
                 return false;
@@ -9094,7 +12390,8 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             output.software_primary_uv = true;
-            prepared = stationary_track_material(key, indices, geometry != nullptr);
+            prepared = stationary_track_material(
+                key, indices, geometry != nullptr, geometry ? geometry->track_phase : std::nullopt);
         } else if (auto meniscus = eye_meniscus_inputs(fields)) {
             std::uint32_t index;
             if (!eye_meniscus_permutation(content, shader_scope, key, failure) ||
@@ -9151,6 +12448,33 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
             prepared = glass_material(key, indices, *glass);
+            if (glass->uses_projected_weather) {
+                // PS8b08c855 的 b172 用无符号阈值 2 选择天气多项式输入。
+                auto weather = projected_weather_source(fields, 2);
+                if (!weather) {
+                    return unavailable_content(failure, "Frostbite glass weather has unverified author fields");
+                }
+                const ShaderResource *table;
+                std::vector<DepotParameter> defaults;
+                std::array<std::uint32_t, 3> weather_images;
+                auto &instance = *prepared.adaptation->candidates.front().instance;
+                if (!global_parameter_defaults(content, shader_scope, table, defaults, failure) ||
+                    !bind_projected_weather_parameters(*table, defaults, *weather, instance, failure) ||
+                    !images(depot, weather->textures, appearance, weather_images, failure, true)) {
+                    return false;
+                }
+                constexpr std::array names{"weather_noise", "weather_mask", "weather_surface"};
+                constexpr std::array formats{80u, 71u, 98u};
+                for (std::uint32_t n = 0; n < weather_images.size(); ++n) {
+                    const auto id = weather_images[n];
+                    const auto &view = appearance.images[id].description;
+                    if (view.dimension != asset::ImageDimension::d2 || view.dxgi_format != formats[n]) {
+                        return unavailable_content(failure, "Frostbite glass weather requires its original views");
+                    }
+                    instance.textures.emplace(names[n], material::TextureRef{id});
+                    prepared.texture_slots.push_back({32 + n, id});
+                }
+            }
             output.palette = std::move(glass->palette);
         } else if (auto transparent = layered_transparent_inputs(fields); geometry && transparent) {
             std::array<std::uint32_t, 3> indices;
@@ -9231,7 +12555,8 @@ namespace qcodex::asset_readers::frostbite {
             }
             if (geometry->section.software_material_selector_bound) {
                 const auto &selectors = geometry->section.vertex_material_selectors;
-                if (selectors.size() != geometry->vertex_count || std::ranges::any_of(selectors, [](auto value) {
+                if (selectors.size() != geometry->mesh.positions.size() ||
+                    std::ranges::any_of(selectors, [](auto value) {
                     return value > 1;
                 })) {
                     return unavailable_content(
@@ -9275,9 +12600,11 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 const auto &normal_image = appearance.images[decoded].description;
-                if (normal_image.dimension != asset::ImageDimension::d2 || normal_image.dxgi_format != 98) {
+                // t33 直接使用原视图的 RG 法线与 A 遮罩。BC5 没有 A 通道，原视图采样返回 1。
+                if (normal_image.dimension != asset::ImageDimension::d2 ||
+                    (normal_image.dxgi_format != 98 && normal_image.dxgi_format != 83)) {
                     return unavailable_content(
-                        failure, "Frostbite console display requires its original linear BC7 normal");
+                        failure, "Frostbite console display requires its original linear BC5 or BC7 face normal");
                 }
             }
             prepared = console_display_material(key, indices, std::move(*display), face_normal);
@@ -9311,10 +12638,18 @@ namespace qcodex::asset_readers::frostbite {
             }
             prepared = cable_surface_material(key, indices, std::move(*cable_surface));
         } else if (auto cable = cable_pigment(fields); !cable.empty()) {
-            if (!cable_permutation(content, shader_scope, key, failure)) {
+            bool static_surface = false;
+            const bool source_layout = geometry && geometry->section.software_float_position_normal;
+            if (!cable_permutation(content, shader_scope, key, failure, source_layout ? &static_surface : nullptr)) {
                 return false;
             }
-            prepared = cable_material(key, std::move(cable));
+            if (static_surface) {
+                const auto smoothness =
+                    parameter_floats(parameter_bytes(fields, "f9cfe489ff423cb2c1b1a01401803892", 4));
+                prepared = uniform_cable_material(key, std::move(cable), smoothness.front());
+            } else {
+                prepared = cable_material(key, std::move(cable));
+            }
         } else if (packed_surface) {
             if (!geometry->section.software_primary_tangent_uv0) {
                 return unavailable_content(
@@ -9339,7 +12674,8 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 auto weather = projected_weather_source(fields);
                 if (!weather) {
-                    return unavailable_content(failure, "Frostbite packed surface weather has unverified author fields");
+                    return unavailable_content(
+                        failure, "Frostbite packed surface weather has unverified author fields");
                 }
                 const ShaderResource *table;
                 std::vector<DepotParameter> defaults;
@@ -9356,7 +12692,8 @@ namespace qcodex::asset_readers::frostbite {
                     const auto id = weather_images[n];
                     const auto &view = appearance.images[id].description;
                     if (view.dimension != asset::ImageDimension::d2 || view.dxgi_format != formats[n]) {
-                        return unavailable_content(failure, "Frostbite packed surface weather requires its original views");
+                        return unavailable_content(
+                            failure, "Frostbite packed surface weather requires its original views");
                     }
                     instance.textures.emplace(names[n], material::TextureRef{id});
                     prepared.texture_slots.push_back({static_cast<std::uint32_t>(32 + n), id});
@@ -9364,7 +12701,7 @@ namespace qcodex::asset_readers::frostbite {
             }
         } else if (auto array = palette_array_inputs(fields); geometry && array) {
             std::array<std::uint32_t, 4> indices;
-            if (geometry->section.palette_vertex_colors.size() != geometry->vertex_count) {
+            if (geometry->section.palette_vertex_colors.size() != geometry->mesh.positions.size()) {
                 return unavailable_content(
                     failure, "Frostbite palette array requires its original vertex color stream");
             }
@@ -9381,7 +12718,9 @@ namespace qcodex::asset_readers::frostbite {
                     content, shader_scope, key, geometry->section, failure, use_volume, surface_vertices_verified)) {
                 return false;
             }
-            if (key == foliage_software_card_key) {
+            const bool uprooted_stump = key == uprooted_stump_foliage_key;
+            const bool software_depth_mask = key == foliage_software_card_key || uprooted_stump;
+            if (software_depth_mask) {
                 const auto depth_key = *geometry->section.depth_key + (key - geometry->section.compiled_key);
                 const Source *depth_source;
                 std::vector<DepotParameter> depth_fields;
@@ -9393,7 +12732,8 @@ namespace qcodex::asset_readers::frostbite {
                 const auto depth_mode = parameter_bytes(depth_fields, "e54189f5c2e9db1c4a4fc3a10180906f", 4);
                 if (!geometry->section.software_primary_tangent_uv0 || depth_mode.empty() ||
                     little<std::uint32_t>(depth_mode, 0) || foliage->angle_falloff != 0 ||
-                    !std::ranges::equal(depth_mask, foliage->textures[1])) {
+                    !std::ranges::equal(depth_mask, foliage->textures[1]) ||
+                    (uprooted_stump && foliage->tangent_normal.empty())) {
                     return unavailable_content(
                         failure, "Frostbite foliage card has an unverified depth or vertex input");
                 }
@@ -9403,10 +12743,11 @@ namespace qcodex::asset_readers::frostbite {
                     return unavailable_content(failure, "Frostbite foliage card lacks the original t33 surface");
                 }
             }
-            if (!images(depot, foliage->textures, appearance, indices, failure)) {
+            // 已核验树桩枝叶的颜色、法线与深度遮罩均使用 SampleBias。
+            if (!images(depot, foliage->textures, appearance, indices, failure, uprooted_stump)) {
                 return false;
             }
-            if (key == foliage_software_card_key) {
+            if (software_depth_mask) {
                 const auto &color = appearance.images[indices[0]].description;
                 const auto &mask = appearance.images[indices[1]].description;
                 if (color.dimension != asset::ImageDimension::d2 || color.dxgi_format != 99 ||
@@ -9444,7 +12785,8 @@ namespace qcodex::asset_readers::frostbite {
                         std::span(&foliage->tangent_normal, 1),
                         appearance,
                         std::span(&normal_image, 1),
-                        failure)) {
+                        failure,
+                        uprooted_stump)) {
                     return false;
                 }
                 const auto &description = appearance.images[normal_image].description;
@@ -9454,6 +12796,21 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             prepared = foliage_material(key, indices, std::move(*foliage), volume, std::move(volume_color), normal);
+        } else if (receiver_normal_decal) {
+            if (!geometry->section.software_primary_tangent_uv0) {
+                return unavailable_content(
+                    failure, "Frostbite receiver decal requires the original software basis and t4 UV");
+            }
+            std::uint32_t index;
+            if (!images(depot, std::span(&receiver_normal_decal->mask, 1), appearance, std::span(&index, 1), failure)) {
+                return false;
+            }
+            const auto &description = appearance.images[index].description;
+            if (description.dimension != asset::ImageDimension::d2 ||
+                (description.dxgi_format != 98 && description.dxgi_format != 99)) {
+                return unavailable_content(failure, "Frostbite receiver decal requires its original BC7 t34 view");
+            }
+            prepared = receiver_normal_decal_material(key, index, std::move(*receiver_normal_decal));
         } else if (auto decal = decal_inputs(fields)) {
             std::uint32_t index;
             if (!decal_permutation(content, shader_scope, key, fields, *decal, failure) ||
@@ -9622,19 +12979,296 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
-    void bind_auxiliary_section(const asset::MeshData &mesh,
-        std::uint64_t source_key,
+    /** @brief 核对所选编译材质键的原相机深度程序和 t1 位置布局。 */
+    static bool verify_camera_depth_section(ContentRead &read,
+        const asset::AssetRef &shader_scope,
+        const MeshSectionSource &source,
+        std::uint64_t key,
+        std::optional<bool> &two_sided,
+        diagnostics::Failure &failure) {
+        if (!source.software_half_position && !source.software_float_position) {
+            return true;
+        }
+        static constexpr NativeResource base[]{
+            {"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/14639449295505077549",
+                "4435ba930f238665ced4c8dd83cb6093847eb6e172b7468532f37ef758d8bbfa"},
+            {"native:frostbite:res:7d98f632",
+                "expressionshader/inputlayout/10790490814737756689",
+                "b9eba8f61a0e00a64051a0c3b6c207ba36f186968a8dffe80ad92eca2485a9e2"},
+            {"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/b5fcac6a-938e-6975-225c-7465f1c5a309",
+                "0864ca688a08653f7a1c3fa56db8abceecf6fa3370f9e8726ff2b4e7267720d0"},
+        };
+        static constexpr NativeResource float_position[]{
+            base[0],
+            base[1],
+            {"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/79863f52-dd9c-1cd1-8e87-e8ac132486d8",
+                "cde413d036e964ada126e33ddcbab05e4598dbb0c4c8f3c7cd25d91842cf46c5"},
+        };
+        static constexpr NativeResource alternate_float_position[]{
+            base[0],
+            {"native:frostbite:res:7d98f632",
+                "expressionshader/inputlayout/10790490814152037246",
+                "b5e7761cd07fe191838c1a07af25df90f047c0a9449cf37fd2a3501326d58257"},
+            {"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/9d174d50-50da-a884-912c-0e1ee98de1de",
+                "41006d11bcf2d36eafd7f192b0f6c117733fd13505da0f77601dcd5cfa52c29a"},
+        };
+        static constexpr NativePermutation float_terminals[]{
+            {0x8858afdc178cb93c,
+                "cb48c0b0b0d2cf783c9f9c37ed04436a47eff889e59038c68f3ff536e5f3c744",
+                float_position,
+                false},
+            {0xbc9322be68df9b5a,
+                "557a33e0f7a15b5ece1a3e2707c49443f8fddbe97496f083123c186025bbdc40",
+                alternate_float_position,
+                false},
+        };
+        static constexpr NativeResource alternate[]{
+            base[0],
+            {"native:frostbite:res:7d98f632",
+                "expressionshader/inputlayout/10790490810940753572",
+                "bcf4f350fb29f00d93d845f290a770d128342713c8bd59696dc14037031adf89"},
+            {"native:frostbite:res:0e2b02f7",
+                "shaders/bytecode/91e33fc1-e2f2-e585-dc9a-0071d4a1a603",
+                "27d0e702d434b3fdc5e9a72f7f8ecada52571acf8f43b1f5ced18aa402c2b88b"},
+        };
+        static constexpr NativeResource double_sided[]{
+            {"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/17597144558802665544",
+                "e205bc3a5c3cad855b623879c01e92f87f49e1c15115cbf34b08d702464d8b96"},
+            alternate[1],
+            alternate[2]};
+        static constexpr NativeResource mirrored_base[]{
+            {"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/14249934573960009848",
+                "255e9f8d4fb867227719ea49cb070ba7325ba58e04be7a1707111c8a03e70b05"},
+            base[1],
+            base[2]};
+        static constexpr NativeResource mirrored_alternate[]{mirrored_base[0], alternate[1], alternate[2]};
+        static constexpr NativeResource mirrored_double_sided[]{
+            {"native:frostbite:res:250047b2",
+                "expressionshader/permutationshareddata/12429028449146552308",
+                "e6112015ae7092899d75c138f1e9cafd4436605ee71c166f9c12b03646a935df"},
+            double_sided[1],
+            double_sided[2]};
+        static constexpr NativeResource bindings[]{
+            {"native:frostbite:res:a19b025d",
+                "expressionshader/bindingset/873635316803841787",
+                "7ad35c8a0b46540fcb5d21d3f72d8b030b13022b774a31629d2e14eed75b1471"},
+            {"native:frostbite:res:a19b025d",
+                "expressionshader/bindingset/3145314611154297880",
+                "9ee54338c915b4f9b8ce84649183bfc26ff8cd99c3c016b6c5e27c68d571dbe3"},
+        };
+        static constexpr NativePermutation variants[]{
+            {0x0cbbd6d4dcbc48cb, "2cb9529d6e4fa81a8cb4b402009d0ac6b6ae896bb8ad7929a1c03ba9b8b68287", base, false},
+            {0x822c14aa86da478c, "0db9f4f6600b9bb345547a094e8b4c3a3627863d123942e5f929cd56a60a8bf0", alternate, false},
+            {0x228a4586491cfdb1,
+                "33d4812b88355cfc822e5331a673d80cbb852a5399e3fc5973136f1fa80af332",
+                double_sided,
+                true},
+            {0x35863579e974fc0e,
+                "557640389fab871a39966a86bebb0632f710028203f010d9e987d69368ded2f5",
+                mirrored_base,
+                false},
+            {0x2d26d3a991ffe596,
+                "8554f35d7a7c3c2d9f436ebc641c08b27a5580eb857656339da701bddd64eb2e",
+                mirrored_alternate,
+                false},
+            {0x79adba24de1706ba,
+                "b9c220c19e334a47f4ae1fbaa004d0499e9e1e7ffd0812bdadb399cffcb2802e",
+                mirrored_double_sided,
+                true},
+        };
+        static constexpr ShaderMirrorPair mirror_pairs[]{
+            {0x0cbbd6d4dcbc48cb, 0x35863579e974fc0e},
+            {0x822c14aa86da478c, 0x2d26d3a991ffe596},
+            {0x228a4586491cfdb1, 0x79adba24de1706ba},
+        };
+        bool matched = false;
+        const auto candidates = source.software_half_position ? std::span<const NativePermutation>{variants}
+                                                              : std::span<const NativePermutation>{float_terminals};
+        // 原 t1 的 Half4 与 Float3 分别由已核对的 VS 读取。两者只输出 SV_Position。
+        // 正负放置沿原 Mesh:MirroredTransform 的布尔分支使用相同位置程序。
+        return verified_program(read,
+            shader_scope,
+            key,
+            0x2a1db9163b2990d9,
+            candidates,
+            bindings,
+            failure,
+            0,
+            &two_sided,
+            &matched,
+            nullptr,
+            mirror_pairs);
+    }
+
+    static bool unavailable_source_program(const diagnostics::Failure &failure) {
+        return failure.code == "unsupported_content" || failure.code == "missing_dependency" ||
+            failure.code == "ambiguous_dependency";
+    }
+
+    bool bind_auxiliary_section(ContentRead &read,
+        const asset::AssetRef &shader_scope,
+        const asset::MeshData &mesh,
+        const MeshSectionSource &source,
+        std::uint64_t key,
         std::uint32_t mesh_index,
-        asset::AppearanceData &appearance) {
+        asset::AppearanceData &appearance,
+        diagnostics::Failure &failure,
+        bool keep_inactive) {
+        constexpr std::string_view depth_algorithm = "builtin.position_depth";
+        std::optional<bool> two_sided;
+        if (source.depth && !source.surface) {
+            diagnostics::Failure issue;
+            if (!verify_camera_depth_section(read, shader_scope, source, key, two_sided, issue) &&
+                (!keep_inactive || !unavailable_source_program(issue))) {
+                failure = std::move(issue);
+                return false;
+            }
+        }
+        if (!two_sided.has_value() && !keep_inactive) {
+            return unavailable_content(failure, "Frostbite depth section has no verified original raster program");
+        }
+        const auto algorithm = two_sided.has_value() ? depth_algorithm : inactive_surface_algorithm;
+        auto material = two_sided.has_value()
+            ? color_material(key,
+                  "Frostbite camera depth section",
+                  algorithm,
+                  "The source geometry executes the original camera depth raster settings. Original stencil updates "
+                  "and the separate shadow technique remain unresolved.")
+            : color_material(key, "Frostbite auxiliary mesh section", algorithm, {});
+        if (two_sided.has_value()) {
+            material.adaptation->candidates.front().instance->state.two_sided = *two_sided;
+        }
         const auto index = static_cast<std::uint32_t>(appearance.materials.size());
-        appearance.materials.push_back(
-            color_material(source_key, "Frostbite auxiliary mesh section", inactive_surface_algorithm, {}));
+        appearance.materials.push_back(std::move(material));
         asset::MaterialVertexPreparation vertex;
         vertex.mesh_index = mesh_index;
-        vertex.algorithm = inactive_surface_algorithm;
+        vertex.algorithm = algorithm;
         vertex.inputs.emplace();
         vertex.selected = true;
         appearance.model_slots.push_back({mesh.material_slot, index, {}, {std::move(vertex)}});
+        return true;
+    }
+
+    bool BundleMaterials::character_patches(std::span<const std::string> uris, diagnostics::Failure &failure) {
+        std::array<std::optional<CharacterPatch>, 4> result;
+        for (const auto &uri : uris) {
+            Body source;
+            Ebx ebx;
+            if (!content.named_body(shader_scope, {model_bundle_type}, uri, source, failure) ||
+                !ebx.parse(source.bytes, failure)) {
+                return false;
+            }
+            if (ebx.objects.empty() || ebx.type(ebx.object(0)) != "ce02ce54721d0cac107ee516dbe1e749" ||
+                ebx.signature(ebx.object(0)) != "79e3c67e") {
+                return unavailable_content(failure, "Frostbite patch bundle has an unverified root layout");
+            }
+            std::size_t container;
+            if (!ebx.internal(ebx.object(0) + 32, container, failure)) {
+                return false;
+            }
+            if (ebx.type(container) != "f0e74e9e74d275c476f65cee1c2e547d" || ebx.signature(container) != "7301b133") {
+                return unavailable_content(failure, "Frostbite patch bundle has an unverified container layout");
+            }
+            View members;
+            if (!ebx.array(container + 104, 8, members, failure)) {
+                return false;
+            }
+            if (members.size() != 8) {
+                return unavailable_content(failure, "Frostbite patch bundle must declare one material override group");
+            }
+            std::size_t group;
+            if (!ebx.internal(members.data() - ebx.bytes.data(), group, failure)) {
+                return false;
+            }
+            if (ebx.type(group) != "8272b7e258d1aaf635095b3c0c183d47" || ebx.signature(group) != "5ec91bdf") {
+                return unavailable_content(failure, "Frostbite patch bundle has an unverified material override group");
+            }
+            View records;
+            if (!ebx.array(group + 24, 8, records, failure)) {
+                return false;
+            }
+            if (records.size() != 24) {
+                return unavailable_content(
+                    failure, "Frostbite patch group must declare an enable field and two textures");
+            }
+            std::map<std::string, View, std::less<>> fields;
+            std::string enabled;
+            const auto data = ebx.bytes.first(ebx.data_end);
+            for (std::size_t offset = 0; offset < records.size(); offset += 8) {
+                std::size_t record;
+                if (!ebx.internal(records.data() - ebx.bytes.data() + offset, record, failure)) {
+                    return false;
+                }
+                if (ebx.type(record) != "88f6e246dc6343da17aa167dada0e9ea" || ebx.signature(record) != "cc563b4d" ||
+                    !contains(data, record, 56) || !ebx.registered(ebx.type_offsets, record + 24)) {
+                    return unavailable_content(failure, "Frostbite patch override has an unverified value layout");
+                }
+                const auto type = little<std::uint32_t>(data, record + 24);
+                const auto relative = std::bit_cast<std::int32_t>(little<std::uint32_t>(data, record + 32));
+                const auto target = static_cast<std::int64_t>(record + 32) + relative;
+                constexpr std::uint32_t boolean = 0x80000140, texture = 0x12;
+                if (type != boolean && type != texture) {
+                    return unavailable_content(failure, "Frostbite patch group has an unverified override type");
+                }
+                const auto wire_type = type == boolean ? 320u : 96u;
+                bool boxed = false;
+                for (std::size_t at = 0; at < ebx.boxes.size(); at += 16) {
+                    if (32ll + little<std::uint32_t>(ebx.boxes, at) == target &&
+                        little<std::uint32_t>(ebx.boxes, at + 4) == 1 &&
+                        little<std::uint32_t>(ebx.boxes, at + 8) == 0x1a2be97e &&
+                        little<std::uint16_t>(ebx.boxes, at + 12) == wire_type &&
+                        little<std::uint16_t>(ebx.boxes, at + 14) == 0xffff) {
+                        boxed = true;
+                        break;
+                    }
+                }
+                if (target < 32 || !contains(data, target, 8) || !boxed) {
+                    return invalid_content(failure, "Frostbite patch override has no matching EBXX value");
+                }
+                auto header = hex_bytes(data.subspan(record + 40, 16));
+                if (type == boolean && enabled.empty() && data[target] == 1) {
+                    enabled = std::move(header);
+                } else if (type == texture) {
+                    View identity;
+                    if (!ebx.external(static_cast<std::size_t>(target), identity, failure)) {
+                        return false;
+                    }
+                    if (!fields.emplace(std::move(header), identity).second) {
+                        return invalid_content(failure, "Frostbite patch group repeats a texture override");
+                    }
+                } else {
+                    return unavailable_content(failure, "Frostbite patch group has an unverified override value");
+                }
+            }
+            const auto binding = std::ranges::find(character_patch_bindings, enabled, &CharacterPatchBinding::enabled);
+            if (binding == std::end(character_patch_bindings) || !fields.contains(binding->color) ||
+                !fields.contains(binding->normal)) {
+                return unavailable_content(
+                    failure, "Frostbite patch parameters do not match a known original category");
+            }
+            auto &patch = result[binding - std::begin(character_patch_bindings)];
+            if (patch) {
+                failure = {
+                    "scene_variant_unavailable", "Only one original patch bundle may select each patch category"};
+                return false;
+            }
+            patch.emplace();
+            patch->source = std::move(source.ref);
+            const std::array images{fields.find(binding->color)->second, fields.find(binding->normal)->second};
+            for (std::size_t n = 0; n < images.size(); ++n) {
+                // EFIX 保存文件 GUID 在前，材质图像合同保存导出 GUID 在前。
+                std::ranges::copy(images[n].last(16), patch->textures[n].begin());
+                std::ranges::copy(images[n].first(16), patch->textures[n].begin() + 16);
+            }
+        }
+        patches = std::move(result);
+        return true;
     }
 
     bool BundleMaterials::bind(const asset::AssetRef &root,
@@ -9644,7 +13278,12 @@ namespace qcodex::asset_readers::frostbite {
         std::uint32_t mesh_index,
         const asset::MeshData &mesh,
         asset::AppearanceData &appearance,
-        diagnostics::Failure &failure) {
+        diagnostics::Failure &failure,
+        TrackMaterialPhase *track_phase) {
+        if (section.depth && !section.surface) {
+            return bind_auxiliary_section(
+                content, shader_scope, mesh, section, key, mesh_index, appearance, failure, false);
+        }
         if (!mesh.uvs) {
             return unavailable_content(
                 failure, "Frostbite authored base color requires the source primary texture coordinates");
@@ -9665,6 +13304,7 @@ namespace qcodex::asset_readers::frostbite {
         // 织物顶点程序读取 t16 的低八位。软件声明显式缺流时，原生提供方使用零初始化的默认缓冲。
         const auto fabric_selector =
             section.software_material_selector_default ? std::optional<std::uint8_t>{0} : section.material_selector;
+        const auto phase = track_phase ? std::optional{track_phase->value} : std::nullopt;
         const auto material_key = std::tuple{key,
             fabric_selector,
             depth_key,
@@ -9674,8 +13314,10 @@ namespace qcodex::asset_readers::frostbite {
             section.software_float_position_normal_uv0,
             section.software_explicit_tangent_frame,
             section.software_float_position_tangent_uv0,
+            section.software_part_streams[9],
             section.software_layered_uv_routes.has_value() &&
-                (section.software_material_selector_bound || section.software_material_selector_default)};
+                (section.software_material_selector_bound || section.software_material_selector_default),
+            phase};
         auto material = source->materials.find(material_key);
         if (material == source->materials.end()) {
             const auto &depot = source->bodies[compiled->body].ref;
@@ -9684,7 +13326,7 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
             ProgramPreparation program;
-            const MeshContext geometry{section, *source, mesh.positions.size(), fabric_selector};
+            const MeshContext geometry{section, *source, mesh, fabric_selector, phase};
             if (!prepare_program(depot, key, fields, &geometry, appearance, program, failure)) {
                 return false;
             }
@@ -9712,8 +13354,10 @@ namespace qcodex::asset_readers::frostbite {
         vertex.mesh_index = mesh_index;
         const auto &prepared = material->second;
         const auto &instance = *appearance.materials.at(prepared.index).adaptation->candidates.front().instance;
+        const auto phase_applied = track_phase && instance.params.contains("paint_v_shift");
         vertex.algorithm = instance.algorithm;
         auto &inputs = vertex.inputs.emplace();
+        std::size_t unavailable_detail_triangles = 0;
         if (prepared.software_primary_uv && (!section.software_uv_routes || section.software_uv_routes->front() != 0)) {
             return unavailable_content(failure, "Frostbite material has an unverified original software UV0 binding");
         }
@@ -9726,18 +13370,56 @@ namespace qcodex::asset_readers::frostbite {
             vertex.algorithm == eye_algorithm ? section.software_float_uv_routes : section.software_uv_routes;
         const auto reference_character_surface = vertex.algorithm == character_region_surface_algorithm ||
             vertex.algorithm == character_nonregional_surface_algorithm ||
+            vertex.algorithm == character_patch_surface_algorithm ||
             vertex.algorithm == character_tinted_surface_algorithm ||
             vertex.algorithm == character_detail_surface_algorithm;
-        const auto character_texture_coordinates =
-            reference_character_surface && vertex.algorithm != character_nonregional_surface_algorithm;
-        if (vertex.algorithm == layered_transparent_algorithm || vertex.algorithm == character_normals_algorithm ||
-            character_texture_coordinates || vertex.algorithm == optic_algorithm ||
-            vertex.algorithm == mask_glass_algorithm || vertex.algorithm == primary_surface_algorithm ||
-            vertex.algorithm == woven_surface_algorithm || vertex.algorithm == layered_tiling_surface_algorithm ||
+        const auto character_texture_coordinates = reference_character_surface &&
+            vertex.algorithm != character_nonregional_surface_algorithm &&
+            vertex.algorithm != character_patch_surface_algorithm;
+        const bool glass_weather = vertex.algorithm == glass_algorithm && instance.params.contains("weather_enabled");
+        const bool alpha_metalness_detail =
+            vertex.algorithm == character_detail_surface_algorithm && instance.params.contains("metalness_from_alpha");
+        if (vertex.algorithm == character_patch_surface_algorithm) {
+            // 84689a1a/283eaec5 的已核验 VS 均从 t10 数组索引 3 和 8 读取 Half2 和 Color0。
+            if (!section.software_uv_routes || section.software_uv_routes->front() != 0 ||
+                section.software_patch_color_blue.size() != mesh.positions.size()) {
+                return unavailable_content(
+                    failure, "Frostbite patch requires the original t13 UV and t18 vertex color");
+            }
+            auto &colors = inputs.colors.emplace<std::vector<asset::Vec4>>();
+            colors.reserve(section.software_patch_color_blue.size());
+            for (const auto blue : section.software_patch_color_blue) {
+                colors.push_back({0.0f, 0.0f, float(blue) / 255.0f, 1.0f});
+            }
+        } else if (alpha_metalness_detail) {
+            // 98ab57b7/b3f42b96 通过 t6 与 t7 准备 TEXCOORD3 的主图和细节坐标。
+            if (!section.software_layered_uv_routes || !mesh.uvs) {
+                return unavailable_content(
+                    failure, "Frostbite character detail surface lacks its original t6 and t7 UVs");
+            }
+            const std::array sources{
+                &*mesh.uvs, &section.second_uv, &section.additional_uv[0], &section.additional_uv[1]};
+            const auto &routes = *section.software_layered_uv_routes;
+            inputs.texcoords = {*sources[routes[2]], *sources[routes[3]]};
+        } else if (glass_weather) {
+            if (!section.software_primary_tangent_uv0 || !section.software_layered_uv_routes || !mesh.uvs) {
+                return unavailable_content(
+                    failure, "Frostbite glass weather requires the original basis and t4, t5 and t7 UVs");
+            }
+            const std::array sources{
+                &*mesh.uvs, &section.second_uv, &section.additional_uv[0], &section.additional_uv[1]};
+            const auto routes = *section.software_layered_uv_routes;
+            inputs.texcoords = {*sources[routes[0]], *sources[routes[1]], *sources[routes[3]]};
+        } else if (vertex.algorithm == layered_transparent_algorithm ||
+            vertex.algorithm == character_normals_algorithm || character_texture_coordinates ||
+            vertex.algorithm == optic_algorithm || vertex.algorithm == mask_glass_algorithm ||
+            vertex.algorithm == primary_surface_algorithm || vertex.algorithm == woven_surface_algorithm ||
+            vertex.algorithm == layered_tiling_surface_algorithm ||
+            (vertex.algorithm == window_algorithm && instance.params.contains("independent_mask")) ||
             (vertex.algorithm == eye_algorithm && software_routes) ||
             (vertex.algorithm == glass_algorithm &&
                 (software_routes || instance.params.contains("deposit_response")))) {
-            // 8aba98f5/34878b2d 的 t4 与 t5 可由源网格指向同一段 Half2 UV。
+            // 原生 t4 与 t5 在不同区段可共享同一段 Half2 UV。
             if (!software_routes || !mesh.uvs) {
                 return unavailable_content(
                     failure, "Frostbite material has unverified original software vertex UV bindings");
@@ -9746,8 +13428,19 @@ namespace qcodex::asset_readers::frostbite {
                 &*mesh.uvs, &section.second_uv, &section.additional_uv[0], &section.additional_uv[1]};
             const auto [first, second] = *software_routes;
             inputs.texcoords = {*sources[first], *sources[second]};
+        } else if (vertex.algorithm == terrain_detail_receiver_algorithm ||
+            vertex.algorithm == terrain_detail_above_ground_algorithm) {
+            if (!section.software_layered_uv_routes || !mesh.uvs || !mesh.normals || !mesh.tangents) {
+                return unavailable_content(failure, "Frostbite terrain detail lacks original UV or tangent streams");
+            }
+            const std::array sources{
+                &*mesh.uvs, &section.second_uv, &section.additional_uv[0], &section.additional_uv[1]};
+            const auto &routes = *section.software_layered_uv_routes;
+            inputs.texcoords = {*sources[routes[0]], *sources[routes[1]]};
         } else if (vertex.algorithm == layered_mapped_surface_algorithm ||
-            vertex.algorithm == face_masked_surface_algorithm) {
+            vertex.algorithm == face_masked_surface_algorithm ||
+            vertex.algorithm == vehicle_weathered_surface_algorithm ||
+            vertex.algorithm == regional_detail_surface_algorithm) {
             if (!section.software_layered_uv_routes || !mesh.uvs || !mesh.normals || !mesh.tangents) {
                 return unavailable_content(failure, "Frostbite material lacks its original UV or tangent streams");
             }
@@ -9756,6 +13449,69 @@ namespace qcodex::asset_readers::frostbite {
             for (const auto channel : *section.software_layered_uv_routes) {
                 inputs.texcoords.push_back(*sources[channel]);
             }
+            auto &detail_uv = inputs.texcoords[3];
+            const auto unavailable_detail_uv = [](const asset::Vec2 &uv) {
+                return !std::isfinite(uv[0]) || !std::isfinite(uv[1]);
+            };
+            if (vertex.algorithm == regional_detail_surface_algorithm &&
+                std::ranges::any_of(detail_uv, unavailable_detail_uv)) {
+                return unavailable_content(
+                    failure, "Frostbite material has non-finite coordinates in the original t7 detail UV stream");
+            }
+            if (vertex.algorithm == vehicle_weathered_surface_algorithm) {
+                if (detail_uv.size() != mesh.positions.size()) {
+                    return unavailable_content(
+                        failure, "Frostbite vehicle weathering lacks the complete original t7 detail UV stream");
+                }
+                if (std::ranges::any_of(detail_uv, unavailable_detail_uv)) {
+                    // 只隔离三角形三个角全都不可采样的来源面，预览蓝分量在该面上为常数。
+                    for (const auto &triangle : mesh.triangles) {
+                        const auto missing = unavailable_detail_uv(detail_uv[triangle[0]]);
+                        if (missing != unavailable_detail_uv(detail_uv[triangle[1]]) ||
+                            missing != unavailable_detail_uv(detail_uv[triangle[2]])) {
+                            return unavailable_content(failure,
+                                "Frostbite material has non-finite coordinates on part of an original t7 triangle");
+                        }
+                        unavailable_detail_triangles += missing;
+                    }
+                    if (unavailable_detail_triangles == mesh.triangles.size()) {
+                        return unavailable_content(failure,
+                            "Frostbite material has non-finite coordinates in the original t7 detail UV stream");
+                    }
+                }
+                const auto original_selector =
+                    section.software_material_selector_bound && flat_material_selectors(section, mesh);
+                if (section.software_coat_color.size() != mesh.positions.size() ||
+                    (!original_selector && !section.software_material_selector_default)) {
+                    return unavailable_content(
+                        failure, "Frostbite vehicle weathering requires original t9 and t15 vertex values");
+                }
+                auto &colors = inputs.colors.emplace<std::vector<asset::Vec4>>();
+                colors.reserve(mesh.positions.size());
+                for (std::size_t index = 0; index < mesh.positions.size(); ++index) {
+                    const auto [red, alpha] = section.software_coat_color[index];
+                    const bool metal_face = original_selector && section.vertex_material_selectors[index] == 1u;
+                    const auto missing = unavailable_detail_uv(detail_uv[index]);
+                    if (missing) {
+                        // 诊断分支不采样此坐标，原始资产及网格输入保留原 Half 字节。
+                        detail_uv[index] = {};
+                    }
+                    colors.push_back(
+                        {float(red) / 255.0f, metal_face ? 1.0f : 0.0f, missing ? 1.0f : 0.0f, float(alpha) / 255.0f});
+                }
+            } else if (vertex.algorithm == regional_detail_surface_algorithm) {
+                if (std::get<std::vector<float>>(instance.params.at("surface_controls"))[2] != 0.0f) {
+                    if (section.software_coat_color.size() != mesh.positions.size()) {
+                        return unavailable_content(
+                            failure, "Frostbite regional detail requires the original t9 alpha for wear");
+                    }
+                    auto &colors = inputs.colors.emplace<std::vector<asset::Vec4>>();
+                    colors.reserve(mesh.positions.size());
+                    for (const auto color : section.software_coat_color) {
+                        colors.push_back({0.0f, 0.0f, 0.0f, float(color[1]) / 255.0f});
+                    }
+                }
+            }
         } else if (vertex.algorithm == eye_algorithm || vertex.algorithm == glass_algorithm) {
             if (!mesh.uvs || section.second_uv.empty()) {
                 return unavailable_content(
@@ -9763,13 +13519,14 @@ namespace qcodex::asset_readers::frostbite {
             }
             inputs.texcoords = {*mesh.uvs, section.second_uv};
         }
-        if (vertex.algorithm == teeth_algorithm || vertex.algorithm == face_skin_algorithm) {
+        if (vertex.algorithm == teeth_algorithm || vertex.algorithm == face_skin_algorithm ||
+            (vertex.algorithm == hair_algorithm && instance.params.contains("primary_strand_light"))) {
             if (!section.software_explicit_tangent_frame ||
                 std::ranges::any_of(section.posed_surface_basis, [&](const auto &column) {
                 return column.size() != mesh.positions.size();
             })) {
                 return unavailable_content(
-                    failure, "Frostbite face material requires three verified original tangent directions");
+                    failure, "Frostbite material requires three verified original tangent directions");
             }
             inputs.normal_transforms.assign(section.posed_surface_basis.begin(), section.posed_surface_basis.end());
         }
@@ -9880,11 +13637,7 @@ namespace qcodex::asset_readers::frostbite {
                 colors.assign(mesh.positions.size(), prepared.palette.front());
             } else {
                 const auto &selectors = section.vertex_material_selectors;
-                if (selectors.size() != mesh.positions.size() ||
-                    std::ranges::any_of(mesh.triangles, [&](const auto &triangle) {
-                    return selectors[triangle[0]] != selectors[triangle[1]] ||
-                        selectors[triangle[0]] != selectors[triangle[2]];
-                })) {
+                if (!flat_material_selectors(section, mesh)) {
                     return unavailable_content(
                         failure, "Frostbite material palette requires a single original selector per triangle");
                 }
@@ -9948,8 +13701,42 @@ namespace qcodex::asset_readers::frostbite {
             }
             inputs.normal_transforms.assign(section.tangent_frame.begin(), section.tangent_frame.end());
         }
+        if (section.depth && vertex.algorithm == cable_surface_algorithm && section.software_float_position &&
+            !mesh.skin) {
+            // 同一原始区段属于类别 0 和 3；深度与表面顶点程序都使用 t1 的位置和静态放置。
+            std::optional<bool> two_sided;
+            diagnostics::Failure issue;
+            if (!verify_camera_depth_section(content, shader_scope, section, key, two_sided, issue) &&
+                !unavailable_source_program(issue)) {
+                failure = std::move(issue);
+                return false;
+            }
+            if (two_sided) {
+                // 原光栅偏移沿当前相机反向深度。
+                vertex.camera_depth_prepass = asset::CameraDepthPrepass{{-1000.0f, -1.0f}, *two_sided};
+            }
+        }
         vertex.selected = true;
-        appearance.model_slots.push_back({mesh.material_slot, prepared.index, {}, {std::move(vertex)}});
+        auto bound_material = prepared.index;
+        if (unavailable_detail_triangles) {
+            auto partial = appearance.materials[prepared.index];
+            partial.logical_key += std::format("/UnresolvedDetailUV/{}", mesh.material_slot);
+            auto &resolution = partial.adaptation->candidates.front();
+            resolution.support.issues.push_back({material::IssueSeverity::warning,
+                "algorithm",
+                "partial_vehicle_detail_uv_unavailable",
+                "surface",
+                std::format("Original t7 contains non-finite coordinates on all three corners of {} of {} triangles. "
+                            "These triangles show the diagnostic. The original vehicle response draws the other faces.",
+                    unavailable_detail_triangles,
+                    mesh.triangles.size())});
+            bound_material = static_cast<std::uint32_t>(appearance.materials.size());
+            appearance.materials.push_back(std::move(partial));
+        }
+        appearance.model_slots.push_back({mesh.material_slot, bound_material, {}, {std::move(vertex)}});
+        if (phase_applied) {
+            track_phase->applied = true;
+        }
         return true;
     }
 

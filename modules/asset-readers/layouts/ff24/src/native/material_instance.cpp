@@ -2634,6 +2634,7 @@ namespace qcodex::asset_readers::ff24::native {
                 NativeWorldLayeredInputs layers;
                 diagnostics::Failure declaration;
                 const bool intrinsic = instance.program == "world95e_intrinsic_reference";
+                const bool world5a37 = instance.matched->rule_id == "ff24.world5a37-source-local-reference";
                 const bool available = layered ? native_world95e_layered_inputs(fields, layers, declaration)
                     : intrinsic                ? native_world95e_intrinsic_inputs(fields, inputs, declaration)
                                                : native_world95e_inputs(fields, inputs, declaration);
@@ -2654,12 +2655,19 @@ namespace qcodex::asset_readers::ff24::native {
                 if (layered && !bind_world_local_layers(layers, failure)) {
                     return false;
                 }
+                if (!world5a37) {
+                    integer("source_vertex_sky_irradiance", true);
+                }
                 instance.state.blend = material::BlendMode::opaque;
                 instance.state.two_sided = false;
                 instance.matched->evidence = {
                     "Own World PS95e/VS9d28 and resource-free pre7d2058/VSe28f are independently required. The record is30C/32T/644B, colour24 groups6/55 and pre0 groups2/8; source33 is the actual t33,space2/s2 numerical LUT",
                     "Own static C0/C4/C12/C16 producers retain byte tint squared, colour-alpha reflectance, normal-GA diamond reconstruction, normal-R smoothness, normal-B occlusion and z=1-.6*dot(xy,xy). RGB F0/Cd, the29-node bit-Sqrt DV, integer-bit Fresnel and LUT B/A energy match the existing FF24 pure kernels at explicit semantic boundaries",
                     "All three later raw control pairs must be zero. The independently traced base C0 words are01e00830 with base-only bit13/14/21 variants, exact01e00a30 withC36x0c000040/y0 for the own tint-mask records, or exact01e00800/01e00810 withC36x0c000040/y18 for the independently proven colour/normal-disabled base branches. Static UV velocities and1x1 atlas are independently checked. Actual bit9 requires original materialR30@608 and its real red sample, while bit9clear keeps literal1; this is not runtimeSource30. C36.bit7 retains real R50 when enabled, and R38 remains the original local eager preload even without angular gain"};
+                if (world5a37) {
+                    instance.matched->evidence.front() =
+                        "World5A37 colour24 PS5a373f7523845553/VS3bd9ef64894d92d6 uses groups6/51, with the original groups2/8 prepass. The 30C/32T/644B record supplies the same ordered local roots, C0/C4/C12/C16 and actual Source33 t33,space2/s2";
+                }
                 instance.matched->notes = {
                     "The explicit ff24.qcodex.world-source-local-reference/1 request is created only by the ordinary World geometry-preview caller. It selects the World file float2 UV or the static-model decoder's original half2 UV, decoded reference N/T, file-local material and no external material/weather/screen replacement. It does not assign Source30/32 flags, native draw IDs, page tables or current frame values",
                     "Native World VS half2/page uploads, irradiance/highlight varyings, lightmaps, per-light caps/width, SH/probe population, weather, screen/MRT composition and native visibility publication remain unimplemented. The ordinary opaque reference-depth path is used; source PS alpha0 is not claimed as a restored native MRT ABI",
@@ -2674,15 +2682,32 @@ namespace qcodex::asset_readers::ff24::native {
                     instance.matched->notes = {
                         "This independent World Surface reference requires complete same-World buffer/row source and separately frozen absent-colour authority. It consumes ordinary file intrinsic RGB before the native194 sensor/luma conversion; native sensor is not assigned false. No new gain, exposure or clock default is supplied",
                         "Own prePS7d2058 has no resources, sampling or discard and writes normal/ID UINT outputs. Native preVSe28f still reads draw/page/Source31/32 inputs; the workbench uses asset-reference geometry and real file placements, without claiming those native descriptors, MRT targets or current draw indices",
-                        "Original eager Source37 noise and temporal phase, Source30/32 weather/frame alternatives, native irradiance/probes, light widths and complete implicit material sampling remain partial outside the explicit file-local response. R8 pixels/native view, R38 preload and Source33 are real prepared sources; no dead or fake sample is introduced"};
+                        "The original VS9d28 CTSkyLight and baked-volume varyings feed front diffuse in forward Lit. "
+                        "Ordinary static octahedral probes use the material's Source33 energy and the vertex irradiance cap. "
+                        "Source37 noise and temporal phase, Source30/32 weather/frame alternatives, screen and underwater reflection, "
+                        "light widths and complete implicit material sampling remain partial. R8 pixels/native view, "
+                        "R38 preload and Source33 retain their own preparation."};
                     return true;
                 }
-                if (!layered && !intrinsic) {
+                if (!world5a37) {
+                    instance.matched->notes[1] =
+                        "VS9d28 selects the reconstructed per-vertex CTSkyLight and baked-volume irradiance for "
+                        "native forward Lit map draws with the original World inputs. Front diffuse and ordinary static "
+                        "octahedral probe radiance use the verified material energy table. Ambient occlusion compensation, "
+                        "native clustered candidate and screen blending, underwater receiver response, lightmaps, per-light "
+                        "caps/width, weather and MRT output remain partial. The ordinary opaque reference-depth path is used.";
+                }
+                if (!layered && !world5a37) {
                     instance.matched->notes.push_back(
                         "Own158 base records independently retain the same eight primary roots, literal1 main coverage and zero emission/additional output. The14 bit13/14/21 variants add only own899 angular gain or literal0: bit14 enables original C4.z high-byte gain and bit21 selects the original1/255 constant or R38.red sample. Both ordered expressions match the actual called pure helper. This base-only qualification does not grant new angular combinations to layered sources; R38 remains mandatory in both branches");
                 }
-                instance.matched->notes.push_back(
-                    "Own C36.y0/18 is separately qualified: y.bit4 reads original C64@500.xy and y.bit3 preloads R29@604 with original sampler-range0 index10 (s10)/primary UV before output selection. R29 is prepared and bound from its actual source when enabled; no artificial HLSL consumer is added. C64 and cb3[18] scalars flow only through Source30/32 overrides and the own alternate-output selector194 to block7868. This explicit ordinary-colour/source-local reference response does not execute that alternate output or assign native cb3[19].w, cb3[18] or screen-mask values; native sensor/alternate output remains partial");
+                if (world5a37 && inputs.controls[1] == 4u) {
+                    instance.matched->notes.push_back(
+                        "C36.y4 eagerly samples the declared R28@600 red channel on primary UV. Its local and weather/decal merges feed %5367, which is consumed by the %184-selected alternate output branch. The ordinary colour reference prepares the real image and leaves the native alternate output, screen mask and frame selectors outside its execution domain");
+                } else {
+                    instance.matched->notes.push_back(
+                        "Own C36.y0/18 is separately qualified: y.bit4 reads original C64@500.xy and y.bit3 preloads R29@604 with original sampler-range0 index10 (s10)/primary UV before output selection. R29 is prepared and bound from its actual source when enabled; no artificial HLSL consumer is added. C64 and cb3[18] scalars flow only through Source30/32 overrides and the original alternate-output selector. This ordinary-colour/source-local reference leaves the native sensor/alternate output, cb3[19].w, cb3[18] and screen-mask values outside its execution domain");
+                }
                 if (layered) {
                     instance.matched->evidence.back() =
                         "Own executed layers require exact01e00830/y4 basic folds,00600820/00600827/y4 normal-only folds, or the exact C36x0c001842 basic then01c00036/y4 colour2/normal4 sequence. Original colour is bound only when its own mask0x10 is set; normal and own-mask59392 eager angular preloads are independently required. Static UV/unit atlas, primary frame and all original per-layer producers are checked. The exact second-stage colour2/normal4's eight decoded output roots match the actual called pure helper. Separately, C0=01e00830/C36x0c0038c0 requires all3 executed01c00026/y4 layers: original colour image paths are OFF but all3 normal/G/AO folds and actual R50 weights remain active. Each stage's eight roots matches the called pure helper; its finite unit-G rational denominator is positive. Independently, the C0=01e00a30/C36x0c0038c0 sequence requires0de00834/y4 twice then01c00026/y4: original palette colour/S and half-controlled G remaps run before each colour0/normal4 fold";

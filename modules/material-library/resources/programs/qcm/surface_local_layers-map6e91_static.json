@@ -1,7 +1,7 @@
 {
   "program": "map6e91_static",
   "manifest": {
-    "source": "map6e91_static_local.hlsl",
+    "source": "map6e91_static_weather.hlsl",
     "shading_model": "surface_lit",
     "ray_surface": true,
     "blend": "opaque",
@@ -32,12 +32,13 @@
       "qcm_map6e91_static_bindings",
       "qcm_map6e91_reference",
       "qcm_map6e91_reference_weather",
+      "qcm_map_puddles",
       "qcm_map_classified_weather"
     ],
     "program_variants": [
       {
         "key": "baked_volume_sky",
-        "source": "map6e91_static_local.hlsl",
+        "source": "map6e91_static_weather.hlsl",
         "map_baked_volume_sky": true,
         "when_u32": { "source_baked_volume_sky": 1 }
       }
@@ -45,6 +46,12 @@
     "param": [
       {
         "name": "source_classified_weather_depth_filter",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
+      {
+        "name": "source_puddle_fallback",
         "type": "u32",
         "default": 0,
         "editable": false

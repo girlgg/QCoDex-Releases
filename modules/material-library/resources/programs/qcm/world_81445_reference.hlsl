@@ -72,5 +72,7 @@ PackedLitAttributes evaluate_material(Surface s){
     }
     PackedLitAttributes surface=iw24_layer_primary_surface(s,fields,1.0);
     surface.emission=emission;
+    // 原 PS81445E 在三层求值后用与 B350 相同的投影遮罩和表面合成。
+    engine_map_decal_surface(s,surface.albedo,surface.normal,surface.reflectance,surface.smoothness,surface.native_occlusion);
     return surface;
 }

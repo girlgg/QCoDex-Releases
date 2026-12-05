@@ -167,7 +167,7 @@ namespace qcodex::asset_readers::ff25 {
                 result.asset_object_formats = {"ff25-fastfile-iwffa100"};
                 result.localization_encodings = {"r13-legacy", "r13-a6", "mp-2.0.452.46198", "sp-2.0.452.46199"};
                 result.display_name_domains = {"map", "assembly"};
-                result.display_name_reader_revision = "ff25-display-names-16";
+                result.display_name_reader_revision = "ff25-display-names-17";
                 return result;
             }
             bool display_names(const source::SourceContext &installation,
@@ -1782,7 +1782,8 @@ namespace qcodex::asset_readers::ff25 {
                 result.asset = ref;
                 result.model = std::move(decoded);
                 if (options.native_fields) {
-                    native::MaterialReader reader(*graph, cancel, *this->programs);
+                    std::vector<asset::MaterialSourceData> materials;
+                    native::MaterialReader reader(*graph, cancel, *this->programs, nullptr, &materials);
                     if (!reader.model(*record.header, result.model, operation_failure)) {
                         return false;
                     }
@@ -1802,6 +1803,7 @@ namespace qcodex::asset_readers::ff25 {
                             *record.header,
                             result.model,
                             *result.appearance,
+                            std::move(materials),
                             read_2_input_value,
                             operation_failure,
                             cancel)) {
@@ -1933,6 +1935,19 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &operation_failure,
                 std::stop_token cancel,
                 const catalog::IReferences *references) const override try {
+                if (options.vehicle_context) {
+                    operation_failure = {
+                        "scene_vehicle_context_unavailable", "This source has no vehicle context reader"};
+                    return false;
+                }
+                if (options.vehicle_track_phases) {
+                    operation_failure = {"scene_track_phase_unavailable", "This source has no track phase binding"};
+                    return false;
+                }
+                if (!options.vehicle_track_motion.empty()) {
+                    operation_failure = {"scene_track_motion_unavailable", "This source has no track motion graph"};
+                    return false;
+                }
                 if (options.environment_member) {
                     operation_failure = {"scene_environment_unavailable",
                         "This source has no selectable world environment member table"};
@@ -2591,7 +2606,8 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
                 const catalog::IReferences *references) const override {
-                if (options.discover_references || options.mode_ordinal || options.environment_member) {
+                if (options.discover_references || options.mode_ordinal || options.environment_member ||
+                    options.vehicle_context || options.vehicle_track_phases || !options.vehicle_track_motion.empty()) {
                     qcodex::asset::SourceScene value;
                     if (!scene(installation, ref, options, value, operation_failure, stop, references)) {
                         return false;

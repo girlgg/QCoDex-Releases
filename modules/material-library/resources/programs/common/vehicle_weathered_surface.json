@@ -1,0 +1,36 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.vehicle_weathered_surface",
+    "version": 1,
+    "name": "Weathered vehicle surface",
+    "description": "Static vehicle finishes with authored dirt, wear, detail normals and paint regions",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "vehicle_weathered_surface.hlsl",
+    "vertex_entry": "weathered_finish_vertex",
+    "libs": ["placed_tangent_basis", "weathering_projection"],
+    "ray_surface": false,
+    "deferred_surface": true,
+    "param": [
+      {"name": "use_secondary_color_uv", "type": "u32", "required": true, "default": 0},
+      {"name": "texture_controls", "type": "vec4f", "required": true, "default": [1, 1, 0, 0]},
+      {"name": "surface_controls", "type": "vec4f", "required": true, "default": [1, 0, 0, 0]},
+      {"name": "regions", "type": "vec4f", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "dust_color", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "slope_dust_color", "type": "vec3f", "required": true, "default": [0, 0, 0]}
+    ],
+    "texture": [
+      {"name": "color_smoothness", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "normal_metal_occlusion", "required": true, "view": "native", "default": [0.5, 0.5, 0, 1],
+        "sampler_share_with": "color_smoothness"},
+      {"name": "detail_normal", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0.5],
+        "sampler_share_with": "color_smoothness"},
+      {"name": "surface_noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "color_smoothness"},
+      {"name": "region_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "color_smoothness"}
+    ]
+  }
+}

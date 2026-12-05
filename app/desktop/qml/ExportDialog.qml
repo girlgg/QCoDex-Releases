@@ -24,7 +24,15 @@ UiDialog {
     onClosed: if (controller && controller.opened) controller.close()
     Connections { target: root.controller; function onChanged() { root.syncOpen() } }
     ExportConfigurationDialog { id: configuration; parameters: root.controller ? root.controller.parameters : null }
-    FolderDialog { id: directoryPicker; objectName: "exportDirectoryPicker"; options: root.offscreen ? FolderDialog.DontUseNativeDialog : 0; currentFolder: root.controller ? root.controller.directoryUrl : ""; title: L10n.text(qsTrId("ui.ExportDialog.select_export_directory")); onAccepted: root.controller.chooseDirectory(selectedFolder) }
+    FolderDialog {
+        id: directoryPicker
+        objectName: "exportDirectoryPicker"
+        parentWindow: root.parent ? root.parent.Window.window : null
+        options: root.offscreen ? FolderDialog.DontUseNativeDialog : 0
+        currentFolder: root.controller ? root.controller.directoryUrl : ""
+        title: L10n.text(qsTrId("ui.ExportDialog.select_export_directory"))
+        onAccepted: root.controller.chooseDirectory(selectedFolder)
+    }
     contentItem: ColumnLayout {
         spacing: 8
         Label { Layout.fillWidth: true; text: L10n.text(root.controller ? root.controller.scope : ""); textFormat: Text.PlainText; color: Theme.foreground; wrapMode: Text.WrapAnywhere; maximumLineCount: 2; elide: Text.ElideRight }

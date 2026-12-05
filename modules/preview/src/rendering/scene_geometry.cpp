@@ -150,38 +150,44 @@ namespace qcodex::preview {
             return true;
         }
 
-        /** @brief 准备原无 3D 页中槽 25 的区域输入。旧归档、未解析或尚未支持的投影保持缺席。 */
-        bool prepare_classified_weather_regions(const asset::SceneWeather &weather,
+        bool has_regional_rain_inputs(const asset::SceneWeatherRow &row);
+
+        bool uses_regional_rain_projection(const asset::SceneWeatherRow &row) {
+            return has_regional_rain_inputs(row) && std::ranges::any_of(row.regional_rain, [](const auto &rain) {
+                return rain.nearest_page->precipitation_projection.has_value();
+            });
+        }
+
+        /** @brief 为天气页准备有向区域。按各通道的原投影可用性分别发布。 */
+        bool prepare_weather_regions(const asset::SceneWeather &weather,
             const asset::SceneWeatherRow &row,
-            std::optional<render::MapClassifiedWeatherRegions> &output,
+            bool classified_ready,
+            bool puddles_ready,
+            bool wetness_ready,
+            std::shared_ptr<const render::MapClassifiedWeatherRegions> &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
             if (!row.spatial_volume_count || *row.spatial_volume_count != row.spatial_volumes.size()) {
                 return true;
             }
-            struct Volume {
-                std::array<float, 4> center, x, y, z, transform, projection, second_transform, second_projection;
-                std::array<std::uint32_t, 4> mask, second_mask;
-            };
-            static_assert(sizeof(Volume) == 10 * 16);
-            std::vector<Volume> volumes;
+            std::vector<render::MapSpatialWeatherVolume> volumes;
             std::vector<std::byte> masks;
-            std::map<std::size_t, std::array<std::uint32_t, 3>> mask_locations;
-            const auto prepare_mask = [&](const asset::AssetRef &reference,
-                                          std::optional<std::array<std::uint32_t, 3>> &location) {
+            std::map<std::pair<std::size_t, std::uint8_t>, std::array<std::uint32_t, 3>> mask_locations;
+            const auto prepare_mask = [&](const asset::AssetRef &reference, std::uint8_t channel,
+                                          std::array<std::uint32_t, 4> &mask) {
                 const auto texture = std::ranges::find(
                     weather.surface_layer_textures, reference, &asset::SceneImageSource::source);
                 if (texture == weather.surface_layer_textures.end() || texture->image.selected_mip != 0 ||
                     texture->image.srgb) {
                     return true;
                 }
-                const auto source_index = std::size_t(texture - weather.surface_layer_textures.begin());
-                if (const auto found = mask_locations.find(source_index); found != mask_locations.end()) {
-                    location = found->second;
+                const auto key = std::pair{std::size_t(texture - weather.surface_layer_textures.begin()), channel};
+                if (const auto found = mask_locations.find(key); found != mask_locations.end()) {
+                    std::ranges::copy(found->second, mask.begin());
                     return true;
                 }
                 const auto &source = texture->image;
-                // 原投影通道读取归一化 R，保留实际线性纹素再由 GPU 执行双线性采样。
+                // 保留选定通道的实际线性纹素，再由 GPU 执行双线性采样。
                 switch (source.dxgi_format) {
                 case 28:
                 case 49:
@@ -213,10 +219,12 @@ namespace qcodex::preview {
                 }
                 const auto offset = static_cast<std::uint32_t>(masks.size());
                 for (std::size_t index = 0; index < pixels; ++index) {
-                    masks.push_back(static_cast<std::byte>(decoded.bytes[index * channels]));
+                    const auto value = channel < channels ? decoded.bytes[index * channels + channel] : 0u;
+                    masks.push_back(static_cast<std::byte>(value));
                 }
-                location = mask_locations.emplace(source_index, std::array{offset, decoded.width, decoded.height})
-                               .first->second;
+                const auto &location = mask_locations.emplace(key, std::array{offset, decoded.width, decoded.height})
+                                           .first->second;
+                std::ranges::copy(location, mask.begin());
                 return true;
             };
             const auto has_projection_view = [](const auto &extent) {
@@ -226,13 +234,17 @@ namespace qcodex::preview {
                 return empty && (extent[0] == 0.f || extent[1] == 0.f);
             };
             std::uint32_t secondary_count = 0;
+            std::uint32_t projected_puddle_count = 0, projected_wetness_count = 0, projected_rain_count = 0;
+            bool precipitation_ready = uses_regional_rain_projection(row);
+            std::optional<std::uint32_t> white_mask;
+            const bool spatial_puddles = puddles_ready && row.uses_spatial_puddles();
             volumes.reserve(row.spatial_volumes.size());
             for (const auto &volume : row.spatial_volumes) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (!volume.classified_input || !volume.classified_input->secondary_projection_image_index) {
+                if (!volume.classified_input) {
                     return true;
                 }
                 const auto &input = *volume.classified_input;
@@ -242,74 +254,129 @@ namespace qcodex::preview {
                 };
                 const bool authors_reduction = input.contributes_base && input.subtracts_projection &&
                     input.projection_image_index != 0xffff;
-                if (authors_reduction && !input.projection_image && !input.projection_slot_empty) {
-                    return true;
+                if (!input.secondary_projection_image_index ||
+                    (authors_reduction && !input.projection_image && !input.projection_slot_empty)) {
+                    classified_ready = false;
                 }
                 const bool reduction = authors_reduction && (input.projection_image ||
                     selects_empty_projection(input.projection_slot_empty, input.projection_extent));
-                Volume prepared{axis(bounds.center, volume.classified_layer_amount),
+                render::MapSpatialWeatherVolume prepared{axis(bounds.center, volume.classified_layer_amount),
                     axis(bounds.axes[0], bounds.extents[0]), axis(bounds.axes[1], bounds.extents[1]),
                     axis(bounds.axes[2], bounds.extents[2]),
                     {input.projection_scale[0], input.projection_scale[1], input.projection_offset[0],
                         input.projection_offset[1]},
                     {input.edge_reciprocal_width, reduction ? input.projection_border[0] : 0.f,
                         input.contributes_base ? 1.f : 0.f, static_cast<float>(input.priority)}};
-                const auto bind_projection = [&](const auto &extent, const auto &reference, auto &mask) {
+                const auto bind_projection = [&](const auto &extent, const auto &reference, std::uint8_t channel,
+                                                 auto &mask, bool &ready) {
                     if (!has_projection_view(extent)) {
                         return true;
                     }
-                    if (reference) {
-                        std::optional<std::array<std::uint32_t, 3>> location;
-                        if (!prepare_mask(*reference, location)) {
-                            return false;
-                        }
-                        if (location) {
-                            std::ranges::copy(*location, mask.begin());
-                        }
+                    if (reference && !prepare_mask(*reference, channel, mask)) {
+                        return false;
                     }
+                    ready = mask[1] != 0;
                     return true;
                 };
-                if (reduction && !bind_projection(input.projection_extent, input.projection_image, prepared.mask)) {
+                if (classified_ready && reduction &&
+                    !bind_projection(input.projection_extent, input.projection_image, 0, prepared.mask, classified_ready)) {
                     return false;
                 }
-                if (reduction && has_projection_view(input.projection_extent) && prepared.mask[1] == 0) {
-                    return true;
-                }
-                if (!input.contributes_base && *input.secondary_projection_image_index != 0xffff) {
+                if (classified_ready && !input.contributes_base && *input.secondary_projection_image_index != 0xffff) {
                     if (!input.secondary_projection) {
-                        return true;
+                        classified_ready = false;
+                    } else {
+                        const auto &second = *input.secondary_projection;
+                        // MP 08a362aa / SP 088a215a：零范围的空槽最终使用原边界。
+                        const bool active = second.image || selects_empty_projection(second.slot_empty, second.extent);
+                        classified_ready = active || second.slot_empty;
+                        if (active) {
+                            if (!bind_projection(second.extent, second.image, 0, prepared.second_mask, classified_ready)) {
+                                return false;
+                            }
+                            prepared.second_transform =
+                                {second.scale[0], second.scale[1], second.offset[0], second.offset[1]};
+                            prepared.second_projection = {second.border[0], 1.f, 0.f, 0.f};
+                            ++secondary_count;
+                        }
                     }
-                    const auto &second = *input.secondary_projection;
-                    // MP 08a362aa / SP 088a215a：任一范围为零的空槽绑定白图，采样门控随后使用原边界。
-                    const bool active = second.image || selects_empty_projection(second.slot_empty, second.extent);
-                    if (!active && !second.slot_empty) {
-                        return true;
+                }
+                if (puddles_ready) {
+                    const auto &puddle = *volume.puddle_input;
+                    prepared.puddle[0] = *puddle.amount;
+                    if (puddle.projection_channel && *puddle.amount != 0.f) {
+                        const auto channel = *puddle.projection_channel;
+                        const bool active = input.projection_image ||
+                            selects_empty_projection(input.projection_slot_empty, input.projection_extent);
+                        puddles_ready = active || input.projection_slot_empty;
+                        if (active) {
+                            if (!bind_projection(input.projection_extent, input.projection_image, channel,
+                                    prepared.puddle_mask, puddles_ready)) {
+                                return false;
+                            }
+                            prepared.puddle[1] = input.projection_border[channel];
+                            prepared.puddle[2] = 1.f;
+                            ++projected_puddle_count;
+                        }
                     }
+                }
+                if (wetness_ready && volume.nearest_wetness->amounts[0] != 0.f &&
+                    volume.nearest_wetness->projection_channel) {
+                    const auto channel = *volume.nearest_wetness->projection_channel;
+                    const bool active = input.projection_image ||
+                        selects_empty_projection(input.projection_slot_empty, input.projection_extent);
+                    wetness_ready = active || input.projection_slot_empty;
                     if (active) {
-                        if (!bind_projection(second.extent, second.image, prepared.second_mask)) {
+                        if (!bind_projection(input.projection_extent, input.projection_image, channel,
+                                prepared.wetness_mask, wetness_ready)) {
                             return false;
                         }
-                        if (has_projection_view(second.extent) && prepared.second_mask[1] == 0) {
-                            return true;
+                        prepared.wetness_projection = {input.projection_border[channel], 1.f, 0.f, 0.f};
+                        ++projected_wetness_count;
+                    }
+                }
+                if (precipitation_ready) {
+                    const auto &precipitation = row.regional_rain[volumes.size()].nearest_page->precipitation_projection;
+                    if (precipitation) {
+                        prepared.precipitation_transform = {precipitation->scale[0], precipitation->scale[1],
+                            precipitation->offset[0], precipitation->offset[1]};
+                        prepared.precipitation_projection = {precipitation->border, 1.f, 0.f, 0.f};
+                        if (precipitation->image) {
+                            if (!bind_projection(precipitation->extent, precipitation->image, 0,
+                                    prepared.precipitation_mask, precipitation_ready)) {
+                                return false;
+                            }
+                        } else if (has_projection_view(precipitation->extent)) {
+                            if (!white_mask) {
+                                white_mask = static_cast<std::uint32_t>(masks.size());
+                                masks.push_back(std::byte{255});
+                            }
+                            prepared.precipitation_mask = {*white_mask, 1, 1, 0};
                         }
-                        prepared.second_transform = {second.scale[0], second.scale[1], second.offset[0], second.offset[1]};
-                        prepared.second_projection = {second.border[0], 1.f, 0.f, 0.f};
-                        ++secondary_count;
+                        ++projected_rain_count;
                     }
                 }
                 volumes.push_back(prepared);
             }
-            if (volumes.empty()) {
+            if (volumes.empty() || (!classified_ready && !puddles_ready && !wetness_ready && !precipitation_ready)) {
                 return true;
             }
             masks.resize(std::max<std::size_t>(4, (masks.size() + 3) & ~std::size_t{3}));
             const auto volume_bytes = std::as_bytes(std::span(volumes));
-            output.emplace(render::MapClassifiedWeatherRegions{
+            output = std::make_shared<const render::MapClassifiedWeatherRegions>(render::MapClassifiedWeatherRegions{
                 {"classified-weather-volumes", render::PassBuffer{volume_bytes.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     {volume_bytes.begin(), volume_bytes.end()}, false}, true},
                 {"classified-weather-masks", render::PassBuffer{masks.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     std::move(masks), false}, true},
-                static_cast<std::uint32_t>(volumes.size()), secondary_count});
+                classified_ready ? static_cast<std::uint32_t>(volumes.size()) : 0u,
+                classified_ready ? secondary_count : 0u,
+                puddles_ready && spatial_puddles ? static_cast<std::uint32_t>(volumes.size()) : 0u,
+                puddles_ready && !spatial_puddles ? static_cast<std::uint32_t>(volumes.size()) : 0u,
+                puddles_ready && !spatial_puddles ? projected_puddle_count : 0u,
+                wetness_ready ? static_cast<std::uint32_t>(volumes.size()) : 0u,
+                wetness_ready ? projected_wetness_count : 0u,
+                precipitation_ready ? static_cast<std::uint32_t>(volumes.size()) : 0u,
+                precipitation_ready ? projected_rain_count : 0u});
             return true;
         }
 
@@ -414,31 +481,60 @@ namespace qcodex::preview {
             return true;
         }
 
-        bool prepare_classified_weather(const asset::SceneGeometry &scene,
+        bool prepare_surface_weather(const asset::SceneGeometry &scene,
             SceneGeometry &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            if (!scene.weather || !scene.cloud_jitter) {
+            if (!scene.weather) {
                 return true;
             }
             const auto &weather = *scene.weather;
             output.classified_weather_rows.resize(weather.rows.size());
+            output.weather_region_rows.resize(weather.rows.size());
             std::vector<std::optional<render::PassResource>> uploaded(weather.surface_layer_textures.size());
-            std::optional<render::PassResource> noise;
+            if (scene.cloud_jitter) {
+                const auto &noise_source = scene.cloud_jitter->texture.image;
+                render::PreparedImageUpload noise;
+                const render::ImageUploadRequest noise_request{noise_source.width,
+                    noise_source.height,
+                    noise_source.depth,
+                    noise_source.array_layers,
+                    noise_source.dxgi_format,
+                    noise_source.mip_count,
+                    noise_source.selected_mip,
+                    render::ImageDimension::d2_array,
+                    false,
+                    false,
+                    {},
+                    noise_source.native_payload()};
+                if (!render::prepare_image_upload(noise_request, noise, failure, stop)) {
+                    return false;
+                }
+                output.map_weather_noise.emplace("classified-weather-noise", std::move(noise.image), true);
+            }
             for (const auto &row : weather.rows) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (!row.surface_enabled || !row.spatial_volume_count || !row.spatial_defaults) {
-                    continue;
-                }
-                const auto layer = std::ranges::find(row.spatial_layers, 25u, &asset::SceneWeatherSpatialLayer::frame_slot);
-                if (layer == row.spatial_layers.end() || !layer->author_enabled || !layer->sampling ||
-                    layer->surface_weights.size() != 10 ||
-                    !std::ranges::all_of(layer->surface_weights, [](const auto &surface) {
+                const auto layer = std::ranges::find(
+                    row.spatial_layers, 25u, &asset::SceneWeatherSpatialLayer::frame_slot);
+                const bool classified = scene.cloud_jitter && row.surface_enabled == true &&
+                    row.spatial_volume_count && row.spatial_defaults && layer != row.spatial_layers.end() && layer->author_enabled && layer->sampling &&
+                    layer->surface_weights.size() == 10 &&
+                    std::ranges::all_of(layer->surface_weights, [](const auto &surface) {
                         return surface.local_mask_ramps.has_value() && surface.occlusion_bias.has_value();
-                    })) {
+                    });
+                const bool puddles = scene.cloud_jitter && row.has_prepared_puddles() &&
+                    (row.uses_spatial_puddles() || row.uses_projected_nearest_puddles());
+                const bool wetness = row.has_nearest_wetness();
+                auto &regions = output.weather_region_rows[row.row];
+                const bool precipitation = uses_regional_rain_projection(row);
+                if ((puddles || wetness || precipitation) && !classified &&
+                    !prepare_weather_regions(weather, row, false, puddles, wetness, regions, failure, stop)) {
+                    return false;
+                }
+                if (!classified) {
                     continue;
                 }
                 const auto references = layer->images.image_sources();
@@ -453,41 +549,16 @@ namespace qcodex::preview {
                         source_indices[index] = std::size_t(found - weather.surface_layer_textures.begin());
                     }
                 }
-                if (!source_indices[0] || !source_indices[1] || !source_indices[2] ||
-                    (layer->images.emission && !source_indices[3])) {
+                const bool classify_textures = source_indices[0] && source_indices[1] && source_indices[2] &&
+                    (!layer->images.emission || source_indices[3]);
+                if (*row.spatial_volume_count != 0 && (classify_textures || puddles || wetness || precipitation) &&
+                    !prepare_weather_regions(weather, row, classify_textures, puddles, wetness, regions, failure, stop)) {
+                    return false;
+                }
+                if (!classify_textures || (*row.spatial_volume_count != 0 && (!regions || regions->count == 0))) {
                     continue;
                 }
-                std::optional<render::MapClassifiedWeatherRegions> regions;
-                if (*row.spatial_volume_count != 0) {
-                    if (!prepare_classified_weather_regions(weather, row, regions, failure, stop)) {
-                        return false;
-                    }
-                    if (!regions) {
-                        continue;
-                    }
-                }
-                if (!noise) {
-                    const auto &source = scene.cloud_jitter->texture.image;
-                    render::PreparedImageUpload image;
-                    const render::ImageUploadRequest request{source.width,
-                        source.height,
-                        source.depth,
-                        source.array_layers,
-                        source.dxgi_format,
-                        source.mip_count,
-                        source.selected_mip,
-                        render::ImageDimension::d2_array,
-                        false,
-                        false,
-                        {},
-                        source.native_payload()};
-                    if (!render::prepare_image_upload(request, image, failure, stop)) {
-                        return false;
-                    }
-                    noise.emplace("classified-weather-noise", std::move(image.image), true);
-                }
-                render::MapClassifiedWeather prepared{{}, *noise};
-                prepared.regions = std::move(regions);
+                render::MapClassifiedWeather prepared;
                 // SP 087f838f 与 087fa69b 分别用同一活动编号选择 224 B 天气行和 40 B 变体。
                 if (weather.sparse_tiles &&
                     !prepare_classified_weather_sparse(*weather.sparse_tiles, row.row, prepared.sparse, failure, stop)) {
@@ -1012,12 +1083,13 @@ namespace qcodex::preview {
             }
             return pack_water_layer_pages(combined, packing, failure, cancel);
         }
-        /** @brief 合并相同上传布局的流向或法线图数组，逐层保留实际可用的原 mip。 */
-        bool prepare_water_motion_array(std::span<const asset::SceneWaterImage *const> sources,
+        /** @brief 合并相同上传布局的水面图像数组，逐层保留实际可用的原 mip。 */
+        bool prepare_water_image_array(std::span<const asset::SceneWaterImage *const> sources,
             render::PassImage &output,
             std::vector<std::uint32_t> &first_layers,
             diagnostics::Failure &failure,
-            std::stop_token cancel) {
+            std::stop_token cancel,
+            bool use_source_color_space = false) {
             first_layers.reserve(sources.size());
             for (const auto *source : sources) {
                 const auto &data = source->image;
@@ -1035,7 +1107,7 @@ namespace qcodex::preview {
                     data.selected_mip,
                     data.dimension == asset::ImageDimension::d2_array ? render::ImageDimension::d2_array
                                                                       : render::ImageDimension::d2,
-                    false,
+                    use_source_color_space && data.srgb,
                     false,
                     mips,
                     data.native_payload()};
@@ -1163,6 +1235,7 @@ namespace qcodex::preview {
             params.height_uv = source.height_uv;
             params.basis_uv = source.basis_uv;
             params.depth_and_normal = {source.depth_uv[0], source.depth_uv[1], source.normal_offset, 0.f};
+            params.direct_world = source.source_layout == asset::SceneSkySvd::SourceLayout::direct_world;
             params.baked_volume_blend_radius = source.baked_volume_blend_radius.value_or(0);
             for (std::size_t index = 0; index < params.color.size(); ++index) {
                 std::ranges::copy(source.lighting_colors[index], params.color[index].begin());
@@ -1190,7 +1263,12 @@ namespace qcodex::preview {
                 return packed;
             };
             if (fallback) {
-                if (fallback->variants.empty()) {
+                if (params.direct_world) {
+                    // 0571be53–0571be89 默认视图从原变体 0 读取，越界时改用内联行。
+                    params.depth_and_normal[3] = 1.f;
+                    params.fallback = pack_probe(
+                        fallback->variants.empty() ? fallback->inline_probe : fallback->variants.front());
+                } else if (fallback->variants.empty()) {
                     params.depth_and_normal[3] = 1.f;
                     params.fallback = pack_probe(fallback->inline_probe);
                 } else if (fallback->root_view_regions && !fallback->root_view_regions->rows.empty()) {
@@ -1319,7 +1397,9 @@ namespace qcodex::preview {
             std::shared_ptr<const render::MapReflectionLighting> &output,
             diagnostics::Failure &failure,
             std::stop_token cancel) {
-            if (!source.environment_brdf) {
+            const bool linear_sampling = !source.environment_brdf && source.angular_lut.source.asset_id.empty() &&
+                source.roughness_lut.source.asset_id.empty();
+            if (!source.environment_brdf && !linear_sampling) {
                 return true;
             }
             std::vector<const asset::SceneReflectionProbe *> ordered;
@@ -1336,7 +1416,7 @@ namespace qcodex::preview {
             }
             std::ranges::sort(ordered, {}, &asset::SceneReflectionProbe::candidate);
             auto result = std::make_shared<render::MapReflectionLighting>(
-                render::MapReflectionLighting{{}, {"", render::PassImage{}, true}, {"", render::PassImage{}, true}});
+                render::MapReflectionLighting{{}, {"", render::PassImage{}, true}, {}});
             std::vector<const asset::ImageData *> layers;
             std::map<std::uint32_t, std::uint32_t> layer_indices;
             for (const auto *probe : ordered) {
@@ -1347,18 +1427,19 @@ namespace qcodex::preview {
                     layers.push_back(&source.octahedra[*probe->octahedron].image);
                 }
                 auto &row = result->probes.emplace_back();
-                row.center_radiance = {probe->center[0],
-                    probe->center[1],
-                    probe->center[2],
-                    std::min(65504.f, std::abs(response.radiance[0]))};
+                const float radiance =
+                    linear_sampling ? response.radiance[0] : std::min(65504.f, std::abs(response.radiance[0]));
+                row.center_radiance = {probe->center[0], probe->center[1], probe->center[2], radiance};
                 row.origin_parallax = {
                     probe->origin[0], probe->origin[1], probe->origin[2], response.bypass_parallax ? 0.f : 1.f};
                 row.orientation = response.orientation;
                 row.planes = probe->parallax_planes;
                 row.indices[0] = found->second;
                 row.indices[1] = probe->priority;
-                // MP 086f12ac / SP 0856a89b 在启用时提供原盒边缘宽度 5 的倒数。
-                row.inverse_fade_positive[3] = response.directional_edge_fade ? 1.f / 5.f : 0.f;
+                // FF24 线性采样使用原 bit 15。FF25 MP 086f12ac / SP 0856a89b 使用盒边缘宽度 5 的倒数。
+                if (response.directional_edge_fade) {
+                    row.inverse_fade_positive[3] = linear_sampling ? 1.f : 1.f / 5.f;
+                }
                 row.inverse_fade_negative[3] = response.limit_to_scene_irradiance ? 1.f : 0.f;
                 for (std::size_t axis = 0; axis < 3; ++axis) {
                     const auto &direction = probe->axes[axis];
@@ -1408,27 +1489,29 @@ namespace qcodex::preview {
             for (auto &row : result->probes) {
                 row.indices[2] = tiles_per_axis;
             }
-            const auto &ggx = source.environment_brdf->image;
-            render::PreparedImageUpload ggx_upload;
-            if (!render::prepare_image_upload({ggx.width,
-                                                  ggx.height,
-                                                  1,
-                                                  1,
-                                                  ggx.dxgi_format,
-                                                  1,
-                                                  0,
-                                                  render::ImageDimension::d2,
-                                                  false,
-                                                  false,
-                                                  {},
-                                                  ggx.native_payload()},
-                    ggx_upload,
-                    failure,
-                    cancel)) {
-                return false;
+            if (source.environment_brdf) {
+                const auto &ggx = source.environment_brdf->image;
+                render::PreparedImageUpload ggx_upload;
+                if (!render::prepare_image_upload({ggx.width,
+                                                      ggx.height,
+                                                      1,
+                                                      1,
+                                                      ggx.dxgi_format,
+                                                      1,
+                                                      0,
+                                                      render::ImageDimension::d2,
+                                                      false,
+                                                      false,
+                                                      {},
+                                                      ggx.native_payload()},
+                        ggx_upload,
+                        failure,
+                        cancel)) {
+                    return false;
+                }
+                result->surface_ggx = render::PassResource{"", std::move(ggx_upload.image), true};
             }
             result->octahedra = {"", std::move(octahedra), true};
-            result->ggx = {"", std::move(ggx_upload.image), true};
             output = std::move(result);
             return true;
         }
@@ -1501,8 +1584,8 @@ namespace qcodex::preview {
             }
             render::PassImage flow_atlas, normal_atlas;
             std::vector<std::uint32_t> flow_layers, normal_layers;
-            if (!prepare_water_motion_array(flow_sources, flow_atlas, flow_layers, failure, cancel) ||
-                !prepare_water_motion_array(normal_sources, normal_atlas, normal_layers, failure, cancel)) {
+            if (!prepare_water_image_array(flow_sources, flow_atlas, flow_layers, failure, cancel) ||
+                !prepare_water_image_array(normal_sources, normal_atlas, normal_layers, failure, cancel)) {
                 return false;
             }
             for (std::size_t i = 0; i < tiles.size(); ++i) {
@@ -1534,12 +1617,258 @@ namespace qcodex::preview {
                 {*source.flow_velocity_scale,
                     (*source.moving_normal_distance)[0],
                     (*source.moving_normal_distance)[1],
-                    float(source.flow_texture_extent)}};
+                    float(source.texture_extent)}};
             return true;
         }
 
+        /** @brief 同布局的原水面图像共用数组，保留原分辨率、颜色空间和 mip 链。 */
+        struct WaterImageAtlas {
+            std::vector<const asset::SceneWaterImage *> sources;
+            std::map<const asset::SceneWaterImage *, std::uint32_t> layers;
+            std::uint32_t layer_count = 0;
+
+            std::optional<std::uint32_t> insert(const asset::SceneWaterImage &source) {
+                if (const auto known = layers.find(&source); known != layers.end()) {
+                    return known->second;
+                }
+                const auto &image = source.image;
+                if (!sources.empty()) {
+                    const auto &first = sources.front()->image;
+                    if (image.dxgi_format != first.dxgi_format || image.srgb != first.srgb ||
+                        image.width != first.width || image.height != first.height || image.selected_mip != first.selected_mip ||
+                        image.mip_count != first.mip_count || image.native_mips().size() != first.native_mips().size()) {
+                        return std::nullopt;
+                    }
+                }
+                if (image.array_layers > UINT32_MAX - layer_count) {
+                    return std::nullopt;
+                }
+                sources.push_back(&source);
+                const auto first_layer = layer_count;
+                layers.emplace(&source, first_layer);
+                layer_count += image.array_layers;
+                return first_layer;
+            }
+
+            bool prepare(std::string id,
+                std::optional<render::PassResource> &output,
+                diagnostics::Failure &failure,
+                std::stop_token cancel) const {
+                if (sources.empty()) {
+                    return true;
+                }
+                render::PassImage image;
+                std::vector<std::uint32_t> unused_first_layers;
+                if (!prepare_water_image_array(sources, image, unused_first_layers, failure, cancel, true)) {
+                    return false;
+                }
+                output = render::PassResource{std::move(id), std::move(image), true};
+                return true;
+            }
+        };
+
+        /** @brief 按原尺寸和 mip 布局为水面纹理分组，返回固定图集和原层号。 */
+        void bind_water_image_atlas(std::vector<WaterImageAtlas> &atlases,
+            const asset::SceneWaterImage &image,
+            std::uint32_t &atlas_index,
+            std::uint32_t &layer_index) {
+            for (std::size_t atlas = 0; atlas < atlases.size(); ++atlas) {
+                if (const auto layer = atlases[atlas].insert(image)) {
+                    atlas_index = static_cast<std::uint32_t>(atlas);
+                    layer_index = *layer;
+                    return;
+                }
+            }
+            atlas_index = static_cast<std::uint32_t>(atlases.size());
+            layer_index = *atlases.emplace_back().insert(image);
+        }
+
+        /** @brief 原代码纹素只读一次。RGB 按采样视图解码，alpha 保持线性。 */
+        std::optional<std::array<float, 4>> water_foam_constant(const asset::ImageData &image) {
+            const auto &bytes = image.native_payload();
+            if ((image.dxgi_format != 28 && image.dxgi_format != 29) || image.width != 1 || image.height != 1 ||
+                image.array_layers != 1 || image.selected_mip != 0 || bytes.size() != 4) {
+                return std::nullopt;
+            }
+            std::array<float, 4> values;
+            for (std::size_t channel = 0; channel < values.size(); ++channel) {
+                const float v = float(bytes[channel]) / 255.0f;
+                values[channel] = image.srgb && channel < 3
+                    ? (v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f))
+                    : v;
+            }
+            return values;
+        }
+
+        /** @brief 从原单纹素数组或代码回退图取得有效层的 alpha，并应用原剖面仿射系数。 */
+        bool water_foam_base_alpha(const asset::SceneWaterOptics &optics,
+            const asset::SceneWaterOpticalProfile &profile,
+            const asset::SceneWaterLocalFoam &local,
+            std::array<float, 4> &output) {
+            if (local.texture_coverage_scale_bias[0] == 0.0f) {
+                return true;
+            }
+            if (!profile.base_surface_layers || !profile.base_surface_alpha_scale_bias || !optics.base_surface ||
+                !optics.base_surface->texture) {
+                return false;
+            }
+            const auto &image = optics.base_surface->texture->image;
+            const auto &bytes = image.native_payload();
+            if ((image.dxgi_format != 28 && image.dxgi_format != 29) || image.width != 1 || image.height != 1 ||
+                bytes.size() != std::size_t(image.array_layers) * 4) {
+                return false;
+            }
+            for (std::size_t band = 0; band < output.size(); ++band) {
+                const auto layer = (*profile.base_surface_layers)[band];
+                if (layer != std::trunc(layer) || layer < 0 || layer >= float(image.array_layers)) {
+                    return false;
+                }
+                const auto &coefficients = (*profile.base_surface_alpha_scale_bias)[band];
+                const float alpha = bytes[static_cast<std::size_t>(layer) * 4 + 3] * (1.0f / 255.0f);
+                output[band] = alpha * coefficients[0] + coefficients[1];
+            }
+            return true;
+        }
+
+        /** @brief 准备已核验的局部动画支路，按剖面与瓦片保留各自的原输入。 */
+        bool prepare_water_local_foam(const asset::SceneWater &source,
+            std::optional<render::WaterLocalFoam> &output,
+            std::vector<std::uint32_t> &profile_indices,
+            WaterImageAtlas &depths,
+            diagnostics::Failure &failure,
+            std::stop_token cancel) {
+            const auto &optics = *source.optics;
+            const auto &format = optics.source.identity.format_version;
+            if (!optics.local_foam_phase || !source.texture_extent ||
+                (format != "24" && format != "25")) {
+                return true;
+            }
+            std::vector<WaterImageAtlas> masks, details;
+            WaterImageAtlas directions, flows;
+            std::vector<render::WaterLocalFoamProfile> profiles;
+            profile_indices.resize(optics.profiles.size(), UINT32_MAX);
+            for (std::size_t index = 0; index < optics.profiles.size(); ++index) {
+                const auto &profile = optics.profiles[index];
+                if (!profile.surface_response || !profile.surface_response->foam) {
+                    continue;
+                }
+                const auto &local = profile.surface_response->foam->local;
+                // FF24 普通视图 036c9ec0 清零 cb5[17].zw，036c8da0 上传时保留原值。
+                // 因此原 PS8 %1365 关闭细节采样，已知的主遮罩仍正常参与 %1472。
+                if (!local || !local->motion || !local->motion->animated_mask.texture) {
+                    continue;
+                }
+                const auto &motion = *local->motion;
+                if (motion.phase_period <= 0.0f || motion.phase_frequency <= 0.0f) {
+                    continue;
+                }
+                render::WaterLocalFoamProfile row{};
+                if (!water_foam_base_alpha(optics, profile, *local, row.base_alpha)) {
+                    continue;
+                }
+                const auto &mask = optics.projected_foam_masks[*motion.animated_mask.texture];
+                if (const auto constant = water_foam_constant(mask.image)) {
+                    row.constant_mask = (*constant)[0];
+                } else {
+                    bind_water_image_atlas(masks, mask, row.mask_atlas, row.mask_layer);
+                }
+                if (motion.phase_speed != 0.0f && motion.direction_strength != 0.0f) {
+                    if (!motion.direction.texture) {
+                        continue;
+                    }
+                    const auto &direction = optics.local_foam_images[*motion.direction.texture];
+                    if (const auto constant = water_foam_constant(direction.image)) {
+                        std::ranges::copy_n(constant->begin(), 3, row.constant_direction.begin());
+                    } else if (const auto layer = directions.insert(direction)) {
+                        row.direction_layer = *layer;
+                    } else {
+                        continue;
+                    }
+                }
+                row.coverage_scale_bias = {local->depth_coverage_scale_bias[0], local->depth_coverage_scale_bias[1],
+                    local->texture_coverage_scale_bias[0], local->texture_coverage_scale_bias[1]};
+                row.coordinates = {motion.mask_direction_frequency[0], motion.mask_direction_frequency[1],
+                    motion.coordinate_offset_scale, motion.direction_strength};
+                row.phase = {motion.phase_speed, motion.phase_period, motion.phase_frequency, motion.phase_variation_frequency};
+                row.response = {motion.tile_flow_mix, motion.mask_scale_bias[0], motion.mask_scale_bias[1], 0};
+                row.drive = motion.drive_scale_bias;
+                row.remap_width = local->coverage_remap_width.value_or(-1.0f);
+                // FF24 cb5[17].zw 保持零。FF25 普通视图上传非零的细节淡出。
+                if (format == "25" && local->detail && local->detail->image.texture &&
+                    local->detail->red_scale_bias_slope && local->detail->coverage_scale != 0.0f) {
+                    const auto &detail = *local->detail;
+                    const auto &image = optics.local_foam_images[*detail.image.texture];
+                    bind_water_image_atlas(details, image, row.detail_atlas, row.detail_layer);
+                    row.detail_sampling = {detail.uv_scale[0], detail.uv_scale[1],
+                        detail.edge_width_power[0], detail.edge_width_power[1]};
+                    const auto &decode = *detail.red_scale_bias_slope;
+                    row.detail_response = {decode[0], decode[1], decode[2], detail.coverage_scale};
+                }
+                profile_indices[index] = static_cast<std::uint32_t>(profiles.size());
+                profiles.push_back(row);
+            }
+            if (profiles.empty()) {
+                return true;
+            }
+            std::vector<render::WaterFlowTile> tiles(source.tiles.size());
+            for (std::size_t index = 0; index < source.tiles.size(); ++index) {
+                const auto &tile = source.tiles[index];
+                if (!std::ranges::any_of(tile.optical_layers, [&](const auto &layer) {
+                        return profile_indices[layer.profile] != UINT32_MAX;
+                    })) {
+                    continue;
+                }
+                auto &row = tiles[index];
+                if (tile.depth && tile.depth->image && !tile.depth->code_image) {
+                    // 共用图集先保留原泡沫片段的深度图布局，再接收波浪顶点的其他瓦片。
+                    depths.insert(source.depth_maps[*tile.depth->image]);
+                }
+                if (tile.flow && !tile.flow->uses_alternate && source.flow_velocity_scale) {
+                    const auto &image = source.flow_maps[tile.flow->image];
+                    if (const auto flow = constant_water_flow(image, tile.flow->layer)) {
+                        row.kind = 2;
+                        row.constant_rg = *flow;
+                    } else if (const auto layer = flows.insert(image)) {
+                        row.kind = 1;
+                        row.layer = *layer + tile.flow->layer;
+                    }
+                }
+            }
+            render::PreparedImageUpload phase;
+            if (!prepare_linear_scene_image(optics.local_foam_phase->image, phase, failure, cancel)) {
+                return false;
+            }
+            render::WaterLocalFoam prepared{{"water-foam-phase", std::move(phase.image), true}};
+            for (std::size_t index = 0; index < masks.size(); ++index) {
+                std::optional<render::PassResource> atlas;
+                if (!masks[index].prepare("water-foam-mask/" + std::to_string(index), atlas, failure, cancel)) {
+                    return false;
+                }
+                prepared.masks.push_back(std::move(*atlas));
+            }
+            for (std::size_t index = 0; index < details.size(); ++index) {
+                std::optional<render::PassResource> atlas;
+                if (!details[index].prepare("water-foam-detail/" + std::to_string(index), atlas, failure, cancel)) {
+                    return false;
+                }
+                prepared.details.push_back(std::move(*atlas));
+            }
+            if (!directions.prepare("water-foam-direction", prepared.directions, failure, cancel) ||
+                !flows.prepare("water-foam-flow", prepared.flows, failure, cancel)) {
+                return false;
+            }
+            prepared.profiles = std::move(profiles);
+            prepared.tiles = std::move(tiles);
+            prepared.tile_extent = float(source.texture_extent);
+            prepared.flow_scale = source.flow_velocity_scale.value_or(0.0f);
+            output = std::move(prepared);
+            return true;
+        }
+
+
         /** @brief 准备水面原始遮罩及显式高度图，供前向检查通道复用。 */
         bool prepare_water_coverage(const asset::SceneWater &source,
+            bool native_water_sunlight,
             std::shared_ptr<const render::WaterCoverage> &output,
             diagnostics::Failure &failure,
             std::stop_token cancel) {
@@ -1568,6 +1897,11 @@ namespace qcodex::preview {
                 render::PassResource{"water-masks", std::move(masks), true}, std::move(heights), {}};
             std::vector<std::uint32_t> optical_mask_layers;
             std::vector<std::uint32_t> moving_normal_profiles;
+            std::vector<std::uint32_t> foam_color_layers;
+            std::vector<std::uint32_t> local_foam_profiles;
+            WaterImageAtlas depths;
+            std::vector<WaterImageAtlas> wave_depth_atlases, thin_film_depths, thin_film_masks;
+            bool has_thin_film = false;
             if (source.optics) {
                 render::PassImage optical_masks;
                 if (!prepare_water_layers(source.optics->masks,
@@ -1581,9 +1915,64 @@ namespace qcodex::preview {
                 }
                 water.transmission.emplace(render::WaterTransmission{
                     render::PassResource{"water-optical-masks", std::move(optical_masks), true}, {}});
+                water.transmission->native_water_sunlight = native_water_sunlight;
+                water.transmission->depth_reference_extent = source.texture_extent;
+                if (const auto &shadow = source.optics->static_sun_depth) {
+                    using Words = std::array<std::uint32_t, 4>;
+                    const auto extent = shadow->extent;
+                    const auto tile_extent = shadow->tile_extent;
+                    const auto grid = tile_extent ? (std::uint64_t(extent) + tile_extent - 1) / tile_extent : 0;
+                    if (!grid || grid * grid != shadow->tiles.size() || shadow->nodes.empty() ||
+                        shadow->tiles.size() + shadow->nodes.size() > UINT32_MAX - 4u) {
+                        failure = {"invalid_content", "Water sun depth has inconsistent tile or node dimensions"};
+                        return false;
+                    }
+                    const std::array header{std::bit_cast<Words>(shadow->projection[0]),
+                        std::bit_cast<Words>(shadow->projection[1]),
+                        std::bit_cast<Words>(shadow->projection[2]),
+                        Words{extent, tile_extent, static_cast<std::uint32_t>(grid),
+                            static_cast<std::uint32_t>(4 + shadow->tiles.size())}};
+                    const auto roots = std::as_bytes(std::span(shadow->tiles));
+                    const auto nodes = std::as_bytes(std::span(shadow->nodes));
+                    std::vector<std::byte> bytes(sizeof(header) + roots.size() + nodes.size());
+                    std::memcpy(bytes.data(), header.data(), sizeof(header));
+                    std::memcpy(bytes.data() + sizeof(header), roots.data(), roots.size());
+                    std::memcpy(bytes.data() + sizeof(header) + roots.size(), nodes.data(), nodes.size());
+                    water.transmission->static_sun_depth = render::PassResource{"water-static-sun-depth",
+                        render::PassBuffer{bytes.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, std::move(bytes), false},
+                        true};
+                }
                 if (!prepare_water_moving_normals(
                         source, water.transmission->moving_normals, moving_normal_profiles, failure, cancel)) {
                     return false;
+                }
+                if (!prepare_water_local_foam(
+                        source, water.transmission->local_foam, local_foam_profiles, depths, failure, cancel)) {
+                    return false;
+                }
+                const auto &colors = source.optics->surface_colors;
+                if (!colors.empty() && colors.size() <= 256 &&
+                    (water.transmission->local_foam || std::ranges::any_of(source.tiles, [](const auto &tile) {
+                        return tile.wave_fade_distance.has_value();
+                    }))) {
+                    const auto &layout = colors.front().image;
+                    if (std::ranges::all_of(colors, [&](const asset::SceneWaterImage &color) {
+                            const auto &image = color.image;
+                            return image.width == layout.width && image.height == layout.height &&
+                                image.dxgi_format == layout.dxgi_format && image.selected_mip == 0 &&
+                                image.native_mips().size() <= 1 && image.array_layers == 1;
+                        })) {
+                        std::vector<const asset::SceneWaterImage *> textures;
+                        textures.reserve(colors.size());
+                        for (const auto &color : colors) {
+                            textures.push_back(&color);
+                        }
+                        render::PassImage atlas;
+                        if (!prepare_water_image_array(textures, atlas, foam_color_layers, failure, cancel)) {
+                            return false;
+                        }
+                        water.transmission->foam_colors = render::PassResource{"water-foam-colors", std::move(atlas), true};
+                    }
                 }
                 if (source.optics->environment_brdf) {
                     render::PreparedImageUpload upload;
@@ -1607,18 +1996,79 @@ namespace qcodex::preview {
             if (water.transmission) {
                 wave_offsets.resize(source.optics->profiles.size());
             }
+            const auto bind_depth = [&](const asset::SceneWaterTileDepth &depth,
+                                        WaterImageAtlas &atlas,
+                                        std::uint32_t &layer,
+                                        std::uint32_t &kind) {
+                if (!depth.image) {
+                    return false;
+                }
+                if (depth.code_image) {
+                    kind = 2;
+                    return true;
+                }
+                if (const auto base = atlas.insert(source.depth_maps[*depth.image])) {
+                    kind = 1;
+                    layer = *base + depth.layer;
+                    return true;
+                }
+                return false;
+            };
             water.tiles.reserve(source.tiles.size());
             for (const auto &tile : source.tiles) {
                 const auto height_layer = tile.height ? height_layers[tile.height->image] + tile.height->layer : 0u;
                 const float height_scale = tile.height ? tile.height->scale : 0.0f;
+                const float height_delta = height_scale != 0.0f && source.texture_extent != 0
+                    ? 1.0f / float(source.texture_extent)
+                    : 0.0f;
                 render::WaterCoverageTile prepared{{tile.origin[0], tile.origin[1], tile.origin[2], source.tile_size},
                     mask_layers[tile.mask] + tile.layer,
                     height_layer,
                     height_scale,
-                    0,
+                    height_delta,
                     source.height_uv,
                     tile.wave_fade_distance.value_or(asset::Vec2{})};
                 if (water.transmission && !tile.optical_layers.empty()) {
+                    const auto needs_depth = (tile.wave_fade_distance && !tile.wave_depth) ||
+                        (water.transmission->local_foam &&
+                            std::ranges::any_of(tile.optical_layers, [&](const auto &layer) {
+                                return local_foam_profiles[layer.profile] != UINT32_MAX;
+                            }));
+                    if (needs_depth && tile.depth) {
+                        prepared.depth_scale_bias = tile.depth->scale_bias;
+                        bind_depth(*tile.depth, depths, prepared.depth_layer, prepared.depth_type);
+                    }
+                    const bool draw_waves = tile.wave_fade_distance.has_value();
+                    if (draw_waves && tile.wave_shore) {
+                        prepared.wave_shore_range = {tile.wave_shore->first, tile.wave_shore->count};
+                        if (water.transmission->wave_shore_segments.empty()) {
+                            const auto &[distance, segments] = *source.wave_shore;
+                            const float scale = 1.0f / (distance[1] - distance[0]);
+                            water.transmission->wave_shore_segments = segments;
+                            water.transmission->wave_shore_scale_bias = {scale, -distance[0] * scale};
+                        }
+                    }
+                    if (draw_waves && tile.wave_depth) {
+                        prepared.wave_depth_type = 2;
+                        prepared.wave_depth_scale_bias = tile.wave_depth->scale_bias;
+                        if (tile.wave_depth->image && tile.wave_depth->code_image) {
+                            prepared.wave_depth_type = 1;
+                        } else if (tile.wave_depth->image) {
+                            const auto &image = source.depth_maps[*tile.wave_depth->image];
+                            for (std::size_t index = 0; index < wave_depth_atlases.size(); ++index) {
+                                if (const auto base = wave_depth_atlases[index].insert(image)) {
+                                    prepared.wave_depth_type = static_cast<std::uint32_t>(index) + 3;
+                                    prepared.wave_depth_layer = *base + tile.wave_depth->layer;
+                                    break;
+                                }
+                            }
+                            if (prepared.wave_depth_type == 2u) {
+                                prepared.wave_depth_type = static_cast<std::uint32_t>(wave_depth_atlases.size()) + 3;
+                                prepared.wave_depth_layer = tile.wave_depth->layer;
+                                wave_depth_atlases.emplace_back().insert(image);
+                            }
+                        }
+                    }
                     auto &layers = water.transmission->layers;
                     if (layers.size() + tile.optical_layers.size() > UINT32_MAX) {
                         failure = {"resource_limit", "Map water optical layer table exceeds shader index range"};
@@ -1627,6 +2077,27 @@ namespace qcodex::preview {
                     prepared.optical_first = static_cast<std::uint32_t>(layers.size());
                     prepared.optical_count = static_cast<std::uint32_t>(tile.optical_layers.size());
                     prepared.optical_uv = source.optics->mask_uv;
+                    if (source.optics->thin_film_lut && tile.thin_film_depth && tile.thin_film_depth->image) {
+                        const auto &depth = *tile.thin_film_depth;
+                        const bool constant = depth.code_image || depth.scale_bias[0] == 0.0f;
+                        const bool has_film_input = std::ranges::any_of(tile.optical_layers, [&](const auto &input) {
+                            const auto &film = source.optics->profiles[input.profile].thin_film;
+                            return film && film->source_ready() &&
+                                (!constant || depth.scale_bias[1] != 0.0f || film->tile_depth_affine);
+                        });
+                        if (has_film_input) {
+                            prepared.thin_film_depth_extent = static_cast<float>(source.texture_extent);
+                            prepared.thin_film_depth_scale_bias = depth.scale_bias;
+                            prepared.thin_film_depth_type = 1u;
+                            if (!constant) {
+                                std::uint32_t atlas, layer;
+                                bind_water_image_atlas(thin_film_depths, source.depth_maps[*depth.image], atlas, layer);
+                                prepared.thin_film_depth_type = atlas + 2u;
+                                prepared.thin_film_depth_layer = layer + depth.layer;
+                            }
+                            has_thin_film = true;
+                        }
+                    }
                     for (const auto &source_layer : tile.optical_layers) {
                         const auto &profile = source.optics->profiles[source_layer.profile];
                         render::WaterOpticalLayer layer{{profile.scattering[0] + profile.absorption[0],
@@ -1635,6 +2106,21 @@ namespace qcodex::preview {
                             optical_mask_layers[source_layer.mask] + source_layer.layer,
                             profile.scattering,
                             profile.phase};
+                        if (const auto &film = profile.thin_film;
+                            prepared.thin_film_depth_type != 0 && film && film->source_ready()) {
+                            layer.thin_film_sampling = {film->scale_bias[0], film->scale_bias[1], film->world_frequency, 0.0f};
+                            if (film->tile_depth_affine) {
+                                layer.thin_film_atlas = UINT32_MAX;
+                            } else {
+                                const auto &mask = source.optics->thin_film_masks[*film->texture];
+                                if (const auto red = mask.constant_red()) {
+                                    layer.thin_film_sampling[3] = float(*red) * (1.0f / 255.0f);
+                                } else {
+                                    bind_water_image_atlas(
+                                        thin_film_masks, mask, layer.thin_film_atlas, layer.thin_film_layer);
+                                }
+                            }
+                        }
                         if (!moving_normal_profiles.empty()) {
                             layer.moving_normal = moving_normal_profiles[source_layer.profile];
                         }
@@ -1647,15 +2133,60 @@ namespace qcodex::preview {
                                     layer.smoothness_distance_curve = curve;
                                 }
                             }
-                            // 原 FF24 %1607–1618、MP %1792 后与 SP %1664 后按泡沫覆盖混合第二组响应。
-                            // 此帧只准备基态反射，因此原色图不改变基态系数。
                             if (response.reflectance >= 0.0f) {
                                 layer.surface_response = {
                                     response.color[0], response.color[1], response.color[2], response.reflectance};
                             }
+                            if (response.foam) {
+                                const auto &foam = *response.foam;
+                                const bool can_sample = foam.texture_row && response.color_texture &&
+                                    !foam_color_layers.empty();
+                                if (!response.textured || can_sample) {
+                                    layer.foam_response = {foam.constant_color[0], foam.constant_color[1],
+                                        foam.constant_color[2], foam.constant_reflectance};
+                                    layer.foam_sampling[3] = foam.vertex ? foam.vertex->surface_smoothness.value_or(-1.f) : -1.f;
+                                    if (can_sample) {
+                                        layer.foam_color_layer = foam_color_layers[*response.color_texture];
+                                        layer.foam_sampling[0] = response.texture_reflectance[0];
+                                        layer.foam_sampling[1] = response.texture_reflectance[1];
+                                        layer.foam_sampling[2] = *foam.texture_row;
+                                    }
+                                    if (draw_waves && foam.vertex && foam.vertex->crest_phase_widths) {
+                                        const auto &vertex = *foam.vertex;
+                                        layer.vertex_foam = {vertex.wave_response_scale_bias[0],
+                                            vertex.wave_response_scale_bias[1],
+                                            (*vertex.crest_phase_widths)[0],
+                                            (*vertex.crest_phase_widths)[1]};
+                                        layer.foam_flags = 1u | (vertex.multiply_inverse_mask ? 2u : 0u) |
+                                            (vertex.clamp_profile_response ? 4u : 0u);
+                                        water.transmission->vertex_foam = true;
+                                    }
+                                    if (water.transmission->local_foam) {
+                                        const auto candidate = local_foam_profiles[source_layer.profile];
+                                        if (candidate != UINT32_MAX) {
+                                            const auto &local = *water.transmission->local_foam;
+                                            const auto &inputs = local.profiles[candidate];
+                                            const auto &tile_inputs = local.tiles[water.tiles.size()];
+                                            if ((inputs.coverage_scale_bias[0] == 0.0f || prepared.depth_type != 0u) &&
+                                                ((inputs.drive[0] == 0.0f && inputs.phase[0] * inputs.response[0] == 0.0f) ||
+                                                    tile_inputs.kind != 0u)) {
+                                                layer.local_foam = candidate;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             water.transmission->constant_surface_response |= layer.surface_response[3] >= 0.0f;
                         }
-                        if (tile.wave_fade_distance && profile.waves && !profile.waves->empty()) {
+                        if (draw_waves && profile.waves && !profile.waves->empty()) {
+                            if (profile.wave_response) {
+                                const auto &response = *profile.wave_response;
+                                layer.wave_distance = response.distance;
+                                layer.wave_depth_scale = response.vertical_depth_scale;
+                                if (response.multiply_inverse_mask) {
+                                    layer.foam_flags |= 2u;
+                                }
+                            }
                             auto &waves = water.transmission->waves;
                             auto &offset = wave_offsets[source_layer.profile];
                             if (!offset) {
@@ -1679,6 +2210,63 @@ namespace qcodex::preview {
                     }
                 }
                 water.tiles.push_back(prepared);
+            }
+            if (water.transmission) {
+                if (has_thin_film) {
+                    const auto &lut = source.optics->thin_film_lut->image;
+                    const render::ImageUploadRequest upload{lut.width,
+                        lut.height,
+                        lut.depth,
+                        lut.array_layers,
+                        lut.dxgi_format,
+                        lut.mip_count,
+                        lut.selected_mip,
+                        render::ImageDimension::d2,
+                        lut.srgb,
+                        false,
+                        {},
+                        lut.native_payload()};
+                    render::PreparedImageUpload table;
+                    if (!render::prepare_image_upload(upload, table, failure, cancel)) {
+                        return false;
+                    }
+                    auto &film = water.transmission->thin_film.emplace(
+                        render::PassResource{"water-thin-film-lut", std::move(table.image), true});
+                    const auto prepare_film_atlases = [&](const std::vector<WaterImageAtlas> &sources,
+                                                          std::string_view role,
+                                                          std::vector<render::PassResource> &output) {
+                        for (std::size_t index = 0; index < sources.size(); ++index) {
+                            std::optional<render::PassResource> atlas;
+                            if (!sources[index].prepare(std::string(role) + "/" + std::to_string(index),
+                                    atlas, failure, cancel)) {
+                                return false;
+                            }
+                            output.push_back(std::move(*atlas));
+                        }
+                        return true;
+                    };
+                    if (!prepare_film_atlases(thin_film_masks, "water-thin-film-mask", film.masks) ||
+                        !prepare_film_atlases(thin_film_depths, "water-thin-film-depth", film.depths)) {
+                        return false;
+                    }
+                }
+                if (!depths.prepare("water-primary-depth", water.transmission->depths, failure, cancel)) {
+                    return false;
+                }
+                for (std::size_t index = 0; index < wave_depth_atlases.size(); ++index) {
+                    std::optional<render::PassResource> atlas;
+                    if (!wave_depth_atlases[index].prepare(
+                            "water-wave-depth/" + std::to_string(index), atlas, failure, cancel)) {
+                        return false;
+                    }
+                    water.transmission->wave_depths.push_back(std::move(*atlas));
+                }
+            }
+            if (water.transmission && water.transmission->local_foam &&
+                std::ranges::none_of(water.transmission->layers, [](const auto &layer) {
+                    return layer.local_foam != UINT32_MAX;
+                })) {
+                water.transmission->local_foam.reset();
             }
             output = std::make_shared<const render::WaterCoverage>(std::move(water));
             return true;
@@ -1715,6 +2303,12 @@ namespace qcodex::preview {
                 render::SceneLight prepared;
                 prepared.source = {direction[0], direction[1], direction[2], 0};
                 prepared.radiance = {rgb[0] * intensity, rgb[1] * intensity, rgb[2] * intensity, 0};
+                if (light.disk) {
+                    prepared.axis_u = {std::cos(light.disk->angular_radius),
+                        std::sin(light.disk->angular_radius),
+                        light.disk->specular_scale,
+                        1};
+                }
                 return prepared;
             };
             if (scene && scene->directional_light) {
@@ -1726,6 +2320,17 @@ namespace qcodex::preview {
                     row.selector = source.selector;
                     if (source.light) {
                         row.light = prepare_directional(*source.light);
+                    }
+                    if (row.light && scene->water && scene->water->optics &&
+                        scene->water->optics->center_half_smoothness_scale) {
+                        row.water_sunlight = render::WaterSunlight{
+                            std::nullopt, *scene->water->optics->center_half_smoothness_scale};
+                    } else if (row.light && source.sun_angular_diameter_degrees && source.water_sun_smoothness_scale) {
+                        // 原普通相机将 ColMap 的角直径换算为弧度半径，下限为 0.001。
+                        constexpr float half_degrees_to_radians = std::numbers::pi_v<float> / 360.0f;
+                        row.water_sunlight = render::WaterSunlight{
+                            std::max(*source.sun_angular_diameter_degrees * half_degrees_to_radians, 0.001f),
+                            *source.water_sun_smoothness_scale};
                     }
                 }
             }
@@ -1831,9 +2436,15 @@ namespace qcodex::preview {
                 !prepare_static_decals(scene->decals, result.decals, operation_failure, cancel)) {
                 return false;
             }
-            if (scene && scene->water &&
-                !prepare_water_coverage(*scene->water, result.water_coverage, operation_failure, cancel)) {
-                return false;
+            if (scene && scene->water) {
+                const bool native_water_sunlight = std::ranges::any_of(result.map_directional_light_rows,
+                    [](const PreparedDirectionalLightSelection &row) {
+                        return row.water_sunlight.has_value();
+                    });
+                if (!prepare_water_coverage(
+                        *scene->water, native_water_sunlight, result.water_coverage, operation_failure, cancel)) {
+                    return false;
+                }
             }
             if (scene && scene->projected_weather) {
                 const auto &weather = *scene->projected_weather;
@@ -1882,7 +2493,7 @@ namespace qcodex::preview {
                         std::array{wind.noise_frequency, wind.angular_noise_radians, wind.speed_encoding_scale, 0.f}}});
             }
             if (scene && scene->weather) {
-                if (!prepare_classified_weather(*scene, result, operation_failure, cancel) ||
+                if (!prepare_surface_weather(*scene, result, operation_failure, cancel) ||
                     (scene->weather->dynamic_depth && !prepare_map_weather_depth(*scene->weather->dynamic_depth,
                         result.map_weather_depth, operation_failure, cancel))) {
                     return false;
@@ -2360,6 +2971,16 @@ namespace qcodex::preview {
                                 "message.scene-geometry.prepared_geometry_vertex_values_are_absent")};
                         return false;
                     }
+                    if (const auto &depth = vertex->camera_depth_prepass) {
+                        const auto &execution = selected.instance->program->execution;
+                        if (!std::isfinite(depth->bias.bias_constant) || !std::isfinite(depth->bias.bias_slope) ||
+                            execution.deforms_vertices || execution.fragment_depth_output || execution.depth_only ||
+                            selected.instance->state.alpha != materials::AlphaMode::opaque) {
+                            operation_failure = {
+                                "invalid_content", "The shared camera depth pass requires a static opaque surface"};
+                            return false;
+                        }
+                    }
                     inputs = &*vertex->inputs;
                 }
                 Frames basis;
@@ -2374,6 +2995,7 @@ namespace qcodex::preview {
                 mesh.material_inputs_prepared = selected.inputs_prepared;
                 if (selected.inputs_prepared) {
                     mesh.native_program = selected.instance->program->description.key;
+                    mesh.camera_depth_prepass = vertex->camera_depth_prepass;
                 }
                 mesh.material_slot = selected.slot;
                 mesh.projected_weather_receiver = scene && scene->projected_weather && selected.material &&
@@ -2556,10 +3178,11 @@ namespace qcodex::preview {
                 }
                 result.display_model = normalized->transform;
             }
-            if (scene && scene->reflection_probes &&
-                !prepare_reflection_lighting(
-                    *scene->reflection_probes, result.map_reflection_lighting, operation_failure, cancel)) {
-                return false;
+            if (scene && scene->reflection_probes) {
+                if (!prepare_reflection_lighting(
+                        *scene->reflection_probes, result.map_reflection_lighting, operation_failure, cancel)) {
+                    return false;
+                }
             }
             if (scene && scene->sky_svd &&
                 !prepare_map_sky_irradiance(
@@ -2921,8 +3544,17 @@ namespace qcodex::preview {
         const auto *region = render::select_sky_region(sky_regions, display_model, display_eye);
         return region ? region->row : 0;
     }
-    const std::optional<render::SceneLight> &SceneGeometry::map_directional_light_at(std::uint32_t row) const {
-        return map_directional_light_rows.empty() ? map_directional_light : map_directional_light_rows.at(row).light;
+    bool SceneGeometry::apply_map_directional_light(std::uint32_t row, render::SceneLighting &lighting) const {
+        const auto *selected = map_directional_light_rows.empty() ? nullptr : &map_directional_light_rows.at(row);
+        const auto &light = selected ? selected->light : map_directional_light;
+        if (!light) {
+            return false;
+        }
+        lighting.lights = {*light};
+        lighting.count = 1;
+        lighting.map_directional_lighting = true;
+        lighting.water_sunlight = selected ? selected->water_sunlight : std::nullopt;
+        return true;
     }
     std::optional<SceneEnvironmentReplay> SceneGeometry::environment_replay(std::uint32_t state) const {
         if (!environment_overrides || !state || state > environment_overrides->sky_atlases.size()) {
@@ -3282,6 +3914,124 @@ namespace qcodex::preview {
         return classified_weather_rows[row.value_or(0)];
     }
 
+    std::shared_ptr<const render::MapClassifiedWeatherRegions> SceneGeometry::weather_regions_for_row(
+        std::optional<std::uint32_t> row) const {
+        if ((!row && weather_region_rows.size() != 1) || row.value_or(0) >= weather_region_rows.size()) {
+            return {};
+        }
+        return weather_region_rows[row.value_or(0)];
+    }
+
+    std::vector<SceneRegionalRainSample> SceneGeometry::regional_rain_for_row(
+        std::optional<std::uint32_t> row, float phase) const {
+        if (!map_weather || (!row && map_weather->rows.size() != 1) || row.value_or(0) >= map_weather->rows.size()) {
+            return {};
+        }
+        const auto &regions = map_weather->rows[row.value_or(0)].regional_rain;
+        std::vector<SceneRegionalRainSample> values;
+        values.reserve(regions.size());
+        for (const auto &region : regions) {
+            const auto value = region.sample(phase);
+            values.push_back({region.volume, region.cache_index, region.accumulation_index, value[0], value[1]});
+        }
+        return values;
+    }
+
+    namespace {
+        /** @brief R/G 对整行按原序分配覆盖；缺少任一区域输入时保留原有全局值。 */
+        bool has_regional_rain_inputs(const asset::SceneWeatherRow &row) {
+            if (row.surface_enabled == false || row.regional_rain.size() != row.spatial_volumes.size() ||
+                !std::ranges::all_of(row.regional_rain, [&](const auto &rain) {
+                    return rain.nearest_page && rain.volume < row.spatial_volumes.size() &&
+                        row.spatial_volumes[rain.volume].classified_input.has_value();
+                })) {
+                return false;
+            }
+            return !row.regional_rain.empty() &&
+                std::ranges::equal(row.regional_rain, std::views::iota(std::size_t{}, row.spatial_volumes.size()),
+                    std::ranges::equal_to{}, &asset::SceneWeatherRegionRain::volume);
+        }
+
+        bool nearest_rain_available(const SceneGeometry &scene, const asset::SceneWeatherRow &row) {
+            if (!has_regional_rain_inputs(row)) {
+                return false;
+            }
+            if (!uses_regional_rain_projection(row)) {
+                return true;
+            }
+            const auto regions = scene.weather_regions_for_row(row.row);
+            return regions && regions->nearest_rain_count != 0;
+        }
+
+        bool nearest_wetness_available(const SceneGeometry &scene, const asset::SceneWeatherRow &row) {
+            const auto regions = scene.weather_regions_for_row(row.row);
+            return regions && regions->nearest_wetness_count != 0;
+        }
+
+        /** @brief 投影页仅在整行已准备时发布，保留直接区域和原始空槽的覆盖。 */
+        bool nearest_puddles_available(const SceneGeometry &scene, const asset::SceneWeatherRow &row) {
+            if (!row.has_prepared_puddles() || row.uses_spatial_puddles()) {
+                return false;
+            }
+            if (!row.uses_projected_nearest_puddles()) {
+                return true;
+            }
+            const auto regions = scene.weather_regions_for_row(row.row);
+            return regions && regions->nearest_puddle_count != 0;
+        }
+    }
+
+    std::size_t SceneGeometry::regional_rain_capacity() const {
+        std::size_t capacity = 0;
+        if (map_weather) {
+            for (const auto &row : map_weather->rows) {
+                if (nearest_rain_available(*this, row) || nearest_puddles_available(*this, row) ||
+                    nearest_wetness_available(*this, row)) {
+                    capacity = (std::max)(capacity, row.spatial_volumes.size());
+                }
+            }
+        }
+        return capacity;
+    }
+
+    std::vector<render::MapRegionalRainVolume> SceneGeometry::regional_rain_volumes(
+        std::optional<std::uint32_t> row, float phase, bool include_puddles) const {
+        if (!map_weather || (!row && map_weather->rows.size() != 1) || row.value_or(0) >= map_weather->rows.size()) {
+            return {};
+        }
+        const auto &weather = map_weather->rows[row.value_or(0)];
+        using Volume = render::MapRegionalRainVolume;
+        const bool rain_ready = nearest_rain_available(*this, weather);
+        const bool puddles_ready = include_puddles && nearest_puddles_available(*this, weather);
+        const bool wetness_ready = nearest_wetness_available(*this, weather);
+        const auto channels = (rain_ready ? Volume::rain_channels : 0u) |
+            (puddles_ready ? Volume::puddle_channel : 0u) |
+            (wetness_ready ? Volume::base_wetness_channel : 0u);
+        if (channels == 0) {
+            return {};
+        }
+        std::vector<Volume> values;
+        values.reserve(weather.spatial_volumes.size());
+        for (std::size_t index = 0; index < weather.spatial_volumes.size(); ++index) {
+            const auto *rain = rain_ready ? &weather.regional_rain[index] : nullptr;
+            const auto &volume = weather.spatial_volumes[index];
+            const auto &bounds = volume.bounds;
+            const auto *page = rain ? &*rain->nearest_page : nullptr;
+            const auto sample = rain ? rain->sample(phase) : std::array{0.f, 0.f};
+            const auto *puddle = puddles_ready ? &*volume.puddle_input : nullptr;
+            const auto flags = page ? page->layer_flags : (volume.puddle_input->claims_base ? 4u : 0u);
+            const float base_wetness = wetness_ready ? volume.nearest_wetness->amounts[0] :
+                page ? page->base_wetness : 0.f;
+            values.push_back({
+                {bounds.center[0], bounds.center[1], volume.classified_input->edge_reciprocal_width,
+                    puddle ? *puddle->amount : 0.f},
+                {bounds.axes[0][0], bounds.axes[0][1], bounds.axes[1][0], bounds.axes[1][1]},
+                {bounds.extents[0], bounds.extents[1], base_wetness, 0.f},
+                {sample[0], sample[1], float(flags), float(channels)}});
+        }
+        return values;
+    }
+
     std::optional<SceneSurfaceWeather> SceneGeometry::surface_weather(
         std::optional<std::uint32_t> row, float phase) const {
         if (!row && projected_surface_weather) {
@@ -3292,8 +4042,16 @@ namespace qcodex::preview {
         }
         const auto &rows = map_weather->rows;
         if (!row && rows.size() != 1) {
-            if (const auto wetness = map_weather->common_base_wetness()) {
-                return SceneSurfaceWeather{*wetness, std::nullopt};
+            const auto wetness = map_weather->common_base_wetness();
+            std::optional<float> puddles;
+            if (!rows.empty() && rows.front().base_puddles &&
+                std::ranges::all_of(rows, [&](const asset::SceneWeatherRow &weather) {
+                    return weather.spatial_volume_count == 0 && weather.base_puddles == rows.front().base_puddles;
+                })) {
+                puddles = rows.front().base_puddles;
+            }
+            if (wetness || puddles) {
+                return SceneSurfaceWeather{wetness.value_or(0.f), std::nullopt, puddles};
             }
             return {};
         }
@@ -3302,36 +4060,27 @@ namespace qcodex::preview {
             return {};
         }
         const auto &weather = rows[selected];
+        if (!weather.surface_parameters_verified) {
+            return {};
+        }
+        std::optional<float> rain;
         if (weather.rain_curve) {
             const auto &curve = *weather.rain_curve;
-            const auto next = std::ranges::upper_bound(curve.knots, phase, {}, &asset::SceneWeatherRainKnot::phase);
-            float value = curve.knots.front().value;
-            if (next != curve.knots.begin()) {
-                const auto &left = *std::prev(next);
-                value = left.value;
-                if (next != curve.knots.end()) {
-                    switch (left.interpolation) {
-                    case asset::SceneWeatherRainInterpolation::linear:
-                        // MP bcd813f / SP bb5a10f 在节点间隔小于 0.001 时保持前值。
-                        if (const float delta = next->phase - left.phase; delta >= 0.001f) {
-                            value += (phase - left.phase) / delta * (next->value - left.value);
-                        }
-                        break;
-                    case asset::SceneWeatherRainInterpolation::step:
-                        break;
-                    case asset::SceneWeatherRainInterpolation::cubic:
-                        const auto &coefficients = left.polynomial;
-                        const float squared = phase * phase;
-                        value = squared * coefficients[0] * phase + squared * coefficients[1] +
-                            phase * coefficients[2] + coefficients[3];
-                        break;
-                    }
-                }
-            }
-            return SceneSurfaceWeather{weather.base_wetness, std::clamp(value, 0.f, 1.f) * curve.scale};
+            rain = asset::sample_scene_weather_rain(curve.knots, phase) * curve.scale;
+        } else if (weather.constant_rain) {
+            rain = weather.constant_rain->strength;
         }
-        return SceneSurfaceWeather{weather.base_wetness,
-            weather.constant_rain ? std::optional{weather.constant_rain->strength} : std::nullopt};
+        auto puddles = weather.prepared_base_puddles();
+        if (weather.uses_spatial_puddles() && weather.has_prepared_puddles()) {
+            const auto regions = weather_regions_for_row(row);
+            if (!regions || regions->puddle_count == 0) {
+                puddles.reset();
+            }
+        }
+        if (weather.uses_projected_nearest_puddles() && !nearest_puddles_available(*this, weather)) {
+            puddles.reset();
+        }
+        return SceneSurfaceWeather{weather.base_wetness, rain, puddles};
     }
 
     bool prepare_model_geometry(const asset::ModelGeometry &model,

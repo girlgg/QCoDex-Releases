@@ -1,0 +1,36 @@
+{
+  "program": "world_primary_half_uv",
+  "manifest": {
+    "source": "map_world_primary_half_uv.hlsl",
+    "libs": ["qcm_map_layers", "qcm_map_regional_rain"],
+    "map_regional_rain": true,
+    "map_surface_rain": "weather_rain_hit_normal",
+    "texture_availability": true,
+    "shading_model": "surface_lit",
+    "map_surface_lightmap": true,
+    "map_reflection_probes": true,
+    "map_static_decals": true,
+    "map_surface_weather": "surface_weather_response",
+    "flat_normal_transform_signs": true,
+    "blend": "opaque",
+    "param": [
+      {"name": "prefix_words", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "layer_controls", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "channel_coefficients", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "tint_coefficients", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "uv_optics", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "uv_rotation", "type": "vec4u", "default": [0, 0, 0, 0]},
+      {"name": "surface_weather_response", "type": "vec2f", "default": [0, 0], "editable": false}
+    ],
+    "texture": [
+      {"name": "l0_color", "view": "native", "default": [1, 1, 1, 1]},
+      {"name": "l0_normal", "view": "native", "default": [0, 0.5, 1, 0.5]},
+      {"name": "l0_tint_mask", "view": "native", "default": [1, 1, 1, 1]},
+      {"name": "weather_rain_hit_normal", "view": "linear", "default": [0, 0.5, 0.5, 0]}
+    ],
+    "id": "material.map_layered",
+    "version": 1,
+    "name": {"text_id": "material.text.map_surface"},
+    "description": {"text_id": "material.text.local_layered_surface_of_map_materials"}
+  }
+}

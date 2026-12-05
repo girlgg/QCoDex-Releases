@@ -58,6 +58,10 @@ struct SurfaceLitAttributes {
     float screen_aggregate_wet;
     /// @brief 自身 profile4 的原层薄膜参数；旧 programme 保持零，原图在每个实际角度采样。
     float native_thin_film;
+    /// @brief 原生材质选择的薄膜 Fresnel 指数。零表示沿用已有固定公式。
+    float native_film_fresnel_power;
+    /// @brief 原生 Source35 使用 BA 积分能量对。
+    bool native_film_uses_ba_energy;
     /// @brief xyz 是已分离金属响应后的原生漫反射，w 指示材质已选择显式漫反射。
     float4 diffuse_override;
 };
@@ -70,7 +74,7 @@ SurfaceLitSide SurfaceLitSide_make(float3 rgb, float shape, float amount, float 
     return result_value;
 }
 SurfaceLitAttributes SurfaceLitAttributes_make(float3 albedo, float reflectance, float smoothness, float3 normal, bool material_valid, float occlusion, float3 emissive, float opacity, float3 transmittance, float coverage, float3 scatter_transmittance, float3 thin_back_transmission, float3 direct_back_transmission, float4 mfp_back_lobe, float4 f0_override, SurfaceLitSide side) {
-    SurfaceLitAttributes result_value = {albedo, reflectance, smoothness, normal, material_valid, occlusion, emissive, opacity, transmittance, coverage, scatter_transmittance, thin_back_transmission, direct_back_transmission, mfp_back_lobe, f0_override, side, float2(0.0,0.0), float4(0.0,0.0,0.0,0.0), float4(0.0,0.0,0.0,0.0), 0u, false, float4(0.0,0.0,0.0,0.0), float3(0.0,0.0,0.0), float4(0.0,0.0,0.0,0.0), 1.0, false, float4(0.0,0.0,0.0,0.0), float3(0.0,0.0,0.0), 0.0, 0.0, 0.0, float4(0.0,0.0,0.0,0.0)};
+    SurfaceLitAttributes result_value = {albedo, reflectance, smoothness, normal, material_valid, occlusion, emissive, opacity, transmittance, coverage, scatter_transmittance, thin_back_transmission, direct_back_transmission, mfp_back_lobe, f0_override, side, float2(0.0,0.0), float4(0.0,0.0,0.0,0.0), float4(0.0,0.0,0.0,0.0), 0u, false, float4(0.0,0.0,0.0,0.0), float3(0.0,0.0,0.0), float4(0.0,0.0,0.0,0.0), 1.0, false, float4(0.0,0.0,0.0,0.0), float3(0.0,0.0,0.0), 0.0, 0.0, 0.0, 0.0, false, float4(0.0,0.0,0.0,0.0)};
     return result_value;
 }
 
@@ -411,12 +415,13 @@ float4 surface_lit_native_energy(float cosine, float smoothness) {
     return 0.0;
 #endif
 }
-/** @brief 自身前向 Source35 RG 的积分能量；profile4 另保留实际薄膜修正。
+/** @brief 自身前向 Source35 的原生通道组合及可用的薄膜修正。
  * @note 原 LUT36 保留 native/sRGB 视图与实际 LOD0，不经用户图像显示开关或默认图。
  */
 float3 surface_lit_fitted_energy(SurfaceLitAttributes a, float cosine, float smoothness, float3 f0) {
     precise float4 lut = surface_lit_native_energy(cosine, smoothness);
-    precise float3 base = lut.r * f0 + lut.g;
+    precise float2 energy = a.native_film_uses_ba_energy ? lut.ba : lut.rg;
+    precise float3 base = energy.x * f0 + energy.y;
 #ifdef QCODEX_TEXTURE_native_thin_film
     if (a.native_lighting_profile == 4u && a.native_thin_film > 0.0) {
         precise float3 sampled = native_thin_film_texture.SampleLevel(native_thin_film_sampler,
@@ -427,10 +432,12 @@ float3 surface_lit_fitted_energy(SurfaceLitAttributes a, float cosine, float smo
 #endif
     return base;
 }
-/** @brief 自身位拟合3.4 Fresnel；有符号转换未定义端点采用明确的工作台有限零策略。 */
-float3 surface_lit_fitted_fresnel(float cosine, float3 f0) {
+/** @brief 原生位拟合 Fresnel；显式指数同时参与偏置计算。 */
+float3 surface_lit_fitted_fresnel(float cosine, float3 f0, float authored_power = 0.0) {
     precise float x = 1.0 - abs(cosine);
-    precise float fit = float(asint(x)) * asfloat(0x4059999au) + asfloat(0xcf18642du);
+    precise float power = authored_power > 0.0 ? authored_power : asfloat(0x4059999au);
+    precise float bias = authored_power > 0.0 ? (1.0 - power) * asfloat(0x4e7dfc4au) : asfloat(0xcf18642du);
+    precise float fit = float(asint(x)) * power + bias;
     float weight = 0.0;
     if (x > 0.0 && fit >= -2147483648.0 && fit <= 2147483520.0) {
         weight = saturate(asfloat(int(fit)));
@@ -438,7 +445,7 @@ float3 surface_lit_fitted_fresnel(float cosine, float3 f0) {
     return weight * (1.0 - f0) + f0;
 }
 float3 surface_lit_film_fresnel(SurfaceLitAttributes a, float cosine, float3 f0) {
-    precise float3 base = surface_lit_fitted_fresnel(cosine, f0);
+    precise float3 base = surface_lit_fitted_fresnel(cosine, f0, a.native_film_fresnel_power);
 #ifdef QCODEX_TEXTURE_native_thin_film
     if (a.native_thin_film > 0.0) {
         precise float3 sampled = native_thin_film_texture.SampleLevel(native_thin_film_sampler,
@@ -599,7 +606,9 @@ float3 surface_lit_native_brdf_components(SurfaceLitAttributes a, float3 n, floa
             mass = view_sample.r + view_sample.g;
         }
 #ifdef QCODEX_TEXTURE_native_thin_film
-        mass = a.native_lighting_profile == 4u ? view_sample.r + view_sample.g : mass;
+        if (a.native_lighting_profile == 4u && !a.native_film_uses_ba_energy) {
+            mass = view_sample.r + view_sample.g;
+        }
 #endif
         if (mass > 0.0) {
             precise float multiscatter = 1.0 / mass - 1.0;

@@ -13,6 +13,7 @@
     ],
     "shading_model": "packed_native077",
     "blend": "opaque",
+    "map_static_decals": true,
     "ray_surface": true,
     "param": [
       {

@@ -77,6 +77,7 @@ struct FogFrame {
     float4 map_weather;
     float4 map_environment_gain;
     float4 map_time;
+    float4 water_sunlight;
 };
 struct FogUniform {
     float4 direction_start;

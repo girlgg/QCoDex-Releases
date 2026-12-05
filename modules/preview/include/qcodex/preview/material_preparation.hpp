@@ -29,6 +29,8 @@ namespace qcodex::preview {
     struct MaterialPrimitivePreparation {
         PreparedGeometry geometry;
         std::optional<diagnostics::Failure> diagnostic;
+        /// @brief 原生程序需要资产顶点、放置数据或场景接收面，无法在基本体上执行。
+        bool requires_asset_geometry = false;
         /// @brief 仅绘制程序已明确声明且实际绑定的底色纹理。
         bool base_color_only = false;
     };

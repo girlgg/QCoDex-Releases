@@ -6,15 +6,15 @@ MaterialAttributes evaluate_material(Surface surface) {
     result.occlusion = 1.0;
     result.roughness = 1.0;
     result.lighting_ready = false;
+    result.receiver_color_ready = false;
 
+    if (params.composed_atlas > 0.0) {
+        terrain_ground_atlas(surface.uv, result);
+        return result;
+    }
     const float2 tile_uv = surface.uv * params.raster_uv.xy + params.raster_uv.zw;
     float4 raster_sample;
     if (terrain_raster_sample(tile_uv, raster_sample)) {
-        if (params.composed_atlas > 0.0) {
-            terrain_atlas_sample(tile_uv, result.color, result.normal, result.occlusion, result.roughness);
-            result.lighting_ready = true;
-            return result;
-        }
         if (params.composed_surface > 0.0) {
             const float4 values = sample_surface_values(tile_uv);
             result.color = values.rgb;
@@ -27,10 +27,6 @@ MaterialAttributes evaluate_material(Surface surface) {
             result.normal = normalize(raster_sample.ywz);
             result.lighting_ready = true;
         }
-    } else if (params.composed_atlas > 0.0 &&
-        terrain_covered_sample(authored_normal_texture, tile_uv, raster_sample) && raster_sample.w > 0.0) {
-        result.normal = normalize(raster_sample.ywz);
-        result.lighting_ready = true;
     }
     return result;
 }

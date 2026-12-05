@@ -48,6 +48,9 @@ namespace qcodex::cli {
                 result.text_encoding = value;
             } else if (key == "--asset" && result.asset_id.empty()) {
                 result.asset_id = value;
+            } else if (key == "--data-path" && preview.operation == PreviewOperation::read &&
+                preview.data_path.empty() && value.starts_with("/")) {
+                preview.data_path = value;
             } else if (key == "--dependency-asset" && preview.operation == PreviewOperation::read) {
                 result.dependency_assets.emplace_back(value);
             } else if (key == "--previewer" && preview.previewer.empty()) {

@@ -209,6 +209,29 @@ namespace qcodex::asset_readers::ff25::graph {
         query.type_ids = {"native:25:ddc67364"};
         const auto hash = name_exchange::asset_hash(name);
         const auto expected = hex(hash & mask);
+        const auto preferred = [&](const asset::AssetRef &ref) {
+            return ref.type_id == "native:25:ddc67364" && ref.native_key &&
+                hash_literal(*ref.native_key) == (hash & mask);
+        };
+        if (const auto selected = std::ranges::find_if(model_selections, preferred);
+            selected != model_selections.end()) {
+            if (std::ranges::count_if(model_selections, preferred) != 1) {
+                operation_failure = {
+                    "ambiguous_reference", "Multiple explicit model sources match the same original key"};
+                return false;
+            }
+            catalog::CatalogEntry entry;
+            if (!view.asset(selected->asset_id, entry, operation_failure)) {
+                return false;
+            }
+            if (entry.ref != *selected) {
+                operation_failure = {"source_changed", "Explicit model source changed"};
+                return false;
+            }
+            assets[entry.ref.asset_id] = entry.ref;
+            operation_output = std::move(entry);
+            return true;
+        }
         query.name_key = catalog::NameKeyFilter{"asset", expected, 63};
         query.limit = 2;
         catalog::CatalogPage page;
@@ -411,7 +434,8 @@ namespace qcodex::asset_readers::ff25::graph {
     namespace {
         class CompositionGraph final : public ICompositionGraph {
         public:
-            explicit CompositionGraph(const catalog::Service &catalog) : catalog(catalog) {}
+            CompositionGraph(const catalog::Service &catalog, const ICharacters &characters, const IWeapons &weapons)
+                : catalog(catalog), characters(characters), weapons(weapons) {}
             source::FormatIdentity identity() const {
                 return native::fastfile::source_description().identity;
             }
@@ -447,7 +471,7 @@ namespace qcodex::asset_readers::ff25::graph {
                 if (!this->catalog.read_session(installation, view, operation_failure, stop)) {
                     return false;
                 }
-                Lookup lookup{view, stop, {}};
+                Lookup lookup{view, stop, {}, request.weapon_models};
                 GraphSnapshot out;
                 out.resource_id = request.resource_id;
                 out.root = request.root;
@@ -456,6 +480,39 @@ namespace qcodex::asset_readers::ff25::graph {
                 out.blueprint = blueprint_blocked();
                 out.camo = camo_blocked();
                 out.dual_wield = dual_wield_blocked();
+                if (request.root.size() == 64 && std::ranges::all_of(request.root, [](unsigned char value) {
+                    return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f');
+                })) {
+                    catalog::CatalogEntry root;
+                    if (!view.asset(request.root, root, operation_failure)) {
+                        return false;
+                    }
+                    const auto character_types = characters.root_types(root.ref.identity);
+                    const auto weapon_types = weapons.root_types(root.ref.identity);
+                    const bool character =
+                        std::ranges::find(character_types, root.ref.type_id) != character_types.end();
+                    const bool weapon = std::ranges::find(weapon_types, root.ref.type_id) != weapon_types.end();
+                    const auto weapon_key = request.weapon ? hash_literal(*request.weapon) : std::nullopt;
+                    const bool native_weapon = weapon &&
+                        (!request.weapon || root.name == request.weapon ||
+                            (root.ref.native_key && weapon_key && hash_literal(*root.ref.native_key) == weapon_key));
+                    if ((character || native_weapon) && (!request.blueprint || request.blueprint->input.empty())) {
+                        if (!(character ? character_graph(
+                                              installation, view, root.ref, request, out, operation_failure, stop)
+                                        : weapon_graph(installation, root, request, out, operation_failure, stop))) {
+                            return false;
+                        }
+                        out.counts.nodes = static_cast<std::uint32_t>(out.nodes.size());
+                        out.counts.resolved = out.counts.nodes;
+                        out.counts.edges = static_cast<std::uint32_t>(out.edges.size());
+                        out.counts.skin_variants = static_cast<std::uint32_t>(out.skin_list.size());
+                        if (!out.verify(operation_failure)) {
+                            return false;
+                        }
+                        operation_output = std::move(out);
+                        return true;
+                    }
+                }
                 std::vector<GraphNode> imported;
                 if (request.blueprint) {
                     BlueprintImport input_input_value;
@@ -645,6 +702,7 @@ namespace qcodex::asset_readers::ff25::graph {
                 for (auto &node : imported) {
                     const bool identity_only = node.provenance && node.provenance->starts_with("weaponblueprint(");
                     if (identity_only) {
+                        node.role = GraphRole::definition;
                         node.diagnostic = asset::DataDiagnostic{"blueprint_attachment_identity_only",
                             qcodex::localization::message(
                                 "message.graph.slot_157_registers_only_the_attachment_56_definition_identity_it_does_not_read")};
@@ -835,12 +893,246 @@ namespace qcodex::asset_readers::ff25::graph {
             }
 
         private:
+            /** @brief 直接投影提供方已核验的部件、挂接与参考骨架；文件编码另行按原始引用读源。 */
+            static bool project(const ModelDocument &document,
+                std::span<const GraphSlot> slots,
+                GraphSnapshot &out,
+                std::optional<GraphSkeleton> &skeleton,
+                diagnostics::Failure &failure) {
+                if (!document.verify(failure)) {
+                    return false;
+                }
+                if (!document.skeleton || slots.size() != document.parts.size()) {
+                    failure = {"incomplete_composition", "Native assembly lacks a complete part and skeleton mapping"};
+                    return false;
+                }
+                for (std::size_t index = 0; index < slots.size(); ++index) {
+                    const auto &part = document.parts[index];
+                    if (part.placement_error) {
+                        failure = {part.placement_error->code, part.placement_error->message};
+                        return false;
+                    }
+                    GraphNode node;
+                    const auto &ref = part.asset_ref();
+                    node.id = static_cast<std::uint32_t>(index);
+                    node.slot = slots[index];
+                    node.reference = ref.native_key.value_or(ref.asset_id);
+                    node.name = part.name();
+                    node.asset_id = ref.asset_id;
+                    node.logical_key = ref.native_key;
+                    node.status = ComponentStatus::resolved;
+                    node.placement = part.reference;
+                    node.bone_map = part.bone_map;
+                    const auto root = slots[index] == GraphSlot::weapon_right && !part.mount;
+                    if (root && part.source && part.meshes().empty() && part.source->model.material_keys.empty() &&
+                        std::ranges::all_of(part.source->model.lods, [](const auto &lod) {
+                        return lod.surface_count == 0;
+                    })) {
+                        node.role = GraphRole::skeleton_anchor;
+                    }
+                    if (part.mount) {
+                        const auto kind = slots[index] == GraphSlot::head ? EdgeKind::bone_remap : EdgeKind::mount;
+                        out.edges.push_back(
+                            {node.id, static_cast<std::uint32_t>(part.mount->parent), kind, part.mount->anchor});
+                    }
+                    out.nodes.push_back(std::move(node));
+                    out.resolved_assets.push_back(ref);
+                    out.sources.push_back(*part.receipt());
+                }
+                const auto &data = *document.skeleton;
+                skeleton = GraphSkeleton{data.ordinary_bone_count, data.root_count, data.bones, data.attachment_frames};
+                out.input_leases.insert(
+                    out.input_leases.end(), document.selection_leases.begin(), document.selection_leases.end());
+                return true;
+            }
+            bool character_graph(const source::SourceContext &installation,
+                const catalog::ReadSession &view,
+                const asset::AssetRef &root,
+                const GraphRequest &request,
+                GraphSnapshot &out,
+                diagnostics::Failure &failure,
+                std::stop_token stop) const {
+                if (request.weapon || request.blueprint || request.camo || request.dual_wield ||
+                    !request.attachments.empty() || !request.weapon_models.empty()) {
+                    failure = {"unsupported_selection", "A native character root requires a character-only selection"};
+                    return false;
+                }
+                Characters roster;
+                if (!characters.read_asset(
+                        installation, root, request.character_customization, roster, failure, stop)) {
+                    return false;
+                }
+                const Character *character = nullptr;
+                const CharacterSkin *skin = nullptr;
+                for (const auto &candidate : roster.characters) {
+                    if (request.operator_ref && candidate.identity != *request.operator_ref &&
+                        candidate.codename != request.operator_ref) {
+                        continue;
+                    }
+                    const auto selected = request.skin ? request.skin : candidate.default_skin;
+                    if (!selected) {
+                        continue;
+                    }
+                    for (const auto &variant : candidate.skins) {
+                        if (variant.identity == *selected || variant.name == selected) {
+                            if (skin) {
+                                failure = {"ambiguous_character_skin", "Multiple native characters declare this skin"};
+                                return false;
+                            }
+                            character = &candidate;
+                            skin = &variant;
+                        }
+                    }
+                }
+                if (!character || !skin) {
+                    failure = {
+                        "character_skin_unavailable", "The native character root does not declare the selected skin"};
+                    return false;
+                }
+                const auto matches = [&](const std::optional<CharacterPair> &pair) {
+                    return pair &&
+                        (!request.character_head || request.character_head->asset_id == pair->head_asset_id) &&
+                        (!request.character_body || request.character_body->asset_id == pair->body_asset_id);
+                };
+                const bool standard = matches(skin->previews.standard);
+                const bool explicit_parts = request.character_head || request.character_body;
+                const auto &pair = standard ? skin->previews.standard : skin->previews.variant;
+                if (!pair || (!standard && (!explicit_parts || !matches(pair)))) {
+                    failure = {"character_parts_unresolved",
+                        "The native skin has no verified head and body for this selection"};
+                    return false;
+                }
+                CharacterSelection selection;
+                selection.root = character->asset;
+                selection.skin_identity = skin->identity;
+                selection.roster_input_sha256 = character->input_sha256;
+                selection.display_name = character->display_name.value_or(character->identity);
+                selection.head_asset_id = pair->head_asset_id;
+                selection.body_asset_id = pair->body_asset_id;
+                selection.head = request.character_head;
+                selection.body = request.character_body;
+                selection.kind = standard ? CharacterKind::standard : CharacterKind::variant;
+                selection.customization = request.character_customization;
+                if (pair->auxiliary_asset_id) {
+                    catalog::CatalogEntry auxiliary;
+                    if (!view.asset(*pair->auxiliary_asset_id, auxiliary, failure)) {
+                        return false;
+                    }
+                    selection.auxiliary = std::move(auxiliary.ref);
+                }
+                ModelDocument document;
+                if (!characters.preview(installation, selection, {}, document, failure, stop)) {
+                    return false;
+                }
+                const std::array slots{GraphSlot::body, GraphSlot::head, GraphSlot::auxiliary};
+                out.roots.push_back(character->asset);
+                out.operator_ref = character->identity;
+                out.skin = skin->identity;
+                out.skin_list.push_back({skin->identity, skin->name, skin->array_index});
+                out.sources.push_back(static_cast<const asset::SourceReceipt &>(roster));
+                return project(document,
+                    std::span(slots).first(selection.auxiliary ? 3 : 2),
+                    out,
+                    out.character_skeleton,
+                    failure);
+            }
+            bool weapon_graph(const source::SourceContext &installation,
+                const catalog::CatalogEntry &root,
+                const GraphRequest &request,
+                GraphSnapshot &out,
+                diagnostics::Failure &failure,
+                std::stop_token stop) const {
+                if (request.operator_ref || request.skin || request.camo || request.dual_wield ||
+                    request.character_head || request.character_body || request.character_customization.profile ||
+                    request.character_customization.viewhands) {
+                    failure = {
+                        "unsupported_selection", "A native weapon root requires a supported weapon-only selection"};
+                    return false;
+                }
+                Weapons roster;
+                if (!weapons.read_asset(installation, root.ref, roster, failure, stop)) {
+                    return false;
+                }
+                const auto weapon = std::ranges::find(roster.weapons, root.ref, &Weapon::asset);
+                if (weapon == roster.weapons.end()) {
+                    failure = {"weapon_unavailable", "The selected weapon root was not published by its provider"};
+                    return false;
+                }
+                const WeaponAppearance *appearance =
+                    weapon->default_appearance ? &*weapon->default_appearance : nullptr;
+                if (request.blueprint && (!appearance || appearance->selection != request.blueprint->selection)) {
+                    const auto blueprint = std::ranges::find(
+                        weapon->blueprints, request.blueprint->selection, &WeaponAppearance::selection);
+                    const auto variant = std::ranges::find(
+                        weapon->default_variants, request.blueprint->selection, &WeaponAppearance::selection);
+                    appearance = blueprint != weapon->blueprints.end() ? &*blueprint
+                        : variant != weapon->default_variants.end()    ? &*variant
+                                                                       : nullptr;
+                }
+                if (!appearance || !appearance->preview) {
+                    failure = {"weapon_parts_unresolved", "The weapon appearance has no verified part selection"};
+                    if (appearance) {
+                        for (const auto &part : appearance->parts) {
+                            if (part.diagnostic) {
+                                failure = {part.diagnostic->code, part.diagnostic->message};
+                                break;
+                            }
+                        }
+                    }
+                    return false;
+                }
+                std::vector<WeaponSlotSelection> choices;
+                for (const auto &attachment : request.attachments) {
+                    const auto separator = attachment.find('=');
+                    if (separator == std::string::npos) {
+                        failure = {"invalid_selection", "Native attachment selection syntax is slot=option"};
+                        return false;
+                    }
+                    choices.push_back({attachment.substr(0, separator), attachment.substr(separator + 1)});
+                }
+                ModelDocument document;
+                if (choices.empty()) {
+                    if (!weapons.preview(installation, *appearance->preview, {}, document, failure, stop)) {
+                        return false;
+                    }
+                } else {
+                    WeaponConfiguration configuration;
+                    configuration.base = *appearance->preview;
+                    configuration.selections = std::move(choices);
+                    if (!weapons.preview_configuration(installation, configuration, {}, document, failure, stop)) {
+                        return false;
+                    }
+                }
+                for (const auto &ref : request.weapon_models) {
+                    if (std::ranges::none_of(document.parts, [&](const auto &part) {
+                        return part.asset_ref() == ref;
+                    })) {
+                        failure = {
+                            "invalid_selection", "The explicit weapon model differs from the verified native part"};
+                        return false;
+                    }
+                }
+                std::vector<GraphSlot> slots(document.parts.size(), GraphSlot::attachment);
+                if (!slots.empty()) {
+                    slots.front() = GraphSlot::weapon_right;
+                }
+                out.roots.push_back(root.ref);
+                out.sources = std::move(roster.sources);
+                if (roster.lease) {
+                    out.input_leases.push_back(std::move(roster.lease));
+                }
+                return project(document, slots, out, out.weapon_skeleton, failure);
+            }
             const catalog::Service &catalog;
+            const ICharacters &characters;
+            const IWeapons &weapons;
         };
     } // namespace
 } // namespace qcodex::asset_readers::ff25::graph
 namespace qcodex::asset_readers::ff25 {
-    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(const catalog::Service &catalog) {
-        return std::make_unique<graph::CompositionGraph>(catalog);
+    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(const catalog::Service &catalog,
+        const composition::ICharacters &characters,
+        const composition::IWeapons &weapons) {
+        return std::make_unique<graph::CompositionGraph>(catalog, characters, weapons);
     }
 } // namespace qcodex::asset_readers::ff25

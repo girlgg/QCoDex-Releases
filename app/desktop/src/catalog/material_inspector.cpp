@@ -182,6 +182,7 @@ namespace qcodex::desktop {
               emit changed();
           }) {
         row_data.set_show_advanced(true);
+        connect(&row_data, &MaterialInspectionRows::modelReset, this, &MaterialInspector::originalAssetLinksChanged);
         parameter_update.setInterval(100);
         parameter_update.setSingleShot(true);
         connect(&parameter_update, &QTimer::timeout, this, &MaterialInspector::flushParameters);
@@ -347,6 +348,18 @@ namespace qcodex::desktop {
     void MaterialInspector::openRegistry() {
         request({Page::registry});
     }
+    QVariantList MaterialInspector::original_asset_links() const {
+        QVariantList result;
+        for (int index = 0; index < row_data.rowCount(); ++index) {
+            const auto *row = row_data.row(index);
+            if (row && row->link == MaterialInspectionRow::Link::source_asset) {
+                result.push_back(QVariantMap{{QStringLiteral("row"), index},
+                    {QStringLiteral("label"), row->name},
+                    {QStringLiteral("content"), row->value}});
+            }
+        }
+        return result;
+    }
     void MaterialInspector::openRow(int index) {
         const auto *r = row_data.row(index);
         if (!r) {
@@ -362,6 +375,21 @@ namespace qcodex::desktop {
         case MaterialInspectionRow::Link::program:
             request({Page::program_detail, 0, r->program});
             return;
+        case MaterialInspectionRow::Link::source_asset: {
+            const auto &snapshot = document == 0 ? geometry : material;
+            diagnostics::Failure failure;
+            if (!snapshot.verify(failure)) {
+                detail_text = ui_text(failure.message);
+                emit changed();
+                return;
+            }
+            const auto &dependencies = snapshot.source->dependencies;
+            const auto source = std::ranges::find(dependencies, r->source_asset_id, &asset::AssetRef::asset_id);
+            if (source != dependencies.end()) {
+                emit sourceAssetRequested(*source);
+            }
+            return;
+        }
         case MaterialInspectionRow::Link::none:
             detail_text = r->name + "\n\n" + r->value;
             emit changed();
@@ -376,6 +404,21 @@ namespace qcodex::desktop {
         auto next = page;
         next.mip = static_cast<std::uint32_t>(mip);
         next.mode = mode;
+        request(std::move(next));
+    }
+    void MaterialInspector::inspectImagePlane(int mip, int plane) {
+        if (page.kind != Page::texture || mip < 0 || plane < -1) {
+            return;
+        }
+        auto next = page;
+        next.mip = static_cast<std::uint32_t>(mip);
+        if (plane >= 0) {
+            next.plane = static_cast<std::uint32_t>(plane);
+        } else if (inspection_image_info.contains(QStringLiteral("slice"))) {
+            const auto depth = std::max(1u, inspection_image_info.value(QStringLiteral("depth")).toUInt() >>
+                    std::min(*next.mip, 31u));
+            next.plane = std::min(next.plane, depth - 1);
+        }
         request(std::move(next));
     }
     void MaterialInspector::suspend() {
@@ -510,10 +553,8 @@ namespace qcodex::desktop {
                         status_text = result->status;
                         specification_text = std::move(result->specification);
                         hlsl_text = std::move(result->hlsl);
-                        if (!result->image_url.isEmpty() || this->page.kind != Page::texture) {
-                            inspection_image_url = std::move(result->image_url);
-                            inspection_image_info = std::move(result->image_info);
-                        }
+                        inspection_image_url = std::move(result->image_url);
+                        inspection_image_info = std::move(result->image_info);
                         std::vector<MaterialInspectionRow> textures;
                         for (const auto &row : result->rows) {
                             if (row.link == MaterialInspectionRow::Link::texture) {
@@ -717,6 +758,24 @@ namespace qcodex::desktop {
                 operation_output = std::move(out);
                 return true;
             }
+            if (const auto &source = found->source) {
+                const auto group = ui_message("message.material-inspector.source");
+                MaterialInspectionRow evidence{
+                    group, ui_message("ui.MaterialInspectorView.variation_source"),
+                    ui_message("ui.MaterialInspectorView.variation_source_row",
+                        {source->table_row, source->original_slot, source->selector})};
+                evidence.link = MaterialInspectionRow::Link::source_asset;
+                evidence.source_asset_id = source->table_asset;
+                out.rows.push_back(std::move(evidence));
+                if (!source->selector_asset.empty()) {
+                    MaterialInspectionRow selection{
+                        group, ui_message("ui.MaterialInspectorView.variation_selector"),
+                        QString::number(source->selector)};
+                    selection.link = MaterialInspectionRow::Link::source_asset;
+                    selection.source_asset_id = source->selector_asset;
+                    out.rows.push_back(std::move(selection));
+                }
+            }
             page.kind = Page::instance;
             page.index = *found->material;
         }
@@ -784,6 +843,13 @@ namespace qcodex::desktop {
             materials::TextureInspectionRequest inspection;
             inspection.mip = page.mip;
             inspection.mode = static_cast<materials::TextureInspectionMode>(page.mode);
+            if (d.dimension == asset::ImageDimension::d3) {
+                inspection.slice = page.plane;
+                out.image_info[QStringLiteral("slice")] = inspection.slice;
+            } else if (d.dimension == asset::ImageDimension::cube || d.dimension == asset::ImageDimension::d2_array) {
+                inspection.layer = page.plane;
+                out.image_info[QStringLiteral("layer")] = inspection.layer;
+            }
             QVariantList modes{ui_message("ui.MaterialInspectorView.raw_rgba"),
                 ui_message("ui.MaterialInspectorView.raw_r"),
                 ui_message("ui.MaterialInspectorView.raw_g"),
@@ -862,6 +928,8 @@ namespace qcodex::desktop {
             out.image_info[QStringLiteral("name")] = out.title;
             out.image_info[QStringLiteral("width")] = d.width;
             out.image_info[QStringLiteral("height")] = d.height;
+            out.image_info[QStringLiteral("depth")] = d.depth;
+            out.image_info[QStringLiteral("layers")] = d.array_layers;
             out.image_info[QStringLiteral("format")] = d.dxgi_format;
             const auto display_info = image_display_info(d.dxgi_format);
             for (auto it = display_info.constBegin(); it != display_info.constEnd(); ++it) {

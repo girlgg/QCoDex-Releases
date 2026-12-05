@@ -27,8 +27,9 @@ emission = false
 later_emission = []
 weight_mask = true
 height = "none"
-mean_free_path = "unconsumed"
-side_response = false
+mean_free_path = true
+side_response = true
+side_mix = true
 side_film = false
 side_extra = false
 execution_presence = "unconsumed"
@@ -58,6 +59,14 @@ layer = 0
 lanes = 4
 [data.words.l0_r89]
 resource = 89
+layer = 0
+lanes = 4
+[data.words.l0_r90]
+resource = 90
+layer = 0
+lanes = 4
+[data.words.l0_r93]
+resource = 93
 layer = 0
 lanes = 4
 [[data.local_images]]
@@ -202,12 +211,11 @@ scope = "layers"
 [data.transport]
 ready_scope = "layers"
 thickness = "always_sampled"
-mfp = "unconsumed"
+mfp = "ready_back_lobe"
 back = "ready"
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["37a5fa1f37d9dec2"]
 view = "linear"
 required = true

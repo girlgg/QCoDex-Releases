@@ -90,6 +90,10 @@ namespace qcodex::material {
         read_only,
         read_write
     };
+    /** @brief 相机深度光栅偏移，常量使用深度附件单位，斜率保留实际深度方向。 */
+    struct CameraDepthBias {
+        float bias_constant = 0, bias_slope = 0;
+    };
     /**
      * @brief 共享深度 / 模板比较规则。
      */

@@ -282,7 +282,7 @@ namespace qcodex::preview {
         } else if (options.map_directional_lighting) {
             const auto row = self.map_environment_replay ? self.map_environment_replay->row
                                                          : geometry.scene->map_environment_row(self.eye);
-            apply_map_directional_light(geometry.scene->map_directional_light_at(row), self.lighting);
+            geometry.scene->apply_map_directional_light(row, self.lighting);
         }
         render::EnvironmentInput environment;
         if (!prepare_capture_environment(options, budget, self.lighting, environment, operation_failure, stop)) {
@@ -343,12 +343,28 @@ namespace qcodex::preview {
         frame.map_water_reflection = options.map_water_reflection;
         frame.map_water_hg_phase = options.map_water_hg_phase;
         frame.map_water_waves = options.map_water_waves;
+        frame.map_water_height_normals = options.map_water_height_normals;
+        frame.map_water_vertex_foam = options.map_water_vertex_foam;
+        frame.map_water_local_foam = options.map_water_local_foam;
+        frame.map_water_local_foam_detail = options.map_water_local_foam_detail;
+        frame.map_water_thin_film = options.map_water_thin_film;
+        frame.map_water_direct_lighting = options.map_water_direct_lighting && options.view == 0;
+        frame.map_water_static_sun_shadow = options.map_water_static_sun_shadow;
+        frame.map_water_moment_sun_shadow = options.map_water_moment_sun_shadow;
+        frame.map_water_moment_sun_edge = options.map_water_moment_sun_edge;
+        frame.map_water_moment_sun_blend = options.map_water_moment_sun_blend;
+        frame.map_water_moment_sun_tile_filter = options.map_water_moment_sun_tile_filter;
+        frame.map_water_moment_sun_history = options.map_water_moment_sun_history_frames != 0;
         frame.map_water_moving_normals = options.map_water_moving_normals;
         frame.map_water_wave_time = options.map_water_wave_time;
         frame.map_cloud_shape = options.map_cloud_shape;
         frame.map_cloud_directional_scattering = options.map_cloud_directional_scattering;
         frame.map_static_decals = options.map_static_decals;
         frame.map_surface_weather = options.map_surface_weather;
+        frame.map_surface_puddles = options.map_surface_puddles;
+        frame.map_nearest_puddle_projection = options.map_nearest_puddle_projection;
+        frame.map_nearest_wetness_projection = options.map_nearest_wetness_projection;
+        frame.map_nearest_rain_projection = options.map_nearest_rain_projection;
         frame.apply_map_classified_weather = options.map_classified_weather;
         frame.map_classified_weather_secondary_projection = options.map_classified_weather_secondary_projection;
         frame.map_classified_weather_sparse = options.map_classified_weather_sparse;
@@ -601,25 +617,22 @@ namespace qcodex::preview {
             qcodex::render::PassStatistics statistics;
             if (!self.renderer->record(batch->commands(),
                     0,
-                    render::FrameSnapshot{self.vp,
-                        self.inverse,
-                        self.eye,
-                        self.input.manual_lod,
-                        self.input.mesh_states,
-                        self.input.surface_mode,
-                        self.lighting,
-                        self.options.flags,
-                        self.pose.get(),
-                        nullptr,
-                        sample_budget,
-                        std::nullopt,
-                        self.options.path_samples,
-                        0,
-                        std::nullopt,
-                        self.options.map_weather_time.value_or(self.time),
-                        std::nullopt,
-                        self.map_environment_replay ? std::optional{self.map_environment_replay->shader_atlas()}
-                                                    : std::nullopt},
+                    render::FrameSnapshot{.view_projection = self.vp,
+                        .inverse = self.inverse,
+                        .eye = self.eye,
+                        .manual_lod = self.input.manual_lod,
+                        .states = self.input.mesh_states,
+                        .mode = self.input.surface_mode,
+                        .lighting = self.lighting,
+                        .display_flags = self.options.flags,
+                        .pose = self.pose.get(),
+                        .maximum_path_samples = sample_budget,
+                        .path_sample_target = self.options.path_samples,
+                        .map_time_seconds = self.options.map_weather_time.value_or(self.time),
+                        .map_sky_atlas_override = self.map_environment_replay
+                            ? std::optional{self.map_environment_replay->shader_atlas()}
+                            : std::nullopt,
+                        .material_time_seconds = self.time},
                     statistics,
                     operation_failure)) {
                 return false;

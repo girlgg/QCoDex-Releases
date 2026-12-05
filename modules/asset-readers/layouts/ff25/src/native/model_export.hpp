@@ -7,6 +7,7 @@ namespace qcodex::asset_readers::ff25::native {
         fastfile::zone::View,
         const asset::ModelGeometry &,
         const asset::AppearanceData &,
+        std::vector<asset::MaterialSourceData>,
         asset::ModelSourceData &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);

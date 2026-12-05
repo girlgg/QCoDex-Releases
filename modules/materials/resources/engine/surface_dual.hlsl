@@ -1,6 +1,7 @@
 Surface engine_surface_dual_at_sample(VertexOutputDual input, bool front_facing, uint sample_index) {
     Surface s = (Surface)0;
     s.world_position = input.sample_world_position; s.model_position = input.sample_model_position; s.baked_sample = input.baked_sample;
+    s.source_instance_y = input.source_instance_y;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     s.lightmap_uv = input.lightmap_uv;
 #endif

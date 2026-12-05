@@ -1,4 +1,4 @@
-# Own 746/5120 one-layer sampled thickness and explicit source-local screen diffusion.
+# Own 746/5120 and 6696/034b one-layer sampled thickness and source-local screen diffusion.
 format = "ff25.material-inputs"
 version = 1
 [identity]

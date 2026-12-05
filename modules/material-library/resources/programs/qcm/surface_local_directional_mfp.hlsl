@@ -16,7 +16,8 @@ SurfaceLitAttributes evaluate_material(Surface s) {
         else if (k == 1u) { samples[k] = sample_l1_mfp(uv.value); resident[k] = engine_l1_mfp_is_resident(); }
         else { samples[k] = sample_l2_mfp(uv.value); resident[k] = engine_l2_mfp_is_resident(); }
     }
-    SurfaceLitAttributes a = qcm_local_layers_evaluate_screen(s,samples,resident,true);
+    bool product_order_gloss = (params.source_sample_policy & 256u) != 0u;
+    SurfaceLitAttributes a = qcm_local_layers_evaluate_screen(s,samples,resident,true,product_order_gloss);
     a.material_valid = a.material_valid && params.preview_mfp_phase_policy == 1u;
     bool dual_direction = params.source_native_lighting_profile == 3u;
     bool single_direction = params.source_native_lighting_profile == 8u;

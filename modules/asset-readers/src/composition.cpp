@@ -329,8 +329,11 @@ namespace qcodex::asset_readers {
         };
         class Graph final : public composition::ICompositionGraph {
         public:
-            Graph(const catalog::Service &catalog, std::shared_ptr<cache::ICache> cpu_cache) {
-                this->providers.push_back(asset_readers::ff25::make_composition_graph(catalog));
+            Graph(const catalog::Service &catalog,
+                const composition::ICharacters &characters,
+                const composition::IWeapons &weapons,
+                std::shared_ptr<cache::ICache> cpu_cache) {
+                this->providers.push_back(asset_readers::ff25::make_composition_graph(catalog, characters, weapons));
                 this->providers.push_back(asset_readers::ff24::make_composition_graph(catalog, std::move(cpu_cache)));
             }
             bool supports(const source::FormatIdentity &identity) const override {
@@ -366,9 +369,11 @@ namespace qcodex::asset_readers {
         std::shared_ptr<cache::ICache> memory) {
         return std::make_unique<Weapons>(catalog, sources, cache, std::move(memory));
     }
-    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(
-        const catalog::Service &catalog, std::shared_ptr<cache::ICache> cpu_cache) {
-        return std::make_unique<Graph>(catalog, std::move(cpu_cache));
+    std::unique_ptr<composition::ICompositionGraph> make_composition_graph(const catalog::Service &catalog,
+        const composition::ICharacters &characters,
+        const composition::IWeapons &weapons,
+        std::shared_ptr<cache::ICache> cpu_cache) {
+        return std::make_unique<Graph>(catalog, characters, weapons, std::move(cpu_cache));
     }
     std::unique_ptr<composition::IOfflineSequence> make_offline_sequence(const catalog::Service &c) {
         return ff25::make_offline_sequence(c);

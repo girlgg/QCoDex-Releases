@@ -590,6 +590,13 @@
     },
     {
       "algorithm": "material.map_layered",
+      "program": "world_primary_half_uv",
+      "variant": "",
+      "schema": "ff25.material",
+      "source": "inputs/map_layered/program-world_primary_half_uv.toml"
+    },
+    {
+      "algorithm": "material.map_layered",
       "program": "world_local_2plain",
       "variant": "",
       "schema": "ff25.material",

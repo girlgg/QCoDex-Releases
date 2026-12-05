@@ -38,11 +38,15 @@ namespace qcodex::asset_readers::frostbite {
     inline constexpr std::uint32_t depot_texture_parameter = 0xcc84d53d;
     inline constexpr std::string_view base_color_algorithm = "engine.material_base_color";
     inline constexpr std::string_view pigment_algorithm = "builtin.authored_pigment";
+    inline constexpr std::string_view character_patch_surface_algorithm = "builtin.character_patch_surface";
     inline constexpr std::string_view terrain_receiver_algorithm = "builtin.terrain_atlas_receiver";
+    inline constexpr std::string_view terrain_detail_receiver_algorithm = "builtin.terrain_atlas_detail_receiver";
+    inline constexpr std::string_view terrain_detail_above_ground_algorithm = "builtin.terrain_detail_above_ground";
     inline constexpr std::string_view terrain_atlas_decal_algorithm = "builtin.terrain_atlas_decal";
     inline constexpr std::string_view terrain_backdrop_foliage_algorithm = "builtin.terrain_backdrop_foliage";
     inline constexpr std::string_view backdrop_water_algorithm = "builtin.backdrop_water";
     inline constexpr std::string_view contrail_algorithm = "builtin.contrail_local_radiance";
+    inline constexpr std::string_view hair_algorithm = "builtin.hair_card_color";
 
     /** @brief 遍历已经核验的编译参数记录。未知的原生类型保留具体失败原因。 */
     bool depot_parameters(View, std::vector<DepotParameter> &, diagnostics::Failure &);
@@ -56,9 +60,25 @@ namespace qcodex::asset_readers::frostbite {
         diagnostics::Failure issue,
         diagnostics::Failure &);
 
-    /** @brief 保留非彩色表面区段的原槽和几何，预览中使用已知零颜色响应。 */
-    void bind_auxiliary_section(
-        const asset::MeshData &, std::uint64_t source_key, std::uint32_t mesh_index, asset::AppearanceData &);
+    /** @brief 核对可执行的原始相机深度排列；独立模型可保留其他辅助区段的原槽。
+     *  @param[in] key 已按当前原始外观选择的编译键。
+     *  @param[in] keep_inactive 独立模型允许保留未启用的辅助材质槽。
+     */
+    bool bind_auxiliary_section(ContentRead &,
+        const asset::AssetRef &shader_scope,
+        const asset::MeshData &,
+        const MeshSectionSource &,
+        std::uint64_t key,
+        std::uint32_t mesh_index,
+        asset::AppearanceData &,
+        diagnostics::Failure &,
+        bool keep_inactive);
+
+    /** @brief 由原始模型槽绑定的履带相位。实际匹配的原生表面完成准备后设置 applied。 */
+    struct TrackMaterialPhase {
+        float value;
+        bool applied = false;
+    };
 
     /** @brief 在一次来源读取中准备原生编译材质，复用完整纹理引用和实际发生项。 */
     class BundleMaterials {
@@ -73,12 +93,16 @@ namespace qcodex::asset_readers::frostbite {
             std::uint32_t mesh_index,
             const asset::MeshData &,
             asset::AppearanceData &,
-            diagnostics::Failure &);
+            diagnostics::Failure &,
+            TrackMaterialPhase *track_phase = nullptr);
+        /** @brief 在本次角色读取中准备显式选择的原始徽章部件包。绑定第一个区段前调用。 */
+        bool character_patches(std::span<const std::string>, diagnostics::Failure &);
         /** @brief 核对网格放置所属包的变体条目与原始材质槽；缺省变体可沿实际图层父路径向上查找。 */
         bool bind_placement(const asset::AssetRef &group,
             std::span<const asset::AssetRef *const> ancestors,
             const Ebx &,
             std::uint32_t selector,
+            std::string_view selector_asset,
             const MeshSectionSource &,
             std::uint32_t mesh_index,
             const asset::MeshData &,
@@ -112,8 +136,9 @@ namespace qcodex::asset_readers::frostbite {
         struct MeshContext {
             const MeshSectionSource &section;
             const Bundle &source_bundle;
-            std::size_t vertex_count;
+            const asset::MeshData &mesh;
             std::optional<std::uint8_t> fabric_selector;
+            std::optional<float> track_phase;
         };
         /** @brief 共有材质结果及原始区段才会消费的顶点绑定要求。 */
         struct ProgramPreparation {
@@ -136,6 +161,8 @@ namespace qcodex::asset_readers::frostbite {
         using VariationKey = std::pair<ExportIdentity, std::uint32_t>;
         struct Variation {
             std::vector<std::array<std::uint8_t, 16>> slots;
+            std::string asset_id;
+            std::uint32_t row = 0;
             /// @brief 原始 1cd9194c 传入实例标志，不改变条目键或已声明材质槽。
             std::uint8_t instance_flag = 0;
             bool ambiguous = false;
@@ -167,7 +194,9 @@ namespace qcodex::asset_readers::frostbite {
                          bool,
                          bool,
                          bool,
-                         bool>,
+                         bool,
+                         bool,
+                         std::optional<float>>,
                 PreparedMaterial>
                 materials;
         };
@@ -184,6 +213,12 @@ namespace qcodex::asset_readers::frostbite {
         ContentRead &content;
         const asset::ImageReadOptions &options;
         const asset::AssetRef &shader_scope;
+        /** @brief 原始部件包的发生项及该包中已核验的颜色／光滑度和切线法线引用。 */
+        struct CharacterPatch {
+            asset::AssetRef source;
+            std::array<ExportIdentity, 2> textures;
+        };
+        std::array<std::optional<CharacterPatch>, 4> patches;
         std::map<BundleIdentity, Bundle> bundles;
         std::map<BundleIdentity, Variations> variation_tables;
         std::map<TextureIdentity, std::uint32_t> images_by_reference;

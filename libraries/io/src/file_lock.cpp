@@ -1,4 +1,5 @@
 #include <qcodex/io/file_lock.hpp>
+#include <qcodex/io/path.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include "file_result.hpp"
 #include <chrono>
@@ -42,7 +43,11 @@ namespace qcodex::io {
             return false;
         }
         auto state = std::make_unique<Impl>();
-        state->handle = CreateFileW(path.c_str(),
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        state->handle = CreateFileW(native.c_str(),
             GENERIC_READ | GENERIC_WRITE,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             nullptr,

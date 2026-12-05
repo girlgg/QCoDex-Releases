@@ -148,9 +148,14 @@ namespace qcodex::asset_readers::ff25::native {
         /// @brief 从原生常量绑定位置准备当前程序所用的材质视图，借用原始材质。
         static MaterialPacket program_inputs(const material_evidence::MaterialSnapshot &, std::size_t image_count);
 
-        /// @brief 当前模型层控制字使用两个 binary16 缩放，角度由原生静态分支固定。
+        /// @brief 当前模型层控制字使用两个 binary16 缩放。
         bool uses_model_half_uv_scale() const {
             return relocated_model_constants;
+        }
+
+        /// @brief 已核验的当前模型或地图层布局用两个 binary16 表示缩放。
+        bool uses_half_layer_uv_scale() const {
+            return uses_model_half_uv_scale() || relocated_world_layer_constants;
         }
         bool file_constant(
             std::uint8_t resource, fastfile::ByteSpan &operation_output, MaterialError &operation_failure) const;
@@ -207,6 +212,7 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::MaterialSnapshot &raw;
         std::size_t image_count;
         bool relocated_model_constants = false;
+        bool relocated_world_layer_constants = false;
         bool relocated_eye_constants = false;
     };
 

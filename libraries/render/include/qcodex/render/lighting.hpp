@@ -6,6 +6,7 @@
 namespace qcodex::render {
     /**
      * @brief 统一光源 ABI，以 source、radiance 和轴向量描述灯光。
+     * @note 当 source.w 为零且 axis_u.w 为一时，axis_u.xyz 保存方向光圆盘角半径的余弦、正弦和镜面倍率。
      */
     struct SceneLight {
         std::array<float, 4> source{}, radiance{}, axis_u{}, axis_v{};
@@ -54,11 +55,19 @@ namespace qcodex::render {
         std::array<std::array<float, 4>, 3> axes{};
         std::array<float, 4> inverse_fade_positive{}, inverse_fade_negative{};
         std::array<std::array<float, 4>, 6> planes{};
-        /// @brief 图像索引、原优先级、页边长及本帧行数。行数只由首个槽发布。
+        /// @brief 图像索引、原优先级、页边长及首槽发布的帧行数与采样标志。
         std::array<std::uint32_t, 4> indices{};
     };
     static_assert(sizeof(MapReflectionProbe) == 240);
     inline constexpr std::uint32_t max_map_reflection_probes = 96;
+    /// @brief 首槽行数字的高位。置位时按原线性八面体取样，材质独立提供能量表。
+    inline constexpr std::uint32_t map_reflection_linear_sampling = 0x8000'0000u;
+    /** @brief 已选主光的无阴影水面直射输入。 */
+    struct WaterSunlight {
+        /// @brief 原太阳圆盘半径，单位为弧度。仅使用光源中心时为空。
+        std::optional<float> radius_radians;
+        float smoothness_scale = 0.0f;
+    };
     /**
      * @brief 实际帧使用的光源、曝光及环境开关值。
      */
@@ -69,6 +78,8 @@ namespace qcodex::render {
         bool environment_enabled = false, environment_background = false, environment_illumination = true;
         /// @brief 第一条灯光来自本帧选中的原地图方向光。
         bool map_directional_lighting = false;
+        /// @brief 当前原地图方向光的水面输入。工作台灯和缺少原字段的归档保持为空。
+        std::optional<WaterSunlight> water_sunlight;
         /// @brief 是否启用几何文档提供的静态地图局部灯。
         bool map_spot_lighting = true;
         /// @brief 场景静态烘焙光总开关。

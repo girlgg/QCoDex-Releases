@@ -3,6 +3,7 @@
 #include "cod_scope_optical.hpp"
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <format>
 #include <tuple>
@@ -150,15 +151,19 @@ namespace qcodex::asset_readers::ff25::native {
             const bool two_layer_chromatic = chromatic && layers == 2u;
             const bool compact_front = programme == CharacterOpticalProgramme::front && raw.gpu_layout &&
                 raw.gpu_layout->first_layer_offset == 124u;
+            const bool directional_front = programme == CharacterOpticalProgramme::front && raw.gpu_layout &&
+                raw.gpu_layout->layer_stride == 208u;
             const std::uint32_t prefix_delta = compact_front ? 16u : 0u;
+            const std::uint32_t layer_start = directional_front ? 172u : 140u - prefix_delta;
+            const std::uint32_t layer_stride = directional_front ? 208u : 204u;
             if (!raw.techset_snapshot || !raw.gpu_layout || raw.gpu_layout->matches_header != true ||
                 raw.gpu.flags != 0u || (layers != 1u && !two_layer_chromatic) ||
-                raw.gpu.constant_binding_count != (compact_front ? 3u : 4u) + 10u * layers ||
-                raw.gpu.texture_binding_count != 9u + 11u * layers ||
-                raw.gpu_layout->total_bytes != 140u - prefix_delta + 204u * layers ||
-                raw.gpu_layout->first_layer_offset != 140u - prefix_delta || raw.gpu_layout->layer_stride != 204u ||
+                raw.gpu.constant_binding_count != (directional_front ? 6u : compact_front ? 3u : 4u) + 10u * layers ||
+                raw.gpu.texture_binding_count != 9u + (directional_front ? 12u : 11u) * layers ||
+                raw.gpu_layout->total_bytes != layer_start + layer_stride * layers ||
+                raw.gpu_layout->first_layer_offset != layer_start || raw.gpu_layout->layer_stride != layer_stride ||
                 raw.gpu_layout->prefix_constants_offset != 40u ||
-                raw.gpu_layout->prefix_textures_offset != 104u - prefix_delta) {
+                raw.gpu_layout->prefix_textures_offset != layer_start - 36u) {
                 return reject("native_character_optical.layout", "Own original layer binding layout differs");
             }
             // 只核原资源位置/绑定类型，不将常量值、图像键、运行时索引或 techset 名称写成样本权限。
@@ -179,7 +184,8 @@ namespace qcodex::asset_readers::ff25::native {
                 if (compact_front && resource == 77u) {
                     continue;
                 }
-                const auto actual_offset = offset >= 88u ? offset - prefix_delta : offset;
+                const auto actual_offset = directional_front && offset >= 56u ? offset + 32u
+                    : offset >= 88u ? offset - prefix_delta : offset;
                 fastfile::ByteSpan bytes;
                 if (!constant(packet, resource, actual_offset, {}, "native_character_optical.constant_layout", bytes,
                         mismatch, failure)) {
@@ -209,6 +215,9 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const bool two_sided_front =
                 selected_pixel == "0f1f56fccb9f0f01";
+            const bool two_sided_file_forward = selected_pixel == "3ec188f5e9ad4024";
+            const bool one_sided_file_forward = selected_pixel == "1bbe0a06e5cec2b9";
+            const bool file_forward = two_sided_file_forward || one_sided_file_forward || directional_front;
             std::array<const char *, 4> expected_shaders = chromatic
                 ? std::array{"28e17433e2649fc1",
                       "0627a25c480f6d62",
@@ -231,6 +240,15 @@ namespace qcodex::asset_readers::ff25::native {
                 expected_shaders[1] = "48a69560b770c4b8";
                 expected_shaders[2] = "391417021bf41ab0";
             }
+            if (file_forward) {
+                expected_shaders = {two_sided_file_forward ? "3ec188f5e9ad4024" : "1bbe0a06e5cec2b9",
+                    two_sided_file_forward ? "173f8a3e5bec6ea0" : "086852f9a10dcf04",
+                    "08b770416ee9e39b",
+                    "37f54f154b029cdb"};
+            }
+            if (directional_front) {
+                expected_shaders = {"62fc76e00fca120b", "325277f9e034980e", "06adf3049027e559", "37f54f154b029cdb"};
+            }
             for (std::size_t pass = 0; pass < 2u; ++pass) {
                 const auto *technique = pass == 0u ? main : pre;
                 if (!technique || technique->header.bytes.size() != 168u || technique->shaders.size() != 5u ||
@@ -249,7 +267,7 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                 }
                 // 原生 PSO 数值和全部参数声明独立核验；不要求别的 pass、techset 键或原缓存管线对象键相同。
-                const std::uint64_t raster_blend = two_sided_front
+                const std::uint64_t raster_blend = two_sided_front || two_sided_file_forward || directional_front
                     ? (pass == 0u ? 0x0080804300300680ull : 0x0000004000000600ull)
                     : (pass == 0u ? 0x0080804000300681ull : 0x0000004000000601ull);
                 const std::array<std::uint64_t, 3> state{raster_blend, 0x8010ull, 0x0200000000000000ull};
@@ -319,7 +337,7 @@ namespace qcodex::asset_readers::ff25::native {
                 {{8u, 40u}, {85u, 140u}, {86u, 156u}, {87u, 172u}, {88u, 188u}, {89u, 204u}}};
             for (std::size_t n = 0; n < locations.size(); ++n) {
                 fastfile::ByteSpan bytes;
-                const auto offset = locations[n].second - (n == 0u ? 0u : prefix_delta);
+                const auto offset = n == 0u ? locations[n].second : layer_start + locations[n].second - 140u;
                 if (!constant(packet,
                         locations[n].first,
                         offset,
@@ -349,6 +367,98 @@ namespace qcodex::asset_readers::ff25::native {
             const auto bit = [](std::uint32_t value, unsigned int n) {
                 return (value & (1u << n)) != 0u;
             };
+            const bool emissive_forward = two_sided_file_forward && bit(r85[0], 9u);
+            const bool sampled_forward_side = file_forward && bit(r85[0], 17u) && !bit(r85[0], 24u);
+            if (directional_front) {
+                constexpr auto layer_execute = 1u << 12u;
+                constexpr auto direction_image = 1u << 18u;
+                if (r85[1] != (layer_execute | direction_image) || !bit(r85[0], 10u) ||
+                    !bit(r85[0], 13u) || !bit(r85[0], 14u) || !bit(c8[0], 29u) ||
+                    !bit(c8[1], 22u) || bit(c8[0], 27u)) {
+                    return reject("native_character_optical.directional_controls",
+                        "The directional optical reference uses the native file colour, mask, transmission and R84 branches");
+                }
+                for (const auto &[resource, offset] :
+                    std::array<std::pair<std::uint8_t, std::uint32_t>, 2>{{{9u, 56u}, {10u, 72u}}}) {
+                    fastfile::ByteSpan coefficients;
+                    if (!constant(packet, resource, offset, {}, "native_character_optical.directional_lobes",
+                            coefficients, mismatch, failure)) {
+                        return false;
+                    }
+                    if (mismatch) {
+                        return true;
+                    }
+                    for (std::size_t lane = resource == 9u ? 2u : 0u; lane < 4u; ++lane) {
+                        std::uint32_t value;
+                        if (diagnostics::Failure read_failure; !fastfile::u32(coefficients, lane * 4u, value, read_failure)) {
+                            failure = read_failure;
+                            return false;
+                        }
+                        if (!std::isfinite(std::bit_cast<float>(value))) {
+                            return reject("native_character_optical.directional_lobes", "The original lobe coefficient is not finite");
+                        }
+                    }
+                }
+                fastfile::ByteSpan coefficients;
+                if (!constant(packet, 93u, 300u, {}, "native_character_optical.directional_map_weights",
+                        coefficients, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+                std::uint32_t weights;
+                if (diagnostics::Failure read_failure; !fastfile::u32(coefficients, 0u, weights, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                if ((weights & 0x7c00u) == 0x7c00u || ((weights >> 16u) & 0x7c00u) == 0x7c00u) {
+                    return reject("native_character_optical.directional_map_weights", "The native direction map requires finite half coefficients");
+                }
+                std::uint32_t image;
+                if (!texture(packet, 84u, 372u, {}, "native_character_optical.direction_map", image, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            if (emissive_forward && (!bit(c8[3], 13u) || !raw.preview_request->reference_emission)) {
+                return reject("native_character_optical.emission_reference",
+                    "Own optical emission requires the original RG light response and explicit reference gains");
+            }
+            if (file_forward) {
+                // PS3ec1 与 PS1bbe 均按实际 FLAGS10 读取 R74，局部光学使用两段覆盖式。
+                // 这两套程序分别保留原逐绘制倍率和体积依赖。
+                if ((!bit(r85[0], 10u) && !emissive_forward && !sampled_forward_side) ||
+                    (!directional_front && r85[1] != 0x1000u) ||
+                    !packet.uses_model_half_uv_scale() || (r85[0] & ((1u << 15u) | (1u << 18u))) != 0u) {
+                    return reject("native_character_optical.masked_forward_controls",
+                        "Own file optical reference requires verified mask, emission or sampled side controls");
+                }
+                // 当前消费器使用压缩 UV 字。保留可无损转换的原 half-pair、角度和偏移。
+                fastfile::ByteSpan angle_bytes;
+                if (!constant(packet, 95u, layer_start + 144u, 0u, "native_character_optical.masked_forward_angle",
+                        angle_bytes, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+                std::uint32_t angle_word;
+                if (diagnostics::Failure read_failure; !fastfile::u32(angle_bytes, 0u, angle_word, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                const auto x = r85[2] & 65535u;
+                const auto y = r85[2] >> 16u;
+                const auto angle = angle_word >> 16u;
+                if (x == 0u || y == 0u || x >= 0x7c00u || y >= 0x7c00u || angle >= 0x7c00u ||
+                    ((x | y) & 15u) != 0u || (angle & 31u) != 0u) {
+                    return reject("native_character_optical.masked_forward_uv",
+                        "Own finite half-pair UV and angle are outside the lossless optical preview encoding");
+                }
+            }
             // FA7D93／190C20 的首层前移16字节。该控制域内两份原程序各自保留
             // R81 * COLOR.r 覆盖、R77 Ready、R78.a、Source35 RG 和相同的多附件编码。
             // 去掉的前缀 R77 与原 Source130 属于独立场景分支。
@@ -384,7 +494,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("native_character_optical.local_channels",
                     "Own absent colour/normal literal branch is not yet implemented");
             }
-            if (r85[0] & ((1u << 29u) | (1u << 31u))) {
+            if (bit(r85[0], 29u) || (!directional_front && bit(r85[0], 31u))) {
                 return reject("native_character_optical.colour_branch",
                     "Own remapped/nonlinear colour branch is not implemented; basic tint coefficients remain dynamic");
             }
@@ -395,6 +505,10 @@ namespace qcodex::asset_readers::ff25::native {
             const bool chromatic_film = chromatic && r85[0] == 0x0e00e1c0u && r85[1] == 0x1000u && r87[3] == 0x3577u &&
                 c8 == std::array<std::uint32_t, 4>{0x20060102u, 0x00404026u, 0x90000044u, 0x803u};
             auto unsupported_channels = (1u << 9u) | (1u << 15u) | (1u << 16u) | (1u << 17u) | (1u << 18u);
+            if (emissive_forward) {
+                // PS3ec1 %2221–%2253 读取原 R73、R87.y 和两项帧倍率。
+                unsupported_channels &= ~(1u << 9u);
+            }
             if (chromatic_film) {
                 // PS22F25 %2349/%6939/%14136/%14176 消费 R78.b、R87.w 及原色18的 Source36。
                 if (!require_material_code_image(*main, 36u, failure)) {
@@ -402,9 +516,10 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 unsupported_channels &= ~(1u << 15u);
             }
-            // PS32acd 的 FLAGS16 只进入已由厚度 FLAGS14 打开的共同 side 采样门（%2322）。
-            // %2467 的独立位 16 来自 EXEC，不是材质控制字；下方仍拒绝激活该消费者。
-            if (programme == CharacterOpticalProgramme::front && bit(r85[0], 14u)) {
+            // PS3ec1 的 R78 读色 %2319 仅提取 R/B/A；FLAGS16 属于共同采样门。
+            // %2461 来自另一条 EXEC 字，已在原前向控制字中核验为关闭。
+            // PS32acd 的 FLAGS16 也可由已启用的 FLAGS14 覆盖共同采样。
+            if (file_forward || (programme == CharacterOpticalProgramme::front && bit(r85[0], 14u))) {
                 unsupported_channels &= ~(1u << 16u);
             }
             // 两套文件输入都由 R78.r 给出侧响应幅度。第二套关 R77，R74 仍参与当前覆盖。
@@ -414,9 +529,9 @@ namespace qcodex::asset_readers::ff25::native {
             const bool front_constant_side = r85[0] == 0x0f0345c0u &&
                 c8 == std::array<std::uint32_t, 4>{0x00060182u, 0x00004026u, 0x90001fc4u, 0x803u};
             if (!compact_front && programme == CharacterOpticalProgramme::front && r85[1] == 0x1000u &&
-                (front_sampled_side || front_constant_side)) {
-                // 32ACD %2328/%2337 用 FLAGS24 选择 R78.r 或原常量一，再乘 R86.z 高字节。
-                // %2342 来自 R90.w 低半字，零形状进入自身直接光及视向的五次响应。
+                (front_sampled_side || front_constant_side || sampled_forward_side)) {
+                // PS3ec1 %2322/%2331 与 PS32acd %2328/%2337 使用 R78.r 或原常量一及 R86.z 高字节。
+                // 原 R90.w 低半字为零时使用已核验的直接和视向侧响应。
                 fastfile::ByteSpan side_shape;
                 if (!constant(
                         packet, 90u, 220u, {}, "native_character_optical.side_shape", side_shape, mismatch, failure)) {
@@ -478,6 +593,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // 原 log/exp 在 Tx source 的 zero/base phi 后仍消费指数；这里按该真实消费者核域，
             // 不因关闭采样而给未证明的 zero^zero/NaN 数值域默认结果。
+            if (emissive_forward && (!finite_half((r87[1] << 4u) & 32752u) ||
+                !finite_half((r87[1] >> 7u) & 32752u) || !finite_half((r87[1] >> 22u) << 5u))) {
+                return reject("native_character_optical.emission_domain", "Own R87.y emission coefficients must be finite");
+            }
             const auto exponent = (r87[2] >> 7u) & 32752u;
             if (!finite_half(exponent) || exponent == 0u ||
                 (bit(r85[0], 14u) && bit(c8[1], 22u) && !finite_half((r87[2] << 4u) & 32752u))) {
@@ -485,11 +604,13 @@ namespace qcodex::asset_readers::ff25::native {
                     "Own post-source log/exp consumer requires its finite strictly positive exponent and consumed finite thickness gain, including the zero-base arm");
             }
             for (const auto &[resource, offset, active] :
-                std::array<std::tuple<std::uint8_t, std::uint32_t, bool>, 6>{{{71u, 300u, true},
+                std::array<std::tuple<std::uint8_t, std::uint32_t, bool>, 8>{{{71u, 300u, true},
                     {72u, 304u, true},
-                    {74u, 312u, (r85[0] & ((1u << 10u) | (1u << 12u))) != 0u},
+                    {73u, 308u, emissive_forward},
+                    {74u, 312u, bit(r85[0], 10u) || (!file_forward && bit(r85[0], 12u))},
+                    {76u, 320u, file_forward && bit(r85[0], 12u)},
                     {77u, 324u, bit(r85[0], 13u)},
-                    {78u, 328u, bit(r85[0], 14u)},
+                    {78u, 328u, bit(r85[0], 14u) || sampled_forward_side},
                     {81u, 332u, true}}}) {
                 if (!active) {
                     continue;
@@ -497,7 +618,7 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint32_t image;
                 if (!texture(packet,
                         resource,
-                        offset - prefix_delta,
+                        offset - 140u + layer_start,
                         {},
                         "native_character_optical.texture",
                         image,
@@ -545,7 +666,8 @@ namespace qcodex::asset_readers::ff25::native {
             bool allow_inactive_rgb_mfp,
             std::uint32_t inactive_rgb_features = 0u,
             bool allow_authored_side_shape = false,
-            bool allow_tinted_side = false) {
+            bool allow_tinted_side = false,
+            bool animated_atlas = false) {
             mismatch.reset();
             if (raw.gpu.layer_count != 0x1u) {
                 mismatch = CodInputMismatch{
@@ -559,7 +681,8 @@ namespace qcodex::asset_readers::ff25::native {
             if (mismatch) {
                 return true;
             }
-            if (atlas_bytes.size() < 4u || (atlas_bytes[2] != 0x1u || atlas_bytes[3] != 0x1u)) {
+            if (atlas_bytes.size() < 4u || atlas_bytes[2] == 0u || atlas_bytes[3] == 0u ||
+                ((atlas_bytes[2] > 1u || atlas_bytes[3] > 1u) != animated_atlas)) {
                 mismatch = CodInputMismatch{
                     "match.constants.atlas", "Native input differs from the implemented program branch", {}};
                 return true;
@@ -801,6 +924,7 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint32_t layers = 1u;
                 bool draw_transform = false;
                 std::uint32_t projection_mask_offset = 0u;
+                bool verify_draw_record_binding = false;
             };
             constexpr SourceLayout verified[] = {
                 {140u,
@@ -869,7 +993,52 @@ namespace qcodex::asset_readers::ff25::native {
                 {140u, 204u, 14u, 20u, 87u, "4afaa4847fa320d5", "086852f9a10dcf04"},
                 {140u, 204u, 14u, 20u, 87u, "23c3da21fede8976", "173f8a3e5bec6ea0"},
                 {140u, 204u, 14u, 20u, 104u, "31d96bdc7d362eaa", "034b9b4e5cc56a9d", true},
-                {140u, 204u, 14u, 20u, 104u, "1d69d00cf88ba258", "034b9b4e5cc56a9d", true},
+                // 这四个前向 PS 在 C8.Y5 与 Source24 低字节掩码 6 同时满足时进入场景合成。
+                {.first_layer = 140u,
+                    .stride = 204u,
+                    .constants = 14u,
+                    .textures = 20u,
+                    .argument_count = 104u,
+                    .pixel = "1d69d00cf88ba258",
+                    .vertex = "034b9b4e5cc56a9d",
+                    .optical = true,
+                    .verify_draw_record_binding = true},
+                {.first_layer = 140u,
+                    .stride = 204u,
+                    .constants = 14u,
+                    .textures = 20u,
+                    .argument_count = 104u,
+                    .pixel = "3ec188f5e9ad4024",
+                    .vertex = "173f8a3e5bec6ea0",
+                    .optical = true,
+                    .verify_draw_record_binding = true},
+                {.first_layer = 140u,
+                    .stride = 204u,
+                    .constants = 14u,
+                    .textures = 20u,
+                    .argument_count = 104u,
+                    .pixel = "1bbe0a06e5cec2b9",
+                    .vertex = "086852f9a10dcf04",
+                    .optical = true,
+                    .verify_draw_record_binding = true},
+                {.first_layer = 140u,
+                    .stride = 204u,
+                    .constants = 14u,
+                    .textures = 20u,
+                    .argument_count = 104u,
+                    .pixel = "2000a2fa098dc773",
+                    .vertex = "325277f9e034980e",
+                    .optical = true,
+                    .verify_draw_record_binding = true},
+                // PS1baed 的 %286–%293 也以同样的原生字段决定色合成，其自身包少一个前缀常量。
+                {.first_layer = 124u,
+                    .stride = 204u,
+                    .constants = 13u,
+                    .textures = 20u,
+                    .argument_count = 86u,
+                    .pixel = "1baed78b6afff94e",
+                    .vertex = "086852f9a10dcf04",
+                    .verify_draw_record_binding = true},
                 {.first_layer = 140u,
                     .stride = 204u,
                     .constants = 34u,
@@ -1018,16 +1187,15 @@ namespace qcodex::asset_readers::ff25::native {
             if (!material_pass_arguments(*main, arguments, failure)) {
                 return false;
             }
-            if (shape->projection_mask_offset != 0u) {
-                const auto binds_code_buffer = [&](std::uint16_t source, std::uint8_t stages) {
-                    return std::ranges::any_of(arguments, [&](const NativePassArgument &argument) {
-                        return argument.kind == 6u && argument.stage_mask == stages && argument.source == source &&
-                            argument.destination == source && argument.metadata == std::array<std::uint8_t, 2>{7u, 1u};
-                    });
-                };
-                if (!binds_code_buffer(20u, 2u) || !binds_code_buffer(24u, 3u)) {
-                    return true;
-                }
+            const auto binds_code_buffer = [&](std::uint16_t source, std::uint8_t stages) {
+                return std::ranges::any_of(arguments, [&](const NativePassArgument &argument) {
+                    return argument.kind == 6u && argument.stage_mask == stages && argument.source == source &&
+                        argument.destination == source && argument.metadata == std::array<std::uint8_t, 2>{7u, 1u};
+                });
+            };
+            if ((shape->projection_mask_offset != 0u && (!binds_code_buffer(20u, 2u) || !binds_code_buffer(24u, 3u))) ||
+                (shape->verify_draw_record_binding && (!binds_code_buffer(42u, 3u) || !binds_code_buffer(24u, 3u)))) {
+                return true;
             }
             fastfile::ByteSpan prefix;
             if (!packet.file_constant(8u, prefix, failure, 40u)) {
@@ -1097,8 +1265,11 @@ namespace qcodex::asset_readers::ff25::native {
                 std::string detail;
                 if (scene_composition_enabled) {
                     // PS0876D8 %345 和 PS95D376 %348 等源程序以 C8.Y5 和 Source24 flags1/2 选择场景合成。
-                    detail = "Original prefix.Y5 selects a scene composition controlled by the Source24 "
-                             "draw-record flags. The current reference lacks that record and its scene inputs";
+                    detail = shape->verify_draw_record_binding
+                        ? "Original prefix.Y5 allows scene composition when the Source24 draw-record low byte has both "
+                          "bits in mask 0x06 set. The current reference lacks that record and its scene inputs"
+                        : "Original prefix.Y5 selects a scene composition controlled by the Source24 draw-record flags. "
+                          "The current reference lacks that record and its scene inputs";
                 }
                 if (draw_decal_enabled) {
                     // PS0876D8 %4255/%4266 等源程序开启 R18@120，再用 Source24 选择 t20 的 48 字节行。
@@ -1144,12 +1315,22 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         /** @brief 核对 Source24 场景合成之外的文件局部参考及其实际原生阶段。 */
+        /** @brief 已核验的普通模型局部表面输出。 */
+        enum class ModelLocalLayerOutput { side, screen_mfp, four_layer_screen_mfp, masked_mfp, emission, directional_emission };
+
         bool qualify_model_local_side_contract(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
-            bool screen_mfp,
+            ModelLocalLayerOutput output,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
             mismatch.reset();
+            const bool masked = output == ModelLocalLayerOutput::masked_mfp;
+            const bool directional = output == ModelLocalLayerOutput::directional_emission;
+            const bool emission = output == ModelLocalLayerOutput::emission || directional;
+            const bool four_layer_mfp = output == ModelLocalLayerOutput::four_layer_screen_mfp;
+            const bool screen_mfp = masked || four_layer_mfp || output == ModelLocalLayerOutput::screen_mfp ||
+                (output == ModelLocalLayerOutput::emission && raw.gpu.layer_count == 2u);
+            constexpr std::uint32_t emission_enabled = 1u << 9u;
             const auto reject = [&](std::string gate, std::string detail) {
                 mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
                 return true;
@@ -1173,20 +1354,86 @@ namespace qcodex::asset_readers::ff25::native {
                 std::uint32_t prefix_y_variation = 0u;
                 std::uint32_t base_flags_variation = 0u;
                 std::uint32_t third_flags = 0u;
+                std::uint32_t later_flags_variation = 0u;
+                std::uint32_t fourth_flags = 0u;
+                bool masked = false;
+                bool inactive_tail = false;
             };
             static constexpr Source sources[] = {
-                {{0x00060080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0241c0u, 0u, 236u,
-                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // PS5ce1 与 VS4cb8 不读取 C8.X2；侧向仍由首层原始 FLAGS17 控制。
+                {.prefix = {0x00060080u, 0x4026u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0241c0u,
+                    .later_flags = 0u,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .prefix_x_variation = 1u << 2u},
                 {{0x00040084u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                {{0x00040080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0u, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // %2242 固定首层权重。FLAGS10 不开启后层遮罩，侧向输入仍按 FLAGS17／24 选择。
+                {{0x00060082u, 0x4026u, 0x93005fc0u, 3u}, 0x0f0245c0u, 0u, 236u,
                     "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
                 // PS5ce1 的 C8.Z31/W0/W1 只影响各自由 Y25–27 启用的额外采样。
                 // 该单层原关闭这三条分支，VS4cb8 的局部坐标保持 C8.Z22。
                 {{0x00040080u, 0x4026u, 0x13005fc0u, 0u}, 0x0e0341c0u, 0u, 236u,
                     "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
-                {{0x00040082u, 0x4026u, 0x93005fc0u, 3u}, 0x0f0341c0u, 0u, 236u,
-                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // PS5ce1 的 X17 选择已实现的 MFP 峰值归一化。原色与 VS 无 X1 消费者。
+                {.prefix = {0x00040080u, 0x4026u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0f0341c0u,
+                    .later_flags = 0u,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .prefix_x_variation = (1u << 17u) | (1u << 1u)},
                 {{0x00040080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0x2e0345cau, 236u,
                     "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // C8.Y5 只启用 Source24 场景合成。双层 colour2／aux2 均由文件局部输入决定。
+                {.prefix = {0x00040080u, 0x4006u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345cau,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .prefix_y_variation = 1u << 5u},
+                // 后层保留原 FLAGS31 非线性色或 colour1 乘色，权重沿原 R97。
+                {{0x00040080u, 0x4026u, 0x93005fc0u, 3u}, 0x0e0341c0u, 0x8e0345cau, 236u,
+                    "5ce1fe622e39b8d0", "4cb81e6ec06f0a4e"},
+                // 后层原 colour0/1 分别线性折叠及乘色，均保留 R90 遮罩、R97 门控和 aux2。
+                {.prefix = {0x00040080u, 0x4026u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c8u,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .prefix_x_variation = 1u << 1u,
+                    .later_flags_variation = 1u},
+                // 第三层原非线性色、colour2 与 aux1 各自折叠，MFP16 未启用。
+                {.prefix = {0x00040084u, 0x4026u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345cau,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .third_flags = 0x8f0041c6u},
+                // 两个后层均按 colour2 折叠；第二层保留 aux0，第三层使用 aux2。
+                {.prefix = {0x00040080u, 0x4026u, 0x93005fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c2u,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .third_flags = 0x0f0041cau},
+                // 裁切 VS46ae 的 X21 关闭时输出常量 1；该来源 X27 置位，
+                // 与工作台已支持的强制覆盖权重一致。%2243 固定首层颜色折叠为 0。
+                {.prefix = {0x08060080u, 0x0800403eu, 0x93005fc0u, 3u},
+                    .base_flags = 0x0f0045c1u,
+                    .later_flags = 0u,
+                    .first_layer = 236u,
+                    .ps = "5ce1fe622e39b8d0",
+                    .vs = "4cb81e6ec06f0a4e",
+                    .masked = true},
                 // PS5ce1 %2246 跳过后层 colour3，辅助折叠仍执行。第三层按原 colour2/aux1 折叠。
                 {.prefix = {0x00040080u, 0x4006u, 0x93005fc0u, 3u},
                     .base_flags = 0x0e0341c0u,
@@ -1196,14 +1443,118 @@ namespace qcodex::asset_readers::ff25::native {
                     .vs = "4cb81e6ec06f0a4e",
                     .prefix_y_variation = 0x20u,
                     .third_flags = 0x030041c6u},
-                // PS23c3 %2098–%2107 按 FLAGS24 选择原 R78 RGB 或 G；Source24 场景边仍独立。
+                // PS78b3 的 %641–%2798 与 PS5ce1 的局部材质图一致。次层 FLAGS7 关闭颜色，
+                // 原 R88 的 NOG 和 R97 的门控参与辅助折叠，原帧合成仍独立报告。
+                {{0x00060080u, 0x4826u, 0x93005fc0u, 3u}, 0x0e0241c0u, 0x0f000146u, 236u,
+                    "78b3a45534b17161", "6f83b7b8c6d49ab2"},
+                // PS2d1e 的前缀少一条常量。%1993 按当前层取 R78，%2000–%2005 按 FLAGS24
+                // 选择 RGB 或 G，%2144 固定首层权重；各场景输入仍由原通道独立消费。
+                {{0x00040080u, 0x0820u, 0x82001fc0u, 3u}, 0x0e0341c0u, 0u, 124u,
+                    "2d1e7c4f7ebfcd76", "173f8a3e5bec6ea0"},
+                {.prefix = {0x00060080u, 0x0820u, 0x82001fc0u, 3u},
+                    .base_flags = 0x0f0041c0u,
+                    .later_flags = 0u,
+                    .first_layer = 124u,
+                    .ps = "2d1e7c4f7ebfcd76",
+                    .vs = "173f8a3e5bec6ea0",
+                    .base_flags_variation = 0x10000u},
+                // PS1baed %2000–%2006 读取 R78.g。第二层使用原 COLOR 与 R97，
+                // colour0/aux1 分别折叠颜色和 NOG，首层覆盖 %2601 仍取一。
+                {{0x00040080u, 4u, 0x82001fc0u, 3u}, 0x0e0341c0u, 0x0f0041c4u, 124u,
+                    "1baed78b6afff94e", "086852f9a10dcf04"},
+                // PS23c3 %2088 跳过未启用的侧向采样；FLAGS12 用真实 R76 染色遮罩。
+                {{0x00060080u, 0x4826u, 0x92001fc0u, 3u}, 0x0f0041c0u, 0u, 140u,
+                    "23c3da21fede8976", "173f8a3e5bec6ea0"},
+                // %1993–%2025 消费原 R73 和发光倍率。此原单层保留不透明覆盖与零 MFP。
+                {{0x00060080u, 0x4826u, 0x92001fc0u, 3u}, 0x0f0041c0u | emission_enabled, 0u, 140u,
+                    "23c3da21fede8976", "173f8a3e5bec6ea0"},
+                {.prefix = {0x00060080u, 0x4826u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0241c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .base_flags_variation = 0x01001000u},
+                // FLAGS16/17 独立启用 MFP 与侧向；%2098–%2107 按 FLAGS24 选择原 R78 RGB 或 G。
+                // %2242 固定首层权重，FLAGS10 的后层遮罩不参与此处，原不透明预通道也不采 R74。
+                {.prefix = {0x00040080u, 0x4826u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0141c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .base_flags_variation = 0x01020400u},
+                // 后层使用非线性颜色和 aux1 光泽；FLAGS17 清除使 R90.w 的侧向系数不参与折叠。
+                {{0x00040080u, 0x4826u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x8f0041c6u, 140u,
+                    "23c3da21fede8976", "173f8a3e5bec6ea0"},
+                // PS23c3 的首层读取 R78，后三层的 selector4 依次走原顶点 G/B/A。
+                // %2415–%2445 以各层 R97/R113/R129 门控折叠 NOG，后层 MFP 与颜色关闭。
+                {.prefix = {0x00040080u, 0x4826u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0f000146u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .third_flags = 0x0f000146u,
+                    .fourth_flags = 0x0f000146u},
+                // PS23c3 %829–%833 在 EXEC12 判断前读取后层门控，关闭的第二层不参与折叠。
                 {.prefix = {0x00040080u, 0x4826u, 0x92001fc0u, 3u},
                     .base_flags = 0x0e0341c0u,
                     .later_flags = 0u,
                     .first_layer = 140u,
                     .ps = "23c3da21fede8976",
                     .vs = "173f8a3e5bec6ea0",
-                    .base_flags_variation = 0x01000000u},
+                    .inactive_tail = true},
+                // 首层只保留侧向，第二层按原顶点权重、R90/R97 和 R94 合成扩散。
+                // Y27 的额外采样在 %4266 之后，依赖有效的原生场景投影。
+                {{0x00040090u, 0x08004826u, 0x92001fc0u, 3u}, 0x0e0241c0u, 0x0e0345c0u, 140u,
+                    "23c3da21fede8976", "173f8a3e5bec6ea0"},
+                // PS23c3 %2242 固定首层局部权重，FLAGS10 不生效。原色及预通道均不消费 X2。
+                // FLAGS17 启用侧向响应；FLAGS24 置位时 R78.r／b 的侧向调制为一。
+                // 独立预通道仍消费 X27 所选的 COLOR。
+                {.prefix = {0x00040080u, 0x483eu, 0x92001fc0u, 3u},
+                    .base_flags = 0x0f0041c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .prefix_x_variation = 0x08020016u,
+                    .prefix_y_variation = 0x08000000u,
+                    .base_flags_variation = (1u << 17u) | (1u << 16u) | (1u << 10u),
+                    .masked = true},
+                // X27 清除时后层保持原顶点权重。FLAGS31 的颜色和 aux1 光泽各自折叠。
+                {.prefix = {0x00040084u, 0x483eu, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0345c0u,
+                    .later_flags = 0x8e0341c4u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .masked = true},
+                // 首层保留独立的 PS62b2 覆盖 UV，第二层按原 colour1/aux2 折叠。
+                {.prefix = {0x00040084u, 0x483eu, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0345c0u,
+                    .later_flags = 0x0f0141c9u,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .masked = true},
+                // 首层 FLAGS18 通过 %2115–%2118 读取原 R78.b 和 R86.w，按请求保留默认视图。
+                {.prefix = {0x00040080u, 0x483eu, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0745c0u,
+                    .later_flags = 0x8e0345cau,
+                    .first_layer = 140u,
+                    .ps = "23c3da21fede8976",
+                    .vs = "173f8a3e5bec6ea0",
+                    .masked = true},
+                // PS7410 的额外 R78.a 与 R77 传输分别受 FLAGS14、FLAGS13 控制。
+                // 当前单层关闭传输和 MFP；沿自身 FLAGS17 保留 R78 侧向，独立预通道仍用 R74。
+                {.prefix = {0x00060082u, 0x483eu, 0x92001fc2u, 3u},
+                    .base_flags = 0x0e0245c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "7410c81d47e7e4ef",
+                    .vs = "325277f9e034980e",
+                    .masked = true},
                 {{0x20060080u, 0x4026u, 0x92001fc2u, 3u}, 0x0e0341c0u, 0u, 140u,
                     "4957d198c025d493", "034b9b4e5cc56a9d"},
                 // PS4957 的局部层按 FLAGS24 选 R78 的 RGB 膜厚；C8.X29 清零保留独立的运行期投影域。
@@ -1212,21 +1563,141 @@ namespace qcodex::asset_readers::ff25::native {
                 // PS4afaa %2092 只消费 R78 RGB；MFP16、侧向17、RGB24 独立。
                 // C8.X17 控制局部 MFP 峰值归一化，Y5 只选原 Source24 场景合成。
                 // 原 PS 与 VS086852 对其余已观察的 X 变位没有局部或顶点消费者。
+                // %2835–%2836 的 X29 仅跳过独立的原帧投影。
                 // Y27 只参与 Source24 提供有效投影索引后的额外图像选择。
+                // FLAGS8 关闭时使用常量法线。%787/%1579 使首层绕过 FLAGS10 的权重遮罩。
+                // FLAGS9 清零时 %1993 后跳过发光，FLAGS20 的原帧增益不进入局部结果。
                 {.prefix = {0x00000080u, 0x4006u, 0x92001fc0u, 3u},
-                    .base_flags = 0x0e0041c0u,
+                    .base_flags = 0x0e0040c0u,
                     .later_flags = 0u,
                     .first_layer = 140u,
                     .ps = "4afaa4847fa320d5",
                     .vs = "086852f9a10dcf04",
-                    .prefix_x_variation = 0x00060016u,
+                    .prefix_x_variation = 0x2006001eu,
                     .prefix_y_variation = 0x08000020u,
-                    .base_flags_variation = 0x01030000u},
+                    .base_flags_variation = 0x01131500u},
+                // PS4afaa %2116–%2119 以首层 R78.b 和 R86.w 生成两路逆反射。
+                // 后两层分别用原 colour2／aux1 与 colour2／aux2 权重。
+                {.prefix = {0x00040080u, 0x4026u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0741c0u,
+                    .later_flags = 0x8f0041c6u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .third_flags = 0x0e0345cau},
+                // PS4afaa 首层 %1994 读 R73，%2098 读 RGB MFP。后层仍做 colour0/aux1，
+                // FLAGS9 为零使 %2250 的发光权重为零，保留首层发光。
+                {{0x00060080u, 0x4026u, 0x92001fc0u, 3u}, 0x0f1343c0u, 0x0f1041c4u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // 单层 FLAGS10 使用首层权重；FLAGS20 以显式工作台倍率计算 R73 发光。
+                {{0x00060082u, 0x4026u, 0x92001fc0u, 3u}, 0x0f1047c0u, 0u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // PS4afaa 的后层关闭颜色、MFP 与侧向响应，按 selector4 选择各自顶点权重。
+                // 三个附加层的 aux1 都沿 %2415–%2446 使用原乘积优先的光泽折叠。
+                {.prefix = {0x00060080u, 0x4026u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0241c0u,
+                    .later_flags = 0x0f000146u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .third_flags = 0x0f000146u,
+                    .fourth_flags = 0x0f000146u},
+                // PS4afaa 的 X17 保留首层峰值归一化，三个附加层独立保留 aux1。
+                {.prefix = {0x00020080u, 0x4026u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0f0341c0u,
+                    .later_flags = 0x03004144u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .third_flags = 0x03004144u,
+                    .fourth_flags = 0x03004144u},
+                // PS4afaa %1874–%1932 对首层同样使用原 R88 重映射；FLAGS12 独立接入 R76.r。
+                {.prefix = {0x00040080u, 0x4026u, 0x92001fc0u, 3u},
+                    .base_flags = 0x2e0341c0u,
+                    .later_flags = 0u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x10u,
+                    .prefix_y_variation = 0x08000000u,
+                    .base_flags_variation = 0x1000u},
                 // Z6–12 只在原投影分支取用；FLAGS8/9 清零保留无贴图法线和无发光边。
                 {{0x00060082u, 0x4026u, 0x92000000u, 3u}, 0x0f1040c0u, 0u, 140u,
                     "4afaa4847fa320d5", "086852f9a10dcf04"},
                 // PS4afaa 双层 colour2/aux2 与 PS5ce1 使用同一循环，材质地址前移 96 字节。
-                {{0x00040090u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0e0345cau, 140u,
+                // 后层 FLAGS29 保留 %1874–%1932 的原色重映射。X4 无局部颜色或顶点消费者。
+                {.prefix = {0x00040080u, 0x4006u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345cau,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x14u,
+                    .prefix_y_variation = 0x20u,
+                    .later_flags_variation = 0x20000000u},
+                // PS4afaa 首层保留标量 R78 侧向与扩散，后层 aux1 沿 %2415–%2446 的原光泽折叠。
+                {{0x00040080u, 0x4006u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0e0345c6u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // 二层 colour2 使用原权重，独立 aux0 保留同一层的法线、AO 与光泽折叠。
+                {.prefix = {0x00040080u, 0x4006u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c2u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04"},
+                // 紧凑三层依次执行 aux0 和 aux2。第二层 FLAGS31 独立选择非线性颜色。
+                // 第三层 FLAGS14 进入 R110 取样块；FLAGS15–18 清零使采样结果不进入局部折叠。
+                {.prefix = {0x00040080u, 0x4006u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c2u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x10u,
+                    .prefix_y_variation = 0x20u,
+                    .third_flags = 0x0f0041cau,
+                    .later_flags_variation = 0x80000000u},
+                // PS4afaa %1934–%1967：第二层 FLAGS31 沿原非线性颜色分支。
+                {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x8e0345cau, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // PS4afaa %2285–%2298 的 colour1 按原权重乘色。当前 FLAGS9 关闭发光折叠，
+                // FLAGS20 的原帧倍率随发光断开。FLAGS29 选择 %1874–%1932 的第二层原色重映射。
+                {.prefix = {0x00040080u, 0x4026u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c9u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x6u,
+                    .base_flags_variation = 0x00100000u,
+                    .later_flags_variation = 0x20100000u},
+                // PS4afaa %2251–%2283：colour0 以原权重线性折叠颜色和反射率。
+                // 首层 FLAGS24 独立保留 R78 的 RGB 或标量膜厚。
+                {.prefix = {0x00040080u, 0x4006u, 0x92001fc0u, 3u},
+                    .base_flags = 0x0e0341c0u,
+                    .later_flags = 0x0e0345c8u,
+                    .first_layer = 140u,
+                    .ps = "4afaa4847fa320d5",
+                    .vs = "086852f9a10dcf04",
+                    .prefix_x_variation = 0x2u,
+                    .prefix_y_variation = 0x20u,
+                    .base_flags_variation = 0x01000000u},
+                // PS0612 %1996–%2028 使用原 R73，%2163–%2210 使用原 R84，后层折叠 NOG。
+                {{0x00060080u, 0x4826u, 0x90005fc0u, 3u}, 0x0e0243c0u, 0x8f000146u, 252u,
+                    "06129af23f17d7c2", "6f83b7b8c6d49ab2"},
+                // PS02b8 %2316–%2347 在首层原色基础上折叠后层 NOG、AO 及乘积优先的光泽。
+                {{0x00060080u, 0x20u, 0x83005fc0u, 3u}, 0x0f0241c0u, 0x03004144u, 220u,
+                    "02b84ea345bc9cb8", "4cb81e6ec06f0a4e"},
+                // PS4afaa %2425–%2446 的 aux1 使用乘积优先的有理光泽折叠。
+                {{0x00040084u, 0x4026u, 0x92001fc0u, 3u}, 0x0f0341c0u, 0x0e0345c6u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // %2090 在后层 FLAGS14–18 全清时直接跳过 R94；aux1 的无输出通道保留前层。
+                {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0f0141c0u, 0x0f000146u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // %1874–%1932 和 %2072–%2081 独立重映射原色及 NOG 光泽，继续使用原权重折叠。
+                {{0x00040084u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x6f0341c7u, 140u,
+                    "4afaa4847fa320d5", "086852f9a10dcf04"},
+                {{0x00040084u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x6f0145c0u, 140u,
                     "4afaa4847fa320d5", "086852f9a10dcf04"},
                 // FLAGS21 读取第二套 UV；FLAGS8 与 aux 分支决定后层法线是否进入局部合成。
                 {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0f2045c0u, 140u,
@@ -1235,17 +1706,34 @@ namespace qcodex::asset_readers::ff25::native {
                     "4afaa4847fa320d5", "086852f9a10dcf04"},
                 {{0x00040080u, 0x4026u, 0x92001fc0u, 3u}, 0x0e0341c0u, 0x0f2045ccu, 140u,
                     "4afaa4847fa320d5", "086852f9a10dcf04"},
+                // PS7f5f 首层 R78 经 %2112–%2132 选择 RGB MFP。R11/R12 四格覆盖另需 Source27。
+                // 双层 %3324/%3395–%3398 只将后层 R88 法线按原权重加到前层。
+                {{0x00040082u, 0x4026u, 0x90031fc2u, 3u}, 0x0f0141c0u, 0x03004147u, 164u,
+                    "7f5f59eccb6896e6", "2a1cd1fbebde889f"},
+                {{0x20040080u, 0x4026u, 0x90039fc2u, 3u}, 0x0f0341c0u, 0u, 164u,
+                    "7f5f59eccb6896e6", "2a1cd1fbebde889f"},
             };
             const auto &layout = raw.gpu_layout;
             const auto layers = raw.gpu.layer_count;
+            const bool short_prefix = layout && layout->first_layer_offset == 124u;
+            const bool object_frame_atlas = screen_mfp && !emission && !masked && layout &&
+                layout->first_layer_offset == 164u && layout->prefix_textures_offset == 120u &&
+                packet.uses_model_half_uv_scale();
+            const bool two_layer_side = layout && layout->first_layer_offset == 220u && layers == 2u &&
+                output == ModelLocalLayerOutput::side;
+            const auto stride = directional ? 208u : 204u;
+            const auto layer_textures = directional ? 12u : 11u;
             if (!layout || layout->matches_header != true || raw.gpu.flags != 0u ||
-                (layout->first_layer_offset != 140u && layout->first_layer_offset != 236u) ||
-                layers < 1u || layers > 3u || layout->layer_count != layers ||
+                (directional ? layout->first_layer_offset != 252u || layers != 2u
+                             : (!short_prefix && !two_layer_side && !object_frame_atlas && layout->first_layer_offset != 140u &&
+                                    layout->first_layer_offset != 236u)) ||
+                layers < 1u || layers > (screen_mfp && !four_layer_mfp ? 3u : 4u) ||
+                (four_layer_mfp && layers != 4u) || layout->layer_count != layers ||
                 layout->prefix_constants_offset != 40u ||
-                layout->prefix_textures_offset + 36u != layout->first_layer_offset ||
-                layout->layer_stride != 204u || layout->total_bytes != layout->first_layer_offset + 204u * layers ||
-                raw.gpu.constant_binding_count != (layout->first_layer_offset == 236u ? 10u : 4u) + 10u * layers ||
-                raw.gpu.texture_binding_count != 9u + 11u * layers) {
+                layout->prefix_textures_offset + (object_frame_atlas ? 44u : 36u) != layout->first_layer_offset ||
+                layout->layer_stride != stride || layout->total_bytes != layout->first_layer_offset + stride * layers ||
+                raw.gpu.constant_binding_count != (layout->prefix_textures_offset - 40u) / 16u + 10u * layers ||
+                raw.gpu.texture_binding_count != (object_frame_atlas ? 11u : 9u) + layer_textures * layers) {
                 return reject("native_model_local_side.layout", "Own static model packet differs");
             }
             fastfile::ByteSpan prefix, controls;
@@ -1254,7 +1742,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::array<std::uint32_t, 4> words;
-            std::uint32_t layer_flags, layer_execution, later_flags = 0u, third_flags = 0u;
+            std::array<std::uint32_t, 4> layer_flags{};
+            std::uint32_t layer_execution;
             diagnostics::Failure decode_failure;
             for (std::size_t lane = 0; lane < words.size(); ++lane) {
                 if (!fastfile::u32(prefix, lane * 4u, words[lane], decode_failure)) {
@@ -1262,25 +1751,18 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
             }
-            if (!fastfile::u32(controls, 0u, layer_flags, decode_failure) ||
+            if (!fastfile::u32(controls, 0u, layer_flags[0], decode_failure) ||
                 !fastfile::u32(controls, 4u, layer_execution, decode_failure)) {
                 failure = decode_failure;
                 return false;
             }
-            if (layers >= 2u) {
-                if (!packet.runtime_constant(96u, layout->first_layer_offset + 204u, controls, failure)) {
+            for (std::uint32_t layer = 1u; layer < layers; ++layer) {
+                const auto resource = static_cast<std::uint8_t>(85u + 11u * layer);
+                const auto offset = layout->first_layer_offset + stride * layer;
+                if (!packet.runtime_constant(resource, offset, controls, failure)) {
                     return false;
                 }
-                if (!fastfile::u32(controls, 0u, later_flags, decode_failure)) {
-                    failure = decode_failure;
-                    return false;
-                }
-            }
-            if (layers == 3u) {
-                if (!packet.runtime_constant(107u, layout->first_layer_offset + 408u, controls, failure)) {
-                    return false;
-                }
-                if (!fastfile::u32(controls, 0u, third_flags, decode_failure)) {
+                if (!fastfile::u32(controls, 0u, layer_flags[layer], decode_failure)) {
                     failure = decode_failure;
                     return false;
                 }
@@ -1288,14 +1770,20 @@ namespace qcodex::asset_readers::ff25::native {
             // PS5ce1 的 %342/%2718 与同族主通道在局部分支跳过外部合成。
             // 保留原 C8.Y5，并按文件控制字选择标量/RGB MFP 和层混合。
             const auto source = std::ranges::find_if(sources, [&](const Source &item) {
-                return item.prefix[0] == (words[0] & ~item.prefix_x_variation) &&
+                return item.masked == masked && ((item.base_flags & emission_enabled) != 0u) == emission &&
+                    item.prefix[0] == (words[0] & ~item.prefix_x_variation) &&
                     item.prefix[1] == (words[1] & ~item.prefix_y_variation) && item.prefix[2] == words[2] &&
-                    item.prefix[3] == words[3] && item.base_flags == (layer_flags & ~item.base_flags_variation) &&
-                    item.later_flags == later_flags && item.third_flags == third_flags &&
+                    item.prefix[3] == words[3] && item.base_flags == (layer_flags[0] & ~item.base_flags_variation) &&
+                    item.later_flags == (layer_flags[1] & ~item.later_flags_variation) &&
+                    item.third_flags == layer_flags[2] && item.fourth_flags == layer_flags[3] &&
                     item.first_layer == layout->first_layer_offset &&
-                    1u + (item.later_flags != 0u) + (item.third_flags != 0u) == layers;
+                    1u + (item.later_flags != 0u) + (item.third_flags != 0u) + (item.fourth_flags != 0u) +
+                        item.inactive_tail == layers;
             });
-            if (source == std::end(sources) || screen_mfp != ((layer_flags & 0x10000u) != 0u)) {
+            const bool has_mfp = std::ranges::any_of(layer_flags, [](std::uint32_t flags) {
+                return (flags & 0x10000u) != 0u;
+            });
+            if (source == std::end(sources) || (!masked && screen_mfp != has_mfp)) {
                 return reject("native_model_local_side.controls",
                     "Native layer requires an unimplemented input in the local reference");
             }
@@ -1315,18 +1803,43 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const bool extended_prefix = source->first_layer == 236u;
-            if (colour_ps != source->ps || colour_vs != source->vs || depth_ps != "699d37ff36a14907" ||
-                depth_vs != (extended_prefix ? "278e7bb48f86b331" : "2e3f807ae8bc2ff8")) {
-                return reject("native_model_local_side.stages", "Own colour or opaque prepass pair differs");
+            const bool extended_depth = extended_prefix || two_layer_side || directional;
+            const auto opaque_depth_pixel = directional || object_frame_atlas ? "594b1e5773b8c32b" : "699d37ff36a14907";
+            const auto depth_pixel =
+                masked ? (extended_prefix ? "757e944a90ca36c7" : "62b2b54d791d3d3c") : opaque_depth_pixel;
+            const auto depth_vertex = masked ? (extended_prefix ? "46ae4fefb1e71ce4" : "723e2118080080f4")
+                                             : (extended_depth ? "278e7bb48f86b331" : "2e3f807ae8bc2ff8");
+            if (colour_ps != source->ps || colour_vs != source->vs || depth_ps != depth_pixel ||
+                depth_vs != depth_vertex) {
+                return reject("native_model_local_side.stages", "Own colour or prepass pair differs");
             }
             NativePassArguments arguments;
             if (!material_pass_arguments(*colour, arguments, failure)) {
                 return false;
             }
-            if (arguments.size() != (extended_prefix ? 86u : 87u)) {
+            const auto shared_argument_count = (extended_prefix || short_prefix || directional) ? 86u : 87u;
+            const auto colour_count = object_frame_atlas ? 88u : two_layer_side ? 85u : shared_argument_count;
+            if (arguments.size() != colour_count) {
                 return reject("native_model_local_side.arguments", "Own colour argument count differs");
             }
-            if (source->ps == "4afaa4847fa320d5" || source->ps == "5ce1fe622e39b8d0") {
+            if ((output == ModelLocalLayerOutput::side && layers == 2u) || directional || object_frame_atlas ||
+                (short_prefix && layers == 2u)) {
+                NativePassArguments depth_arguments;
+                NativePassState colour_state, depth_state;
+                if (!material_pass_arguments(*depth, depth_arguments, failure) ||
+                    !material_pass_state(*colour, colour_state, failure) ||
+                    !material_pass_state(*depth, depth_state, failure)) {
+                    return false;
+                }
+                if (depth_arguments.size() != 18u || colour_state.blend != "opaque" || !colour_state.depth_test ||
+                    colour_state.depth_write || depth_state.blend != "opaque" || !depth_state.depth_test ||
+                    !depth_state.depth_write || colour_state.two_sided != depth_state.two_sided) {
+                    return reject("native_model_local_side.coverage", "Own layered colour/depth pair differs");
+                }
+            }
+            if (emission || short_prefix || two_layer_side || object_frame_atlas || source->ps == "4afaa4847fa320d5" ||
+                source->ps == "5ce1fe622e39b8d0" || source->ps == "78b3a45534b17161" ||
+                source->ps == "7410c81d47e7e4ef") {
                 const auto buffer = [&](std::uint8_t stage, std::uint16_t index) {
                     return std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
                         return argument.kind == 6u && argument.stage_mask == stage &&
@@ -1338,7 +1851,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject("native_model_local_side.buffers", "Own projection, draw or material source differs");
                 }
             }
-            if (screen_mfp) {
+            if (screen_mfp || (emission && !directional)) {
                 const auto publication = [&](std::uint16_t destination, std::uint16_t index) {
                     return std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
                         return argument.kind == 7u && argument.stage_mask == 2u &&
@@ -1351,22 +1864,6 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             return require_material_code_image(*colour, 35u, failure);
-        }
-
-        /** @brief 准备当前普通模型文件局部单层侧向材质。 */
-        bool qualify_model_local_side_reference(const material_evidence::MaterialSnapshot &raw,
-            const MaterialPacket &packet,
-            std::span<const std::uint32_t> formats,
-            std::optional<CodInputMismatch> &mismatch,
-            MaterialError &failure) {
-            if (!qualify_model_local_side_contract(raw, packet, false, mismatch, failure)) {
-                return false;
-            }
-            if (mismatch) {
-                return true;
-            }
-            return qualify_unit_side(raw, packet, formats, mismatch, failure, raw.gpu_layout->first_layer_offset,
-                true, 0x120100u);
         }
 
         /** @brief 接入 SP572 独立的原生侧形状，保留该程序原单层和精确 VS 资格。 */
@@ -2163,7 +2660,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure,
             std::uint32_t first_layer,
-            bool model_sampled_side_shape = false) {
+            bool model_sampled_side_shape = false,
+            bool file_local_atlas = false) {
             mismatch = source_local_mfp_request_mismatch(raw);
             if (mismatch) {
                 return true;
@@ -2189,7 +2687,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = decode_failure;
                 return false;
             }
-            if ((prefix_z & 0x20000u) != 0u) {
+            if ((prefix_z & 0x20000u) != 0u && !file_local_atlas) {
                 return reject("match.constants.side_mfp_atlas",
                     "The own source enables its separate R12 normal/AO atlas, outside this primary-frame MFP path");
             }
@@ -2227,14 +2725,19 @@ namespace qcodex::asset_readers::ff25::native {
             // bit12 选择原 R76 红通道。bit20 只在此分支关闭的 bit9 发光内选择帧倍率（%1647/%1649）。
             const bool sampled_shape = model_sampled_side_shape && words[0] == 0x0e0341c0u &&
                 words[1] == 0x00081000u;
-            if ((words[0] & 0x10000u) == 0u || (words[0] & ~0x01131400u) != 0x0e0041c0u ||
+            // 模型参考入口已核验 +140、原生阶段和 PS4afaa 的首层重映射字。
+            const auto allowed_flags = model_sampled_side_shape && first_layer == 140u ? 0x21131400u : 0x01131400u;
+            if ((words[0] & 0x10000u) == 0u || (words[0] & ~allowed_flags) != 0x0e0041c0u ||
                 (words[1] != 0x1000u && !sampled_shape) ||
                 !material_unit_layer_uv_scale(packet, words[2]) || words[3] != 0u) {
                 return reject("match.constants.side_mfp_controls",
                     "The own MFP domain requires the unit base, enabled MFP and independently verified scalar/RGB side choices and optional native R76 tint mask; other source operations remain unsupported");
             }
+            // PS7f5f %1731–%1732/%2138–%2144 在形状取样位清零时使用原低半字。
+            // 共享侧向输出已有这个形状输入，限制为有限的非负 half。
+            const bool static_side_shape = side[3] == 0u || (file_local_atlas && side[3] < 0x7c00u);
             if ((atlas[0] & 0xffff0000u) != 0x01010000u || (uv[1] & 0xffff0000u) != 0u || uv[2] != 0u ||
-                uv[3] != 0x3c003c00u || side[3] != 0u || parallax[0] != 0u) {
+                uv[3] != 0x3c003c00u || !static_side_shape || parallax[0] != 0u) {
                 return reject("match.constants.side_mfp_sampling",
                     "The own source requires static primary UV, a single atlas cell and no parallax/side-shape override");
             }
@@ -2260,16 +2763,23 @@ namespace qcodex::asset_readers::ff25::native {
             return qualify_side_mfp_unit(raw, packet, mismatch, failure, 236u);
         }
 
+        /** @brief 局部发光程序已实现的额外 UV 输入。 */
+        enum class LayerUvOffset { none, displacement_image, view_direction };
+
         /** @brief 核双层 colour2/aux0-2 屏幕扩散的原始图像和对应 UV 编码。
          * @note 真实参数按原字段读取。单位 NOG 区间保证原 product-first G-fit 分母为正；
          *       不按人物键、techset 键或当前颜色系数授予资格，不构造原生帧/实例状态。
          */
-        bool qualify_side_mfp_layered_source(const material_evidence::MaterialSnapshot &raw,
+        bool qualify_layered_side_source(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure,
-            bool model_half_uv) {
-            mismatch = source_local_mfp_request_mismatch(raw);
+            bool model_half_uv,
+            bool screen_mfp = true,
+            LayerUvOffset uv_offset = LayerUvOffset::none,
+            bool allow_inactive_tail = false,
+            std::uint32_t model_layer_capacity = 3u) {
+            mismatch = screen_mfp ? source_local_mfp_request_mismatch(raw) : std::nullopt;
             if (mismatch) {
                 return true;
             }
@@ -2277,17 +2787,35 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
                 return true;
             };
-            const bool compact_model = model_half_uv && raw.gpu_layout && raw.gpu_layout->first_layer_offset == 140u;
-            const auto first_layer = compact_model ? 140u : 236u;
+            const bool displaced_emission = uv_offset == LayerUvOffset::displacement_image;
+            const auto layout_start = raw.gpu_layout ? raw.gpu_layout->first_layer_offset : 0u;
+            const bool short_model = model_half_uv && screen_mfp && layout_start == 124u;
+            // 已由原阶段、文件请求和实际控制字核验的 PS7f5f 文件局部输入。
+            const bool file_local_atlas = model_half_uv && screen_mfp && layout_start == 164u;
+            const bool compact_model = model_half_uv && (layout_start == 140u || short_model || file_local_atlas);
+            const bool long_side_model = model_half_uv && !screen_mfp && layout_start == 220u;
+            const bool extended_side_model = model_half_uv && !screen_mfp && layout_start == 236u;
+            const bool directional_model = model_half_uv && !screen_mfp && layout_start == 252u;
+            const auto first_layer =
+                compact_model || long_side_model || directional_model || displaced_emission ? layout_start : 236u;
+            const auto stride = directional_model ? 208u : 204u;
+            const auto layer_textures = directional_model ? 12u : 11u;
+            const auto prefix_textures_offset = first_layer - (file_local_atlas ? 44u : displaced_emission ? 40u : 36u);
+            const auto prefix_constants = (prefix_textures_offset - 40u) / 16u;
             const auto layers = raw.gpu.layer_count;
-            const bool extended_three = model_half_uv && !compact_model && layers == 3u;
+            const bool supported_layers = screen_mfp ? layers == 2u ||
+                    (model_half_uv && layers > 2u && layers <= model_layer_capacity)
+                                                     : (compact_model && layers == 4u) ||
+                    ((long_side_model || extended_side_model || directional_model) && layers == 2u);
             if (!raw.gpu_layout || raw.gpu_layout->matches_header != true || raw.gpu.flags != 0u ||
-                (layers != 2u && !extended_three) ||
-                raw.gpu.constant_binding_count != (compact_model ? 4u : 10u) + 10u * layers ||
-                raw.gpu.texture_binding_count != 9u + 11u * layers || raw.gpu_layout->first_layer_offset != first_layer ||
-                raw.gpu_layout->layer_stride != 204u || raw.gpu_layout->total_bytes != first_layer + 204u * layers ||
+                !supported_layers ||
+                raw.gpu.constant_binding_count != prefix_constants + 10u * layers ||
+                raw.gpu.texture_binding_count != (file_local_atlas ? 11u : displaced_emission ? 10u : 9u) +
+                    layer_textures * layers ||
+                raw.gpu_layout->first_layer_offset != first_layer || raw.gpu_layout->layer_stride != stride ||
+                raw.gpu_layout->total_bytes != first_layer + stride * layers ||
                 raw.gpu_layout->prefix_constants_offset != 40u ||
-                raw.gpu_layout->prefix_textures_offset != first_layer - 36u ||
+                raw.gpu_layout->prefix_textures_offset != prefix_textures_offset ||
                 (model_half_uv && !packet.uses_model_half_uv_scale())) {
                 return reject("native_side_mfp_two.layout",
                     "Own layered source requires the original prefix, layer bindings and stride204");
@@ -2304,7 +2832,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = decode_failure;
                 return false;
             }
-            if ((prefix_z & 0x20000u) != 0u) {
+            if ((prefix_z & 0x20000u) != 0u && !file_local_atlas) {
                 return reject("native_side_mfp_two.normal_atlas",
                     "The separate R12 normal/AO atlas is not part of this primary-frame screen response");
             }
@@ -2314,7 +2842,7 @@ namespace qcodex::asset_readers::ff25::native {
                     fastfile::ByteSpan bytes;
                     if (!constant(packet,
                             static_cast<std::uint8_t>(85u + 11u * layer + row),
-                            first_layer + 204u * layer + 16u * row,
+                            first_layer + stride * layer + 16u * row,
                             layer,
                             "native_side_mfp_two.layer",
                             bytes,
@@ -2336,14 +2864,29 @@ namespace qcodex::asset_readers::ff25::native {
                 const auto &words = rows[0];
                 const auto &atlas = rows[1];
                 const auto &uv = rows[4];
-                // 三层源已在调用方核验 PS5ce1 和全部 FLAGS。本处继续核验每层执行字和绑定。
+                if (allow_inactive_tail && layer > 0u && layer + 1u == layers && words[0] == 0u && words[1] == 0u) {
+                    // 该尾层仅声明并读取原门控，之后由 EXEC12 跳过。
+                    std::uint32_t gate_image;
+                    return texture(packet,
+                        static_cast<std::uint8_t>(81u + 16u * layer),
+                        first_layer + 192u + stride * layer,
+                        layer,
+                        "native_side_mfp_two.inactive_tail_gate",
+                        gate_image,
+                        mismatch,
+                        failure);
+                }
+                // 模型参考已在调用方按原生阶段逐层核验 FLAGS。PS45a0 仍在此核验其条件。
                 const auto auxiliary_mode = (words[0] >> 2u) & 3u;
-                const bool secondary_colour =
-                    compact_model && (words[0] & ~0x10cu) == 0x0f2044c0u;
-                const bool features = layer == 0u ? (words[0] & ~0xa1030400u) == 0x0e0041c0u
-                    : extended_three || secondary_colour ||
-                        (auxiliary_mode <= 2u && (words[0] & ~0xa183040cu) == 0x0e0041c2u);
-                if (!features || words[1] != (layer == 0u ? 0x1000u : 0x01c01000u)) {
+                const bool features = model_half_uv ||
+                    (layer == 0u ? (words[0] & ~0xa1030400u) == 0x0e0041c0u
+                                 : auxiliary_mode <= 2u && (words[0] & ~0xa183040cu) == 0x0e0041c2u);
+                const auto base_execution = directional_model ? 0x41000u : 0x1000u;
+                constexpr std::uint32_t view_offset_bit = 1u << 8u;
+                const bool view_offset_layer = uv_offset == LayerUvOffset::view_direction && layer == 1u;
+                const auto later_execution = displaced_emission && layer == 2u ? 0x01c01003u
+                    : 0x01c01000u | (view_offset_layer ? view_offset_bit : 0u);
+                if (!features || words[1] != (layer == 0u ? base_execution : later_execution)) {
                     if (layer > 0u) {
                         if (!inspect_layer_entity_overrides(raw, packet, mismatch, failure)) {
                             return false;
@@ -2374,16 +2917,39 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject("native_side_mfp_two.gloss_domain",
                         "The product-first rational gloss fold requires the proved finite unit NOG interval: byte gain plus bias must not exceed255");
                 }
-                if ((atlas[0] & 0xffff0000u) != 0x01010000u || (uv[1] & 0xffff0000u) != 0u || uv[2] != 0u ||
-                    uv[3] != 0x3c003c00u || rows[5][3] != 0u || rows[6][0] != 0u) {
+                const bool time_driven_layer = displaced_emission && layer == 1u;
+                const bool valid_rates = time_driven_layer
+                    ? finite_half(uv[1] >> 16u) && finite_half(uv[2] & 65535u) && finite_half(uv[2] >> 16u)
+                    : (uv[1] & 0xffff0000u) == 0u && uv[2] == 0u;
+                const auto view_scale = rows[6][0];
+                const bool valid_view_scale = view_offset_layer
+                    ? (view_scale >> 16u) == 0u && finite_half(view_scale) && (view_scale & 0x7fffu) != 0u
+                    : view_scale == 0u;
+                // 已核验的后层 8f0041c6 关闭侧向折叠，R90.w 的原半字不供本地输出。
+                const bool inactive_side_shape = model_half_uv && layer != 0u && words[0] == 0x8f0041c6u &&
+                    rows[5][3] == 0x00003800u;
+                if ((atlas[0] & 0xffff0000u) != 0x01010000u || !valid_rates || uv[3] != 0x3c003c00u ||
+                    (rows[5][3] != 0u && !inactive_side_shape) || !valid_view_scale) {
                     return reject("native_side_mfp_two.sampling",
-                        "Own response requires single-cell primary UV with no scroll/spin, parallax or side-shape override; authored scale/angle/tint remain dynamic");
+                        "The native layer requires single-cell UV, qualified rates and the declared offset inputs");
+                }
+                if (view_offset_layer && (words[0] & (1u << 16u)) != 0u && (atlas[2] & 0x00ff0000u) != 0u) {
+                    return reject("native_model.view_emission_mfp",
+                        "This view-offset contract requires the original zero second-layer MFP gain");
+                }
+                if ((words[0] & 0x40000000u) != 0u &&
+                    (!finite_half(uv[0] & 65535u) || !finite_half(uv[0] >> 16u) || !finite_half(uv[1] & 65535u))) {
+                    return reject("native_side_mfp_two.gloss_remap", "Own NOG gloss remap requires finite half inputs");
+                }
+                if ((words[0] & 0x40000u) != 0u && !finite_half((atlas[3] >> 22u) << 5u)) {
+                    return reject("native_side_mfp_two.retro_gain", "Own retro response requires a finite native gain");
                 }
                 std::uint32_t image;
-                // 原 R78/R94 声明独立于当前 MFP/amount 系数；零系数不伪造默认图。
-                if (!texture(packet,
+                // 这些原程序通过 FLAGS14–18 选择取样块，零系数仍核验启用路径的图源。
+                if (((!compact_model && !extended_side_model) || (words[0] & 0x7c000u) != 0u) &&
+                    !texture(packet,
                         static_cast<std::uint8_t>(78u + 16u * layer),
-                        first_layer + 188u + 204u * layer,
+                        first_layer + 188u + stride * layer,
                         layer,
                         "native_side_mfp_two.side_mfp",
                         image,
@@ -2395,7 +2961,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return true;
                 }
                 if (layer != 0u &&
-                    !texture(packet, static_cast<std::uint8_t>(81u + 16u * layer), first_layer + 192u + 204u * layer,
+                    !texture(packet, static_cast<std::uint8_t>(81u + 16u * layer), first_layer + 192u + stride * layer,
                         layer, "native_side_mfp_two.eager_gate", image, mismatch, failure)) {
                     return false;
                 }
@@ -2406,13 +2972,32 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
+        /** @brief 准备已核验普通模型的单层及多层文件局部侧向响应。 */
+        bool qualify_model_local_side_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(raw, packet, ModelLocalLayerOutput::side, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (raw.gpu.layer_count > 1u) {
+                return qualify_layered_side_source(raw, packet, mismatch, failure, true, false);
+            }
+            return qualify_unit_side(raw, packet, formats, mismatch, failure, raw.gpu_layout->first_layer_offset,
+                true, 0x120500u, false, true);
+        }
+
         /** @brief 以 PS45a0 的压缩 UV 字核验原双层侧向响应。 */
         bool qualify_side_mfp_two_screen(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
-            return qualify_side_mfp_layered_source(raw, packet, mismatch, failure, false);
+            return qualify_layered_side_source(raw, packet, mismatch, failure, false);
         }
 
         /** @brief 当前普通模型局部参考保留原生膜厚、散射和实际层混合。 */
@@ -2421,16 +3006,378 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
-            if (!qualify_model_local_side_contract(raw, packet, true, mismatch, failure)) {
+            if (!qualify_model_local_side_contract(raw, packet, ModelLocalLayerOutput::screen_mfp, mismatch, failure)) {
                 return false;
             }
             if (mismatch) {
                 return true;
             }
             if (raw.gpu.layer_count > 1u) {
-                return qualify_side_mfp_layered_source(raw, packet, mismatch, failure, true);
+                return qualify_layered_side_source(raw, packet, mismatch, failure, true, true, LayerUvOffset::none, true);
             }
-            return qualify_side_mfp_unit(raw, packet, mismatch, failure, raw.gpu_layout->first_layer_offset, true);
+            const auto first_layer = raw.gpu_layout->first_layer_offset;
+            return qualify_side_mfp_unit(raw, packet, mismatch, failure, first_layer, true, first_layer == 164u);
+        }
+
+        /** @brief 核验四个实际活动层的普通模型扩散与原始门控。 */
+        bool qualify_model_local_four_mfp_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(raw, packet, ModelLocalLayerOutput::four_layer_screen_mfp, mismatch,
+                    failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            return qualify_layered_side_source(raw, packet, mismatch, failure, true, true, LayerUvOffset::none, false, 4u);
+        }
+
+        /** @brief 核验普通模型首层方向与发光，第二层按原 authored UV 合成 NOG。 */
+        bool qualify_model_local_directional_emission_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(
+                    raw, packet, ModelLocalLayerOutput::directional_emission, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (!raw.preview_request->reference_emission) {
+                mismatch = CodInputMismatch{"native_model.reference_emission",
+                    "Explicit model workbench emission gains are unavailable", {}};
+                return true;
+            }
+            if (!qualify_layered_side_source(raw, packet, mismatch, failure, true, false)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            std::uint32_t image;
+            const auto first = raw.gpu_layout->first_layer_offset;
+            if (!texture(packet, 73u, first + 168u, 0u, "native_model.directional_emission", image, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            return texture(packet, 84u, first + 200u, 0u, "native_model.directional_image", image, mismatch, failure);
+        }
+
+        /** @brief 核验首层发光、对应局部层和不透明伴随阶段。 */
+        bool qualify_model_local_emission_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch = source_local_mfp_request_mismatch(raw);
+            if (mismatch) {
+                return true;
+            }
+            if (!qualify_model_local_side_contract(raw, packet, ModelLocalLayerOutput::emission, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (!raw.preview_request->reference_emission) {
+                mismatch = CodInputMismatch{"native_model.reference_emission",
+                    "The workbench reference must supply its own emission gains", {}};
+                return true;
+            }
+            constexpr auto unit_emission_flags = (1u << 9u) | (1u << 10u) | (1u << 20u);
+            const bool layers_qualified = raw.gpu.layer_count == 2u
+                ? qualify_layered_side_source(raw, packet, mismatch, failure, true)
+                : qualify_unit_side(raw, packet, formats, mismatch, failure,
+                      raw.gpu_layout->first_layer_offset, true, unit_emission_flags);
+            if (!layers_qualified) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            std::uint32_t emission_image;
+            return texture(packet, 73u, 308u, 0u, "native_model.emission_image", emission_image, mismatch, failure);
+        }
+
+        /** @brief 准备原局部层和独立 R74 裁切图，保留已核验布局的首层顶点覆盖来源。 */
+        bool qualify_model_masked_mfp_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            if (!qualify_model_local_side_contract(raw, packet, ModelLocalLayerOutput::masked_mfp, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            const auto first_layer = static_cast<std::uint32_t>(raw.gpu_layout->first_layer_offset);
+            // PS62b2 和 PS757e 只用 R89.w 的中心伸缩，独立于颜色层 +8 的比例。
+            // 两者相对材质层读取同一静态域，仍保留原逐样本偏移的帧限制。
+            fastfile::ByteSpan depth_uv;
+            if (!constant(packet, 89u, first_layer + 64u, 0u, "native_model_masked.depth_uv", depth_uv,
+                    mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            std::uint32_t spin, scroll, depth_stretch;
+            if (diagnostics::Failure read_failure; !fastfile::u32(depth_uv, 4u, spin, read_failure) ||
+                !fastfile::u32(depth_uv, 8u, scroll, read_failure) ||
+                !fastfile::u32(depth_uv, 12u, depth_stretch, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            const auto stretch_x = depth_stretch & 65535u;
+            const auto stretch_y = depth_stretch >> 16u;
+            if ((spin >> 16u) != 0u || scroll != 0u || stretch_x == 0u || stretch_x >= 0x7c00u ||
+                stretch_y == 0u || stretch_y >= 0x7c00u) {
+                mismatch = CodInputMismatch{"native_model_masked.depth_uv",
+                    "Native depth mask requires finite positive static UV stretch", {}};
+                return true;
+            }
+            std::uint32_t mask_image;
+            if (!texture(packet, 74u, first_layer + 172u, 0u,
+                    "native_model_masked.prepass_mask", mask_image, mismatch, failure)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (raw.gpu.layer_count > 1u) {
+                return qualify_layered_side_source(raw, packet, mismatch, failure, true);
+            }
+            fastfile::ByteSpan controls;
+            if (!packet.runtime_constant(85u, first_layer, controls, failure)) {
+                return false;
+            }
+            std::uint32_t flags;
+            if (diagnostics::Failure decode_failure; !fastfile::u32(controls, 0u, flags, decode_failure)) {
+                failure = decode_failure;
+                return false;
+            }
+            if ((flags & 0x10000u) != 0u) {
+                return qualify_side_mfp_unit(raw, packet, mismatch, failure, first_layer, true);
+            }
+            return qualify_unit_side(raw, packet, formats, mismatch, failure, first_layer, true, 0x120501u);
+        }
+
+        /** @brief 核验原生不透明层、第二层位移与可选第三层高度发光。 */
+        bool qualify_model_displaced_emission_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            const auto reject = [&](std::string gate, std::string detail) {
+                mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
+                return true;
+            };
+            const bool height_layer = raw.gpu.layer_count == 3u;
+            const auto first_layer = height_layer ? 192u : 160u;
+            constexpr auto stride = 204u;
+            if (!raw.gpu_layout || (!height_layer && raw.gpu.layer_count != 2u) ||
+                raw.gpu_layout->first_layer_offset != first_layer || !packet.uses_model_half_uv_scale() ||
+                !raw.preview_request || !raw.preview_request->reference_emission) {
+                return reject("native_model_displaced.layout",
+                    "The selected native source requires its 204-byte layers and an explicit emission reference");
+            }
+            if (!qualify_layered_side_source(raw, packet, mismatch, failure, true, true, LayerUvOffset::displacement_image)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+
+            const material_evidence::Technique *colour = nullptr, *depth = nullptr;
+            std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
+            NativePassArguments colour_arguments, depth_arguments;
+            NativePassState colour_state, depth_state;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
+                !material_shader_key(colour, "ps", colour_ps, failure) ||
+                !material_shader_key(colour, "vs", colour_vs, failure) ||
+                !material_shader_key(depth, "ps", depth_ps, failure) ||
+                !material_shader_key(depth, "vs", depth_vs, failure) ||
+                !material_pass_arguments(*colour, colour_arguments, failure) ||
+                !material_pass_arguments(*depth, depth_arguments, failure) ||
+                !material_pass_state(*colour, colour_state, failure) || !material_pass_state(*depth, depth_state, failure)) {
+                return false;
+            }
+            if (colour_ps != (height_layer ? "09c0b14fb982b8a0" : "2b7fe1b578ba4e2d") ||
+                colour_vs != "173f8a3e5bec6ea0" ||
+                depth_ps != (height_layer ? "32ea4904ebe5d59d" : "594b1e5773b8c32b") ||
+                depth_vs != (height_layer ? "36317a645fbf811c" : "2e3f807ae8bc2ff8") ||
+                colour_arguments.size() != 87u || depth_arguments.size() != 18u ||
+                colour_state.blend != "opaque" || depth_state.blend != "opaque" || !colour_state.depth_test ||
+                !depth_state.depth_test || colour_state.depth_write || !depth_state.depth_write ||
+                colour_state.two_sided != depth_state.two_sided) {
+                return reject("native_model_displaced.passes", "The original colour or depth stage differs");
+            }
+            const auto argument = [&](std::uint8_t kind, std::uint8_t stage, std::uint16_t destination,
+                                      std::uint16_t source, std::array<std::uint8_t, 2> metadata) {
+                return std::ranges::count_if(colour_arguments, [&](const NativePassArgument &row) {
+                    return row.kind == kind && row.stage_mask == stage && row.destination == destination &&
+                        row.source == source && row.metadata == metadata;
+                }) == 1;
+            };
+            if (!argument(6u, 3u, 8u, 8u, {5u, 1u}) || !argument(6u, 3u, 24u, 24u, {7u, 1u}) ||
+                !argument(6u, 3u, 42u, 42u, {7u, 1u}) || !argument(7u, 2u, 6u, 226u, {2u, 5u}) ||
+                !argument(7u, 2u, 7u, 228u, {2u, 5u})) {
+                return reject("native_model_displaced.arguments", "The original source or diffusion outputs differ");
+            }
+
+            fastfile::ByteSpan prefix, base, second;
+            std::uint32_t prefix_x, prefix_y, prefix_z, base_flags, second_flags;
+            if (!packet.runtime_constant(8u, 40u, prefix, failure) ||
+                !packet.runtime_constant(85u, first_layer, base, failure) ||
+                !packet.runtime_constant(96u, first_layer + stride, second, failure)) {
+                return false;
+            }
+            if (diagnostics::Failure read_failure; !fastfile::u32(prefix, 0u, prefix_x, read_failure) ||
+                !fastfile::u32(prefix, 4u, prefix_y, read_failure) || !fastfile::u32(prefix, 8u, prefix_z, read_failure) ||
+                !fastfile::u32(base, 0u, base_flags, read_failure) ||
+                !fastfile::u32(second, 0u, second_flags, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            if (prefix_x != 0x00040080u || prefix_y != (height_layer ? 0x00104826u : 0x00004826u) ||
+                prefix_z != 0x90001fc0u || base_flags != 0x0f1143c0u || second_flags != 0x0f104240u) {
+                return reject("native_model_displaced.controls",
+                    "The original prefix, first-layer inputs or second-layer emission interpolation differs");
+            }
+            for (std::uint32_t layer = 0u; layer < raw.gpu.layer_count; layer += 2u) {
+                fastfile::ByteSpan displacement;
+                std::uint32_t strength;
+                if (!packet.runtime_constant(static_cast<std::uint8_t>(92u + 11u * layer),
+                        first_layer + stride * layer + 112u, displacement, failure)) {
+                    return false;
+                }
+                if (diagnostics::Failure read_failure; !fastfile::u32(displacement, 8u, strength, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                if ((strength & 0x7fffffffu) != 0u) {
+                    return reject("native_model_displaced.displacement",
+                        "The first or third layer enables a displacement outside the implemented source path");
+                }
+            }
+            std::uint32_t image;
+            for (auto [resource, offset] : std::array<std::pair<std::uint8_t, std::uint32_t>, 3>{
+                     {{0u, first_layer - 40u}, {73u, first_layer + 168u}, {89u, first_layer + stride + 168u}}}) {
+                if (!texture(packet, resource, offset, {}, "native_model_displaced.image", image, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            if (height_layer) {
+                const auto third = first_layer + 2u * stride;
+                fastfile::ByteSpan controls, height;
+                std::uint32_t flags, shape;
+                if (!packet.runtime_constant(107u, third, controls, failure) ||
+                    !packet.runtime_constant(108u, third + 16u, height, failure)) {
+                    return false;
+                }
+                if (diagnostics::Failure read_failure; !fastfile::u32(controls, 0u, flags, read_failure) ||
+                    !fastfile::u32(height, 12u, shape, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                // PS09c0 %1062-%1067 use two nonnegative packed halves in the height ramp and signed-bit power fit.
+                const auto width = (shape << 4u) & 32752u;
+                const auto exponent = (shape >> 7u) & 32752u;
+                if (flags != 0x0f104240u || width == 0u || width > 0x3c00u ||
+                    exponent == 0u || exponent > 0x3c00u) {
+                    return reject("native_model_displaced.height", "The third-layer emission or height ramp differs");
+                }
+                if (!texture(packet, 105u, third + 168u, {}, "native_model_displaced.third_emission", image, mismatch,
+                        failure) ||
+                    (!mismatch && !texture(packet, 114u, third + 196u, {}, "native_model_displaced.height_image",
+                        image, mismatch, failure))) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            return require_material_code_image(*colour, 35u, failure);
+        }
+
+        /** @brief 从已选原生材质核验双层发光、主 UV 视向偏移和独立深度状态。 */
+        bool qualify_model_view_emission_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch = source_local_mfp_request_mismatch(raw);
+            if (mismatch) {
+                return true;
+            }
+            if (!raw.gpu_layout || raw.gpu.layer_count != 2u || !raw.preview_request->reference_emission) {
+                mismatch = CodInputMismatch{"native_model.view_emission_layout",
+                    "The view-dependent emission programme requires two native layers and explicit reference gains", {}};
+                return true;
+            }
+            if (!qualify_layered_side_source(raw, packet, mismatch, failure, true, true, LayerUvOffset::view_direction)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+
+            for (std::uint32_t layer = 0; layer < 2u; ++layer) {
+                fastfile::ByteSpan controls;
+                if (!packet.scoped_constant(static_cast<std::uint8_t>(85u + 11u * layer), layer, controls, failure)) {
+                    return false;
+                }
+                std::uint32_t flags;
+                if (diagnostics::Failure decode_failure; !fastfile::u32(controls, 0, flags, decode_failure)) {
+                    failure = decode_failure;
+                    return false;
+                }
+                // 保留原顶点权重与插值折叠，并按各通道启用位读取其原生图槽。
+                constexpr std::uint32_t emission = 1u << 9u;
+                constexpr std::uint32_t base_colour = 1u << 7u;
+                constexpr std::uint32_t supported = (7u << 4u) | base_colour | (1u << 8u) | emission |
+                    (1u << 14u) | (3u << 16u) | (1u << 20u) | (7u << 25u);
+                const auto required = emission | (layer == 0u ? base_colour : 0u);
+                if ((flags & ~supported) != 0u || (flags & required) != required) {
+                    mismatch = CodInputMismatch{"native_model.view_emission_controls",
+                        "The native layer enables consumers outside the verified local emission fold", {}};
+                    return true;
+                }
+                const auto emission_resource = static_cast<std::uint8_t>(73u + 16u * layer);
+                std::uint32_t image;
+                if (!texture(packet, emission_resource, {}, layer, "native_model.view_emission_image",
+                        image, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            const material_evidence::Technique *colour = nullptr, *depth = nullptr;
+            NativePassState colour_state, depth_state;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
+                !material_pass_state(*colour, colour_state, failure) || !material_pass_state(*depth, depth_state, failure)) {
+                return false;
+            }
+            if (colour_state.blend != "opaque" || depth_state.blend != "opaque" ||
+                !colour_state.depth_test || !depth_state.depth_test || colour_state.depth_write ||
+                !depth_state.depth_write || colour_state.two_sided != depth_state.two_sided) {
+                mismatch = CodInputMismatch{"native_model.view_emission_coverage",
+                    "The paired native passes must use the opaque color and depth contract", {}};
+                return true;
+            }
+            return require_material_code_image(*colour, 35u, failure);
         }
 
         bool qualify_record_1(const material_evidence::MaterialSnapshot &raw,
@@ -2555,7 +3502,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure,
-            std::uint32_t unused_later_execution_bits) {
+            std::uint32_t unused_later_execution_bits,
+            std::uint32_t unused_base_flags = 0u) {
             mismatch.reset();
             if (raw.gpu.layer_count != 0x2u) {
                 mismatch = CodInputMismatch{
@@ -2624,7 +3572,7 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = l0_local_decode_failure;
                 return false;
             }
-            if ((l0_local_word & 0x50200a01u) != 0u) {
+            if ((l0_local_word & (0x50200a01u & ~unused_base_flags)) != 0u) {
                 mismatch = CodInputMismatch{
                     "match.constants.l0_local", std::format("Native word = {:#010x}", l0_local_word), {}};
                 return true;
@@ -4957,11 +5905,13 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = scale_angle_decode_failure;
                 return false;
             }
-            const auto sx = (scale_angle_word << 4u) & 32752u;
-            const auto sy = (scale_angle_word >> 7u) & 32752u;
-            const auto angle = (scale_angle_word >> 22u) << 5u;
+            const bool half_scale = packet.uses_model_half_uv_scale();
+            const auto sx = half_scale ? scale_angle_word & 65535u : (scale_angle_word << 4u) & 32752u;
+            const auto sy = half_scale ? scale_angle_word >> 16u : (scale_angle_word >> 7u) & 32752u;
+            const auto angle = half_scale ? 0u : (scale_angle_word >> 22u) << 5u;
             if ((!film && !material_unit_layer_uv_scale(packet, scale_angle_word)) ||
-                (film && (sx == 0u || sy == 0u || !finite_half(sx) || !finite_half(sy) || !finite_half(angle)))) {
+                (film && (sx == 0u || sy == 0u || sx >= 0x8000u || sy >= 0x8000u ||
+                    !finite_half(sx) || !finite_half(sy) || !finite_half(angle)))) {
                 mismatch = CodInputMismatch{
                     "match.constants.scale_angle", std::format("Native word = {:#010x}", scale_angle_word), {}};
                 return true;
@@ -5068,6 +6018,189 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             return qualify_covered_source(raw, packet, formats, mismatch, failure, false, true);
         }
+        /** @brief 核对两种局部薄膜响应共用的普通模型参考请求。 */
+        bool is_local_film_reference(const material_evidence::MaterialSnapshot &raw) {
+            return raw.preview_request && is_ordinary_model_draw_request(*raw.preview_request) &&
+                raw.preview_request->material_policy == "ff25.qcodex.source-local-material/1" && !raw.spline_reference &&
+                raw.preview_request->retro_view &&
+                raw.preview_request->retro_view->policy == "ff25.qcodex.unscoped-model-view/1" &&
+                raw.preview_request->retro_view->selection == material_evidence::PreviewRetroSelection::inactive &&
+                raw.preview_request->retro_view->raise_authored_colour == false;
+        }
+
+        /** @brief 核对 PS1baed 的短前缀单层、原始薄膜输入与不透明深度阶段。 */
+        bool qualify_opaque_film_short_prefix(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch.reset();
+            const auto reject = [&](std::string gate, std::string detail) {
+                mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
+                return true;
+            };
+            if (!is_local_film_reference(raw)) {
+                return reject("opaque_film.source_context", "Own film requires the ordinary source-local reference");
+            }
+            if (!raw.gpu_layout || !packet.uses_model_half_uv_scale() || raw.gpu.flags != 0u ||
+                raw.gpu.layer_count != 1u || raw.gpu.constant_binding_count != 13u ||
+                raw.gpu.texture_binding_count != 20u || raw.gpu.layer_constant_binding_count != 10u ||
+                raw.gpu.layer_texture_binding_count != 11u || raw.gpu_layout->total_bytes != 328u ||
+                raw.gpu_layout->prefix_textures_offset != 88u || raw.gpu_layout->first_layer_offset != 124u ||
+                raw.gpu_layout->layer_stride != 204u) {
+                return reject("opaque_film.layout", "Own complete 13C/20T short-prefix layout differs");
+            }
+            const auto read_words = [&](std::uint8_t resource, std::uint32_t offset, std::array<std::uint32_t, 4> &out) {
+                fastfile::ByteSpan bytes;
+                if (!packet.file_constant(resource, bytes, failure, offset)) {
+                    return false;
+                }
+                for (std::size_t lane = 0; lane < out.size(); ++lane) {
+                    diagnostics::Failure decode_failure;
+                    if (!fastfile::u32(bytes, lane * 4u, out[lane], decode_failure)) {
+                        failure = decode_failure;
+                        return false;
+                    }
+                }
+                return true;
+            };
+            std::array<std::uint32_t, 4> prefix, controls, atlas, film, uv, angle;
+            if (!read_words(8u, 40u, prefix) || !read_words(85u, 124u, controls) ||
+                !read_words(86u, 140u, atlas) || !read_words(87u, 156u, film) ||
+                !read_words(89u, 188u, uv) || !read_words(95u, 268u, angle)) {
+                return false;
+            }
+            // %739/%1818/%2145 以第 0 层跳过局部权重遮罩，C8.X[9:7]=1 在 %2601 取得常量一。
+            constexpr auto layer_weight_mask = 1u << 10u;
+            constexpr auto layer_active = 1u << 12u;
+            if (((prefix[0] >> 7u) & 7u) != 1u || (prefix[1] & ~0x20u) != 0u ||
+                (prefix[2] & 0x20000u) != 0u || (controls[0] & ~layer_weight_mask) != 0x0e00c1c0u ||
+                controls[1] != layer_active) {
+                return reject("opaque_film.layer_controls",
+                    "Own primary surface, unit coverage or independent film controls differ");
+            }
+            if (!material_unit_layer_uv_scale(packet, controls[2]) || controls[3] != 0u ||
+                (atlas[0] >> 16u) != 0x0101u || (uv[1] >> 16u) != 0u || uv[2] != 0u ||
+                uv[3] != 0x3c003c00u || (angle[0] >> 16u) != 0u) {
+                return reject("opaque_film.primary_uv", "Own static primary UV inputs differ");
+            }
+            if ((film[3] & 0x7c00u) == 0x7c00u || ((film[3] >> 16u) & 0x7c00u) == 0x7c00u) {
+                return reject("opaque_film.coefficients", "Own film scale and bias require finite binary16 values");
+            }
+
+            const material_evidence::Technique *colour = nullptr, *depth = nullptr;
+            std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
+            NativePassState colour_state, depth_state;
+            NativePassArguments colour_arguments, depth_arguments;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
+                !material_shader_key(colour, "ps", colour_ps, failure) ||
+                !material_shader_key(colour, "vs", colour_vs, failure) ||
+                !material_shader_key(depth, "ps", depth_ps, failure) || !material_shader_key(depth, "vs", depth_vs, failure) ||
+                !material_pass_state(*colour, colour_state, failure) || !material_pass_state(*depth, depth_state, failure) ||
+                !material_pass_arguments(*colour, colour_arguments, failure) ||
+                !material_pass_arguments(*depth, depth_arguments, failure)) {
+                return false;
+            }
+            if (colour_ps != "1baed78b6afff94e" || colour_vs != "086852f9a10dcf04" ||
+                depth_ps != "699d37ff36a14907" || depth_vs != "2e3f807ae8bc2ff8" ||
+                colour_state.blend != "opaque" || !colour_state.depth_test || colour_state.depth_write ||
+                depth_state.blend != "opaque" || !depth_state.depth_test || !depth_state.depth_write ||
+                colour_state.two_sided != depth_state.two_sided) {
+                return reject("opaque_film.passes", "Own source colour and opaque entity-depth passes differ");
+            }
+            const auto binds_buffer = [](const NativePassArguments &arguments, std::uint16_t source, std::uint8_t type) {
+                return std::ranges::any_of(arguments, [&](const NativePassArgument &argument) {
+                    return argument.kind == 6u && argument.stage_mask == 3u && argument.destination == source &&
+                        argument.source == source && argument.metadata == std::array<std::uint8_t, 2>{type, 1u};
+                });
+            };
+            if (colour_arguments.size() != 86u || depth_arguments.size() != 18u ||
+                !binds_buffer(colour_arguments, 42u, 7u) || !binds_buffer(colour_arguments, 24u, 7u) ||
+                !binds_buffer(depth_arguments, 8u, 5u) || !binds_buffer(depth_arguments, 24u, 7u)) {
+                return reject("opaque_film.bindings", "Own material packet and draw/entity bindings differ");
+            }
+            return require_material_code_image(*colour, 35u, failure) && require_material_code_image(*colour, 36u, failure);
+        }
+
+        /** @brief 核验具有独立场景累积的模型 Ready 层，准备文件局部透射和可选薄膜。 */
+        bool qualify_model_transmission_film_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch.reset();
+            const auto reject = [&](std::string field, std::string detail) {
+                mismatch = CodInputMismatch{std::move(field), std::move(detail), {}};
+                return true;
+            };
+            if (!is_local_film_reference(raw)) {
+                return reject("model_transmission.reference", "The ordinary source-local model reference is absent");
+            }
+            const auto &layout = raw.gpu_layout;
+            if (!layout || !layout->matches_header || !packet.uses_model_half_uv_scale() || raw.gpu.flags != 0u ||
+                raw.gpu.layer_count != 1u || layout->prefix_constants_offset != 40u ||
+                layout->prefix_textures_offset != 104u || layout->first_layer_offset != 140u ||
+                layout->layer_stride != 204u || layout->total_bytes != layout->first_layer_offset + layout->layer_stride) {
+                return reject("model_transmission.layout", "The original model surface and its operand layout are required");
+            }
+            fastfile::ByteSpan prefix, surface, optical, angle;
+            if (!packet.file_constant(8u, prefix, failure, 40u) ||
+                !packet.scoped_constant(85u, 0u, surface, failure) ||
+                !packet.scoped_constant(87u, 0u, optical, failure) ||
+                !packet.scoped_constant(95u, 0u, angle, failure)) {
+                return false;
+            }
+            std::uint32_t projection, scene, flags, film_coefficients, angle_phase;
+            if (diagnostics::Failure decode_failure;
+                !fastfile::u32(prefix, 0u, projection, decode_failure) ||
+                !fastfile::u32(prefix, 8u, scene, decode_failure) ||
+                !fastfile::u32(surface, 0u, flags, decode_failure) ||
+                !fastfile::u32(optical, 12u, film_coefficients, decode_failure) ||
+                !fastfile::u32(angle, 0u, angle_phase, decode_failure)) {
+                failure = decode_failure;
+                return false;
+            }
+            // 已验证的两种色程均令 C8.X[9:7] 模式一取单位覆盖。
+            constexpr std::uint32_t frame_normal_atlas = 1u << 17u;
+            constexpr std::uint32_t alternate_uv = 1u << 21u;
+            constexpr std::uint32_t film_enabled = 1u << 15u;
+            constexpr std::uint32_t local_mfp_or_side = (1u << 16u) | (1u << 17u);
+            if (((projection >> 7u) & 7u) != 1u || (scene & frame_normal_atlas) != 0u ||
+                (flags & alternate_uv) != 0u || ((angle_phase >> 16u) & 0x7c00u) == 0x7c00u) {
+                return reject("model_transmission.surface", "The native coverage and UV consumers differ from the local surface");
+            }
+            const bool film = (flags & film_enabled) != 0u;
+            const bool ready_only = !film && (flags & local_mfp_or_side) == 0u;
+            // PS1d69 在这些关闭位下沿原 R77/R78 计算 Ready 透射。复用无薄膜的真输入约束。
+            if (!qualify_covered_source(raw, packet, formats, mismatch, failure, !ready_only)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            if (film && ((film_coefficients & 0x7c00u) == 0x7c00u ||
+                ((film_coefficients >> 16u) & 0x7c00u) == 0x7c00u)) {
+                return reject("model_transmission.film", "The original film scale and bias must be finite");
+            }
+
+            const material_evidence::Technique *colour = nullptr, *depth = nullptr;
+            NativePassState colour_state, depth_state;
+            if (!require_material_pass(raw, 18u, colour, failure) ||
+                !require_material_pass(raw, 0u, depth, failure) ||
+                !material_pass_state(*colour, colour_state, failure) ||
+                !material_pass_state(*depth, depth_state, failure)) {
+                return false;
+            }
+            // 游戏颜色通道累加场景差量。工作台沿独立深度覆盖绘制文件局部表面。
+            if (colour_state.blend != "additive" || !colour_state.depth_test || colour_state.depth_write ||
+                depth_state.blend != "opaque" || !depth_state.depth_test || !depth_state.depth_write ||
+                !colour_state.two_sided.has_value() || !depth_state.two_sided.has_value()) {
+                return reject("model_transmission.passes", "The original additive colour and depth coverage pair differs");
+            }
+            return require_material_code_image(*colour, 35u, failure) &&
+                (!film || require_material_code_image(*colour, 36u, failure));
+        }
+
         /** @brief 自身 f107/e691 单层薄膜文件域；原 flags、参数和原图保持动态，不按材质键选择。
          * @note 只消费明确普通模型 source-local 参考；原生 scene/camera/CVar 修饰和当前实例帧不由文件补值。
          */
@@ -5081,13 +6214,7 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{std::move(gate), std::move(detail), {}};
                 return true;
             };
-            if (!raw.preview_request || !is_ordinary_model_draw_request(*raw.preview_request) ||
-                raw.preview_request->material_policy != "ff25.qcodex.source-local-material/1" || raw.spline_reference ||
-                !raw.preview_request->retro_view ||
-                raw.preview_request->retro_view->policy != "ff25.qcodex.unscoped-model-view/1" ||
-                raw.preview_request->retro_view->selection != material_evidence::PreviewRetroSelection::inactive ||
-                !raw.preview_request->retro_view->raise_authored_colour.has_value() ||
-                *raw.preview_request->retro_view->raise_authored_colour) {
+            if (!is_local_film_reference(raw)) {
                 return reject("covered_film.source_context",
                     "Own film response requires the frozen ordinary-model source-local inactive/unraised reference; World, legacy, spline and native runtime replacements are not inferred");
             }
@@ -6253,6 +7380,7 @@ namespace qcodex::asset_readers::ff25::native {
             forward_dual,
             grouped_basic,
             grouped_directional,
+            grouped_refracted,
             directional_constant_red,
             relocated_three_layers
         };
@@ -6275,7 +7403,8 @@ namespace qcodex::asset_readers::ff25::native {
             const bool forward_dual_source = source_layout == LocalVisibilitySource::forward_dual;
             const bool forward_source = source_layout == LocalVisibilitySource::forward || forward_dual_source;
             const bool directional_source = source_layout == LocalVisibilitySource::grouped_directional;
-            const bool grouped_source = source_layout == LocalVisibilitySource::grouped_basic || directional_source;
+            const bool grouped_source = source_layout == LocalVisibilitySource::grouped_basic || directional_source ||
+                source_layout == LocalVisibilitySource::grouped_refracted;
             const std::string scope = masked_prepass ? "masked_mfp" : "opaque_local_visibility";
             const auto reject = [&](std::string gate, std::string detail) {
                 mismatch = CodInputMismatch{scope + "." + gate, std::move(detail), {}};
@@ -6908,19 +8037,23 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         /** @brief 两组独立局部表面的共同来源核验；各程序分别保留布局、控制位和完整通道。
-         * @param directional 是否为自身 628fe 的单方向瓣程序；不按模型或材质键选择。
-         * @note 两组各一活动层；初始化权重和持久覆盖分别解释。
+         * @param source_layout 材质原生键已选程序所需的双组布局与活动输入。
+         * @note 两组各一活动层，初始化权重和持久覆盖分别解释。
          */
         bool qualify_grouped_surface(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure,
-            bool directional) {
+            LocalVisibilitySource source_layout) {
             mismatch = source_local_mfp_request_mismatch(raw);
             if (mismatch) {
                 return true;
             }
-            const std::string scope = directional ? "grouped_directional" : "grouped_basic";
+            const bool directional = source_layout == LocalVisibilitySource::grouped_directional;
+            const bool refracted = source_layout == LocalVisibilitySource::grouped_refracted;
+            const std::string scope = refracted ? "grouped_refracted"
+                : directional                  ? "grouped_directional"
+                                               : "grouped_basic";
             const auto reject = [&](std::string gate, std::string detail) {
                 mismatch = CodInputMismatch{scope + "." + gate, std::move(detail), {}};
                 return true;
@@ -6940,21 +8073,22 @@ namespace qcodex::asset_readers::ff25::native {
                                 : "Own basic groups require24C31T548B, prefix40/104 and layers140/204");
             }
             fastfile::ByteSpan prefix;
-            if (!constant(packet, 8u, 40u, {}, "grouped_basic.prefix", prefix, mismatch, failure)) {
+            if (!constant(packet, 8u, 40u, {}, scope + ".prefix", prefix, mismatch, failure)) {
                 return false;
             }
             if (mismatch) {
                 return true;
             }
-            std::uint32_t prefix_x;
-            std::uint32_t prefix_z;
+            std::uint32_t prefix_x, prefix_y, prefix_z;
             if (diagnostics::Failure decode_failure; !fastfile::u32(prefix, 0u, prefix_x, decode_failure) ||
+                !fastfile::u32(prefix, 4u, prefix_y, decode_failure) ||
                 !fastfile::u32(prefix, 8u, prefix_z, decode_failure)) {
                 failure = decode_failure;
                 return false;
             }
             if (((prefix_x >> 10u) & 7u) != 0u || ((prefix_x >> 7u) & 7u) != (directional ? 3u : 1u) ||
-                (prefix_x & ~0x00060380u) != 0u || (prefix_z & 0x20000u) != 0u) {
+                (prefix_x & ~0x00060380u) != 0u || (prefix_z & 0x20000u) != 0u ||
+                (refracted && (prefix_y & 0x00400000u) == 0u)) {
                 return reject("groups",
                     "Owning output mode and split1 require two separate groups without an additional normal atlas or unimplemented prefix operations");
             }
@@ -6971,7 +8105,7 @@ namespace qcodex::asset_readers::ff25::native {
                             static_cast<std::uint8_t>(records[row] + 11u * layer),
                             first + 16u * static_cast<std::uint32_t>(row),
                             layer,
-                            "grouped_basic.layer_words",
+                            scope + ".layer_words",
                             bytes,
                             mismatch,
                             failure)) {
@@ -6991,12 +8125,15 @@ namespace qcodex::asset_readers::ff25::native {
                 const auto &words = rows[0];
                 const auto &nog = rows[1];
                 const auto &uv = rows[4];
-                const auto feature_mask = directional ? 0x0100140fu : 0x01001000u;
-                const auto feature_value = directional ? 0x6e0061c0u : 0x0e0061c0u;
+                const auto feature_mask = refracted ? 0u : directional ? 0x0100140fu : 0x01001000u;
+                // PS7c53 先消费带 Ready 的下标 1，随后消费使用偏移与 side 的下标 0。
+                const auto feature_value = refracted ? (layer == 0u ? 0x0f0341c0u : 0x0f0161c0u)
+                    : directional                   ? 0x6e0061c0u
+                                                    : 0x0e0061c0u;
                 const auto execution = layer == 0u ? 0x1000u : directional ? 0x01c41000u : 0x01c01000u;
                 if ((words[0] & ~feature_mask) != feature_value || words[1] != execution) {
                     return reject("controls",
-                        "Each owning group requires its proven colour/NOG/remap/Ready/thickness branch and selector4, with no MFP/side/film/emission/retro branch");
+                        "The layer controls differ from the colour/NOG/coverage and transport branches implemented by this grouped programme");
                 }
                 const auto scale_x = (words[2] << 4u) & 32752u;
                 const auto scale_y = (words[2] >> 7u) & 32752u;
@@ -7014,7 +8151,8 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 for (const auto &[resource, offset] : std::array<std::pair<std::uint8_t, std::uint32_t>, 6>{
                          {{71u, 160u}, {72u, 164u}, {76u, 180u}, {77u, 184u}, {78u, 188u}, {81u, 192u}}}) {
-                    if (resource == 76u && (words[0] & 0x1000u) == 0u) {
+                    if ((resource == 76u && (words[0] & 0x1000u) == 0u) ||
+                        (refracted && resource == 77u && (words[0] & 0x2000u) == 0u)) {
                         continue;
                     }
                     std::uint32_t image;
@@ -7022,7 +8160,7 @@ namespace qcodex::asset_readers::ff25::native {
                             static_cast<std::uint8_t>(resource + 16u * layer),
                             first + offset,
                             layer,
-                            "grouped_basic.native_images",
+                            scope + ".native_images",
                             image,
                             mismatch,
                             failure)) {
@@ -7051,11 +8189,7 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                 }
             }
-            return qualify_local_visibility_passes(raw,
-                false,
-                mismatch,
-                failure,
-                directional ? LocalVisibilitySource::grouped_directional : LocalVisibilitySource::grouped_basic);
+            return qualify_local_visibility_passes(raw, false, mismatch, failure, source_layout);
         }
 
         /** @brief 自身 1b424 的基础双组；第二组初始化保留原生字面覆盖一。 */
@@ -7064,7 +8198,7 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
-            return qualify_grouped_surface(raw, packet, mismatch, failure, false);
+            return qualify_grouped_surface(raw, packet, mismatch, failure, LocalVisibilitySource::grouped_basic);
         }
 
         /** @brief 自身 628fe 的方向双组；保留 R84、R93 系数及实际第二组覆盖。 */
@@ -7073,7 +8207,16 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const std::uint32_t>,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
-            return qualify_grouped_surface(raw, packet, mismatch, failure, true);
+            return qualify_grouped_surface(raw, packet, mismatch, failure, LocalVisibilitySource::grouped_directional);
+        }
+
+        /** @brief 核验 PS7c53 两组的有序局部折射采样和实际 Ready、厚度及 side 输入。 */
+        bool qualify_grouped_refracted(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_grouped_surface(raw, packet, mismatch, failure, LocalVisibilitySource::grouped_refracted);
         }
 
         /** @brief 核原生一至四层扩散域；逐层保留原图、UV、权重和有序辅助混合。
@@ -7825,7 +8968,9 @@ namespace qcodex::asset_readers::ff25::native {
             bool unit_layer,
             bool independent_mfp_controls = false,
             bool object_frame_ready = false,
-            std::uint32_t layer_offset = 172u) {
+            std::uint32_t layer_offset = 172u,
+            bool prepass_samples_mask = true,
+            bool layered_ready = false) {
             mismatch.reset();
             if (unit_layer && raw.gpu.layer_count != 0x1u) {
                 mismatch = CodInputMismatch{
@@ -7882,7 +9027,9 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = coverage_distance_decode_failure;
                 return false;
             }
-            if ((coverage_distance_word & 0x200000u) != 0u) {
+            // 715d %552–%573：此组合关闭距离衰减，X27 提供原覆盖常量一。
+            if ((coverage_distance_word & 0x200000u) != 0u ||
+                (layered_ready && (coverage_distance_word & 0x08000000u) == 0u)) {
                 mismatch = CodInputMismatch{"match.constants.coverage_distance",
                     std::format("Native word = {:#010x}", coverage_distance_word),
                     {}};
@@ -7932,8 +9079,11 @@ namespace qcodex::asset_readers::ff25::native {
             const bool directional_remap = independent_mfp_controls && !object_frame_ready &&
                 raw.gpu.layer_count == 1u && flags_word == 0x2f0145c0u && execution_word == 0x41000u;
             // PS89e: FLAGS13 adds R77 RGB and the R78-alpha thickness at %2193..2269.
-            const bool ready_flags_supported =
-                object_frame_ready && flags_word == 0x0f0165c0u && execution_word == 0x41000u;
+            const auto ready_flags = 0x0f0161c0u | (prepass_samples_mask ? 0x400u : 0u);
+            // PS4ec85 的首层 FLAGS31 在局部色程内独立选择非线性颜色叶。
+            const auto nonlinear_colour = layered_ready ? 1u << 31u : 0u;
+            const bool ready_flags_supported = object_frame_ready &&
+                (flags_word & ~nonlinear_colour) == ready_flags && execution_word == 0x41000u;
             if (!directional_flags_supported && !directional_remap && !ready_flags_supported) {
                 mismatch =
                     CodInputMismatch{"match.constants.flags", std::format("Native word = {:#010x}", flags_word), {}};
@@ -8074,13 +9224,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
             std::uint32_t opacity_mask_image = 0;
-            if (!texture(packet, 0x4au, {}, {}, "match.textures.opacity_mask", opacity_mask_image, mismatch, failure)) {
-                return false;
-            }
-            if (mismatch) {
-                return true;
-            }
-            return true;
+            return !prepass_samples_mask ||
+                texture(packet, 0x4au, {}, {}, "match.textures.opacity_mask", opacity_mask_image, mismatch, failure);
         }
         bool qualify_record_14(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
@@ -8093,8 +9238,10 @@ namespace qcodex::asset_readers::ff25::native {
         /** @brief 已核验方向材质的原生单层、多层及偏移布局。 */
         enum class DirectionalMfpSource {
             layers,
+            ready_layers,
             unit,
             object_frame,
+            ready_entity_depth,
             relocated_unit
         };
 
@@ -8119,11 +9266,14 @@ namespace qcodex::asset_readers::ff25::native {
             if (mismatch) {
                 return true;
             }
-            const bool one_layer = source_layout != DirectionalMfpSource::layers;
+            const bool ready_layers = source_layout == DirectionalMfpSource::ready_layers;
+            const bool one_layer = source_layout != DirectionalMfpSource::layers && !ready_layers;
             const bool relocated = source_layout == DirectionalMfpSource::relocated_unit;
+            const bool entity_depth = source_layout == DirectionalMfpSource::ready_entity_depth;
             const std::uint32_t first_layer_offset = relocated ? 252u : 172u;
-            const bool layer_count_supported =
-                one_layer ? raw.gpu.layer_count == 1u : raw.gpu.layer_count >= 2u && raw.gpu.layer_count <= 3u;
+            const bool layer_count_supported = one_layer ? raw.gpu.layer_count == 1u
+                : ready_layers                           ? raw.gpu.layer_count == 2u
+                                                         : raw.gpu.layer_count >= 2u && raw.gpu.layer_count <= 3u;
             if (!layer_count_supported && raw.dependency_issues.empty()) {
                 if (!inspect_layer_entity_overrides(raw, packet, mismatch, failure)) {
                     return false;
@@ -8145,6 +9295,76 @@ namespace qcodex::asset_readers::ff25::native {
                 raw.gpu.texture_binding_count != 9u + 12u * raw.gpu.layer_count) {
                 return reject("directional_mfp.complete_header",
                     "Own directional source requires its complete original counts and verified prefix layout");
+            }
+            ColourTechniques colour;
+            if (!prepare_material_draw_request(raw, colour, failure)) {
+                return false;
+            }
+            if (colour.request_failure || colour.candidates.size() != 1u) {
+                return reject("directional_mfp.draw_request",
+                    "Own directional source has no unique reconstructed colour request");
+            }
+            const material_evidence::Technique *selected = nullptr;
+            if (!material_technique(raw, colour.candidates.front().compact_index, selected, failure)) {
+                return false;
+            }
+            if (!selected) {
+                return reject("directional_mfp.selected_pass", "The own directional colour pass is absent");
+            }
+            std::optional<std::string> pixel;
+            if (!material_shader_key(selected, "ps", pixel, failure)) {
+                return false;
+            }
+            const bool half_scale_layers = ready_layers || (!one_layer && pixel == "0fd96222d5ee4c6a");
+            if (half_scale_layers) {
+                const material_evidence::Technique *depth = nullptr;
+                std::optional<std::string> vertex, depth_pixel, depth_vertex;
+                if (!material_shader_key(selected, "vs", vertex, failure) ||
+                    !require_material_pass(raw, 0u, depth, failure) ||
+                    !material_shader_key(depth, "ps", depth_pixel, failure) ||
+                    !material_shader_key(depth, "vs", depth_vertex, failure)) {
+                    return false;
+                }
+                const bool colour_pair = ready_layers
+                    ? pixel == "4ec85bf7745a6e89" && vertex == "325277f9e034980e"
+                    : vertex == "173f8a3e5bec6ea0";
+                if (!colour_pair || depth_pixel != "7d64ce998c3d7e6a" ||
+                    depth_vertex != "715de7d6072a43d2" || !packet.uses_model_half_uv_scale()) {
+                    return reject("directional_mfp.current_passes",
+                        "The native vertex, R74 depth companion or half-scale UV layout differs");
+                }
+            }
+            if (entity_depth) {
+                const material_evidence::Technique *depth = nullptr;
+                std::optional<std::string> vertex, depth_pixel, depth_vertex;
+                NativePassState colour_state, depth_state;
+                NativePassArguments depth_arguments;
+                if (!material_shader_key(selected, "vs", vertex, failure) ||
+                    !require_material_pass(raw, 0u, depth, failure) ||
+                    !material_shader_key(depth, "ps", depth_pixel, failure) ||
+                    !material_shader_key(depth, "vs", depth_vertex, failure) ||
+                    !material_pass_state(*selected, colour_state, failure) ||
+                    !material_pass_state(*depth, depth_state, failure) ||
+                    !material_pass_arguments(*depth, depth_arguments, failure)) {
+                    return false;
+                }
+                const auto binds_depth_source = [&](std::uint16_t source, std::uint8_t name_space) {
+                    return std::ranges::any_of(depth_arguments, [&](const NativePassArgument &argument) {
+                        return argument.kind == 6u && argument.stage_mask == 3u && argument.destination == source &&
+                            argument.source == source && argument.metadata == std::array<std::uint8_t, 2>{name_space, 1u};
+                    });
+                };
+                // PS594b 读取 Source24 的逐绘制记录和 Source8 实体数据，没有 R74 贴图读取。
+                if (pixel != "4ec85bf7745a6e89" || vertex != "325277f9e034980e" ||
+                    depth_pixel != "594b1e5773b8c32b" || depth_vertex != "2e3f807ae8bc2ff8" ||
+                    !packet.uses_model_half_uv_scale() || depth_arguments.size() != 18u ||
+                    !binds_depth_source(8u, 5u) || !binds_depth_source(24u, 7u) ||
+                    colour_state.blend != "opaque" || !colour_state.depth_test || colour_state.depth_write ||
+                    depth_state.blend != "opaque" || !depth_state.depth_test || !depth_state.depth_write ||
+                    colour_state.two_sided != depth_state.two_sided) {
+                    return reject("directional_mfp.entity_depth_pass",
+                        "The own opaque stages, Source8/Source24 inputs or half-scale UV layout differ");
+                }
             }
             bool only_initial_slot = true;
             for (std::uint32_t layer = 1u; layer < raw.gpu.layer_count; ++layer) {
@@ -8171,17 +9391,19 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 only_initial_slot = only_initial_slot && flags == 0u && execution == 0u;
             }
-            // 原关闭后槽逐项传递全部32个累积值。仅首槽活动时，保留完整包和槽数，
-            // 其 MFP／side／R84 控制沿已核实单活动槽的同一算法解释。
+            // 原关闭后槽逐项传递全部32个累积值。PS0fd9 %2214 与 %2166 也分别读取
+            // 首层 EXEC16 和 EXEC18；活动后层 aux3 保留首层的侧向存在量和 R84 结果。
             if (!qualify_directional_base(raw,
                     packet,
                     values,
                     mismatch,
                     failure,
                     false,
-                    only_initial_slot,
-                    source_layout == DirectionalMfpSource::object_frame,
-                    first_layer_offset)) {
+                    only_initial_slot || half_scale_layers,
+                    source_layout == DirectionalMfpSource::object_frame || entity_depth || ready_layers,
+                    first_layer_offset,
+                    !entity_depth,
+                    ready_layers)) {
                 return false;
             }
             if (mismatch) {
@@ -8239,35 +9461,72 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 // Own %2300/%2417: auxiliary mode3 bypasses every N/G/AO,
                 // thickness, MFP, side and R84 fold, while RGB modes0/1/2 remain live.
-                constexpr std::uint32_t colour_flags = 0x81a054ffu;
+                // PS0fd9 %2301 跳过后层的法线累积，FLAGS8 只影响不发布的辅助结果。
+                // 4ec85 %2455–%2467 折叠第二层 RGB，aux3 在 %2527 保留此前累积。
+                const std::uint32_t colour_flags = 0x81a054ffu | (half_scale_layers ? 1u << 8u : 0u) |
+                    (ready_layers ? 0x0e000000u : 0u);
                 constexpr std::uint32_t authored_execution = 0x01c11000u;
-                if ((flags & ~colour_flags) != 0u || (flags & 12u) != 12u || (flags & 3u) == 3u ||
-                    (flags & 128u) == 0u || (execution & ~authored_execution) != 0u || (execution & 0x1000u) == 0u) {
+                const bool colour_layer = (flags & ~colour_flags) == 0u && (flags & 12u) == 12u &&
+                    (flags & 3u) != 3u && (flags & 128u) != 0u && (!ready_layers || (flags & 3u) == 1u);
+                // PS4ec85 %2529–%2531、%2612–%2642：无后层颜色，只合成独立的 NOG 法线、AO 和光泽。
+                constexpr std::uint32_t normal_fold = (7u << 25u) | (1u << 8u) | (4u << 4u) | (1u << 2u) | 2u;
+                constexpr std::uint32_t rgb_mfp = 1u << 24u;
+                const bool normal_layer = ready_layers && (flags & ~rgb_mfp) == normal_fold;
+                if ((!colour_layer && !normal_layer) || (execution & ~authored_execution) != 0u ||
+                    (execution & 0x1000u) == 0u) {
                     return reject("directional_mfp.layer_consumers",
                         std::format(
-                            "Layer {} requires enabled own RGB mode0/1/2, auxiliary mode3 and the implemented authored override gates; unsupported normal, emission, height, retro, wet, projection or direction consumers remain unavailable",
+                            "Layer {} differs from the verified authored colour or normal/AO/gloss fold",
                             layer));
                 }
-                // Own %1283 chooses literal unit scale with EXEC20 clear. The
-                // common UV operation has the same result in this unit/static domain.
-                if (words[0][2] != 0x001e03c0u || words[0][3] != 0u || ((words[1][0] >> 16u) & 255u) != 1u ||
+                // PS0fd9 %1286–%1300 读取独立半精度缩放和角度；旧来源仍校验原压缩字。
+                bool static_uv = words[0][2] == 0x001e03c0u;
+                if (half_scale_layers) {
+                    float angle;
+                    if (!material_uv_operand(packet, layer, MaterialUvOperand::angle, angle, failure)) {
+                        return false;
+                    }
+                    if (normal_layer) {
+                        // %1261–%1267 与 %1296–%1302 从当前层读取独立角度及两个半精度缩放量。
+                        const auto scale = material_layer_uv_scale(packet, words[0][2]);
+                        static_uv = std::isfinite(angle) && std::ranges::all_of(scale, [](float axis) {
+                            return std::isfinite(axis) && axis > 0.0f;
+                        });
+                    } else {
+                        static_uv = material_unit_layer_uv_scale(packet, words[0][2]) && angle == 0.0f;
+                    }
+                }
+                if (!static_uv || words[0][3] != 0u || ((words[1][0] >> 16u) & 255u) != 1u ||
                     (words[1][0] >> 24u) != 1u || (words[4][1] & 0xffff0000u) != 0u || words[4][2] != 0u ||
                     words[4][3] != 0x3c003c00u || words[6][0] != 0u) {
                     return reject("directional_mfp.layer_uv",
                         std::format(
-                            "Layer {} requires the own unit atlas, static scale/angle/offset/centre and no-parallax domain; secondary UV is supplied by its authenticated vertex producer",
+                            "Layer {} requires its verified static transform, single atlas cell and no-parallax domain",
                             layer));
                 }
                 std::uint32_t image;
-                if (!texture(packet,
-                        static_cast<std::uint8_t>(71u + 16u * layer),
-                        {},
-                        layer,
-                        "directional_mfp.layer_colour",
-                        image,
-                        mismatch,
-                        failure) ||
-                    mismatch) {
+                if (colour_layer &&
+                    (!texture(packet,
+                         static_cast<std::uint8_t>(71u + 16u * layer),
+                         {},
+                         layer,
+                         "directional_mfp.layer_colour",
+                         image,
+                         mismatch,
+                         failure) ||
+                        mismatch)) {
+                    return mismatch.has_value();
+                }
+                if (normal_layer &&
+                    (!texture(packet,
+                         static_cast<std::uint8_t>(72u + 16u * layer),
+                         {},
+                         layer,
+                         "directional_mfp.layer_normal",
+                         image,
+                         mismatch,
+                         failure) ||
+                        mismatch)) {
                     return mismatch.has_value();
                 }
                 if (!texture(packet,
@@ -8318,21 +9577,6 @@ namespace qcodex::asset_readers::ff25::native {
                     return mismatch.has_value();
                 }
             }
-            ColourTechniques colour;
-            if (!prepare_material_draw_request(raw, colour, failure)) {
-                return false;
-            }
-            if (colour.request_failure || colour.candidates.size() != 1u) {
-                return reject("directional_mfp.draw_request",
-                    "Own directional source has no unique reconstructed colour request");
-            }
-            const material_evidence::Technique *selected = nullptr;
-            if (!material_technique(raw, colour.candidates.front().compact_index, selected, failure)) {
-                return false;
-            }
-            if (!selected) {
-                return reject("directional_mfp.selected_pass", "The own directional colour pass is absent");
-            }
             NativePassArguments arguments;
             if (!material_pass_arguments(*selected, arguments, failure)) {
                 return false;
@@ -8370,6 +9614,16 @@ namespace qcodex::asset_readers::ff25::native {
             return qualify_directional_mfp_source(raw, packet, values, mismatch, failure, DirectionalMfpSource::layers);
         }
 
+        /** @brief 核验首层 Ready、第二层 RGB 乘法或 NOG 合成及各自的原生绑定。 */
+        bool qualify_directional_mfp_ready_layers(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> values,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_directional_mfp_source(
+                raw, packet, values, mismatch, failure, DirectionalMfpSource::ready_layers);
+        }
+
         /** @brief 核验自身方向单层原包；独立 MFP／side 开关与 R84 不产生第二层输入。 */
         bool qualify_directional_one_mfp(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
@@ -8387,6 +9641,16 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             return qualify_directional_mfp_source(
                 raw, packet, values, mismatch, failure, DirectionalMfpSource::object_frame);
+        }
+
+        /** @brief 核验独立于实体淡入深度通道的原生单层方向、Ready 与 MFP 输入。 */
+        bool qualify_directional_one_mfp_ready_entity_depth(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> values,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            return qualify_directional_mfp_source(
+                raw, packet, values, mismatch, failure, DirectionalMfpSource::ready_entity_depth);
         }
 
         /** @brief 核自身 4f0c 的单层 R84、side 和独立常量红遮罩。 */
@@ -9248,55 +10512,36 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
-        /** @brief 保留 da2f 原 flags 门，说明当前 MAYHEM 法线与 MFP/厚度响应缺口。 */
-        bool qualify_object_frame_mfp_diagnostic(const material_evidence::MaterialSnapshot &raw,
+        /** @brief 核对局部侧向程序的前缀，保留原生 R12 图集的独立输入缺口。 */
+        bool qualify_object_frame_local_side(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
             std::span<const std::uint32_t> formats,
             std::optional<CodInputMismatch> &mismatch,
             MaterialError &failure) {
-            if (!qualify_record_17(raw, packet, formats, mismatch, failure)) {
+            mismatch.reset();
+            fastfile::ByteSpan prefix;
+            if (!constant(packet, 8u, 40u, {}, "match.object_frame.prefix", prefix, mismatch, failure)) {
                 return false;
             }
-            if (!mismatch || mismatch->gate != "match.constants.flags" || mismatch->input) {
+            if (mismatch) {
                 return true;
             }
-            // 拒绝后只补充冻结字段的必要原因；不把后续未检查输入视为通过。
-            std::optional<fastfile::ByteSpan> controls, prefix;
-            MaterialError context_failure;
-            if (!packet.find_constant(85u, controls, context_failure, 164u) || !controls ||
-                !packet.find_constant(8u, prefix, context_failure, 40u) || !prefix) {
-                return true;
+            std::uint32_t prefix_z;
+            if (diagnostics::Failure decode_failure; !fastfile::u32(prefix, 8u, prefix_z, decode_failure)) {
+                failure = decode_failure;
+                return false;
             }
-            std::uint32_t flags, execution;
-            std::array<std::uint32_t, 4> prefix_words;
-            diagnostics::Failure decode_failure;
-            if (!fastfile::u32(*controls, 0, flags, decode_failure) ||
-                !fastfile::u32(*controls, 4, execution, decode_failure)) {
-                return true;
-            }
-            for (std::size_t lane = 0; lane < prefix_words.size(); ++lane) {
-                if (!fastfile::u32(*prefix, lane * 4, prefix_words[lane], decode_failure)) {
-                    return true;
-                }
-            }
-            if (flags == 0x0f0141c0u && execution == 0x1000u &&
-                prefix_words == std::array<std::uint32_t, 4>{0x20040080u, 0x4026u, 0x90021fc2u, 3u}) {
-                const std::string detail =
-                    "Original da2f/587495 controls enable RGB MFP and sampled-thickness exponential "
-                    "transport. Prefix8.z bit17 also requests the R12 2x2 normal/AO atlas when the sum of "
-                    "the four native MAYHEM weights is positive. VS587495 fetches those weights from the GPU "
-                    "t0-addressed t27,space1 buffer; the primary local input contract does not publish "
-                    "that producer or consume the atlas and angle-dependent transport responses. "
-                    "Material17 is clear, so the authored R90.w shape does not enable the old side leaf. "
-                    "No zero MAYHEM weights, disabled native branch or replacement side/Burley response "
-                    "is inferred. The original flags gate remains closed; this necessary reason does "
-                    "not assert that later native input checks have passed.";
-                mismatch = CodInputMismatch{"native_frame.object_mayhem_normal_transport",
+            constexpr std::uint32_t normal_atlas_enabled = 1u << 17u;
+            if ((prefix_z & normal_atlas_enabled) != 0u) {
+                const std::string detail = "Native C8.Z17 enables the R12 normal/AO atlas. The original color pass "
+                                           "uses the atlas with per-vertex data from the native object frame. The "
+                                           "local side program lacks the atlas composition and its frame inputs";
+                mismatch = CodInputMismatch{"native_frame.object_frame_normal_atlas",
                     detail,
-                    MaterialInputError(
-                        MaterialFailure::unsupported_output_scope, "da2f.native_mayhem_mfp_transport", detail)};
+                    MaterialInputError(MaterialFailure::unsupported_output_scope, "object_frame.normal_atlas", detail)};
+                return true;
             }
-            return true;
+            return qualify_record_17(raw, packet, formats, mismatch, failure);
         }
 
         bool qualify_record_18(const material_evidence::MaterialSnapshot &raw,
@@ -14246,6 +15491,137 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
+        /** @brief 核验当前 MP 普通单层色程的原常量、图像槽与静态坐标输入。 */
+        bool qualify_world_primary_half_uv(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t>,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch.reset();
+            if (!raw.preview_request || !is_reference_world_surface_draw_request(*raw.preview_request) ||
+                !raw.gpu_layout || raw.gpu_layout->matches_header != true || raw.gpu_layout->first_layer_offset != 104u ||
+                raw.gpu_layout->layer_stride != 204u || raw.gpu.layer_count != 1u ||
+                raw.gpu.byte_count_or_runtime_index != 308u || raw.gpu.constant_binding_count != 13u ||
+                raw.gpu.texture_binding_count != 15u) {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.layout",
+                    "The original World colour pass requires its 308-byte single-layer packet", {}};
+                return true;
+            }
+            ColourTechniques colour;
+            if (!prepare_material_draw_request(raw, colour, failure)) {
+                return false;
+            }
+            if (colour.candidates.size() != 1 || colour.candidates.front().ps != "39124d3c5565aa80" ||
+                colour.candidates.front().vs != "47fab48b75c7979c") {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.shader_keys",
+                    "The selected World colour shaders differ from the verified native program", {}};
+                return true;
+            }
+            const material_evidence::Technique *prepass;
+            std::optional<std::string> depth_pixel, depth_vertex;
+            if (!material_prepass(raw, prepass, failure) ||
+                !material_shader_key(prepass, "ps", depth_pixel, failure) ||
+                !material_shader_key(prepass, "vs", depth_vertex, failure)) {
+                return false;
+            }
+            if (depth_pixel != "78ce4b6a763b3027" || depth_vertex != "47352585b0ef624d") {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.depth_shader_keys",
+                    "The selected World depth shaders differ from the verified native program", {}};
+                return true;
+            }
+            const auto words = [&](std::uint8_t resource, std::uint32_t offset, std::array<std::uint32_t, 4> &output) {
+                fastfile::ByteSpan data;
+                if (!constant(packet, resource, offset, {}, "match.world_primary_half_uv.constant", data, mismatch,
+                        failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+                diagnostics::Failure read_failure;
+                for (std::size_t lane = 0; lane < output.size(); ++lane) {
+                    if (!fastfile::u32(data, lane * sizeof(std::uint32_t), output[lane], read_failure)) {
+                        failure = std::move(read_failure);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            std::array<std::uint32_t, 4> prefix{}, controls{}, surface{}, coordinates{}, rotation{}, weather_response{};
+            for (const auto &[id, offset, output] : {
+                     std::tuple<std::uint8_t, std::uint32_t, std::array<std::uint32_t, 4> *>{8u, 40u, &prefix},
+                     {84u, 72u, &weather_response},
+                     {86u, 104u, &controls},
+                     {87u, 120u, &surface},
+                     {90u, 168u, &coordinates},
+                     {96u, 248u, &rotation}}) {
+                if (!words(id, offset, *output)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            // B2DFC2 %885–%1529：首层权重为一；颜色、法线、染色遮罩及重映射由原 X 位控制。
+            // R8.X 读取只测试高位或从 bit7 右移；W12 不进入此局部表面分支。
+            constexpr auto varying_colour = (1u << 7) | (1u << 8) | (1u << 12) | (7u << 29);
+            if ((prefix[0] & world_local_prefix_x_mask) != 0x00020080u || prefix[1] != 0u ||
+                prefix[2] != 0x80001fc0u ||
+                (prefix[3] & ~0x1000u) != 3u ||
+                (controls[0] & ~varying_colour) != (0x0f0041c0u & ~varying_colour) || controls[1] != 0x1000u) {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.controls",
+                    std::format("Original R8 ({:08x}/{:08x}/{:08x}/{:08x}) or R86 ({:08x}/{:08x}) "
+                                "enables a different World surface branch",
+                        prefix[0], prefix[1], prefix[2], prefix[3], controls[0], controls[1]), {}};
+                return true;
+            }
+            if (!std::isfinite(std::bit_cast<float>(weather_response[0])) ||
+                !std::isfinite(std::bit_cast<float>(weather_response[1]))) {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.weather_response",
+                    "The original World R84 wetness response must be finite", {}};
+                return true;
+            }
+            // B2DFC2 %439–%599：执行字关闭附加通道；滚动、旋转速度和分页需独立帧输入。
+            if (((surface[0] >> 16u) & 255u) > 1u || (surface[0] >> 24u) > 1u ||
+                (coordinates[1] & 0x7fff0000u) != 0u || (coordinates[2] & 0x7fff7fffu) != 0u) {
+                mismatch = CodInputMismatch{"match.world_primary_half_uv.animated_uv",
+                    "Original UV motion or material atlas needs the native frame phase", {}};
+                return true;
+            }
+            for (const auto packed : {controls[2], controls[3], coordinates[3], rotation[0] & 0xffff0000u}) {
+                if (!map_layer_finite_half(packed) || !map_layer_finite_half(packed >> 16u)) {
+                    mismatch = CodInputMismatch{"match.world_primary_half_uv.coordinates",
+                        "Original static UV operands must be finite", {}};
+                    return true;
+                }
+            }
+            for (const auto &[id, offset, enabled] : {
+                     std::tuple<std::uint8_t, std::uint32_t, bool>{71u, 264u, (controls[0] & 0x80u) != 0u},
+                     {72u, 268u, (controls[0] & 0x100u) != 0u},
+                     {76u, 284u, (controls[0] & 0x1000u) != 0u}}) {
+                if (!enabled) {
+                    continue;
+                }
+                std::uint32_t image;
+                if (!texture(packet, id, offset, {}, "match.world_primary_half_uv.image", image, mismatch, failure)) {
+                    return false;
+                }
+                if (mismatch) {
+                    return true;
+                }
+            }
+            if ((controls[0] & 0x20000080u) == 0x20000080u &&
+                !qualify_map_layer_tint_slopes(packet, 89u, 152u, mismatch, failure)) {
+                return false;
+            }
+            return mismatch || (controls[0] & 0x40000100u) != 0x40000100u ||
+                qualify_world_gloss_remap(packet, 90u, 168u, mismatch, failure);
+        }
+
+        constexpr std::string_view a34_colour_ps = "13e05e969a2a8138";
+        constexpr std::string_view a34_colour_vs = "47fab48b75c7979c";
+        constexpr std::string_view ca18_colour_ps = "47b9a732305ad18a";
+
         /** @brief 核验 PSCA18BF 与 PSA34FD7 各自的单层 World 局部颜色与法线。 */
         template<bool A34fd7>
         bool qualify_map_primary_world(const material_evidence::MaterialSnapshot &raw,
@@ -14262,6 +15638,16 @@ namespace qcodex::asset_readers::ff25::native {
                 mismatch = CodInputMismatch{"match.world_primary.layout",
                     "World colour preparation requires its original 308-byte single-layer surface request",
                     {}};
+                return true;
+            }
+            ColourTechniques colour;
+            if (!prepare_material_draw_request(raw, colour, failure)) {
+                return false;
+            }
+            if (colour.candidates.size() != 1 || colour.candidates.front().vs != a34_colour_vs ||
+                colour.candidates.front().ps != (A34fd7 ? a34_colour_ps : ca18_colour_ps)) {
+                mismatch = CodInputMismatch{"match.world_primary.shader_keys",
+                    "The selected World colour shaders do not match this native surface program", {}};
                 return true;
             }
             // 原色通道按文件 R85.x/y 跳层，首层局部权重为一。原 VS825108 只发主 UV。
@@ -14636,8 +16022,9 @@ namespace qcodex::asset_readers::ff25::native {
                 constexpr std::uint32_t later_layer_mask =
                     ~(0x20201d0du | unused_layer_bits | ready_bits | later_colour_bits);
                 constexpr std::uint32_t prefix_y_mask = mp ? ~0x00400000u : ~0u;
-                // PS41F635 %488/%491 和 PS12D4C3 %498/%501 的缩放从原 UV 参数读取。旋转需保持为零。
-                constexpr std::uint32_t layer_z_mask = mp ? 0xffc00000u : ~0u;
+                // PS195C %499/%501 使用两个 half 缩放，%509 从独立行读取角度。
+                const bool half_uv = packet.uses_half_layer_uv_scale();
+                const std::uint32_t layer_z_mask = half_uv ? 0u : (mp ? 0xffc00000u : ~0u);
                 const auto masks = row == 0u
                     ? std::array{world_local_prefix_x_mask, prefix_y_mask, ~0u, ~0u}
                     : std::array{row == 1u ? base_layer_mask : later_layer_mask, ~0u, layer_z_mask, ~0u};
@@ -14647,7 +16034,43 @@ namespace qcodex::asset_readers::ff25::native {
                         failure = read_failure;
                         return false;
                     }
+                    if (half_uv && row != 0u && lane == 2u) {
+                        const auto scale = material_layer_uv_scale(packet, word);
+                        fastfile::ByteSpan angle;
+                        if (!packet.runtime_constant(static_cast<std::uint8_t>(resource + 10u), offset + 144u,
+                                angle, failure)) {
+                            return false;
+                        }
+                        std::uint32_t angle_word;
+                        if (diagnostics::Failure read_failure; !fastfile::u32(angle, 0u, angle_word, read_failure)) {
+                            failure = read_failure;
+                            return false;
+                        }
+                        if (!std::isfinite(scale[0]) || !std::isfinite(scale[1]) ||
+                            (angle_word & 0x7fff0000u) != 0u) {
+                            mismatch = CodInputMismatch{"match.world_continuous.uv_transform",
+                                "Original World reference requires finite half-lane scales and zero static UV angle",
+                                {}};
+                            return true;
+                        }
+                    }
                     const auto differing_bits = (word ^ words[lane]) & masks[lane];
+                    if constexpr (ps12d4 || ps41f635) {
+                        if (row == 0u && lane == 3u && differing_bits == 0x00001000u) {
+                            const material_evidence::Technique *colour = nullptr;
+                            std::optional<std::string> pixel;
+                            if (!material_technique(raw, 4u, colour, failure) ||
+                                !material_shader_key(colour, "ps", pixel, failure)) {
+                                return false;
+                            }
+                            // MP PS195C 和 PS5936 的 R8.W 只消费 W13 和 W14–17。
+                            // PS5936 从 +40 读取四字，%3277–3279 与 %10556–10557 使用 W。
+                            // 同 TechSet 的 SP 色程仍可能从 W12 读取分类。
+                            if (pixel == (ps12d4 ? "195c3ae805550e50" : "59362b94313f47fa")) {
+                                continue;
+                            }
+                        }
+                    }
                     // PS41F635 %1691/%1840..1852 与 PS12D4 %1702/%1851..1863 的 aux3 保留已累计的法线、AO 与光泽。
                     // PS9D2A94 %1682/%1829..1843 及 PSC1704B %1693/%1840..1854 同样保留累计响应。
                     const bool second_layer_aux_carry =
@@ -18978,9 +20401,10 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint32_t first,
             std::uint32_t prefix_constants,
             std::optional<CodInputMismatch> &mismatch,
-            MaterialError &failure) {
+            MaterialError &failure,
+            std::uint32_t minimum_layers = 4u) {
             const auto layers = raw.gpu.layer_count;
-            if (layers < 4u || layers > 5u || !raw.gpu_layout || raw.gpu_layout->matches_header != true ||
+            if (layers < minimum_layers || layers > 5u || !raw.gpu_layout || raw.gpu_layout->matches_header != true ||
                 raw.gpu.flags != 0u || raw.gpu_layout->first_layer_offset != first ||
                 raw.gpu_layout->layer_stride != 204u || raw.gpu_layout->total_bytes != first + 204u * layers ||
                 raw.gpu_layout->prefix_constants_offset != 40u ||
@@ -19018,6 +20442,7 @@ namespace qcodex::asset_readers::ff25::native {
                 if ((execution & 0x1011u) == 0x1001u) {
                     // 347552 %982/%988 从 Source8 读取后层门和权重。EXEC0 将 %1077
                     // 传入 %1081/1111，并参与 %2498 的后层混合。ce704 与 b6dd 保留此路径。
+                    // 0f3b 的 %985/%991 也从 Source8 读取后层标志与权重，进入 %1080 和 %1120。
                     const std::string gate = "prefixed_gate.entity_weight";
                     const auto detail =
                         std::format("Native layer {} selects its Source8 per-entity weight and prefix gate image "
@@ -19256,9 +20681,13 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
 
+        bool qualify_sampled_mfp_6696_passes(const material_evidence::MaterialSnapshot &raw,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure);
+
         /**
-         * @brief 自身 746/5120 的单层采样厚度、RGB/scalar MFP 与真实屏幕发布域。
-         * @note ordinal-zero 在原 CFG 中跳过 height/vertex-weight；不读取或发布不存在的第二层。
+         * @brief 核验单层采样厚度、RGB/scalar MFP 与屏幕发布域。
+         * @note 746/5120 和 6696/034b 的原首层路径均跳过高度与权重取样。
          */
         bool qualify_one_sampled_mfp(const material_evidence::MaterialSnapshot &raw,
             const MaterialPacket &packet,
@@ -19283,7 +20712,7 @@ namespace qcodex::asset_readers::ff25::native {
                 raw.gpu_layout->first_layer_offset != 140u || raw.gpu_layout->layer_stride != 204u ||
                 raw.gpu_layout->total_bytes != 344u) {
                 return reject("sampled_one_mfp.layout",
-                    "Own single-layer 746/5120 requires the complete 14C/20T packet40/104/140, stride204 and344 bytes");
+                    "Own single-layer sampled thickness requires the complete 14C/20T packet, stride 204 and 344 bytes");
             }
             const auto words_at =
                 [&](std::uint8_t resource, std::uint32_t offset, std::array<std::uint32_t, 4> &words) {
@@ -19329,24 +20758,72 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("sampled_one_mfp.static_domain",
                     "Own single layer needs a unit atlas, active source MFP scale, static centered UV and no native parallax");
             }
-            const auto scale_u = (controls[2] << 4u) & 32752u;
-            const auto scale_v = (controls[2] >> 7u) & 32752u;
-            if (scale_u == 0u || scale_v == 0u || scale_u >= 0x7c00u || scale_v >= 0x7c00u) {
+            const auto [scale_u, scale_v] = material_layer_uv_scale(packet, controls[2]);
+            if (!std::isfinite(scale_u) || !std::isfinite(scale_v) || scale_u <= 0.0f || scale_v <= 0.0f) {
                 return reject("sampled_one_mfp.uv_scale", "Original packed UV scale must be positive and finite");
             }
-            for (const auto bits : {(controls[2] >> 22u) << 5u, controls[3] & 65535u, controls[3] >> 16u}) {
-                if ((bits & 0x7c00u) == 0x7c00u) {
-                    return reject("sampled_one_mfp.uv_angle_offset", "Original UV angle and offset must be finite");
-                }
+            float angle;
+            if (!material_uv_operand(packet, 0u, MaterialUvOperand::angle, angle, failure)) {
+                return false;
+            }
+            if (!std::isfinite(angle) || (controls[3] & 0x7c00u) == 0x7c00u ||
+                ((controls[3] >> 16u) & 0x7c00u) == 0x7c00u) {
+                return reject("sampled_one_mfp.uv_angle_offset", "Original UV angle and offset must be finite");
             }
             if ((prefix[1] & 0x400000u) != 0u) {
                 return reject("sampled_one_mfp.transport", "Native Ready transport is outside this MFP contract");
             }
+            if (packet.uses_model_half_uv_scale()) {
+                return qualify_sampled_mfp_6696_passes(raw, mismatch, failure);
+            }
             return true;
         }
 
+        /** @brief 核验 6696/034b 的局部厚度及扩散对应的颜色、深度和发布绑定。 */
+        bool qualify_sampled_mfp_6696_passes(const material_evidence::MaterialSnapshot &raw,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            const material_evidence::Technique *colour = nullptr;
+            const material_evidence::Technique *depth = nullptr;
+            std::optional<std::string> colour_ps, colour_vs, depth_ps, depth_vs;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
+                !material_shader_key(colour, "ps", colour_ps, failure) ||
+                !material_shader_key(colour, "vs", colour_vs, failure) ||
+                !material_shader_key(depth, "ps", depth_ps, failure) ||
+                !material_shader_key(depth, "vs", depth_vs, failure)) {
+                return false;
+            }
+            NativePassArguments colour_arguments, depth_arguments;
+            NativePassState colour_state, depth_state;
+            if (!material_pass_arguments(*colour, colour_arguments, failure) ||
+                !material_pass_arguments(*depth, depth_arguments, failure) ||
+                !material_pass_state(*colour, colour_state, failure) ||
+                !material_pass_state(*depth, depth_state, failure)) {
+                return false;
+            }
+            const auto publishes = [&](std::uint16_t destination, std::uint16_t source) {
+                return std::ranges::count_if(colour_arguments, [&](const NativePassArgument &argument) {
+                    return argument.kind == 7u && argument.stage_mask == 2u &&
+                        argument.destination == destination && argument.source == source &&
+                        argument.metadata == std::array<std::uint8_t, 2>{2u, 5u};
+                }) == 1;
+            };
+            if (colour_ps != "6696ff2d89d1a8c6" || colour_vs != "034b9b4e5cc56a9d" ||
+                depth_ps != "594b1e5773b8c32b" || depth_vs != "2e3f807ae8bc2ff8" ||
+                colour_arguments.size() != 87u || depth_arguments.size() != 18u ||
+                colour_state.blend != "opaque" || !colour_state.depth_test || colour_state.depth_write ||
+                depth_state.blend != "opaque" || !depth_state.depth_test || !depth_state.depth_write ||
+                !publishes(6u, 226u) || !publishes(7u, 228u)) {
+                mismatch = CodInputMismatch{"sampled_mfp.model_passes",
+                    "Native colour, paired depth or MFP publication differs from the verified model scope",
+                    {}};
+                return true;
+            }
+            return require_material_code_image(*colour, 35u, failure);
+        }
+
         /**
-         * @brief 自身 746/5120 的双层采样厚度与实际 MFP 屏幕发布合同。
+         * @brief 自身双层采样厚度与实际 MFP 屏幕发布合同。
          * @note 原 EXEC26/27 在本局部循环无消费者，原字保留；屏幕/场景替换只由已冻结请求切口排除。
          */
         bool qualify_two_sampled_mfp(const material_evidence::MaterialSnapshot &raw,
@@ -19374,14 +20851,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject("sampled_two_mfp.layout",
                     "Own 746/5120 execution requires the complete 24C/31T packet40/104/140, two layers, stride204 and548 bytes");
             }
-            // 七个自身 EXEC load 的所有局部 users 均不读取26/27；whole-word!=0 分支仍保留。
-            // 原单层/SP 调用方继续传0，未扩大它们的既有源域。
-            if (!qualify_two_source_layers(raw, packet, formats, mismatch, failure, 0x0c000000u)) {
-                return false;
-            }
-            if (mismatch) {
-                return true;
-            }
+            constexpr std::uint32_t height_flag = 1u << 11u;
+            std::uint32_t unused_base_flags = 0u;
             for (std::uint32_t layer = 0u; layer < 2u; ++layer) {
                 fastfile::ByteSpan controls;
                 if (!constant(packet,
@@ -19409,7 +20880,17 @@ namespace qcodex::asset_readers::ff25::native {
                 // 首层 side17 独立选择原 amount/shape 的零分支；不默认开启。
                 // 其余位分别固定已证的 C/N/T、MFP、RGB-MFP 与 aux1/green 权重分支。
                 // 后层 FLAGS14 独立选择 %2481 的厚度权重。关闭时原法线仍折叠，厚度原值直接传递。
-                const auto variable_flags = layer == 0u ? 0x20070u : 0x4003u;
+                if (layer == 0u && (words[0] & height_flag) != 0u) {
+                    if (!qualify_sampled_mfp_6696_passes(raw, mismatch, failure)) {
+                        return false;
+                    }
+                    if (mismatch) {
+                        return true;
+                    }
+                    // PS6696 %797 辨认首层，%1456 直接跳过 %1460 的高度采样。
+                    unused_base_flags = height_flag;
+                }
+                const auto variable_flags = layer == 0u ? (0x20070u | unused_base_flags) : 0x4003u;
                 const auto expected_flags = layer == 0u ? 0x0f0341c0u : 0x03004144u;
                 const auto execution = words[1] & ~(layer == 0u ? 0u : 0x0c000000u);
                 const auto expected_execution = layer == 0u ? 0x1000u : 0x01c01000u;
@@ -19474,7 +20955,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return reject(
                     "sampled_two_mfp.transport", "Native Ready transport is outside this two-layer MFP contract");
             }
-            return true;
+            // 七个自身 EXEC load 的局部消费者均不读取26/27，原整字判断仍保留。
+            return qualify_two_source_layers(raw, packet, formats, mismatch, failure, 0x0c000000u, unused_base_flags);
         }
 
         /** @brief PS390825 的二层厚度递归及原生实参域；不扩大原单层 programme。 */
@@ -20177,6 +21659,10 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint32_t first_layer;
             std::uint32_t constants;
             std::array<PassSource, 2> passes;
+            std::uint32_t layer_stride = 204u;
+            std::uint32_t textures = 20u;
+            bool uses_frame_volume_mask_and_bins = false;
+            bool uses_direction_map = false;
         };
         constexpr SourceLayout verified[] = {
             {124u,
@@ -20249,17 +21735,56 @@ namespace qcodex::asset_readers::ff25::native {
                         "0abd2ff4fe788d51",
                         44u},
                 }}},
+            // 这组成对通道按 C8.Z7–9 启用 cb3[652].w 与 Source82/83，准备阶段另读 cb3[465].w。
+            {.first_layer = 140u,
+                .constants = 14u,
+                .passes = {{{"31d96bdc7d362eaa", "034b9b4e5cc56a9d", 104u},
+                    {"62b801364a80fd15", "37f54f154b029cdb", 44u}}},
+                .uses_frame_volume_mask_and_bins = true},
+            {.first_layer = 140u,
+                .constants = 14u,
+                .passes = {{{"191adfbae8946d2f", "034b9b4e5cc56a9d", 105u},
+                    {"4709b73cd8baf87a", "37f54f154b029cdb", 44u}}},
+                .uses_frame_volume_mask_and_bins = true},
+            {.first_layer = 140u,
+                .constants = 14u,
+                .passes = {{{"1bbe0a06e5cec2b9", "086852f9a10dcf04", 104u},
+                    {"08b770416ee9e39b", "37f54f154b029cdb", 44u}}},
+                .uses_frame_volume_mask_and_bins = true},
+            {.first_layer = 156u,
+                .constants = 15u,
+                .passes = {{{"628096ca6f90f800", "173f8a3e5bec6ea0", 104u},
+                    {"0b474c70d45e1647", "37f54f154b029cdb", 44u}}},
+                .layer_stride = 208u,
+                .textures = 21u,
+                .uses_frame_volume_mask_and_bins = true},
+            {.first_layer = 160u,
+                .constants = 15u,
+                .passes = {{{"232cac141023ff81", "086852f9a10dcf04", 104u},
+                    {"5346e549b99960ad", "37f54f154b029cdb", 44u}}},
+                .textures = 21u,
+                .uses_frame_volume_mask_and_bins = true},
+            {.first_layer = 172u,
+                .constants = 16u,
+                .passes = {{{"62fc76e00fca120b", "325277f9e034980e", 104u},
+                    {"06adf3049027e559", "37f54f154b029cdb", 44u}}},
+                .layer_stride = 208u,
+                .textures = 21u,
+                .uses_frame_volume_mask_and_bins = true,
+                .uses_direction_map = true},
         };
         if (!raw.gpu_layout || raw.gpu_layout->matches_header != true || raw.gpu.flags != 0u ||
-            raw.gpu.layer_count != 1u || raw.gpu.texture_binding_count != 20u) {
+            raw.gpu.layer_count != 1u) {
             return true;
         }
         const auto &layout = *raw.gpu_layout;
         const auto layout_matches = [&](const SourceLayout &candidate) {
             return layout.first_layer_offset == candidate.first_layer &&
-                raw.gpu.constant_binding_count == candidate.constants && layout.layer_stride == 204u &&
-                layout.total_bytes == candidate.first_layer + 204u && layout.prefix_constants_offset == 40u &&
-                layout.prefix_textures_offset == candidate.first_layer - 36u;
+                raw.gpu.constant_binding_count == candidate.constants &&
+                raw.gpu.texture_binding_count == candidate.textures && layout.layer_stride == candidate.layer_stride &&
+                layout.total_bytes == candidate.first_layer + candidate.layer_stride &&
+                layout.prefix_constants_offset == 40u &&
+                layout.prefix_textures_offset == 40u + 16u * (candidate.constants - 10u);
         };
         constexpr auto paired_passes = (1ull << 18u) | (1ull << 19u);
         if (std::ranges::none_of(verified, layout_matches) || !raw.techset_snapshot ||
@@ -20306,6 +21831,62 @@ namespace qcodex::asset_readers::ff25::native {
             if (!material_pass_arguments(*pass, arguments, failure)) {
                 return false;
             }
+            if (shape->uses_frame_volume_mask_and_bins) {
+                const auto binds_buffer = [&](std::uint16_t binding, std::uint8_t stages, std::uint8_t input_type) {
+                    return std::ranges::count_if(arguments, [&](const NativePassArgument &argument) {
+                        return argument.kind == 6u && argument.stage_mask == stages && argument.destination == binding &&
+                            argument.source == binding &&
+                            argument.metadata == std::array<std::uint8_t, 2>{input_type, 1u};
+                    }) == 1;
+                };
+                if (!binds_buffer(82u, 2u, 7u) || !binds_buffer(83u, 2u, 5u) ||
+                    (index == 0u && !binds_buffer(24u, 3u, 7u))) {
+                    return true;
+                }
+            }
+        }
+        if (shape->uses_frame_volume_mask_and_bins) {
+            fastfile::ByteSpan prefix;
+            if (!packet.file_constant(8u, prefix, failure, 40u)) {
+                return false;
+            }
+            std::uint32_t prefix_y, volume_mask;
+            if (diagnostics::Failure read_failure; !fastfile::u32(prefix, 4u, prefix_y, read_failure) ||
+                !fastfile::u32(prefix, 8u, volume_mask, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            if ((volume_mask & 0x380u) == 0x380u) {
+                const std::string gate = "native_character_optical.volume_overrides";
+                std::string detail = "For an active volume selector, both optical passes combine the authored "
+                                     "C8.Z7-9 mask with Source82/83 and cb3[652].w. The preparation pass uses "
+                                     "cb3[465].w to locate the optical accumulation bin. The model reference lacks "
+                                     "these frame inputs";
+                if ((prefix_y & 0x20u) != 0u) {
+                    detail += ". The colour pass also uses C8.Y5 and Source24 draw-record flags 1 and 2 to select "
+                              "native scene composition";
+                }
+                if (shape->uses_direction_map) {
+                    fastfile::ByteSpan control;
+                    std::uint32_t execution;
+                    if (!packet.runtime_constant(85u, shape->first_layer, control, failure)) {
+                        return false;
+                    }
+                    if (diagnostics::Failure read_failure; !fastfile::u32(control, 4u, execution, read_failure)) {
+                        failure = read_failure;
+                        return false;
+                    }
+                    // PS62fc %2493–2540 经 R84 和 R94.x 建方向、各向异性强度与法线混合。
+                    if ((execution & (1u << 18u)) != 0u) {
+                        detail += ". The basic preview uses isotropic lighting. Native EXEC18 samples R84 and "
+                                  "uses R94.x to control the anisotropic direction and strength";
+                    }
+                }
+                output = CodInputMismatch{gate,
+                    detail,
+                    MaterialInputError{MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+            }
+            return true;
         }
         if (shape->first_layer == 124u) {
             fastfile::ByteSpan prefix, layer;
@@ -20463,10 +22044,6 @@ namespace qcodex::asset_readers::ff25::native {
             "6941620f1bef0941", "006a8dc6a9bbd735", "1e58be37c98ec9be"};
         static constexpr std::string_view f36d54_techsets[]{"2e1f49ecc5633f16", "4777ac6046b29c4b"};
         static constexpr std::string_view map010ac7_54077a_techsets[]{"3375a546c5db06ce", "28f5e98b703dad05"};
-        constexpr std::string_view a34_colour_ps =
-            "13e05e969a2a8138";
-        constexpr std::string_view a34_colour_vs =
-            "47fab48b75c7979c";
         constexpr std::string_view a34_depth_vs =
             "6adb13dbf644b54d";
         constexpr std::string_view a34_depth_aa69d4 =
@@ -22768,6 +24345,291 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
 
+    namespace {
+        /** @brief 识别实际启用的模型发光图集或第二层发光帧输入。 */
+        bool inspect_model_emission_frame(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::optional<CodInputMismatch> &output,
+            MaterialError &failure) {
+            const auto &layout = raw.gpu_layout;
+            const auto layers = raw.gpu.layer_count;
+            if (!layout || !layout->matches_header || layout->first_layer_offset != 140u ||
+                layout->layer_stride != 204u || (layers != 1u && layers != 2u) || layout->layer_count != layers ||
+                layout->total_bytes != 140u + 204u * layers) {
+                return true;
+            }
+            const material_evidence::Technique *colour = nullptr;
+            std::optional<std::string> pixel, vertex;
+            if (!require_material_pass(raw, 18u, colour, failure) || !material_shader_key(colour, "ps", pixel, failure) ||
+                !material_shader_key(colour, "vs", vertex, failure)) {
+                return false;
+            }
+            const bool atlas = layers == 1u && pixel == "4afaa4847fa320d5" && vertex == "086852f9a10dcf04";
+            const bool layered = layers == 2u && pixel == "4957d198c025d493" && vertex == "034b9b4e5cc56a9d";
+            if (!atlas && !layered) {
+                return true;
+            }
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            if (arguments.size() != 87u) {
+                return true;
+            }
+            constexpr std::uint32_t emission = 1u << 9u;
+            constexpr std::uint32_t frame_gain = 1u << 20u;
+            constexpr std::uint32_t active_layer = 1u << 12u;
+            fastfile::ByteSpan controls;
+            std::uint32_t flags, execution;
+            if (!packet.runtime_constant(85u, 140u, controls, failure)) {
+                return false;
+            }
+            diagnostics::Failure read_failure;
+            if (!fastfile::u32(controls, 0u, flags, read_failure) || !fastfile::u32(controls, 4u, execution, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            if ((flags & (emission | frame_gain)) != (emission | frame_gain) || (execution & active_layer) == 0u) {
+                return true;
+            }
+            std::optional<std::uint32_t> image;
+            if (!packet.find_texture(73u, image, failure, 308u)) {
+                return false;
+            }
+            if (!image) {
+                return true;
+            }
+            std::string detail;
+            if (atlas) {
+                fastfile::ByteSpan dimensions, rate;
+                std::uint32_t atlas_word, rate_word;
+                if (!packet.runtime_constant(86u, 156u, dimensions, failure) ||
+                    !packet.file_constant(88u, rate, failure, 188u)) {
+                    return false;
+                }
+                if (!fastfile::u32(dimensions, 0u, atlas_word, read_failure) ||
+                    !fastfile::u32(rate, 12u, rate_word, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                const auto columns = (atlas_word >> 16u) & 0xffu;
+                const auto rows = atlas_word >> 24u;
+                if (columns == 0u || rows == 0u || columns * rows == 1u || (rate_word & 0x7fff0000u) == 0u) {
+                    return true;
+                }
+                // PS4afaa %1033–%1038 从 Source8 逐实体记录读取格号，%1414–%1439 使用原格或原时钟。
+                detail = std::format("The native {}x{} layer atlas selects a Source8 entity-record cell or computes it "
+                                     "from cb3[521].w. The original R73 emission uses the selected UV and consumes "
+                                     "cb3[5].w and cb3[32].x. The model reference lacks these native frame inputs",
+                    columns,
+                    rows);
+            } else {
+                if (!packet.runtime_constant(96u, 344u, controls, failure) ||
+                    !packet.find_texture(89u, image, failure, 512u)) {
+                    return false;
+                }
+                if (!fastfile::u32(controls, 0u, flags, read_failure) ||
+                    !fastfile::u32(controls, 4u, execution, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                if ((flags & (emission | frame_gain)) != (emission | frame_gain) ||
+                    (execution & active_layer) == 0u || !image) {
+                    return true;
+                }
+                // PS4957 %2009–%2042 在两个活动层中采样，各自消费两个帧倍率，再进入层折叠。
+                detail = "Native layers read R73 and R89 and apply cb3[5].w and cb3[32].x before folding emission. "
+                         "The file-local model reference lacks those native frame values";
+                constexpr std::uint32_t view_offset = 1u << 8u;
+                if ((execution & view_offset) != 0u) {
+                    fastfile::ByteSpan parallax;
+                    std::uint32_t parallax_word;
+                    if (!packet.file_constant(102u, parallax, failure, 440u)) {
+                        return false;
+                    }
+                    if (!fastfile::u32(parallax, 0u, parallax_word, read_failure)) {
+                        failure = read_failure;
+                        return false;
+                    }
+                    if ((parallax_word & 0x7fffu) != 0u) {
+                        // %1366–%1404 把相机相对切线基底的位移加入第二层采样 UV。
+                        detail += ". The second layer also offsets its sample UV using the view direction and the "
+                                  "authored R103.x coefficient";
+                    }
+                }
+            }
+            const std::string gate = atlas ? "native_model.atlas_emission_frame" : "native_model.layer_emission_frame";
+            output = CodInputMismatch{gate,
+                detail,
+                MaterialInputError{MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+            return true;
+        }
+
+        /** @brief 按已选材质的原生绑定核验首层发光图集和活动的局部表面。 */
+        bool qualify_model_atlas_emission_reference(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::span<const std::uint32_t> formats,
+            std::optional<CodInputMismatch> &mismatch,
+            MaterialError &failure) {
+            mismatch = source_local_mfp_request_mismatch(raw);
+            if (mismatch) {
+                return true;
+            }
+            const auto &layout = raw.gpu_layout;
+            if (!layout || !layout->matches_header || !packet.uses_model_half_uv_scale() ||
+                !raw.preview_request->reference_emission) {
+                mismatch = CodInputMismatch{"native_model.atlas_emission_source",
+                    "The authored first-layer atlas and emission reference are required", {}};
+                return true;
+            }
+
+            // 首层忽略其后层权重遮罩。FLAGS20 的原帧倍率由显式工作台发光输入重放。
+            constexpr std::uint32_t emission_flag = 1u << 9u;
+            constexpr std::uint32_t local_emission_features = emission_flag | (1u << 10u) | (1u << 20u);
+            if (!qualify_unit_side(raw, packet, formats, mismatch, failure,
+                    static_cast<std::uint32_t>(layout->first_layer_offset), true, local_emission_features, false, false, true)) {
+                return false;
+            }
+            if (mismatch) {
+                return true;
+            }
+            fastfile::ByteSpan control;
+            std::uint32_t flags;
+            diagnostics::Failure decode_failure;
+            if (!packet.scoped_constant(85u, 0u, control, failure)) {
+                return false;
+            }
+            if (!fastfile::u32(control, 0u, flags, decode_failure)) {
+                failure = decode_failure;
+                return false;
+            }
+            if ((flags & emission_flag) == 0u) {
+                mismatch = CodInputMismatch{
+                    "native_model.atlas_emission_source", "The native layer does not enable emission sampling", {}};
+                return true;
+            }
+
+            const material_evidence::Technique *colour = nullptr, *depth = nullptr;
+            NativePassState colour_state, depth_state;
+            if (!require_material_pass(raw, 18u, colour, failure) || !require_material_pass(raw, 0u, depth, failure) ||
+                !material_pass_state(*colour, colour_state, failure) ||
+                !material_pass_state(*depth, depth_state, failure)) {
+                return false;
+            }
+            if (colour_state.blend != "opaque" || depth_state.blend != "opaque" || !colour_state.depth_test ||
+                !depth_state.depth_test || colour_state.depth_write || !depth_state.depth_write ||
+                colour_state.two_sided != depth_state.two_sided) {
+                mismatch = CodInputMismatch{"native_model.atlas_emission_coverage",
+                    "The native atlas color and depth passes must use the opaque surface contract", {}};
+                return true;
+            }
+            if (!require_material_code_image(*colour, 35u, failure)) {
+                return false;
+            }
+            std::uint32_t emission_image;
+            return texture(packet, 73u, {}, 0u, "native_model.emission_image", emission_image, mismatch, failure);
+        }
+
+        /** @brief 保留原 R0 位移确实需要逐帧坐标的已核验普通模型来源。 */
+        bool inspect_model_uv_displacement(const material_evidence::MaterialSnapshot &raw,
+            const MaterialPacket &packet,
+            std::optional<CodInputMismatch> &output,
+            MaterialError &failure) {
+            const auto &layout = raw.gpu_layout;
+            if (!layout || layout->matches_header != true || layout->layer_stride != 204u ||
+                layout->total_bytes != layout->first_layer_offset + 204u * raw.gpu.layer_count) {
+                return true;
+            }
+            const bool two_layers = layout->first_layer_offset == 160u && raw.gpu.layer_count == 2u;
+            const bool three_layers = layout->first_layer_offset == 192u && raw.gpu.layer_count == 3u;
+            if (!two_layers && !three_layers) {
+                return true;
+            }
+            const material_evidence::Technique *colour = nullptr;
+            std::optional<std::string> pixel, vertex;
+            if (!require_material_pass(raw, 18u, colour, failure) || !material_shader_key(colour, "ps", pixel, failure) ||
+                !material_shader_key(colour, "vs", vertex, failure)) {
+                return false;
+            }
+            if (vertex != "173f8a3e5bec6ea0" || pixel != (two_layers ? "2b7fe1b578ba4e2d" : "09c0b14fb982b8a0")) {
+                return true;
+            }
+            NativePassArguments arguments;
+            if (!material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            if (arguments.size() != 87u) {
+                return true;
+            }
+            std::optional<std::uint32_t> image;
+            fastfile::ByteSpan controls, layer_shift;
+            const auto first_layer = static_cast<std::uint32_t>(layout->first_layer_offset);
+            const bool normalized = packet.uses_model_half_uv_scale();
+            if (!packet.find_texture(0u, image, failure, first_layer - 40u) ||
+                !packet.file_constant(25u, controls, failure, 56u) ||
+                !packet.file_constant(normalized ? 103u : 104u, layer_shift, failure, first_layer + 204u + 112u)) {
+                return false;
+            }
+            std::uint32_t x, y, strength;
+            if (diagnostics::Failure read_failure; !fastfile::u32(controls, 0u, x, read_failure) ||
+                !fastfile::u32(controls, 4u, y, read_failure) || !fastfile::u32(layer_shift, 8u, strength, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+            if (!image || ((x | y) & 0x7fffffffu) == 0u || (strength & 0x7fffffffu) == 0u) {
+                return true;
+            }
+
+            fastfile::ByteSpan prefix;
+            std::uint32_t scene_flags, fade_flags;
+            if (!packet.file_constant(8u, prefix, failure, 40u)) {
+                return false;
+            }
+            if (diagnostics::Failure read_failure; !fastfile::u32(prefix, 4u, scene_flags, read_failure) ||
+                !fastfile::u32(prefix, 8u, fade_flags, read_failure)) {
+                failure = read_failure;
+                return false;
+            }
+
+            // PS2b7f %1308/%1309 and PS09c0 %1558/%1559 disturb each layer before its own UV transform.
+            // The same sampled vector also feeds the post-layer UV at %2644/%2645 and %2894/%2895.
+            const std::string gate = "native_model.uv_displacement_frame";
+            std::string detail = "The original cb3[521].w scrolls the packet R0 image with R25 controls. Its signed "
+                                 "RG displaces the second layer before the local UV transform and the post-layer UV";
+            if ((scene_flags & 6u) == 6u) {
+                std::optional<std::uint32_t> scene_image;
+                if (!packet.find_texture(5u, scene_image, failure, first_layer - 28u)) {
+                    return false;
+                }
+                if (scene_image) {
+                    detail += ". The resolved R5 red channel and R36 feed scene composition at the displaced UV";
+                    if ((fade_flags & (1u << 28u)) != 0u) {
+                        detail += ", with Source24/Source8 per-draw fade and cb3[25]";
+                    }
+                }
+            }
+            if (three_layers) {
+                fastfile::ByteSpan layer;
+                if (!packet.file_constant(normalized ? 107u : 108u, layer, failure, first_layer + 2u * 204u)) {
+                    return false;
+                }
+                std::uint32_t execution;
+                if (diagnostics::Failure read_failure; !fastfile::u32(layer, 4u, execution, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                if ((execution & 1u) != 0u) {
+                    // %1045–%1140 以 Source8 和 R114 的实际高度权重合成第三层发光。
+                    detail += ". The third-layer height weight uses R114 and tests Source8 entity inputs before folding emission";
+                }
+            }
+            output = CodInputMismatch{gate,
+                detail,
+                MaterialInputError{MaterialFailure::required_operand_missing, gate, detail, MaterialStorage::absent}};
+            return true;
+        }
+    } // namespace
+
     bool inspect_model_blocked_source(const material_evidence::MaterialSnapshot &raw,
         const MaterialPacket &packet,
         std::optional<std::uint32_t> technique,
@@ -22829,8 +24691,104 @@ namespace qcodex::asset_readers::ff25::native {
         if (!ordinary_model) {
             return true;
         }
+        if (technique == 7u && ordinary_model) {
+            if (!inspect_model_uv_displacement(raw, packet, output, failure)) {
+                return false;
+            }
+            if (output) {
+                return true;
+            }
+            if (!inspect_model_emission_frame(raw, packet, output, failure)) {
+                return false;
+            }
+            if (output) {
+                return true;
+            }
+        }
+        if (technique == 7u && raw.techset == "08eb4bffe7a973b6") {
+            const material_evidence::Technique *colour = nullptr;
+            std::optional<std::string> pixel, vertex;
+            NativePassArguments arguments;
+            if (!require_material_pass(raw, 18u, colour, failure) ||
+                !material_shader_key(colour, "ps", pixel, failure) ||
+                !material_shader_key(colour, "vs", vertex, failure) ||
+                !material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            const auto uses_display_slot = [](const NativePassArgument &argument) {
+                return (argument.stage_mask & 2u) != 0u && argument.destination == 2u &&
+                    (argument.kind == 3u || argument.kind == 4u);
+            };
+            const auto display = std::ranges::find_if(arguments, uses_display_slot);
+            if (pixel == "7644f6a018c7c0fc" && vertex == "086852f9a10dcf04" && arguments.size() == 88u &&
+                display != arguments.end() && display->kind == 3u && display->source == 203u &&
+                std::ranges::count_if(arguments, uses_display_slot) == 1) {
+                // PS7644 %2088 的 RGB 采样进入局部颜色和发光，源图由原帧发布。
+                const std::string gate = "native_watch.runtime_display_image";
+                const std::string detail = "Native PS t2 samples the runtime code image Source203 for display colour "
+                                           "and emission. The file-only preview has no frame image for that slot";
+                output = CodInputMismatch{gate,
+                    detail,
+                    MaterialInputError{MaterialFailure::required_operand_missing, gate, detail,
+                        MaterialStorage::absent}};
+                return true;
+            }
+        }
         if (technique == 3u && (raw.techset == "692b5eeb24878190" || raw.techset == "71c40a5c0b704e0a")) {
             return inspect_layered_frame_mode(raw, packet, output, failure);
+        }
+        if (technique == 3u && raw.techset == "4e60bd75ddb90351") {
+            const material_evidence::Technique *colour = nullptr;
+            const material_evidence::Technique *selected = nullptr;
+            std::optional<std::string> pixel, vertex;
+            NativePassArguments arguments;
+            if (!require_material_pass(raw, 18u, colour, failure) ||
+                !material_technique(raw, technique, selected, failure) ||
+                !material_shader_key(colour, "ps", pixel, failure) ||
+                !material_shader_key(colour, "vs", vertex, failure) ||
+                !material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            if (selected == colour && pixel == "22975a503ac065ba" && vertex == "086852f9a10dcf04" &&
+                arguments.size() == 104u) {
+                // 原色程 %19506 读取 cb3[465].x。%19579–%19643 决定标量及 RGB 光学深度出口。
+                const std::string gate = "native_optical.colour_frame_mode";
+                const std::string detail = "The native colour pass requires cb3[465].x to select scalar versus RGB "
+                                           "optical depth and colour correction. The file-only preview has no "
+                                           "native frame mode or optical composition target";
+                output = CodInputMismatch{gate,
+                    detail,
+                    MaterialInputError{MaterialFailure::required_operand_missing, gate, detail,
+                        MaterialStorage::absent}};
+            }
+            return true;
+        }
+        if (technique == 3u && raw.logical_key == "6dc2ff73165ee7ac" &&
+            raw.techset == "15d77d76fbf20a4a" && raw.gpu.layer_count == 1u) {
+            const material_evidence::Technique *colour = nullptr;
+            const material_evidence::Technique *selected = nullptr;
+            NativePassArguments arguments;
+            if (!require_material_pass(raw, 18u, colour, failure) ||
+                !material_technique(raw, technique, selected, failure) ||
+                !material_pass_arguments(*colour, arguments, failure)) {
+                return false;
+            }
+            const auto volume = [](const NativePassArgument &arg) {
+                return arg.kind == 4u && (arg.stage_mask & 2u) != 0u && arg.destination == 103u &&
+                    arg.source == 103u && arg.metadata == std::array<std::uint8_t, 2>{2u, 8u};
+            };
+            if (selected == colour && arguments.size() == 103u && std::ranges::count_if(arguments, volume) == 1) {
+                // 原色程 %19355–%19380 用原帧行及 Source103 计算屏幕光学体积衰减。
+                const std::string gate = "native_optical.colour_volume";
+                const std::string detail = "The native colour pass samples the frame-owned 3D Source103 using "
+                                           "cb3[465].w and cb3[466].xyz. The file-only preview lacks that optical "
+                                           "volume and its native frame coordinates";
+                output = CodInputMismatch{gate,
+                    detail,
+                    MaterialInputError{MaterialFailure::required_operand_missing, gate, detail,
+                        MaterialStorage::absent}};
+            }
+            return true;
         }
         if (technique == 7u && raw.techset == "7f8d926c96ec1482") {
             return inspect_dfe2_frame_inputs(raw, packet, output, failure);
@@ -22904,6 +24862,8 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (raw.gpu_layout &&
                 (raw.gpu_layout->first_layer_offset == 124u || raw.gpu_layout->first_layer_offset == 140u ||
+                    raw.gpu_layout->first_layer_offset == 156u || raw.gpu_layout->first_layer_offset == 160u ||
+                    raw.gpu_layout->first_layer_offset == 172u ||
                     raw.gpu_layout->first_layer_offset == 236u)) {
                 if (!inspect_optical_frame_inputs(raw, packet, output, failure)) {
                     return false;
@@ -22952,7 +24912,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             }
         }
-        if (technique == 7u && raw.gpu.layer_count == 4u && raw.gpu_layout &&
+        if (technique == 7u && (raw.gpu.layer_count == 2u || raw.gpu.layer_count == 4u) && raw.gpu_layout &&
             (raw.gpu_layout->first_layer_offset == 172u || raw.gpu_layout->first_layer_offset == 268u)) {
             const material_evidence::Technique *selected = nullptr;
             if (!material_technique(raw, technique, selected, failure)) {
@@ -22966,12 +24926,13 @@ namespace qcodex::asset_readers::ff25::native {
                 !material_shader_key(selected, "vs", vertex, failure)) {
                 return false;
             }
-            if (pixel == "22b4756d6b6ff871" &&
-                vertex == "5c425410c426ef50") {
+            if (raw.gpu.layer_count == 2u && pixel == "0f3b3e8817a6e433" && vertex == "086852f9a10dcf04") {
+                return inspect_prefixed_entity_weight(raw, packet, 172u, 6u, output, failure, 2u);
+            }
+            if (raw.gpu.layer_count == 4u && pixel == "22b4756d6b6ff871" && vertex == "5c425410c426ef50") {
                 return inspect_prefixed_entity_weight(raw, packet, 172u, 6u, output, failure);
             }
-            if (pixel == "103c60d8c862aa6a" &&
-                vertex == "76fcc4e829c8d58d") {
+            if (raw.gpu.layer_count == 4u && pixel == "103c60d8c862aa6a" && vertex == "76fcc4e829c8d58d") {
                 return inspect_prefixed_entity_weight(raw, packet, 268u, 12u, output, failure);
             }
             return true;
@@ -23154,14 +25115,17 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.covered_transmission_side", qualify_record_11},
             {"ff25.local_layers.covered_transmission_side_relocated_scene", qualify_covered_transmission_side_relocated},
             {"ff25.local_layers.directional_mfp_current", qualify_directional_mfp},
+            {"ff25.local_layers.directional_mfp_ready_layers", qualify_directional_mfp_ready_layers},
             {"ff25.local_layers.directional_one_mfp_current", qualify_directional_one_mfp},
             {"ff25.local_layers.directional_one_mfp_object_frame", qualify_directional_one_mfp_object_frame},
+            {"ff25.local_layers.directional_one_mfp_ready_entity_depth", qualify_directional_one_mfp_ready_entity_depth},
             {"ff25.local_layers.directional_one_mfp_relocated", qualify_directional_one_mfp_relocated},
             {"ff25.local_layers.fb94_emission_mfp_current", qualify_fb94_emission_mfp},
             {"ff25.local_layers.fb94_mfp_screen_current", qualify_fb94_mfp_screen},
             {"ff25.local_layers.four_mfp_constant_red", qualify_four_mfp_constant_red},
             {"ff25.local_layers.grouped_basic", qualify_grouped_basic},
             {"ff25.local_layers.grouped_directional", qualify_grouped_directional},
+            {"ff25.local_layers.grouped_refracted", qualify_grouped_refracted},
             {"ff25.local_layers.local_directional", qualify_record_14},
             {"ff25.local_layers.local_directional_ready_zero", qualify_record_15},
             {"ff25.local_layers.local_directional_ready_zero_relocated_scene", qualify_record_15},
@@ -23180,9 +25144,18 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_four_tint_remap", qualify_mfp_screen_four_tint_remap},
             {"ff25.local_layers.mfp_screen_relocated", qualify_relocated_mfp_screen},
             {"ff25.local_layers.mfp_screen_tint_remap", qualify_mfp_screen_tint_remap},
+            {"ff25.local_layers.model_atlas_emission_reference", qualify_model_atlas_emission_reference},
+            {"ff25.local_layers.model_displaced_emission_reference", qualify_model_displaced_emission_reference},
+            {"ff25.local_layers.model_local_directional_emission_reference", qualify_model_local_directional_emission_reference},
+            {"ff25.local_layers.model_local_emission_reference", qualify_model_local_emission_reference},
+            {"ff25.local_layers.model_local_four_mfp_reference", qualify_model_local_four_mfp_reference},
             {"ff25.local_layers.model_local_mfp_reference", qualify_model_local_mfp_reference},
             {"ff25.local_layers.model_local_side_reference", qualify_model_local_side_reference},
-            {"ff25.local_layers.object_frame_local_side", qualify_object_frame_mfp_diagnostic},
+            {"ff25.local_layers.model_masked_mfp_reference", qualify_model_masked_mfp_reference},
+            {"ff25.local_layers.model_transmission_film_reference", qualify_model_transmission_film_reference},
+            {"ff25.local_layers.model_view_emission_reference", qualify_model_view_emission_reference},
+            {"ff25.local_layers.object_frame_local_side", qualify_object_frame_local_side},
+            {"ff25.local_layers.opaque_film_short_prefix", qualify_opaque_film_short_prefix},
             {"ff25.local_layers.opaque_local_visibility", qualify_opaque_forward_local},
             {"ff25.local_layers.opaque_local_visibility_dual", qualify_opaque_forward_dual},
             {"ff25.local_layers.opaque_local_visibility_relocated_scene", qualify_opaque_relocated_local},
@@ -23479,6 +25452,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.map_world_layers.9d328e2a5cf6", qualify_record_25},
             {"ff25.map_world_layers.a34fd7450e28", qualify_map_primary_world<true>},
             {"ff25.map_world_layers.ae80e6bbf9f4", qualify_record_25},
+            {"ff25.map_world_layers.b2dfc222e3d0", qualify_world_primary_half_uv},
             {"ff25.map_world_layers.b4dc1a69925b", qualify_record_25},
             {"ff25.map_world_layers.b505809e52d3", qualify_record_25},
             {"ff25.map_world_layers.b533c2234181", qualify_record_25},
@@ -23609,14 +25583,17 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.covered_transmission_side_relocated_scene",
                 qualify_covered_transmission_side_relocated},
             {"ff25.local_layers.directional_mfp_current", qualify_directional_mfp},
+            {"ff25.local_layers.directional_mfp_ready_layers", qualify_directional_mfp_ready_layers},
             {"ff25.local_layers.directional_one_mfp_current", qualify_directional_one_mfp},
             {"ff25.local_layers.directional_one_mfp_object_frame", qualify_directional_one_mfp_object_frame},
+            {"ff25.local_layers.directional_one_mfp_ready_entity_depth", qualify_directional_one_mfp_ready_entity_depth},
             {"ff25.local_layers.directional_one_mfp_relocated", qualify_directional_one_mfp_relocated},
             {"ff25.local_layers.fb94_emission_mfp_current", qualify_fb94_emission_mfp},
             {"ff25.local_layers.fb94_mfp_screen_current", qualify_fb94_mfp_screen},
             {"ff25.local_layers.four_mfp_constant_red", qualify_four_mfp_constant_red},
             {"ff25.local_layers.grouped_basic", qualify_grouped_basic},
             {"ff25.local_layers.grouped_directional", qualify_grouped_directional},
+            {"ff25.local_layers.grouped_refracted", qualify_grouped_refracted},
             {"ff25.local_layers.local_directional", qualify_record_14},
             {"ff25.local_layers.local_directional_ready_zero", qualify_record_15},
             {"ff25.local_layers.local_directional_ready_zero_relocated_scene", qualify_record_15},
@@ -23635,9 +25612,18 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.local_layers.mfp_screen_four_tint_remap", qualify_mfp_screen_four_tint_remap},
             {"ff25.local_layers.mfp_screen_relocated", qualify_relocated_mfp_screen},
             {"ff25.local_layers.mfp_screen_tint_remap", qualify_mfp_screen_tint_remap},
+            {"ff25.local_layers.model_atlas_emission_reference", qualify_model_atlas_emission_reference},
+            {"ff25.local_layers.model_displaced_emission_reference", qualify_model_displaced_emission_reference},
+            {"ff25.local_layers.model_local_directional_emission_reference", qualify_model_local_directional_emission_reference},
+            {"ff25.local_layers.model_local_emission_reference", qualify_model_local_emission_reference},
+            {"ff25.local_layers.model_local_four_mfp_reference", qualify_model_local_four_mfp_reference},
             {"ff25.local_layers.model_local_mfp_reference", qualify_model_local_mfp_reference},
             {"ff25.local_layers.model_local_side_reference", qualify_model_local_side_reference},
-            {"ff25.local_layers.object_frame_local_side", qualify_object_frame_mfp_diagnostic},
+            {"ff25.local_layers.model_masked_mfp_reference", qualify_model_masked_mfp_reference},
+            {"ff25.local_layers.model_transmission_film_reference", qualify_model_transmission_film_reference},
+            {"ff25.local_layers.model_view_emission_reference", qualify_model_view_emission_reference},
+            {"ff25.local_layers.object_frame_local_side", qualify_object_frame_local_side},
+            {"ff25.local_layers.opaque_film_short_prefix", qualify_opaque_film_short_prefix},
             {"ff25.local_layers.opaque_local_visibility", qualify_opaque_forward_local},
             {"ff25.local_layers.opaque_local_visibility_dual", qualify_opaque_forward_dual},
             {"ff25.local_layers.opaque_local_visibility_relocated_scene", qualify_opaque_relocated_local},
@@ -23940,6 +25926,7 @@ namespace qcodex::asset_readers::ff25::native {
             {"ff25.map_world_layers.9d328e2a5cf6", qualify_record_25},
             {"ff25.map_world_layers.a34fd7450e28", qualify_map_primary_world<true>},
             {"ff25.map_world_layers.ae80e6bbf9f4", qualify_record_25},
+            {"ff25.map_world_layers.b2dfc222e3d0", qualify_world_primary_half_uv},
             {"ff25.map_world_layers.b4dc1a69925b", qualify_record_25},
             {"ff25.map_world_layers.b505809e52d3", qualify_record_25},
             {"ff25.map_world_layers.b533c2234181", qualify_record_25},

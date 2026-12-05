@@ -1,0 +1,16 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.position_depth",
+    "version": 1,
+    "name": "Depth-only geometry",
+    "description": "Rasterize the source positions into the camera depth attachment",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "depth_only": {"bias_constant": -1000, "bias_slope": -1},
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "source": "position_depth.hlsl"
+  }
+}

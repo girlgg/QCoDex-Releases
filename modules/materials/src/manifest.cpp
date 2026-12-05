@@ -333,7 +333,7 @@ namespace qcodex::materials::detail {
             diagnostics::fatal(localization::render(preview_inputs_failure.message));
         }
         keys(m,
-            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry provider_inputs version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer prepared_positions map_surface_lightmap map_baked_volume_sky map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather source program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution",
+            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry provider_inputs version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output depth_only two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer prepared_positions map_surface_lightmap map_baked_volume_sky map_vertex_sky_irradiance map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather map_regional_rain source program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution receiver_overlay",
             "material");
         const auto id = m.at("id").get_string();
         if (!identifier(id, true) || (!engine && id.starts_with("engine.")) ||
@@ -379,9 +379,33 @@ namespace qcodex::materials::detail {
                 qcodex::localization::message("message.manifest.invalid_material_blend", {blend})));
         }
         const auto frequency = declarations::builtin_optional(m, "sample_frequency", std::string("pixel"));
+        if (m.contains("depth_only")) {
+            const auto &depth = m.at("depth_only");
+            keys(depth, "bias_constant bias_slope", "depth-only pass");
+            const auto constant = declarations::builtin<float>(depth.at("bias_constant"));
+            const auto slope = declarations::builtin<float>(depth.at("bias_slope"));
+            if (blend != "opaque" || frequency != "pixel" || m.contains("receiver_overlay") ||
+                m.contains("accumulation") || m.contains("accumulation_contribution") || !std::isfinite(constant) ||
+                !std::isfinite(slope)) {
+                diagnostics::fatal("A depth-only pass requires opaque depth state and finite raster biases");
+            }
+        }
         if (frequency != "pixel" && frequency != "sample") {
             diagnostics::fatal(
                 localization::render(qcodex::localization::message("message.manifest.invalid_sample_frequency")));
+        }
+        if (m.contains("receiver_overlay")) {
+            const auto &overlay = m.at("receiver_overlay");
+            keys(overlay, "depth_bias_constant depth_bias_slope writes_color split_smoothness_fragment", "receiver overlay");
+            const auto constant = declarations::builtin<float>(overlay.at("depth_bias_constant"));
+            const auto slope = declarations::builtin<float>(overlay.at("depth_bias_slope"));
+            const bool writes_color = declarations::builtin<bool>(overlay.at("writes_color"));
+            const auto split = declarations::builtin_optional(overlay, "split_smoothness_fragment", std::string{});
+            if (blend != "premultiplied" || frequency != "pixel" || !m.contains("fragment_entry") ||
+                m.contains("depth_stencil") || m.contains("accumulation") || m.contains("accumulation_contribution") ||
+                !std::isfinite(constant) || !std::isfinite(slope) || writes_color != split.empty()) {
+                diagnostics::fatal("Receiver overlay requires a premultiplied, read-only raster contribution and matching outputs");
+            }
         }
         if ((declarations::builtin_optional(m, "dual_sample_inputs", false) ||
                 declarations::builtin_optional(m, "fragment_depth_output", false)) &&

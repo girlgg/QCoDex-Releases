@@ -102,8 +102,7 @@ namespace qcodex::asset_readers::ff25::native {
         const material_evidence::MaterialSnapshot &raw, std::size_t image_count) {
         MaterialPacket packet(raw, image_count);
         const auto &layout = raw.gpu_layout;
-        if (!layout || layout->matches_header != true || layout->prefix_constants_offset != 40u ||
-            !raw.preview_request || !is_ordinary_model_draw_request(*raw.preview_request)) {
+        if (!layout || layout->matches_header != true || layout->prefix_constants_offset != 40u || !raw.preview_request) {
             return packet;
         }
         const auto textures = layout->prefix_textures_offset;
@@ -113,28 +112,77 @@ namespace qcodex::asset_readers::ff25::native {
                 return field.kind == "constant" && field.resource == resource && field.offset == offset;
             }) == 1;
         };
+        const auto world_layers = layout->layer_count;
+        if (is_reference_world_surface_draw_request(*raw.preview_request) && textures == 88u && first_layer == 100u &&
+            layout->layer_stride == 204u && (world_layers == 2u || world_layers == 3u) &&
+            raw.gpu.layer_count == world_layers && raw.gpu.constant_binding_count == 3u + 10u * world_layers &&
+            raw.gpu.texture_binding_count == 3u + 11u * world_layers && has_constant(8u, 40u) &&
+            has_constant(36u, 56u) && has_constant(84u, 72u)) {
+            const material_evidence::Technique *colour = nullptr;
+            std::optional<std::string> pixel;
+            MaterialError source_failure;
+            if (material_technique(raw, 4u, colour, source_failure) &&
+                material_shader_key(colour, "ps", pixel, source_failure) &&
+                pixel == (world_layers == 2u ? "59362b94313f47fa" : "195c3ae805550e50")) {
+                // PS5936 %316–319 和 PS195C 均从 100 + 204 * layer 读取层控制字。
+                // PS5936 %484–490 读取两个 half 缩放，%494–498 读取独立角度。
+                constexpr std::array layer_ids{0u, 1u, 2u};
+                constexpr std::array rows{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+                const auto layers = std::span(layer_ids).first(world_layers);
+                packet.relocated_world_layer_constants = std::ranges::all_of(layers, [&](auto layer) {
+                    const auto resource = 86u + 11u * layer;
+                    const auto offset = first_layer + 204u * layer;
+                    // 角度行在编号上留有一位间隔，物理位置紧跟前九行。
+                    return has_constant(static_cast<std::uint8_t>(resource + 10u), offset + 144u) &&
+                        std::ranges::all_of(rows, [&](auto row) {
+                            return has_constant(static_cast<std::uint8_t>(resource + row), offset + 16u * row);
+                        });
+                });
+            }
+        }
+        if (!is_ordinary_model_draw_request(*raw.preview_request)) {
+            return packet;
+        }
         // 眼部的原生短层只保留两个常量。封包在 +0xac 和 +0xbc 分别登记 R86 与 R88。
         if (textures == 136u && first_layer == 172u && layout->layer_stride == 76u && layout->layer_count == 1u) {
             packet.relocated_eye_constants = has_constant(43u, 72u) && has_constant(44u, 88u) &&
                 has_constant(45u, 104u) && has_constant(78u, 120u) && has_constant(86u, 172u) && has_constant(88u, 188u);
             return packet;
         }
+        // 方向双组和长前缀的一至双层变体均从原 R86 开始，贴图编号各自保留。
+        const bool extended_stride208 = layout->layer_stride == 208u &&
+            ((first_layer == 156u && textures == 120u && layout->layer_count == 2u) ||
+                (first_layer == 252u && textures == 216u && (layout->layer_count == 1u || layout->layer_count == 2u)));
         const bool layered = layout->layer_stride == 204u ||
-            (first_layer == 172u && layout->layer_stride == 208u);
-        if (layered && (textures == 104u || textures == 136u || textures == 168u || textures == 200u) &&
-            first_layer == textures + 36u) {
-            // 当前模型在贴图表前登记 R78/R84，首层控制字登记 R86，编号与原程序合同相差一位。
-            packet.relocated_model_constants = has_constant(78u, textures - 32u) &&
+            (first_layer == 172u && layout->layer_stride == 208u) || extended_stride208;
+        const bool prefix_with_r36 = (textures == 88u || textures == 184u) && layout->layer_stride == 204u;
+        const bool prefix_with_r83 = textures == 120u && first_layer == 164u && layout->layer_stride == 204u &&
+            has_constant(78u, 72u);
+        const bool nine_prefix_textures = first_layer == textures + 36u &&
+            (prefix_with_r36 || textures == 104u || textures == 136u || textures == 168u ||
+                textures == 200u || extended_stride208);
+        const bool has_extended_texture_prefix = layered && first_layer == textures + 40u &&
+            ((first_layer == 160u && layout->layer_count == 2u) ||
+                (first_layer == 192u && layout->layer_count == 3u)) &&
+            has_constant(25u, 56u) && has_constant(36u, 72u);
+        if (layered && (prefix_with_r83 || nine_prefix_textures || has_extended_texture_prefix)) {
+            // 首层原生 R86 从实际层起点读取。PS02b8 和 PS0612 用 R86.z 的两个 binary16 缩放 UV，
+            // 并从各层 +144 的 R96.x 高半字取原角度。前缀按实际 R36/R83/R78 和 R84 绑定验证。
+            const std::uint8_t preceding_resource = prefix_with_r36 ? 36u : prefix_with_r83 ? 83u : 78u;
+            packet.relocated_model_constants = has_constant(preceding_resource, textures - 32u) &&
                 has_constant(84u, textures - 16u) && has_constant(86u, first_layer);
         }
         return packet;
     }
 
     std::uint8_t MaterialPacket::native_constant(std::uint8_t resource) const {
+        // 已归一化的四层模型继续按每层跨度 11 读取原常量，最后一层角度为原 R129。
+        const auto last_model_layer_constant = raw.gpu_layout && raw.gpu_layout->layer_count == 4u ? 128u : 117u;
         const bool model = relocated_model_constants &&
-            (resource == 77u || resource == 83u || (resource >= 85u && resource <= 117u));
+            (resource == 77u || resource == 83u || (resource >= 85u && resource <= last_model_layer_constant));
+        const bool world = relocated_world_layer_constants && resource >= 85u && resource <= 117u;
         const bool eye = relocated_eye_constants && (resource == 77u || resource == 85u || resource == 87u);
-        if (model || eye) {
+        if (model || world || eye) {
             return static_cast<std::uint8_t>(resource + 1u);
         }
         return resource;

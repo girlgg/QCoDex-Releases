@@ -13,6 +13,8 @@ QCoDex 是面向 Windows x64 的游戏资源浏览、预览与导出工作台，
 - 选择自己的游戏安装。Windows 便携 ZIP 已包含部分资产来源所需的 Oodle 8 x64 运行库。
 - 升级前备份 `config/`、`data/` 和用户工程。涉及特定版本的升级步骤见该版本发布页。
 
+从 0.5.5 起，可通过便携版的「帮助 → 检查更新」获取后续更新。从 0.5.4 或更早版本升级时，请将完整 ZIP 解压到新的可写目录，再迁移已备份的数据。详见[便携部署与更新](docs/dependency-deployment.md#部署)。
+
 支持图像、模型、材质、动画和地图预览，以及受支持的模型、图像与音频导出。实际能力取决于来源格式和所需数据。Frostbite / BF6 预览的已接入范围与支持缺口见预览文档。[预览范围](docs/preview-documents.md) · [桌面操作](docs/ui-operations.md) · [导出命令](docs/export-cli.md)
 
 ## 从源码构建
@@ -34,7 +36,7 @@ pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
 
 | 路径 | 内容 |
 | --- | --- |
-| `app/` | 桌面与命令行入口、运行时装配和共享应用操作 |
+| `app/` | 桌面与命令行入口、运行时装配、共享应用操作和便携更新器 |
 | `modules/` | 资源格式、目录、预览、材质与导出 |
 | `libraries/` | 共享库、Vulkan 渲染与依赖适配 |
 | `cmake/`、`scripts/` | 构建配置与 Windows 工具 |

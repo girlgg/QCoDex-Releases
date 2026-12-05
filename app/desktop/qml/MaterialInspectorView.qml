@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
-/** @brief 仅呈现当前材质的类型化参数及关联图像。 */
+/** @brief 呈现当前材质的原始来源、类型化参数及关联图像。 */
 ColumnLayout {
     id: root
     required property var inspector
@@ -15,6 +15,44 @@ ColumnLayout {
     ViewportDetailsSection {
         title: qsTrId("ui.ViewportAnimationDetails.information")
         Label { text: L10n.text(root.inspector ? root.inspector.title : ""); Layout.fillWidth: true; color: Theme.foreground; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+    }
+    ViewportDetailsSection {
+        objectName: "materialOriginalSources"
+        title: qsTrId("message.material-inspector.source")
+        available: originalAssets.count > 0
+        Repeater {
+            id: originalAssets
+            model: root.inspector ? root.inspector.originalAssetLinks : []
+            delegate: RowLayout {
+                required property int index
+                required property var modelData
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Label {
+                        text: L10n.text(modelData.label)
+                        color: Theme.foreground
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Label {
+                        text: L10n.text(modelData.content)
+                        color: Theme.secondary
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                }
+                UiToolButton {
+                    objectName: "openMaterialOriginalSource" + index
+                    text: qsTrId("ui.AssemblyPane.open")
+                    Accessible.name: L10n.text(text) + " " + L10n.text(modelData.label)
+                    onClicked: root.inspector.openRow(modelData.row)
+                }
+            }
+        }
     }
     ViewportDetailsSection {
         title: qsTrId("ui.Preview.parameters")

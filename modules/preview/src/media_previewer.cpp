@@ -4,6 +4,8 @@
 #include <qcodex/preview/media_previewer.hpp>
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <limits>
 
 namespace qcodex::preview {
     namespace {
@@ -31,6 +33,128 @@ namespace qcodex::preview {
             }
             return result;
         }();
+
+        /** @brief 读取可表示为有限 Float32 的 JSON 数值。 */
+        bool motion_number(const glz::generic_sorted_u64 &value, float &output) {
+            if (!value.is_number()) {
+                return false;
+            }
+            const auto number = value.as<double>();
+            if (!std::isfinite(number) || std::abs(number) > std::numeric_limits<float>::max()) {
+                return false;
+            }
+            output = static_cast<float>(number);
+            return true;
+        }
+
+        /** @brief 按原始轴或履带顺序读取固定宽度的输入。 */
+        bool motion_vector(const glz::generic_sorted_u64 &value, std::span<float> output) {
+            if (!value.is_array() || value.get_array().size() != output.size()) {
+                return false;
+            }
+            for (std::size_t i = 0; i < output.size(); ++i) {
+                if (!motion_number(value.get_array()[i], output[i])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /** @brief 解析原查询距离、无命中和等待结果，保留每侧声明顺序。 */
+        bool suspension_contacts(
+            const glz::generic_sorted_u64 &value, std::array<std::vector<asset::VehicleSuspensionContact>, 2> &output) {
+            if (!value.is_object() || value.get_object().size() != 2) {
+                return false;
+            }
+            const auto &fields = value.get_object();
+            constexpr std::array sides{"left", "right"};
+            using State = asset::VehicleSuspensionContact::State;
+            for (std::size_t side = 0; side < sides.size(); ++side) {
+                const auto found = fields.find(sides[side]);
+                if (found == fields.end() || !found->second.is_array() || found->second.get_array().empty()) {
+                    return false;
+                }
+                for (const auto &sample : found->second.get_array()) {
+                    if (sample.is_null()) {
+                        output[side].push_back({State::miss});
+                    } else if (sample.is_string() && sample.get_string() == "pending") {
+                        output[side].push_back({State::pending});
+                    } else {
+                        float distance;
+                        if (!motion_number(sample, distance) || sample.as<double>() < 0.0) {
+                            return false;
+                        }
+                        output[side].push_back({State::hit, distance});
+                    }
+                }
+            }
+            return true;
+        }
+
+        /** @brief 读取源实体种子及左右侧别健康值。 */
+        bool road_wheel_state(const glz::generic_sorted_u64 &value, asset::VehicleRoadWheelState &output) {
+            if (!value.is_object() || value.get_object().size() != 2) {
+                return false;
+            }
+            const auto &fields = value.get_object();
+            const auto seed = fields.find("entity_seed");
+            const auto health = fields.find("side_health");
+            if (seed == fields.end() || !seed->second.is_number() || health == fields.end() ||
+                !motion_vector(health->second, output.side_health)) {
+                return false;
+            }
+            const auto bits = seed->second.as<double>();
+            if (!std::isfinite(bits) || bits < 0 || bits > std::numeric_limits<std::uint32_t>::max() ||
+                bits != std::trunc(bits)) {
+                return false;
+            }
+            for (const auto &side : health->second.get_array()) {
+                const auto ratio = side.as<double>();
+                if (ratio < 0 || ratio > 1) {
+                    return false;
+                }
+            }
+            output.entity_seed = static_cast<std::uint32_t>(bits);
+            return true;
+        }
+
+        /** @brief 读取单步重放时间、运动及可选的悬挂和负重轮输入。 */
+        bool track_motion_step(const glz::generic_sorted_u64 &value, asset::VehicleTrackMotionStep &output) {
+            if (!value.is_object()) {
+                return false;
+            }
+            const auto &fields = value.get_object();
+            const auto step = fields.find("step");
+            const auto contacts = fields.find("suspension_contacts");
+            const auto road = fields.find("road_wheel_state");
+            const std::size_t declared = 2 + (contacts != fields.end()) + (road != fields.end());
+            if (fields.size() != declared || step == fields.end() ||
+                !motion_number(step->second, output.delta_seconds) || step->second.as<double>() < 0.0) {
+                return false;
+            }
+            if (contacts != fields.end() &&
+                !suspension_contacts(contacts->second, output.suspension_contacts.emplace())) {
+                return false;
+            }
+            if (road != fields.end() && !road_wheel_state(road->second, output.road_wheel_state.emplace())) {
+                return false;
+            }
+            if (const auto wheel = fields.find("wheel_rates"); wheel != fields.end()) {
+                return motion_vector(wheel->second, output.motion.emplace<std::array<float, 2>>());
+            }
+            const auto body = fields.find("body_motion");
+            if (body == fields.end() || !body->second.is_object() || body->second.get_object().size() != 3) {
+                return false;
+            }
+            const auto &vectors = body->second.get_object();
+            auto &sample = output.motion.emplace<asset::VehicleTrackBodyMotion>();
+            const auto angular = vectors.find("angular_velocity");
+            const auto linear = vectors.find("linear_velocity");
+            const auto forward = vectors.find("forward");
+            return angular != vectors.end() && linear != vectors.end() && forward != vectors.end() &&
+                motion_vector(angular->second, sample.angular_velocity) &&
+                motion_vector(linear->second, sample.linear_velocity) && motion_vector(forward->second, sample.forward);
+        }
     } // namespace
 
     void image_display_policy(asset::ImageReadOptions &options, const source::FormatIdentity &identity) {
@@ -122,6 +246,14 @@ namespace qcodex::preview {
             if (!scene_options(configured, operation_failure, std::move(options))) {
                 return false;
             }
+            const auto &context = configuration.values.at("vehicle_context");
+            if (!context.is_null()) {
+                catalog::CatalogEntry entry;
+                if (!catalog_service.asset(installation, context.get_string(), entry, operation_failure, stop)) {
+                    return false;
+                }
+                configured.vehicle_context = std::move(entry.ref);
+            }
             asset::GeometryPreviewSource source;
             if (!catalog_service.geometry_preview(
                     installation, ref, std::move(configured), source, operation_failure, stop)) {
@@ -157,6 +289,19 @@ namespace qcodex::preview {
             }
             if (!request.dependency_selections.empty()) {
                 options.program_source = request.dependency_selections.front();
+            }
+            const auto &program = configuration.values.at("program_source");
+            if (!program.is_null()) {
+                const auto &id = program.get_string();
+                if (options.program_source && options.program_source->asset_id != id) {
+                    operation_failure = {"invalid_preview", "Material preview received conflicting program sources"};
+                    return false;
+                }
+                catalog::CatalogEntry entry;
+                if (!catalog_service.asset(installation, id, entry, operation_failure, stop)) {
+                    return false;
+                }
+                options.program_source = std::move(entry.ref);
             }
             options.shaders = true;
             options.preview_instance = true;
@@ -361,6 +506,42 @@ namespace qcodex::preview {
                 nullptr,
                 true,
                 true});
+            result.fields.push_back({"vehicle_context",
+                qcodex::localization::message("message.media-previewer.original_vehicle_context_asset"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::string,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"vehicle_track_phases",
+                qcodex::localization::message("message.media-previewer.vehicle_track_phases"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"vehicle_track_motion",
+                qcodex::localization::message("message.media-previewer.vehicle_track_motion"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"character_patch_bundles",
+                qcodex::localization::message("message.media-previewer.character_patch_bundles"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::array,
+                0,
+                0,
+                nullptr,
+                true,
+                true});
         }
         if (this->kind == Kind::material) {
             result.fields.push_back({"entry",
@@ -369,6 +550,15 @@ namespace qcodex::preview {
                 ParameterType::integer,
                 0,
                 UINT32_MAX,
+                nullptr,
+                true,
+                true});
+            result.fields.push_back({"program_source",
+                qcodex::localization::message("message.media-previewer.original_material_program_asset"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::string,
+                0,
+                0,
                 nullptr,
                 true,
                 true});
@@ -507,6 +697,54 @@ namespace qcodex::preview {
                 }
                 options.variant_selections.push_back(
                     {static_cast<std::uint32_t>(source_slot), static_cast<std::uint32_t>(source_variant)});
+            }
+        }
+        const auto &phases = this->configuration.values.at("vehicle_track_phases");
+        if (!phases.is_null()) {
+            const auto &values = phases.get_array();
+            std::array<float, 2> parsed;
+            if (values.size() != parsed.size()) {
+                operation_failure = {"invalid_preview", "Track phases require [left phase, right phase]"};
+                return false;
+            }
+            for (std::size_t i = 0; i < parsed.size(); ++i) {
+                const auto value = values[i].is_number() ? values[i].as<double>() : -1.0;
+                if (!std::isfinite(value) || value < 0.0 || value >= 1.0) {
+                    operation_failure = {"invalid_preview", "Track phases must be in the interval [0, 1)"};
+                    return false;
+                }
+                parsed[i] = static_cast<float>(value);
+                if (parsed[i] == 1.0f) {
+                    parsed[i] = 0.0f;
+                }
+            }
+            options.vehicle_track_phases = parsed;
+        }
+        const auto &motion = this->configuration.values.at("vehicle_track_motion");
+        if (!motion.is_null()) {
+            if (options.vehicle_track_phases || motion.get_array().empty()) {
+                operation_failure = {
+                    "invalid_preview", "Track motion needs one or more steps and cannot use explicit phases"};
+                return false;
+            }
+            for (const auto &value : motion.get_array()) {
+                asset::VehicleTrackMotionStep step;
+                if (!track_motion_step(value, step)) {
+                    operation_failure = {"invalid_preview",
+                        "Track motion needs nonnegative seconds, motion inputs, and valid optional suspension contacts and road wheel state"};
+                    return false;
+                }
+                options.vehicle_track_motion.push_back(std::move(step));
+            }
+        }
+        const auto &patches = this->configuration.values.at("character_patch_bundles");
+        if (!patches.is_null()) {
+            for (const auto &patch : patches.get_array()) {
+                if (!patch.is_string() || patch.get_string().empty()) {
+                    operation_failure = {"invalid_preview", "A Frostbite patch choice must be an original bundle URI"};
+                    return false;
+                }
+                options.character_patch_bundles.push_back(patch.get_string());
             }
         }
         options.discover_references = this->configuration.values.at("discover_references").get<bool>();

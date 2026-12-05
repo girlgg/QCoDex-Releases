@@ -47,6 +47,4 @@ namespace qcodex::preview {
     bool validate_lighting(const LightingOptions &, diagnostics::Failure &);
     /// @brief 将工作台灯组旋转到已知来源竖直方向，环境旋转由度转弧度，输出只在成功时更新。
     bool prepare_lighting(const RigOptions &, bool y_up, render::SceneLighting &, diagnostics::Failure &);
-    /// @brief 在有已准备的地图主光时更新帧光源数组，保留曝光及环境设置。
-    bool apply_map_directional_light(const std::optional<render::SceneLight> &, render::SceneLighting &);
 }

@@ -3547,7 +3547,7 @@ namespace qcodex::asset_readers::frostbite {
                 return std::bit_cast<float>(little<std::uint32_t>(bytes, at));
             };
             TerrainAlignedLayerSurface source{};
-            const auto projected = index == 28 || index == 30 || index == 31;
+            const auto projected = index == 19 || index == 28 || index == 30 || index == 31;
             if (projected) {
                 source.projected_uv =
                     read_baked_texture_transform(field(216, 8), field(296, 4), field(300, 4), field(304, 4));
@@ -3562,11 +3562,11 @@ namespace qcodex::asset_readers::frostbite {
                 source.offset = {scalar(offset), scalar(offset, 4)};
                 source.scale = scalar(scale);
             }
-            if (index == 28 || index == 31 || index == 48 || index == 49) {
+            if (index == 19 || index == 28 || index == 31 || index == 48 || index == 49) {
                 std::array<float, 6> gains{};
                 constexpr std::array offsets{272u, 28u, 156u, 180u, 256u, 0u};
                 // 第 28、31 层只读取 b68 的 Alpha，原始程序不读取颜色权重 b272。
-                for (std::size_t gain = projected ? 1 : 0; gain < gains.size(); ++gain) {
+                for (std::size_t gain = projected && index != 19 ? 1 : 0; gain < gains.size(); ++gain) {
                     const auto value = field(offsets[gain], 4);
                     if (value.empty() || !std::isfinite(scalar(value))) {
                         return true;
@@ -3608,8 +3608,8 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 source.tint = {scalar(tint), scalar(tint, 4), scalar(tint, 8)};
             } else if (index == 3 || index == 4 || index == 7 || index == 9 || index == 10 || index == 11 ||
-                index == 12 || index == 13 || index == 21 || index == 23 || index == 26 || index == 27 || index == 29 ||
-                index == 30 || index == 46) {
+                index == 12 || index == 13 || index == 19 || index == 21 || index == 23 || index == 26 || index == 27 ||
+                index == 29 || index == 30 || index == 46) {
                 const auto tint = field(308, 12), grayscale = field(176, 4);
                 if (tint.empty() || grayscale.empty()) {
                     return true;
@@ -5676,8 +5676,8 @@ namespace qcodex::asset_readers::frostbite {
                     }
                 }
                 if (layout.aligned_clipped_surface &&
-                    (baked.layer == 26 || baked.layer == 27 || baked.layer == 28 || baked.layer == 30 ||
-                        baked.layer == 31) &&
+                    (baked.layer == 19 || baked.layer == 26 || baked.layer == 27 || baked.layer == 28 ||
+                        baked.layer == 30 || baked.layer == 31) &&
                     baked.layer < layer_inputs.layers.size() && layer_inputs.layers[baked.layer] &&
                     !bind_aligned_layer_surface(read,
                         graph_scope,
@@ -6388,6 +6388,8 @@ namespace qcodex::asset_readers::frostbite {
 
         constexpr std::uint32_t terrain_tile_side = 256, terrain_tile_border = 4, terrain_group_side = 8;
         constexpr std::array terrain_atlas_bindings{"atlas_color", "atlas_surface", "atlas_normal_xz"};
+        constexpr std::array terrain_coarse_atlas_bindings{
+            "coarse_atlas_color", "coarse_atlas_surface", "coarse_atlas_normal_xz"};
         constexpr std::uint32_t terrain_atlas_colour_dxgi_format = 29;
 
         /** @brief 同一合成页的严格光栅覆盖纹理及其扩展 XZ 边界，单位与原始高度网格相同。 */
@@ -6406,7 +6408,9 @@ namespace qcodex::asset_readers::frostbite {
             std::map<std::string, std::size_t> colors;
             std::map<std::pair<std::string, std::uint16_t>, std::uint32_t> hole_images;
             std::map<std::tuple<std::string, std::string, std::uint16_t>, std::size_t> hole_materials;
-            std::map<std::tuple<std::size_t, std::optional<std::uint32_t>, bool>, std::size_t> prepared_surfaces;
+            std::map<std::tuple<std::size_t, std::optional<std::uint32_t>, std::optional<std::uint32_t>, bool>,
+                std::size_t>
+                prepared_surfaces;
         };
 
         /** @brief 与原色页共用图像及 UV，遮罩页按照选定区段的原始矩形投影。 */
@@ -6489,7 +6493,7 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 为高度网格的一部分绑定覆盖该范围的原始 ColorMap 页。 */
+        /** @brief 为高度网格的一部分绑定原始 ColorMap 及已准备的表面，细页可带同一高度页的后备表面。 */
         bool bind_colour(const Body &terrain,
             const ColourPlan &plan,
             Pages &pages,
@@ -6498,7 +6502,8 @@ namespace qcodex::asset_readers::frostbite {
             const MaskSection *hole,
             std::span<const float> displacement,
             const asset::Vec2 &fade,
-            const std::optional<TerrainRasterAppearance> &raster,
+            const TerrainRasterAppearance *raster,
+            const TerrainRasterAppearance *coarse,
             TerrainBindings &bindings,
             asset::SceneGeometry &scene,
             asset::AppearanceData &appearance,
@@ -6577,7 +6582,9 @@ namespace qcodex::asset_readers::frostbite {
             const auto composed_static = !displaced && raster && raster->surface_atlas;
             if (displaced || composed_static) {
                 const auto raster_image = raster ? std::optional{raster->image} : std::nullopt;
-                const auto [source, inserted] = bindings.prepared_surfaces.try_emplace({slot, raster_image, displaced});
+                const auto coarse_image = coarse ? std::optional{coarse->image} : std::nullopt;
+                const auto [source, inserted] =
+                    bindings.prepared_surfaces.try_emplace({slot, raster_image, coarse_image, displaced});
                 if (inserted) {
                     const auto &base = appearance.model_slots[slot];
                     auto material_data = appearance.materials[*base.material];
@@ -6613,16 +6620,30 @@ namespace qcodex::asset_readers::frostbite {
                         if (raster->retain_color_map) {
                             instance.params.emplace("retain_color_map", std::vector<float>{1.0f});
                         }
-                        std::vector<float> affine(4);
-                        for (std::size_t axis = 0; axis < 2; ++axis) {
-                            const auto color_extent = color_rect[axis + 2] - color_rect[axis];
-                            const auto coverage_extent = raster->bounds[axis + 2] - raster->bounds[axis];
-                            affine[axis] = color_extent * edge / (core * coverage_extent);
-                            affine[axis + 2] =
-                                (color_rect[axis] - raster->bounds[axis] - border * color_extent / core) /
-                                coverage_extent;
+                        const auto coverage_uv = [&](const ColourPages::Rect &bounds) {
+                            std::vector<float> affine(4);
+                            for (std::size_t axis = 0; axis < 2; ++axis) {
+                                const auto color_extent = color_rect[axis + 2] - color_rect[axis];
+                                const auto coverage_extent = bounds[axis + 2] - bounds[axis];
+                                affine[axis] = color_extent * edge / (core * coverage_extent);
+                                affine[axis + 2] =
+                                    (color_rect[axis] - bounds[axis] - border * color_extent / core) / coverage_extent;
+                            }
+                            return affine;
+                        };
+                        instance.params.emplace("raster_uv", coverage_uv(raster->bounds));
+                        if (coarse) {
+                            instance.params.emplace("coarse_uv", coverage_uv(coarse->bounds));
+                            instance.textures.emplace("coarse_coverage", material::TextureRef{coarse->image});
+                            for (std::size_t i = 0; i < terrain_coarse_atlas_bindings.size(); ++i) {
+                                instance.textures.emplace(terrain_coarse_atlas_bindings[i],
+                                    material::TextureRef{(*coarse->surface_atlas)[i]});
+                            }
+                            if (coarse->authored_normal_image) {
+                                instance.textures.emplace(
+                                    "coarse_authored_normal", material::TextureRef{*coarse->authored_normal_image});
+                            }
                         }
-                        instance.params.emplace("raster_uv", std::move(affine));
                         // 已核验的原始 Target0 中不依赖下方图层的线性 RGB，作为静态文件参考。
                         if (!composed_static) {
                             instance.params.emplace("raster_color", std::vector<float>{0.5f});
@@ -6692,6 +6713,37 @@ namespace qcodex::asset_readers::frostbite {
             Region region;
             ColorPage page;
         };
+
+        /** @brief 在同一原始空间树上优先选择能完整覆盖高度网格单元的最细颜色页。 */
+        void colour_regions(const ColourPages &colour,
+            const std::string &key,
+            Region region,
+            ColorPage ancestor,
+            std::vector<ColourRegion> &output,
+            std::size_t &limited) {
+            auto page = colour.pages.lower_bound(key);
+            if (page != colour.pages.end() && page->first == key) {
+                ancestor = &*page++;
+            }
+            if (page == colour.pages.end() || !page->first.starts_with(key)) {
+                output.push_back({region, ancestor});
+                return;
+            }
+            if (region.cells < 2 || region.cells % 2) {
+                ++limited;
+                output.push_back({region, ancestor});
+                return;
+            }
+            const auto half = region.cells / 2;
+            const std::array children{Region{region.x, region.z, half},
+                Region{region.x + half, region.z, half},
+                Region{region.x + half, region.z + half, half},
+                Region{region.x, region.z + half, half}};
+            for (std::size_t child = 0; child < children.size(); ++child) {
+                colour_regions(
+                    colour, key + static_cast<char>('0' + child), children[child], ancestor, output, limited);
+            }
+        }
 
         /** @brief 通过原始象限路径取得声明范围，用于核对独立高度树的对齐关系。 */
         ColourPages::Rect colour_bounds(const ColourPages &colour, std::string_view key) {
@@ -7866,8 +7918,8 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainDisplacementSlice {
             static constexpr auto side = terrain_tile_side / 2;
             ColourPages::Rect core;
-            /// @brief 更细接收页所用的物理高度叶键。普通合成页使用自己的高度叶。
-            std::optional<std::string> receiver_height_page;
+            /// @brief 细页表面所用的物理高度叶键。普通合成页使用自己的高度叶。
+            std::optional<std::string> refinement_height_page;
             std::vector<std::optional<std::uint16_t>> pixels;
             std::vector<std::uint8_t> raster_mask;
             std::optional<ColourPages::Rect> raster_color_bounds;
@@ -8324,12 +8376,13 @@ namespace qcodex::asset_readers::frostbite {
                 std::size_t positive_mask = 0, occlusion = 0, smoothness = 0, colour_alpha = 0, wetness = 0;
             } aligned_debris;
             struct AlignedAtlasCoverage {
-                std::size_t samples = 0, debris = 0, wetness = 0, auxiliary = 0, normal = 0;
-                std::string first_debris;
+                std::size_t samples = 0, damp = 0, debris = 0, wetness = 0, auxiliary = 0, normal = 0;
+                std::string first_debris, first_damp;
             } aligned_atlas;
             struct AlignedPrefixCoverage {
                 std::size_t selected_bins = 0, missing_reference = 0, variant = 0, colour_page = 0;
                 std::size_t prepared_bins = 0, prepared_samples = 0;
+                std::size_t raster_pending_bins = 0, raster_pending_samples = 0;
             } aligned_prefix;
             std::uint8_t min_generated_gate = 255, max_generated_gate = 0;
             std::size_t generated_displacement_lanes = 0, missing_generated_displacement_lanes = 0;
@@ -9649,7 +9702,7 @@ namespace qcodex::asset_readers::frostbite {
             return surface;
         }
 
-        constexpr std::array aligned_ordinary_selector_layers{3u, 12u, 34u};
+        constexpr std::array aligned_ordinary_selector_layers{3u, 12u, 13u, 21u};
 
         /** @brief 后续选择字使用对应图层的原始遮罩和经过表面修正的权重。 */
         struct TerrainAlignedSelectorStage {
@@ -9666,6 +9719,8 @@ namespace qcodex::asset_readers::frostbite {
             std::array<TerrainAlignedSelectorStage, aligned_ordinary_selector_layers.size()> selector_stages;
             std::vector<TerrainAlignedSelectorStage> projected_selectors;
             std::uint64_t prepared = 0;
+            /// @brief 缺少当前页的原始 t4–t8 栅格结果时，前段只提供选择字，不可发布完整表面。
+            bool raster_pending = false;
         };
 
         /** @brief 一个原始烘焙三角形在当前分箱每个有效采样点的色层权重。 */
@@ -10189,10 +10244,14 @@ namespace qcodex::asset_readers::frostbite {
             return true;
         }
 
-        /** @brief 查找原始放置三角形与完整双线性区域的交集，包括竖直表面投影的线段。 */
+        /** @brief 地形图集中的双线性区域按四个源样本是否齐备判断。 */
+        enum class TerrainFootprintCoverage { complete, incomplete };
+
+        /** @brief 查找放置三角形与指定双线性区域的交集，包括竖直表面投影的线段。 */
         bool terrain_receiver_intersects(const asset::MeshData &mesh,
             std::span<const asset::Vec2> positions,
-            const TerrainDisplacementSlice &slice) {
+            const TerrainDisplacementSlice &slice,
+            TerrainFootprintCoverage requested = TerrainFootprintCoverage::complete) {
             if (slice.surface_images[1].empty() || !slice.surface_bounds) {
                 return false;
             }
@@ -10234,8 +10293,9 @@ namespace qcodex::asset_readers::frostbite {
                 for (auto z = static_cast<std::uint32_t>(first_z); z <= static_cast<std::uint32_t>(last_z); ++z) {
                     for (auto x = static_cast<std::uint32_t>(first_x); x <= static_cast<std::uint32_t>(last_x); ++x) {
                         const auto at = std::size_t{z} * side + x;
-                        if (coverage[at] != 255 || coverage[at + 1] != 255 || coverage[at + side] != 255 ||
-                            coverage[at + side + 1] != 255) {
+                        const bool complete = coverage[at] == 255 && coverage[at + 1] == 255 &&
+                            coverage[at + side] == 255 && coverage[at + side + 1] == 255;
+                        if (complete != (requested == TerrainFootprintCoverage::complete)) {
                             continue;
                         }
                         const asset::Vec2 position{
@@ -10252,10 +10312,19 @@ namespace qcodex::asset_readers::frostbite {
             return false;
         }
 
+        /** @brief 未命中放置及其地形局部 XZ 范围，供补读源页及定位原始接收面。 */
+        struct UncoveredTerrainReceiver {
+            std::size_t instance, binding, overlapping_pages;
+            ColourPages::Rect bounds;
+        };
+
         /** @brief 接收面按页集绑定。放置计数只记录是否与完整采样区域相交。 */
         struct TerrainReceiverGroups {
             std::map<std::vector<std::string>, std::vector<std::size_t>> bindings;
-            std::size_t placements = 0, intersecting_placements = 0;
+            std::vector<UncoveredTerrainReceiver> uncovered;
+            /// @brief 与不完整父页足迹相交的放置范围，用于选择该页的原始子页。
+            std::map<std::string, std::vector<ColourPages::Rect>> refinement_footprints;
+            std::size_t placements = 0;
         };
 
         /** @brief 按原始放置收集每个接收材质实际相交的完整采样页，相同页集复用绑定。 */
@@ -10265,7 +10334,8 @@ namespace qcodex::asset_readers::frostbite {
             const asset::SceneTransform &terrain_transform,
             std::string_view algorithm,
             bool require_extended,
-            std::vector<ColourPages::Rect> *uncovered = nullptr) {
+            const std::set<std::string> *refinement_pages = nullptr) {
+            const bool height_receiver = algorithm == terrain_receiver_algorithm;
             std::map<std::uint32_t, std::size_t> candidates;
             for (std::size_t index = 0; index < appearance.model_slots.size(); ++index) {
                 const auto &binding = appearance.model_slots[index];
@@ -10273,14 +10343,18 @@ namespace qcodex::asset_readers::frostbite {
                     continue;
                 }
                 const auto &adaptation = appearance.materials[*binding.material].adaptation;
-                if (adaptation && adaptation->candidates[adaptation->selected].instance &&
-                    adaptation->candidates[adaptation->selected].instance->algorithm == algorithm) {
+                if (!adaptation || !adaptation->candidates[adaptation->selected].instance) {
+                    continue;
+                }
+                const auto &selected = adaptation->candidates[adaptation->selected].instance->algorithm;
+                if (selected == algorithm || (height_receiver && selected == terrain_detail_receiver_algorithm)) {
                     candidates.emplace(binding.slot, index);
                 }
             }
             std::map<std::size_t, std::set<std::string>> matched;
             TerrainReceiverGroups selected;
-            for (const auto &placement : scene.instances) {
+            for (std::size_t instance = 0; instance < scene.instances.size(); ++instance) {
+                const auto &placement = scene.instances[instance];
                 const auto &mesh = scene.meshes[placement.mesh_index];
                 const auto binding = candidates.find(mesh.material_slot);
                 if (binding == candidates.end() || !mesh.normals || mesh.positions.empty()) {
@@ -10300,33 +10374,43 @@ namespace qcodex::asset_readers::frostbite {
                 const auto [top, bottom] = std::ranges::minmax(positions, {}, [](asset::Vec2 p) {
                     return p[1];
                 });
+                const ColourPages::Rect placement_bounds{left[0], top[1], right[0], bottom[1]};
                 bool intersects = false;
+                std::size_t overlapping_pages = 0;
                 std::vector<std::string> refined_backdrop_pages;
                 for (const auto &[key, slice] : slices) {
                     const bool refined_backdrop =
-                        slice.receiver_height_page && algorithm == terrain_backdrop_foliage_algorithm;
+                        slice.refinement_height_page && algorithm == terrain_backdrop_foliage_algorithm;
                     if (!slice.surface_bounds || (require_extended && slice.extended_surface.empty()) ||
-                        (slice.receiver_height_page && !refined_backdrop && algorithm != terrain_receiver_algorithm)) {
+                        (slice.refinement_height_page && !refined_backdrop && !height_receiver)) {
                         continue;
                     }
                     const auto &bounds = *slice.surface_bounds;
-                    if (left[0] <= bounds[2] && right[0] >= bounds[0] && top[1] <= bounds[3] &&
-                        bottom[1] >= bounds[1] && terrain_receiver_intersects(mesh, positions, slice)) {
-                        if (refined_backdrop) {
-                            refined_backdrop_pages.push_back(key);
-                        } else {
-                            matched[binding->second].insert(key);
-                            intersects = true;
-                        }
+                    if (!(left[0] <= bounds[2] && right[0] >= bounds[0] && top[1] <= bounds[3] &&
+                            bottom[1] >= bounds[1])) {
+                        continue;
+                    }
+                    ++overlapping_pages;
+                    if (refinement_pages && refinement_pages->contains(key) &&
+                        terrain_receiver_intersects(mesh, positions, slice, TerrainFootprintCoverage::incomplete)) {
+                        selected.refinement_footprints[key].push_back(placement_bounds);
+                    }
+                    if (!terrain_receiver_intersects(mesh, positions, slice)) {
+                        continue;
+                    }
+                    if (refined_backdrop) {
+                        refined_backdrop_pages.push_back(key);
+                    } else {
+                        matched[binding->second].insert(key);
+                        intersects = true;
                     }
                 }
                 if (!intersects && !refined_backdrop_pages.empty()) {
                     matched[binding->second].insert_range(refined_backdrop_pages);
                     intersects = true;
                 }
-                selected.intersecting_placements += intersects;
-                if (uncovered && !intersects) {
-                    uncovered->push_back({left[0], top[1], right[0], bottom[1]});
+                if (!intersects) {
+                    selected.uncovered.push_back({instance, binding->second, overlapping_pages, placement_bounds});
                 }
             }
             for (const auto &[index, pages] : matched) {
@@ -10346,7 +10430,15 @@ namespace qcodex::asset_readers::frostbite {
         struct TerrainReceiverPage {
             std::array<std::uint32_t, terrain_receiver_textures.size()> images;
             std::array<float, 4> atlas_uv{}, height_uv{};
+            ColourPages::Rect source_bounds;
             float height_range = 0.0f;
+        };
+
+        /** @brief 借用同一地形来源中已读取的原始 ColorMap 色页及源坐标偏移。 */
+        struct TerrainReceiverColorSource {
+            const ColourPages &pages;
+            const TerrainBindings &bindings;
+            asset::Vec2 shift;
         };
 
         /** @brief 发布仅供接收面使用的原始格式图像。数组的一层对应一个已验证的来源页。 */
@@ -10367,7 +10459,7 @@ namespace qcodex::asset_readers::frostbite {
                 "{}/TerrainReceiver/{}/{}", terrain.ref.native_key.value_or(terrain.ref.asset_id), page, name);
             description.source = "frostbite-terrain-receiver-file-reference";
             description.dxgi_format = format;
-            description.srgb = format == terrain_atlas_colour_dxgi_format;
+            description.srgb = format == terrain_atlas_colour_dxgi_format || format == 72 || format == 99;
             description.width = width;
             description.height = height;
             description.mip_count = 1;
@@ -10397,6 +10489,7 @@ namespace qcodex::asset_readers::frostbite {
             std::stop_token stop) {
             const auto &atlas = *raster.surface_atlas;
             result.images = {raster.image, atlas[0], atlas[1], atlas[2], 0, 0};
+            result.source_bounds = raster.bounds;
             for (std::size_t axis = 0; axis < 2; ++axis) {
                 const auto shift = transform[12 + axis * 2];
                 result.atlas_uv[axis] = 1.0f / (raster.bounds[axis + 2] - raster.bounds[axis]);
@@ -10531,12 +10624,106 @@ namespace qcodex::asset_readers::frostbite {
                 stop);
         }
 
+        /** @brief 按原始色页分辨率和覆盖发布独立的文件 ColorMap 数组，保留源块与纹素边沿。 */
+        bool pack_terrain_receiver_color(const Body &terrain,
+            std::string_view name,
+            std::span<const TerrainReceiverPage *const> receivers,
+            const TerrainReceiverColorSource &source,
+            asset::AppearanceData &appearance,
+            std::optional<std::array<std::uint32_t, 2>> &result,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            struct Page {
+                ColourPages::Rect bounds;
+                std::uint32_t image;
+            };
+            std::vector<Page> pages;
+            for (const auto &[key, binding] : source.bindings.colors) {
+                const auto &bounds = source.pages.pages.at(key);
+                if (!std::ranges::any_of(receivers, [&](const auto *receiver) {
+                        const auto &area = receiver->source_bounds;
+                        return bounds[0] < area[2] && bounds[2] > area[0] && bounds[1] < area[3] && bounds[3] > area[1];
+                    })) {
+                    continue;
+                }
+                const auto material = *appearance.model_slots[binding].material;
+                const auto image = *appearance.materials[material].base_color;
+                const auto &description = appearance.images[image].description;
+                if (description.source != "frostbite-terrain-color-page" ||
+                    description.native_payload().size() != source.pages.bytes) {
+                    return invalid_content(failure, "Frostbite receiver ColorMap page differs from the original terrain layout");
+                }
+                pages.push_back({bounds, image});
+            }
+            if (pages.empty()) {
+                return true;
+            }
+
+            std::ranges::stable_sort(pages, {}, [](const Page &page) {
+                return page.bounds[2] - page.bounds[0];
+            });
+            const auto count = static_cast<std::uint32_t>(pages.size());
+            Bytes bytes;
+            bytes.reserve(source.pages.bytes * count);
+            std::vector<ColourPages::Rect> coordinates;
+            coordinates.reserve(count * 2);
+            const auto side = static_cast<float>(source.pages.side);
+            const auto border_uv = static_cast<float>(source.pages.border) / side;
+            for (const auto &page : pages) {
+                const auto &payload = appearance.images[page.image].description.native_payload();
+                bytes.insert(bytes.end(), payload.begin(), payload.end());
+                auto bounds = page.bounds;
+                ColourPages::Rect uv;
+                for (std::size_t axis = 0; axis < 2; ++axis) {
+                    bounds[axis] += source.shift[axis];
+                    bounds[axis + 2] += source.shift[axis];
+                    uv[axis] = (1.0f - 2.0f * border_uv) / (bounds[axis + 2] - bounds[axis]);
+                    uv[axis + 2] = border_uv - bounds[axis] * uv[axis];
+                }
+                coordinates.push_back(bounds);
+                coordinates.push_back(uv);
+            }
+
+            const auto color = static_cast<std::uint32_t>(appearance.images.size());
+            const auto table = color + 1;
+            const auto table_bytes = std::as_bytes(std::span(coordinates));
+            Bytes packed(table_bytes.size());
+            std::memcpy(packed.data(), table_bytes.data(), table_bytes.size());
+            if (!add_terrain_receiver_image(terrain,
+                    name,
+                    "OriginalColorMap",
+                    source.pages.dxgi,
+                    source.pages.side,
+                    source.pages.side,
+                    count,
+                    std::move(bytes),
+                    appearance,
+                    failure,
+                    stop) ||
+                !add_terrain_receiver_image(terrain,
+                    name,
+                    "OriginalColorMapPages",
+                    2,
+                    2,
+                    count,
+                    std::nullopt,
+                    std::move(packed),
+                    appearance,
+                    failure,
+                    stop)) {
+                return false;
+            }
+            result = std::array{color, table};
+            return true;
+        }
+
         /** @brief 按页分辨率准备数组层及对应坐标表，单页继续用原有二维材质合同。 */
         bool bind_terrain_receiver_group(const Body &terrain,
             const std::vector<std::string> &keys,
             std::span<const std::size_t> bindings,
             const std::map<std::string, TerrainReceiverPage> &prepared,
             std::optional<float> height_bias,
+            const TerrainReceiverColorSource *color_source,
             asset::SceneGeometry &scene,
             asset::AppearanceData &appearance,
             diagnostics::Failure &failure,
@@ -10551,24 +10738,45 @@ namespace qcodex::asset_readers::frostbite {
             const auto name = (height_bias ? std::string{} : "Decal/") + terrain_receiver_group_name(keys);
             auto images = pages.front()->images;
             const auto bound_images = std::span(images).first(height_bias ? images.size() : images.size() - 1);
+            const bool uses_array = !height_bias || pages.size() > 1 || std::ranges::any_of(bindings, [&](auto index) {
+                const auto &material = appearance.materials[*appearance.model_slots[index].material];
+                const auto &adaptation = *material.adaptation;
+                return adaptation.candidates[adaptation.selected].instance->algorithm ==
+                    terrain_detail_receiver_algorithm;
+            });
             std::optional<std::uint32_t> page_table;
-            if ((!height_bias || pages.size() > 1) &&
+            if (uses_array &&
                 !pack_terrain_receiver_arrays(
                     terrain, name, pages, bound_images, page_table.emplace(), appearance, failure, stop)) {
                 return false;
             }
 
+            std::optional<std::array<std::uint32_t, 2>> projected_color;
             for (const auto index : bindings) {
                 auto &binding = appearance.model_slots[index];
                 auto material_data = appearance.materials[*binding.material];
                 material_data.logical_key += std::format("/TerrainReceiver/{}", name);
                 auto &resolution = material_data.adaptation->candidates[material_data.adaptation->selected];
                 auto &instance = *resolution.instance;
+                if (instance.params.contains("project_color_map")) {
+                    if (!color_source) {
+                        continue;
+                    }
+                    if (!projected_color && !pack_terrain_receiver_color(
+                            terrain, name, pages, *color_source, appearance, projected_color, failure, stop)) {
+                        return false;
+                    }
+                    if (!projected_color) {
+                        continue;
+                    }
+                    instance.textures.emplace("source_color_map", material::TextureRef{(*projected_color)[0]});
+                    instance.textures.emplace("source_color_map_pages", material::TextureRef{(*projected_color)[1]});
+                }
                 for (std::size_t slot = 0; slot < bound_images.size(); ++slot) {
                     instance.textures.emplace(terrain_receiver_textures[slot], material::TextureRef{images[slot]});
                 }
                 if (page_table) {
-                    if (height_bias) {
+                    if (instance.algorithm == terrain_receiver_algorithm) {
                         instance.algorithm = "builtin.terrain_atlas_paged_receiver";
                         for (auto &vertex : binding.vertex_candidates) {
                             if (vertex.selected && vertex.algorithm == terrain_receiver_algorithm) {
@@ -10599,6 +10807,182 @@ namespace qcodex::asset_readers::frostbite {
                     bindings.size(),
                     pages.size(),
                     name)});
+            return true;
+        }
+
+        /** @brief 界定同一 t64 寻址区域中所有可用原始高度页的 t65 四点采样上界。 */
+        bool terrain_receiver_height_ceiling(const HeightTree &tree,
+            Pages &pages,
+            const ColourPages::Rect &bounds,
+            std::optional<float> &result,
+            diagnostics::Failure &failure) {
+            const auto &root = tree.nodes.at("3").bounds;
+            const auto extent = static_cast<double>(root[3]) - root[0];
+            if (tree.side != 265 || tree.border != 4 || extent <= 0.0 || root[0] != -extent * 0.5 ||
+                root[2] != root[0] || root[5] != root[3] ||
+                little<std::uint32_t>(tree.components[0], 24) != 0xffffffffu) {
+                return true;
+            }
+            // 87390c3e / 68fa716e 先对 256 格的世界地址取样，原始分页最多细到页树的最大深度。
+            const auto deepest = std::ranges::max_element(tree.nodes, {}, [](const auto &node) {
+                return node.first.size();
+            });
+            const auto grid = std::size_t{1} << (deepest->first.size() - 1);
+            if (grid > 256) {
+                return true;
+            }
+            const auto cell = extent / grid;
+            std::array<double, 4> addressed;
+            for (std::size_t i = 0; i < bounds.size(); ++i) {
+                if (!std::isfinite(bounds[i]) || bounds[i] < root[0] || bounds[i] >= root[3]) {
+                    return true;
+                }
+                addressed[i] = root[0] + (std::floor((bounds[i] - root[0]) / cell) + (i >= 2)) * cell;
+            }
+
+            std::optional<std::uint16_t> maximum;
+            for (const auto &[key, node] : tree.nodes) {
+                if (!node.external && node.inline_page.empty()) {
+                    continue;
+                }
+                const auto &area = node.bounds;
+                if (area[0] >= addressed[2] || area[3] <= addressed[0] || area[2] >= addressed[3] ||
+                    area[5] <= addressed[1]) {
+                    continue;
+                }
+                if (node.mask || area[0] > addressed[0] || area[2] > addressed[1] || area[3] < addressed[2] ||
+                    area[5] < addressed[3]) {
+                    return true;
+                }
+                View bytes;
+                diagnostics::Failure issue;
+                if (!pages.get(key, node, bytes, issue)) {
+                    if (issue.code == "missing_dependency" || issue.code == "ambiguous_dependency" ||
+                        issue.code == "unsupported_content") {
+                        return true;
+                    }
+                    failure = std::move(issue);
+                    return false;
+                }
+                const auto height = terrain_height_page(tree, area, bytes);
+                if (!height) {
+                    return true;
+                }
+                const auto tap = [&](std::size_t i) {
+                    const auto axis = i % 2;
+                    const auto coordinate =
+                        (static_cast<double>(bounds[i]) - height->origin[axis]) / height->pitch[axis];
+                    return static_cast<std::uint32_t>(std::floor(coordinate)) + height->border;
+                };
+                const auto left = tap(0) - 1, top = tap(1) - 1;
+                const auto right = tap(2) + 2, bottom = tap(3) + 2;
+                auto peak = maximum.value_or(0);
+                for (auto z = top; z <= bottom; ++z) {
+                    for (auto x = left; x <= right; ++x) {
+                        peak = std::max(peak, little<std::uint16_t>(height->samples, 2 * (z * height->side + x)));
+                    }
+                }
+                maximum = peak;
+            }
+            if (maximum) {
+                // 多保留一个 U16 量化单位用于原始 UNORM 解码及浮点四点插值的舍入。
+                result = (static_cast<float>(*maximum) + 1.0f) * tree.scale / 65535.0f;
+            }
+            return true;
+        }
+
+        /** @brief 没有完整图集的普通高差接收面仅发布可证明地形权重为零的局部响应。 */
+        bool bind_original_detail_above_ground(const HeightTree &tree,
+            Pages &pages,
+            const TerrainReceiverGroups &groups,
+            float height_bias,
+            asset::SceneGeometry &scene,
+            asset::AppearanceData &appearance,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::set<std::size_t> bound_to_atlas;
+            for (const auto &[keys, bindings] : groups.bindings) {
+                bound_to_atlas.insert(bindings.begin(), bindings.end());
+            }
+            std::map<std::size_t, std::vector<const UncoveredTerrainReceiver *>> placements;
+            for (const auto &entry : groups.uncovered) {
+                if (!bound_to_atlas.contains(entry.binding)) {
+                    placements[entry.binding].push_back(&entry);
+                }
+            }
+            std::size_t published = 0;
+            for (const auto &[binding_index, entries] : placements) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                auto &binding = appearance.model_slots[binding_index];
+                const auto &source = appearance.materials[*binding.material];
+                const auto &selected = source.adaptation->candidates[source.adaptation->selected];
+                const auto &native = *selected.instance;
+                if (selected.source_preparation != asset::MaterialSourcePreparation::not_requested ||
+                    native.algorithm != terrain_detail_receiver_algorithm ||
+                    native.params.contains("project_color_map") || native.params.contains("use_terrain_mask")) {
+                    continue;
+                }
+                const auto &fade = std::get<std::vector<float>>(native.params.at("receiver_fade"));
+                auto ceiling = -std::numeric_limits<float>::infinity();
+                auto highest_point = ceiling;
+                bool qualified = true;
+                for (const auto *entry : entries) {
+                    std::optional<float> local_ceiling;
+                    if (!terrain_receiver_height_ceiling(tree, pages, entry->bounds, local_ceiling, failure)) {
+                        return false;
+                    }
+                    if (!local_ceiling) {
+                        qualified = false;
+                        break;
+                    }
+                    ceiling = std::max(ceiling, *local_ceiling);
+                    const auto &placement = scene.instances[entry->instance];
+                    const auto &m = placement.transform;
+                    const auto &mesh = scene.meshes[placement.mesh_index];
+                    for (const auto &p : mesh.positions) {
+                        highest_point = std::max(highest_point, m[13] + m[1] * p[0] + m[5] * p[1] + m[9] * p[2]);
+                    }
+                }
+                const auto min_local_y = ceiling + height_bias + 0.01f + std::max(fade[0], fade[1]);
+                if (!qualified || !std::isfinite(min_local_y) || highest_point <= min_local_y) {
+                    continue;
+                }
+                auto material_data = source;
+                material_data.logical_key += "/TerrainReceiver/AboveGround";
+                auto &resolution = material_data.adaptation->candidates[material_data.adaptation->selected];
+                auto &instance = *resolution.instance;
+                instance.algorithm = terrain_detail_above_ground_algorithm;
+                instance.params.erase("receiver_fade");
+                instance.params.emplace("local_height_threshold", std::vector<float>{min_local_y});
+                resolution.source_preparation = asset::MaterialSourcePreparation::ready;
+                resolution.diagnostic.reset();
+                resolution.support.issues.push_back({material::IssueSeverity::warning,
+                    "algorithm",
+                    "partial_terrain_detail_height_transition",
+                    "surface",
+                    std::format("The original t32, t33, t37 and t38 response is drawn above {:.4f} source metres, "
+                                "where both authored terrain ramps are zero. Fragments below the verified height "
+                                "retain the missing terrain atlas diagnostic.",
+                        min_local_y)});
+                for (auto &vertex : binding.vertex_candidates) {
+                    if (vertex.selected && vertex.algorithm == terrain_detail_receiver_algorithm) {
+                        vertex.algorithm = instance.algorithm;
+                    }
+                }
+                binding.material = static_cast<std::uint32_t>(appearance.materials.size());
+                scene.material_keys[binding.slot] = material_data.logical_key;
+                appearance.materials.push_back(std::move(material_data));
+                ++published;
+            }
+            if (published) {
+                scene.diagnostics.push_back({"partial_terrain_detail_height_transition",
+                    std::format(
+                        "Verified zero terrain weight above original height pages for {} detail material slots.",
+                        published)});
+            }
             return true;
         }
 
@@ -10777,6 +11161,8 @@ namespace qcodex::asset_readers::frostbite {
                 std::size_t fixed_layer20_surface_pixels = 0;
                 std::size_t fixed_layer24_surface_pixels = 0, fixed_layer31_surface_pixels = 0;
                 std::size_t layer17_pixels = 0;
+                std::size_t layer19_pixels = 0;
+                std::string layer19_witness;
                 std::size_t layer21_pixels = 0;
                 std::size_t layer23_pixels = 0;
                 std::size_t layer27_pixels = 0, layer27_projected_pixels = 0;
@@ -12114,7 +12500,17 @@ namespace qcodex::asset_readers::frostbite {
                 delta.value = value;
                 mask = weight;
             }
-            if (!projected) {
+            if (layer == 19) {
+                // c9938466 先按作者参数染色，再乘入接收地表；保留光滑度和覆盖的独立权重。
+                const auto grey = 0x1.b367ap-3f * texture.colour[0] + 0x1.6e2eb2p-1f * texture.colour[1] +
+                    0x1.27bb3p-4f * texture.colour[2];
+                for (std::size_t axis = 0; axis < sample.colour.size(); ++axis) {
+                    const auto channel = texture.colour[axis];
+                    const auto tint = (channel + (grey - channel) * source.desaturation) * source.tint[axis];
+                    auto &colour = sample.colour[axis];
+                    colour = mix(colour, colour * tint, mask * gains.colour);
+                }
+            } else if (!projected) {
                 for (std::size_t axis = 0; axis < sample.colour.size(); ++axis) {
                     auto &colour = sample.colour[axis];
                     const auto multiplied = texture.colour[axis] * colour;
@@ -12558,6 +12954,7 @@ namespace qcodex::asset_readers::frostbite {
             std::uint64_t evaluated_wetness = 0;
             std::uint64_t additive_surface_changes = 0, baked_additive_surface_changes = 0;
             std::uint64_t layer17_changes = 0;
+            std::uint64_t layer19_changes = 0;
             std::uint64_t layer23_changes = 0;
             std::uint64_t layer27_changes = 0, layer27_projected_changes = 0;
             std::uint64_t layer29_changes = 0;
@@ -12577,7 +12974,7 @@ namespace qcodex::asset_readers::frostbite {
             for (auto index = range.size; index > 0; --index) {
                 const auto layer = range.layers[index - 1];
                 const auto *pair = range.geometry[index - 1];
-                if (derived && layer == 25 && pair) {
+                if (layer == 25 && pair) {
                     // 第 25 层把原始逐采样裁剪字节写为 255，第 30 层读取其反值。
                     removed_projected_lanes |= terrain_triangle_lanes(pair->triangle, expanded, x, z);
                     continue;
@@ -12700,7 +13097,7 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 auto triangle = ~std::uint64_t{0};
                 const TerrainAlignedLayerSurface *source;
-                if (layer == 26 || (layer == 27 && pair) || layer == 28 || layer == 30 || layer == 31) {
+                if (layer == 19 || layer == 26 || (layer == 27 && pair) || layer == 28 || layer == 30 || layer == 31) {
                     if (!pair || pair->instance >= inputs.aligned_clipped_surfaces.size()) {
                         return;
                     }
@@ -12749,7 +13146,7 @@ namespace qcodex::asset_readers::frostbite {
                     const auto ordinary = std::ranges::find(aligned_ordinary_selector_layers, layer);
                     if (ordinary != aligned_ordinary_selector_layers.end()) {
                         selector = &derived->selector_stages[ordinary - aligned_ordinary_selector_layers.begin()];
-                    } else if (layer == 30 && pair) {
+                    } else if ((layer == 19 || layer == 30) && pair) {
                         selector = &derived->projected_selectors.emplace_back();
                         selector->projection = pair;
                     }
@@ -12818,8 +13215,13 @@ namespace qcodex::asset_readers::frostbite {
                     TerrainStochasticProjection projection;
                     std::optional<TerrainLayerSample> texture;
                     if (source->projected_uv) {
-                        texture = terrain_baked_layer_surface_sample(
-                            *source, projected_samples[lane], *vertices, pair->triangle, world, weight, layer == 31);
+                        texture = terrain_baked_layer_surface_sample(*source,
+                            projected_samples[lane],
+                            *vertices,
+                            pair->triangle,
+                            world,
+                            weight,
+                            layer == 19 || layer == 31);
                     } else if (layer == 27) {
                         // 原始三个 SampleGrad 共用同一世界 UV 和四元梯度，烘焙记录仅改变遮罩权重。
                         const auto channel = [&](TerrainProjectedTexture &image, std::uint32_t component) {
@@ -12839,6 +13241,11 @@ namespace qcodex::asset_readers::frostbite {
                         return;
                     }
                     if (source->channel_gains) {
+                        if (selector) {
+                            // 第 19 层的 %19955 同时用于原选择字的两项权重。
+                            selector->weights[lane] = {weight, weight};
+                            selector->prepared |= bit;
+                        }
                         if (layer == 48 || layer == 49 || weight != 0.0f) {
                             const auto contribution = apply_terrain_additive_surface(*source,
                                 layer,
@@ -12847,7 +13254,9 @@ namespace qcodex::asset_readers::frostbite {
                                 weight,
                                 samples[lane],
                                 heights[lane]);
-                            if (layer == 48) {
+                            if (layer == 19) {
+                                layer19_changes |= bit;
+                            } else if (layer == 48) {
                                 if (contribution > 0.0f) {
                                     layer48_changes |= bit;
                                 }
@@ -12879,11 +13288,6 @@ namespace qcodex::asset_readers::frostbite {
                         weight *= *opacity;
                     }
                     const auto selector_mask = layer == 30 ? weight : static_cast<float>(*mask);
-                    if (selector && layer == 34) {
-                        // c9938466 %29603、%29617 分别为原始遮罩及高度 B 修正后的遮罩。
-                        selector->weights[lane] = {selector_mask, weight};
-                        selector->prepared |= bit;
-                    }
                     if ((layer == 7 || layer == 10 || layer == 17 || layer == 23 || layer == 29 || layer == 30 ||
                             layer == 34 || layer == 35) &&
                         weight <= 0.0f) {
@@ -13214,6 +13618,18 @@ namespace qcodex::asset_readers::frostbite {
                     coverage.baked_additive_surface_pixels +=
                         static_cast<bool>(baked_additive_surface_changes & (std::uint64_t{1} << lane));
                     coverage.layer17_pixels += static_cast<bool>(layer17_changes & (std::uint64_t{1} << lane));
+                    if (layer19_changes & (std::uint64_t{1} << lane)) {
+                        ++coverage.layer19_pixels;
+                        if (coverage.layer19_witness.empty()) {
+                            if (const auto height = height_page.sample(world, 0, 0)) {
+                                coverage.layer19_witness = std::format("{} at [{:.9g},{:.9g},{:.9g}]",
+                                    key,
+                                    world[0],
+                                    *height * height_page.height_range,
+                                    world[1]);
+                            }
+                        }
+                    }
                     coverage.layer23_pixels += static_cast<bool>(layer23_changes & (std::uint64_t{1} << lane));
                     coverage.layer27_pixels += static_cast<bool>(layer27_changes & (std::uint64_t{1} << lane));
                     coverage.layer27_projected_pixels +=
@@ -13908,8 +14324,9 @@ namespace qcodex::asset_readers::frostbite {
             }
         }
 
-        /** @brief 第 29 层按原始 MaskAtlas 和根法线贴图 B 形成选择字的混合权重。 */
-        void terrain_aligned_layer29_selection(TerrainBlendWrite write,
+        /** @brief 按原始 MaskAtlas 和法线高度贴图 B 写入第 7、10、17、29、34 层的选择字。 */
+        void terrain_aligned_texture_blend_bin(TerrainBlendWrite write,
+            std::uint8_t layer,
             const TerrainAlignedLayerSurface &source,
             const TerrainCompositionMasks &masks,
             const ColourPages::Rect &expanded,
@@ -13926,7 +14343,7 @@ namespace qcodex::asset_readers::frostbite {
                     return;
                 }
                 const auto native_mask =
-                    terrain_composition_mask(masks, 29, terrain_lane_position(expanded, x, z, lane));
+                    terrain_composition_mask(masks, layer, terrain_lane_position(expanded, x, z, lane));
                 if (!native_mask) {
                     return;
                 }
@@ -13938,7 +14355,13 @@ namespace qcodex::asset_readers::frostbite {
                     if (!blue) {
                         return;
                     }
-                    weight = terrain_threshold_weight(mask, *blue);
+                    if (layer == 7 || layer == 34) {
+                        // c9938466 按原始遮罩与高度 B 的 Overlay 权重更新选择字。
+                        const auto overlay = std::clamp((*blue - 0.4f) / 0x1.99999cp-3f, 0.0f, 1.0f);
+                        weight = terrain_overlay_weight(mask, overlay);
+                    } else {
+                        weight = terrain_threshold_weight(mask, *blue);
+                    }
                 }
                 terrain_update_blend_selection(
                     write.selection, static_cast<std::uint8_t>(lane), write.option, mask, weight);
@@ -14579,10 +15002,12 @@ namespace qcodex::asset_readers::frostbite {
             });
         }
 
-        /** @brief 将已核验的无积水采样点写入 c9938466 的表面图集，逐点保留未齐备覆盖。 */
+        /** @brief 将 c9938466 已核验的干态及湿润表面写入图集，保留缺少积水输入的覆盖。 */
         void terrain_store_aligned_generated_surface(const TerrainAlignedPrimaryState &primary,
             const TerrainAlignedGeneratedLanes &generated,
             const TerrainCompositionHeightPage &height,
+            TerrainProjectedTexture *wetness_noise,
+            std::optional<float> wetness_bias,
             const ColourPages::Rect &expanded,
             std::uint64_t active,
             std::uint32_t x,
@@ -14596,12 +15021,27 @@ namespace qcodex::asset_readers::frostbite {
                 if (!state) {
                     continue;
                 }
-                // %267 为零时原始最终积水和湿度权重均为零。非零值还需要 %206 的积水路径。
-                if (primary.wetness[lane]) {
-                    ++coverage.wetness;
-                    continue;
-                }
                 auto sample = primary.surface[lane];
+                const auto damp = primary.wetness[lane] != 0;
+                if (damp) {
+                    const auto response = wetness_bias && wetness_noise && wetness_noise->complete_2d(98)
+                        ? sample_aligned_wet_surface(*wetness_noise,
+                              height,
+                              expanded,
+                              x,
+                              z,
+                              lane,
+                              primary.wetness[lane],
+                              primary.height[lane],
+                              *wetness_bias,
+                              nullptr,
+                              sample)
+                        : std::nullopt;
+                    if (response != TerrainWetSurface::damp) {
+                        ++coverage.wetness;
+                        continue;
+                    }
+                }
                 if (extended_virtual_texture && !sample.extended_auxiliary) {
                     ++coverage.auxiliary;
                     continue;
@@ -14621,13 +15061,21 @@ namespace qcodex::asset_readers::frostbite {
                 sample.colour_alpha += (sample.colour_alpha * mask - sample.colour_alpha) * 0.25f;
                 store_terrain_surface_sample(slice, expanded, x, z, lane, *normal, &sample, detail);
                 ++coverage.samples;
-                if ((active & (std::uint64_t{1} << 58)) && state->material_mask[1]) {
-                    ++coverage.debris;
-                    if (coverage.first_debris.empty() && world[0] > slice.core[0] && world[0] < slice.core[2] &&
-                        world[1] > slice.core[1] && world[1] < slice.core[3]) {
-                        if (const auto elevation = height.sample(world, 0, 0)) {
-                            coverage.first_debris = std::format(
-                                "[{:.9g}, {:.9g}, {:.9g}]", world[0], *elevation * height.height_range, world[1]);
+                coverage.damp += damp;
+                const auto debris = (active & (std::uint64_t{1} << 58)) && state->material_mask[1];
+                coverage.debris += debris;
+                const auto first_debris = debris && coverage.first_debris.empty();
+                const auto first_damp = damp && coverage.first_damp.empty();
+                if ((first_debris || first_damp) && world[0] > slice.core[0] && world[0] < slice.core[2] &&
+                    world[1] > slice.core[1] && world[1] < slice.core[3]) {
+                    if (const auto elevation = height.sample(world, 0, 0)) {
+                        const auto point = std::format(
+                            "[{:.9g}, {:.9g}, {:.9g}]", world[0], *elevation * height.height_range, world[1]);
+                        if (first_debris) {
+                            coverage.first_debris = point;
+                        }
+                        if (first_damp) {
+                            coverage.first_damp = point;
                         }
                     }
                 }
@@ -15631,11 +16079,16 @@ namespace qcodex::asset_readers::frostbite {
             bool extended_virtual_texture,
             std::uint32_t x,
             std::uint32_t z,
+            std::optional<float> damp_surface_bias,
             TerrainAlignedPrimaryState *primary_state,
             TerrainCompositionCoverage &coverage,
             TerrainDynamicPageCoverage &page_coverage) {
             if (!range.size) {
                 return;
+            }
+            const auto *aligned_selectors = primary_state;
+            if (primary_state && primary_state->raster_pending) {
+                primary_state = nullptr;
             }
             TerrainHeightLanes displacement;
             TerrainNormalLanes normals;
@@ -15999,32 +16452,39 @@ namespace qcodex::asset_readers::frostbite {
                     const auto mode =
                         available ? terrain_blend_selector(inputs.layout, *layer_fields, occurrence) : std::nullopt;
                     auto unprepared = mask & aligned_selection.valid;
+                    if (mode == 0) {
+                        // 原始 mode 0 的目标为 0/0，初值仍为零时不依赖写入权重。
+                        unprepared &= aligned_selection.nonzero;
+                    }
                     if (mode && *mode >= 4) {
                         unprepared = 0;
                     } else if (mode && layer == 26) {
                         // c9938466 的第 26 层两次使用同一个 t14 权重，无额外高度混合。
                         terrain_native_mask_blend_bin(
                             {aligned_selection, unprepared, *mode}, layer, masks, expanded, x, z);
-                    } else if (mode && layer == 29 && !pair) {
-                        constexpr auto index = std::ranges::find(aligned_ordinary_surface_layers, 29u) -
-                            aligned_ordinary_surface_layers.begin();
-                        const auto &source = decal_inputs.aligned_ordinary_surfaces[index];
+                    } else if (mode && !pair &&
+                        (layer == 7 || layer == 10 || layer == 17 || layer == 29 || layer == 34)) {
+                        const auto source_layer = std::ranges::find(aligned_ordinary_surface_layers, layer);
+                        const auto &source =
+                            decal_inputs
+                                .aligned_ordinary_surfaces[source_layer - aligned_ordinary_surface_layers.begin()];
                         if (source && source->textures.detail) {
-                            terrain_aligned_layer29_selection(
-                                {aligned_selection, unprepared, *mode}, *source, masks, expanded, x, z);
+                            terrain_aligned_texture_blend_bin(
+                                {aligned_selection, unprepared, *mode}, layer, *source, masks, expanded, x, z);
                         }
-                    } else if (mode && primary_state &&
-                        (std::ranges::contains(aligned_ordinary_selector_layers, layer) || layer == 30)) {
+                    } else if (mode && aligned_selectors &&
+                        ((!pair && std::ranges::contains(aligned_ordinary_selector_layers, layer)) ||
+                            (pair && (layer == 19 || layer == 30)))) {
                         const TerrainAlignedSelectorStage *stage = nullptr;
-                        if (layer == 30) {
-                            const auto &stages = primary_state->projected_selectors;
+                        if (pair) {
+                            const auto &stages = aligned_selectors->projected_selectors;
                             const auto source =
                                 std::ranges::find(stages, pair, &TerrainAlignedSelectorStage::projection);
                             stage = source == stages.end() ? nullptr : &*source;
                         } else {
                             const auto ordinary = std::ranges::find(aligned_ordinary_selector_layers, layer);
-                            stage =
-                                &primary_state->selector_stages[ordinary - aligned_ordinary_selector_layers.begin()];
+                            stage = &aligned_selectors
+                                         ->selector_stages[ordinary - aligned_ordinary_selector_layers.begin()];
                         }
                         if (stage) {
                             for (auto sampled = unprepared & stage->prepared; sampled; sampled &= sampled - 1) {
@@ -16035,9 +16495,6 @@ namespace qcodex::asset_readers::frostbite {
                             }
                             unprepared &= ~stage->prepared;
                         }
-                    } else if (mode && *mode == 0) {
-                        // mode 0 的目标为 0/0，初值仍为零的 lane 不需要计算写入强度。
-                        unprepared &= aligned_selection.nonzero;
                     }
                     aligned_selection.valid &= ~unprepared;
                     coverage.aligned_selector_unprepared[layer] += std::popcount(unprepared);
@@ -16811,6 +17268,8 @@ namespace qcodex::asset_readers::frostbite {
                 terrain_store_aligned_generated_surface(*primary_state,
                     *aligned_generated,
                     *height_page,
+                    decal_inputs.aligned_wetness_noise,
+                    damp_surface_bias,
                     expanded,
                     active,
                     x,
@@ -17178,6 +17637,7 @@ namespace qcodex::asset_readers::frostbite {
             std::map<std::uint64_t, TerrainFirstSurfaceCoverage::LayerCoverage> aligned_surface_coverage;
             constexpr auto clipped_only = std::uint64_t{1} << 26;
             constexpr auto projected_only = std::uint64_t{1} << 30;
+            constexpr auto projected_clip = std::uint64_t{1} << 25;
             constexpr auto baked_additive_surface = std::uint64_t{1} << 28;
             constexpr auto projected_tint = std::uint64_t{1} << 32;
             constexpr auto projected_wetness = std::uint64_t{1} << 52;
@@ -17209,11 +17669,12 @@ namespace qcodex::asset_readers::frostbite {
             constexpr auto aligned_supported_surface_layers = aligned_main_surface_layers | aligned_surface_layers |
                 (std::uint64_t{1} << 3) | (std::uint64_t{1} << 7) | (std::uint64_t{1} << 10) |
                 (std::uint64_t{1} << 12) | (std::uint64_t{1} << 13) | (std::uint64_t{1} << 14) |
-                (std::uint64_t{1} << 15) | (std::uint64_t{1} << 16) | (std::uint64_t{1} << 21) | projected_only |
-                projected_tint | projected_wetness | additive_surface | baked_additive_surface | lawn_surface |
-                layer23 | layer27 | cracked_concrete | layer31 | layer33 | burnt_ground | layer35 | layer41 |
-                construction_rubble | dark_ash_debris | local_imperfections | height_corrected_multiply |
-                distant_surface | dusty_ground | aligned_auxiliary_layers;
+                (std::uint64_t{1} << 15) | (std::uint64_t{1} << 16) | (std::uint64_t{1} << 19) |
+                (std::uint64_t{1} << 21) | projected_clip | projected_only | projected_tint | projected_wetness |
+                additive_surface | baked_additive_surface | lawn_surface | layer23 | layer27 | cracked_concrete |
+                layer31 | layer33 | burnt_ground | layer35 | layer41 | construction_rubble | dark_ash_debris |
+                local_imperfections | height_corrected_multiply | distant_surface | dusty_ground |
+                aligned_auxiliary_layers;
             constexpr auto aligned_height_blend_layers = (std::uint64_t{1} << 3) | (std::uint64_t{1} << 4) |
                 (std::uint64_t{1} << 11) | (std::uint64_t{1} << 12) | (std::uint64_t{1} << 13) |
                 (std::uint64_t{1} << 16) | (std::uint64_t{1} << 21) | projected_only | additive_surface |
@@ -17243,7 +17704,15 @@ namespace qcodex::asset_readers::frostbite {
                 return source.has_value();
             });
             const auto compositor_colour_layout = colour.dxgi == 98 || (dynamic_ordinary_sources && colour.dxgi == 71);
-            std::vector<std::string> capped_height_pages;
+            struct RefinementCandidate {
+                std::string key;
+                bool ground;
+            };
+            std::vector<RefinementCandidate> refinement_candidates;
+            const auto report_refinement_gap = [&](std::string_view page, std::string_view reason) {
+                scene.diagnostics.push_back({"terrain_receiver_refinement_gap",
+                    std::format("Original receiver atlas page {}: {}.", page, reason)});
+            };
             const auto compose_page = [&](const std::string &key,
                                           const TerrainMaskPatch &patch,
                                           const std::string &height_key,
@@ -17253,10 +17722,13 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 if (static_cast<std::size_t>(std::bit_width(patch.layers)) > contract.layers.size()) {
+                    if (key != height_key) {
+                        report_refinement_gap(key, "mask layers exceed the verified compositor layout");
+                    }
                     return true;
                 }
                 const auto &height_node = tree.nodes.at(height_key);
-                const auto fine_receiver = key != height_key;
+                const auto refined_page = key != height_key;
                 constexpr auto core = terrain_tile_side - 2 * terrain_tile_border;
                 const auto dx = ((request[2] - request[0]) / core) * terrain_tile_border;
                 const auto dz = ((request[3] - request[1]) / core) * terrain_tile_border;
@@ -17290,19 +17762,26 @@ namespace qcodex::asset_readers::frostbite {
                 shared_raster_pages += !ordinary_raster.empty() && graph_raster;
                 TerrainDisplacementSlice displacement_slice{request};
                 TerrainDynamicPageCoverage page_coverage;
-                const auto map_page = compositor_colour_layout &&
+                const auto source_colour_page = compositor_colour_layout &&
                         (clipped_reference || (raster_reference && decal_inputs.early_surfaces.front()) ||
-                            dynamic_ordinary_sources) &&
-                        ordinary_raster.empty() && !graph_raster
+                            dynamic_ordinary_sources)
                     ? colour.composition_page(displacement_slice.core, terrain_tile_side)
                     : colour.pages.end();
-                if (fine_receiver && (map_page == colour.pages.end() || map_page->first != key)) {
+                const auto map_page = ordinary_raster.empty() && !graph_raster ? source_colour_page : colour.pages.end();
+                if (refined_page && (map_page == colour.pages.end() || map_page->first != key)) {
+                    if (!ordinary_raster.empty() || graph_raster) {
+                        report_refinement_gap(key, "the source raster pass has no verified refined compositor route");
+                    } else {
+                        report_refinement_gap(key, "the original composition lookup did not select this ColorMap page");
+                    }
                     return true;
                 }
                 base_colour_page_candidates += map_page != colour.pages.end();
                 std::size_t base_surface_page_bins = 0;
                 std::optional<TerrainCompositorColourPage> compositor_colour;
+                std::optional<TerrainCompositorColourPage> pre_raster_colour;
                 bool tried_colour_page = false;
+                bool tried_pre_raster_page = false;
                 if (raster_reference && !ordinary_raster.empty() && !graph_raster &&
                     std::ranges::all_of(ordinary_raster, [&](const auto *record) {
                     return !record->has_parameters && verified_ordinary_raster.contains(record->material_key);
@@ -17313,6 +17792,7 @@ namespace qcodex::asset_readers::frostbite {
                     }
                 }
                 std::optional<TerrainCompositionHeightPage> height_page;
+                std::optional<TerrainCompositionHeightPage> pre_raster_height;
                 std::optional<TerrainCompositionHeightPage> wetness_height_page;
                 bool tried_wetness_height = false;
                 if ((patch.layers & height_layers) && tree.side == 265 && tree.border == 4 && tree.scale > 0.0f) {
@@ -17328,12 +17808,12 @@ namespace qcodex::asset_readers::frostbite {
                         height_page = terrain_height_page(tree, height_node.bounds, samples);
                     }
                 }
-                const auto prepare_height_page = [&]() {
-                    if (!height_page && tree.side == 265 && tree.border == 4) {
+                const auto prepare_height_page = [&](std::optional<TerrainCompositionHeightPage> &destination) {
+                    if (!destination && tree.side == 265 && tree.border == 4) {
                         View samples;
                         diagnostics::Failure issue;
                         if (pages.get(height_key, height_node, samples, issue)) {
-                            height_page = terrain_height_page(tree, height_node.bounds, samples);
+                            destination = terrain_height_page(tree, height_node.bounds, samples);
                         } else if (issue.code != "missing_dependency" && issue.code != "ambiguous_dependency" &&
                             issue.code != "unsupported_content") {
                             failure = std::move(issue);
@@ -17342,13 +17822,16 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     return true;
                 };
-                const auto prepare_colour_page = [&]() {
-                    if (tried_colour_page) {
+                const auto prepare_surface_page = [&](const auto &candidate,
+                                                      bool &tried,
+                                                      std::optional<TerrainCompositorColourPage> &surface_colour,
+                                                      std::optional<TerrainCompositionHeightPage> &surface_height) {
+                    if (tried) {
                         return true;
                     }
-                    tried_colour_page = true;
+                    tried = true;
                     diagnostics::Failure issue;
-                    if (!read_compositor_colour_page(colour_plan, pages, *map_page, compositor_colour, issue)) {
+                    if (!read_compositor_colour_page(colour_plan, pages, *candidate, surface_colour, issue)) {
                         if (issue.code == "missing_dependency" || issue.code == "ambiguous_dependency" ||
                             issue.code == "unsupported_content") {
                             return true;
@@ -17356,7 +17839,10 @@ namespace qcodex::asset_readers::frostbite {
                         failure = std::move(issue);
                         return false;
                     }
-                    return prepare_height_page();
+                    return prepare_height_page(surface_height);
+                };
+                const auto prepare_colour_page = [&]() {
+                    return prepare_surface_page(map_page, tried_colour_page, compositor_colour, height_page);
                 };
                 const auto mip_level =
                     std::floor(std::log2(std::max(expanded[2] - expanded[0], expanded[3] - expanded[1])));
@@ -17379,12 +17865,13 @@ namespace qcodex::asset_readers::frostbite {
                     capped += clip->overflow_pairs != 0;
                     mixed_templates += clip->mixed_generated_materials;
                     if (clip->overflow_pairs) {
-                        if (fine_receiver) {
-                            return true;
+                        if (refined_page) {
+                            report_refinement_gap(key,
+                                std::format("{} clip candidates exceed capacity {}",
+                                    clip->entries.size() + clip->overflow_pairs,
+                                    TerrainClipPrefix::capacity));
                         }
-                        if (map_page != colour.pages.end() && map_page->first == key) {
-                            capped_height_pages.push_back(key);
-                        }
+                        // 粗页和细页共用已核验的容量回退。只合成无需溢出裁剪前缀的分箱。
                         clip = nullptr;
                     } else {
                         std::ranges::sort(clip->entries, [](const TerrainClipPair &a, const TerrainClipPair &b) {
@@ -17489,19 +17976,21 @@ namespace qcodex::asset_readers::frostbite {
                                 std::optional<TerrainAlignedPrimaryState> aligned_primary;
                                 const auto has_generated_prefix = layer_inputs.layout.aligned_clipped_surface &&
                                     std::ranges::contains(std::span(file_list.layers).first(file_list.size), 55);
+                                const auto raster_pending = has_generated_prefix && map_page == colour.pages.end() &&
+                                    source_colour_page != colour.pages.end();
                                 if (has_generated_prefix) {
-                                    auto &prefix = coverage.aligned_prefix;
-                                    ++prefix.selected_bins;
+                                    auto &generated_prefix = coverage.aligned_prefix;
+                                    ++generated_prefix.selected_bins;
                                     if (!clipped_reference) {
-                                        ++prefix.missing_reference;
+                                        ++generated_prefix.missing_reference;
                                     } else if (file_list.variant_bits != 1) {
-                                        ++prefix.variant;
-                                    } else if (map_page == colour.pages.end()) {
-                                        ++prefix.colour_page;
+                                        ++generated_prefix.variant;
+                                    } else if (source_colour_page == colour.pages.end()) {
+                                        ++generated_prefix.colour_page;
                                     }
                                 }
-                                if (clipped_reference && map_page != colour.pages.end() && file_list.size &&
-                                    file_list.variant_bits == 1) {
+                                if (clipped_reference && (map_page != colour.pages.end() || raster_pending) &&
+                                    file_list.size && file_list.variant_bits == 1) {
                                     std::uint64_t layers = 0;
                                     for (const auto layer : std::span(file_list.layers).first(file_list.size)) {
                                         layers |= std::uint64_t{1} << layer;
@@ -17510,6 +17999,8 @@ namespace qcodex::asset_readers::frostbite {
                                     const auto *surface_range = &file_list;
                                     if (has_generated_prefix) {
                                         aligned_primary.emplace();
+                                        // c9938466 在完成前序及派生层之后才读取栅格 t4–t8。
+                                        aligned_primary->raster_pending = raster_pending;
                                         prefix_range.variant_bits = file_list.variant_bits;
                                         for (std::size_t i = 0; i < file_list.size; ++i) {
                                             const auto layer = file_list.layers[i];
@@ -17526,9 +18017,9 @@ namespace qcodex::asset_readers::frostbite {
                                     // 原始裁剪列表决定是否经过底层。其余已核验的层同样由共享字初值开始合成。
                                     const auto ordinary_aligned = mip_level >= 5.0f &&
                                         (layers &
-                                            ~(aligned_auxiliary_layers | projected_tint | projected_wetness |
-                                                additive_surface | baked_additive_surface | local_imperfections |
-                                                layer31 | height_corrected_multiply)) &&
+                                            ~(aligned_auxiliary_layers | projected_clip | projected_tint |
+                                                projected_wetness | additive_surface | baked_additive_surface |
+                                                local_imperfections | layer31 | height_corrected_multiply)) &&
                                         !(layers & ~aligned_supported_surface_layers);
                                     // 第 27、30 层独立使用时，原生主表面及区间计算不读取 MipLevel。
                                     if (aligned_primary && !layers) {
@@ -17537,18 +18028,25 @@ namespace qcodex::asset_readers::frostbite {
                                         aligned_primary->wetness.fill(0);
                                         aligned_primary->prepared = UINT64_MAX;
                                     } else if (layers == clipped_only || layers == layer27 ||
-                                        layers == projected_only || layers == aligned_surface_layers ||
-                                        ordinary_aligned) {
-                                        if (!prepare_colour_page()) {
+                                        layers == projected_only || layers == (projected_clip | projected_only) ||
+                                        layers == aligned_surface_layers || ordinary_aligned) {
+                                        const auto loaded = raster_pending ? prepare_surface_page(source_colour_page,
+                                                                                 tried_pre_raster_page,
+                                                                                 pre_raster_colour,
+                                                                                 pre_raster_height)
+                                                                           : prepare_colour_page();
+                                        if (!loaded) {
                                             return false;
                                         }
-                                        if (compositor_colour && height_page) {
+                                        auto &prefix_colour = raster_pending ? pre_raster_colour : compositor_colour;
+                                        const auto &prefix_height = raster_pending ? pre_raster_height : height_page;
+                                        if (prefix_colour && prefix_height) {
                                             // 第 52 层读取前序主位移及区间，包括原始零值和第 24 层的过渡。
                                             const auto wetness_bias = (layers & projected_wetness) &&
                                                     !(layers & ~aligned_supported_surface_layers) && mip_level >= 5.0f
                                                 ? damp_surface_bias
                                                 : std::nullopt;
-                                            if (wetness_bias && !tried_wetness_height) {
+                                            if (!raster_pending && wetness_bias && !tried_wetness_height) {
                                                 tried_wetness_height = true;
                                                 if (!prepare_wetness_height(
                                                         colour_plan, pages, key, wetness_height_page, failure)) {
@@ -17560,8 +18058,8 @@ namespace qcodex::asset_readers::frostbite {
                                                 decal_inputs,
                                                 decals,
                                                 {patch, masks, decoded},
-                                                *compositor_colour,
-                                                *height_page,
+                                                *prefix_colour,
+                                                *prefix_height,
                                                 expanded,
                                                 x,
                                                 z,
@@ -17580,9 +18078,13 @@ namespace qcodex::asset_readers::frostbite {
                                     }
                                 }
                                 if (aligned_primary && aligned_primary->prepared) {
+                                    const auto samples = std::popcount(aligned_primary->prepared);
                                     ++coverage.aligned_prefix.prepared_bins;
-                                    coverage.aligned_prefix.prepared_samples +=
-                                        std::popcount(aligned_primary->prepared);
+                                    coverage.aligned_prefix.prepared_samples += samples;
+                                    if (aligned_primary->raster_pending) {
+                                        ++coverage.aligned_prefix.raster_pending_bins;
+                                        coverage.aligned_prefix.raster_pending_samples += samples;
+                                    }
                                 }
                                 if (file_list.size && file_list.variant_bits) {
                                     ++file_variants[std::bit_width(file_list.variant_bits) - 1];
@@ -17617,6 +18119,7 @@ namespace qcodex::asset_readers::frostbite {
                                         extended_virtual_texture,
                                         x,
                                         z,
+                                        damp_surface_bias,
                                         aligned_primary ? &*aligned_primary : nullptr,
                                         coverage,
                                         page_coverage);
@@ -17632,6 +18135,14 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 base_surface_bins += base_surface_page_bins;
                 base_surface_full_pages += base_surface_page_bins == terrain_bins_per_tile;
+                if (!refined_page && source_colour_page != colour.pages.end() && source_colour_page->first == key &&
+                    (clipped_reference || map_page != colour.pages.end()) &&
+                    (prefix.overflow_pairs || page_coverage.template_order)) {
+                    // 前序栅格覆盖父页时，仍按子页各自的范围核对栅格、裁剪与分箱顺序。
+                    const auto refine_ground = (prefix.overflow_pairs || clipped_reference) &&
+                        colour_bounds(colour, key) == request;
+                    refinement_candidates.push_back({key, refine_ground});
+                }
                 if (page_coverage.clip_prefix || page_coverage.template_order || page_coverage.mask_footprint) {
                     scene.diagnostics.push_back({"terrain_file_clip_page_gaps",
                         std::format("Original terrain page {} has {} clip candidates with capacity {}. "
@@ -17669,12 +18180,13 @@ namespace qcodex::asset_readers::frostbite {
                             page_coverage.optical_source,
                             missing_layers)});
                 }
-                if (fine_receiver) {
+                if (refined_page) {
                     if (!height_page || displacement_slice.surface_images[1].empty() ||
                         displacement_slice.extended_surface.empty()) {
+                        report_refinement_gap(key, "original height or complete optical layers are unavailable");
                         return true;
                     }
-                    displacement_slice.receiver_height_page = height_key;
+                    displacement_slice.refinement_height_page = height_key;
                     scene.diagnostics.push_back({"terrain_receiver_refined_page",
                         std::format("Original receiver atlas page {} composes {} texels from ColorMap {} and height "
                                     "page {} with {} clip candidates.",
@@ -17701,38 +18213,67 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
             }
-            if (receiver_appearance && layer_inputs.layout.generated_samplers_clamp && extended_virtual_texture &&
-                !capped_height_pages.empty()) {
-                std::vector<ColourPages::Rect> uncovered;
-                terrain_receiver_pages(scene,
+            if (receiver_appearance && extended_virtual_texture && !refinement_candidates.empty() &&
+                (clipped_reference || layer_inputs.layout.generated_samplers_clamp)) {
+                std::set<std::string> refinement_pages;
+                for (const auto &candidate : refinement_candidates) {
+                    refinement_pages.insert(candidate.key);
+                }
+                const auto receivers = terrain_receiver_pages(scene,
                     *receiver_appearance,
                     displacement_slices,
                     terrain_transform,
                     terrain_receiver_algorithm,
                     true,
-                    &uncovered);
-                for (const auto &height_key : capped_height_pages) {
+                    &refinement_pages);
+                for (const auto &[height_key, ground] : refinement_candidates) {
+                    const auto partial_footprints = receivers.refinement_footprints.find(height_key);
+                    std::vector<ColourRegion> ground_regions;
+                    if (ground) {
+                        std::size_t limited = 0;
+                        const auto cells = tree.side - 2 * tree.border - 1;
+                        colour_regions(colour, height_key, {0, 0, cells}, nullptr, ground_regions, limited);
+                    }
                     for (const char child : std::string_view{"0123"}) {
                         const auto key = height_key + child;
-                        if (!colour.pages.contains(key)) {
+                        const auto color_page = colour.pages.find(key);
+                        if (color_page == colour.pages.end()) {
                             continue;
                         }
-                        const auto &request = colour.pages.at(key);
-                        if (std::ranges::none_of(uncovered, [&](const auto &bounds) {
+                        const auto &request = color_page->second;
+                        const auto ground_source =
+                            std::ranges::find(ground_regions, &*color_page, &ColourRegion::page) !=
+                            ground_regions.end();
+                        const auto intersects_source = [&](const ColourPages::Rect &bounds) {
                             return bounds[0] <= request[2] && bounds[2] >= request[0] && bounds[1] <= request[3] &&
                                 bounds[3] >= request[1];
-                        })) {
+                        };
+                        const auto receiver_source =
+                            (partial_footprints != receivers.refinement_footprints.end() &&
+                                std::ranges::any_of(partial_footprints->second, intersects_source)) ||
+                            std::ranges::any_of(receivers.uncovered, intersects_source, &UncoveredTerrainReceiver::bounds);
+                        if (!ground_source && !receiver_source) {
                             continue;
                         }
                         TerrainMaskPatch patch;
-                        if (!initial_mask_patch(masks, visual, request, patch) ||
-                            std::ranges::any_of(patch.samples, [&](const auto *sample) {
-                            return sample && sample->page && !decoded.contains(sample);
-                        })) {
+                        if (!initial_mask_patch(masks, visual, request, patch)) {
+                            report_refinement_gap(key, "the original initial mask footprint is ambiguous or unsupported");
+                            continue;
+                        }
+                        if (std::ranges::any_of(patch.samples, [&](const auto *sample) {
+                                return sample && sample->page && !decoded.contains(sample);
+                            })) {
+                            report_refinement_gap(key, "the original mask page was outside the prepared source set");
                             continue;
                         }
                         if (!compose_page(key, patch, height_key, request)) {
                             return false;
+                        }
+                        if (ground_source && !receiver_source && displacement_slices.contains(key)) {
+                            scene.diagnostics.push_back({"terrain_refined_ground_source",
+                                std::format("Original ColorMap {} composes a finer ground surface for height page {}.",
+                                    key,
+                                    height_key)});
                         }
                     }
                 }
@@ -17865,7 +18406,7 @@ namespace qcodex::asset_readers::frostbite {
                     ++declared_sources[layer];
                     prepared_sources[layer] += decal_inputs.aligned_clipped_surfaces[index].has_value();
                 }
-                for (const auto layer : {27u, 31u}) {
+                for (const auto layer : {19u, 27u, 31u}) {
                     if (declared_sources[layer]) {
                         scene.diagnostics.push_back({"terrain_aligned_baked_source_preparation",
                             std::format("Original aligned layer {} prepared {}/{} projected surface sources.",
@@ -17878,6 +18419,21 @@ namespace qcodex::asset_readers::frostbite {
                 const TerrainFirstSurfaceCoverage::LayerCoverage empty;
                 const auto &clipped_surface_coverage =
                     clipped == aligned_surface_coverage.end() ? empty : clipped->second;
+                std::size_t layer19_pixels = 0;
+                std::string_view layer19_witness;
+                for (const auto &[layers, surface_coverage] : aligned_surface_coverage) {
+                    layer19_pixels += surface_coverage.layer19_pixels;
+                    if (layer19_witness.empty()) {
+                        layer19_witness = surface_coverage.layer19_witness;
+                    }
+                }
+                if (layer19_pixels) {
+                    scene.diagnostics.push_back({"terrain_aligned_layer19_surface",
+                        std::format("Original layer 19 contributes to {} complete projected terrain samples{}{}.",
+                            layer19_pixels,
+                            layer19_witness.empty() ? "" : ", first ",
+                            layer19_witness)});
+                }
                 scene.diagnostics.push_back({"terrain_aligned_clipped_surface",
                     std::format("Original aligned layer 26: {} baked sources, {} bins evaluated, {} clipped texture "
                                 "samples with original color, normal, occlusion and smoothness{}{}",
@@ -18656,22 +19212,28 @@ namespace qcodex::asset_readers::frostbite {
                             std::format(
                                 "Original generated surface selected {} bins. Preceding surface evaluated in {} "
                                 "bins with {} valid samples. Early gates excluded {} bins for the compositor "
-                                "reference, {} for the variant and {} for the colour or raster page.",
+                                "reference, {} for the variant and {} for the source colour page. "
+                                "The preceding surface supplied selection inputs for {} bins with {} valid samples "
+                                "pending original raster results.",
                                 aligned_prefix.selected_bins,
                                 aligned_prefix.prepared_bins,
                                 aligned_prefix.prepared_samples,
                                 aligned_prefix.missing_reference,
                                 aligned_prefix.variant,
-                                aligned_prefix.colour_page)});
+                                aligned_prefix.colour_page,
+                                aligned_prefix.raster_pending_bins,
+                                aligned_prefix.raster_pending_samples)});
                     }
                     if (aligned_atlas.samples || aligned_atlas.wetness || aligned_atlas.auxiliary ||
                         aligned_atlas.normal) {
                         scene.diagnostics.push_back({"terrain_composition_aligned_generated_atlas",
                             std::format(
-                                "Published {} dry generated samples with the original primary and secondary normals, "
+                                "Published {} generated samples ({} dry, {} damp) with the original primary and secondary normals, "
                                 "colour, AO and smoothness. {} consumed positive layer 58 masks{}. "
                                 "Pending samples by dependency: wetness {}, auxiliary mask {}, world normal {}.",
                                 aligned_atlas.samples,
+                                aligned_atlas.samples - aligned_atlas.damp,
+                                aligned_atlas.damp,
                                 aligned_atlas.debris,
                                 aligned_atlas.first_debris.empty()
                                     ? ""
@@ -18679,6 +19241,10 @@ namespace qcodex::asset_readers::frostbite {
                                 aligned_atlas.wetness,
                                 aligned_atlas.auxiliary,
                                 aligned_atlas.normal)});
+                    }
+                    if (aligned_atlas.damp && !aligned_atlas.first_damp.empty()) {
+                        scene.diagnostics.push_back({"terrain_composition_aligned_damp_generated_atlas",
+                            "First qualified damp generated sample at " + aligned_atlas.first_damp + "."});
                     }
                     if (coverage.projected_texture_lanes || coverage.missing_projected_texture_lanes) {
                         scene.diagnostics.push_back({"terrain_composition_projected_texture_lanes",
@@ -18917,37 +19483,6 @@ namespace qcodex::asset_readers::frostbite {
                 }
             }
             return true;
-        }
-
-        /** @brief 在同一原始空间树上优先选择能完整覆盖高度网格单元的最细颜色页。 */
-        void colour_regions(const ColourPages &colour,
-            const std::string &key,
-            Region region,
-            ColorPage ancestor,
-            std::vector<ColourRegion> &output,
-            std::size_t &limited) {
-            auto page = colour.pages.lower_bound(key);
-            if (page != colour.pages.end() && page->first == key) {
-                ancestor = &*page++;
-            }
-            if (page == colour.pages.end() || !page->first.starts_with(key)) {
-                output.push_back({region, ancestor});
-                return;
-            }
-            if (region.cells < 2 || region.cells % 2) {
-                ++limited;
-                output.push_back({region, ancestor});
-                return;
-            }
-            const auto half = region.cells / 2;
-            const std::array children{Region{region.x, region.z, half},
-                Region{region.x + half, region.z, half},
-                Region{region.x + half, region.z + half, half},
-                Region{region.x, region.z + half, half}};
-            for (std::size_t child = 0; child < children.size(); ++child) {
-                colour_regions(
-                    colour, key + static_cast<char>('0' + child), children[child], ancestor, output, limited);
-            }
         }
 
         /** @brief 按原始 16 格块选择孔洞区段。空位置保留同一高度页的普通颜色材质。 */
@@ -19204,11 +19739,11 @@ namespace qcodex::asset_readers::frostbite {
             : TerrainReceiverGroups{};
         const auto water_groups =
             appearance && aligned_raster_basis && visual_layers_source && visual_layers_source->extended_virtual_texture
-            ? terrain_receiver_pages(
-                  scene, *appearance, displacement_slices, transform, backdrop_water_algorithm, true)
+            ? terrain_receiver_pages(scene, *appearance, displacement_slices, transform, backdrop_water_algorithm, true)
             : TerrainReceiverGroups{};
         std::set<std::string> requested_receiver_pages, requested_backdrop_pages;
         std::map<std::string, TerrainReceiverPage> prepared_receiver_pages;
+        std::map<std::string, TerrainRasterAppearance> refined_appearances;
         for (const auto &[keys, slots] : receiver_groups.bindings) {
             requested_receiver_pages.insert(keys.begin(), keys.end());
         }
@@ -19313,6 +19848,34 @@ namespace qcodex::asset_readers::frostbite {
                         }
                     }
                 }
+                const TerrainRasterAppearance *ground_raster = raster ? &*raster : nullptr;
+                const TerrainRasterAppearance *coarse_raster = nullptr;
+                if (color && (!raster || raster->surface_atlas)) {
+                    const auto child = displacement_slices.find(color->first);
+                    if (child != displacement_slices.end() && child->second.refinement_height_page == key &&
+                        child->second.core == color->second) {
+                        auto [fine, inserted] = refined_appearances.try_emplace(color->first);
+                        if (inserted) {
+                            if (!prepare_terrain_composed_appearance(terrain,
+                                    fine->first,
+                                    child->second,
+                                    *appearance,
+                                    fine->second,
+                                    failure,
+                                    read.stop())) {
+                                return false;
+                            }
+                            ++composed_tiles;
+                            composed_texels += fine->second.normal_texels;
+                            scene.diagnostics.push_back({"terrain_refined_ground_page",
+                                std::format("Original ColorMap {} selects its refined surface with height page {}.",
+                                    fine->first,
+                                    key)});
+                        }
+                        coarse_raster = ground_raster;
+                        ground_raster = &fine->second;
+                    }
+                }
                 if (color &&
                     !bind_colour(terrain,
                         *colours,
@@ -19322,7 +19885,8 @@ namespace qcodex::asset_readers::frostbite {
                         hole,
                         displacement,
                         fade.value_or(asset::Vec2{}),
-                        raster,
+                        ground_raster,
+                        coarse_raster,
                         bindings,
                         scene,
                         *appearance,
@@ -19331,12 +19895,12 @@ namespace qcodex::asset_readers::frostbite {
                         read.stop())) {
                     return false;
                 }
-                if (color && raster && raster->surface_atlas) {
+                if (color && ground_raster && ground_raster->surface_atlas) {
                     ++composed_meshes;
                 }
-                if (!displacement.empty() && raster) {
-                    authored_normal_meshes += raster->retain_color_map;
-                    raster_color_meshes += !raster->surface_atlas && !raster->retain_color_map;
+                if (!displacement.empty() && ground_raster) {
+                    authored_normal_meshes += ground_raster->retain_color_map;
+                    raster_color_meshes += !ground_raster->surface_atlas && !ground_raster->retain_color_map;
                 }
                 displaced_meshes += sampled != 0;
                 displaced_vertices += sampled;
@@ -19425,12 +19989,12 @@ namespace qcodex::asset_readers::frostbite {
         }
         for (auto &[key, slice] : displacement_slices) {
             const auto needs_height = requested_receiver_pages.contains(key);
-            if (!slice.receiver_height_page || (!needs_height && !requested_backdrop_pages.contains(key))) {
+            if (!slice.refinement_height_page || (!needs_height && !requested_backdrop_pages.contains(key))) {
                 continue;
             }
             std::optional<TerrainCompositionHeightPage> height;
             if (needs_height) {
-                const auto &height_key = *slice.receiver_height_page;
+                const auto &height_key = *slice.refinement_height_page;
                 const auto &node = tree.nodes.at(height_key);
                 View bytes;
                 if (!pages.get(height_key, node, bytes, failure)) {
@@ -19442,11 +20006,18 @@ namespace qcodex::asset_readers::frostbite {
                         failure, "Frostbite refined terrain receiver height changed during preparation");
                 }
             }
-            TerrainRasterAppearance raster;
-            if (!prepare_terrain_composed_appearance(terrain, key, slice, *appearance, raster, failure, read.stop()) ||
-                !prepare_terrain_receiver_page(terrain,
+            auto [page, inserted] = refined_appearances.try_emplace(key);
+            if (inserted) {
+                if (!prepare_terrain_composed_appearance(
+                        terrain, key, slice, *appearance, page->second, failure, read.stop())) {
+                    return false;
+                }
+                ++composed_tiles;
+                composed_texels += page->second.normal_texels;
+            }
+            if (!prepare_terrain_receiver_page(terrain,
                     slice,
-                    raster,
+                    page->second,
                     height ? &*height : nullptr,
                     transform,
                     *appearance,
@@ -19455,15 +20026,16 @@ namespace qcodex::asset_readers::frostbite {
                     read.stop())) {
                 return false;
             }
-            ++composed_tiles;
-            composed_texels += raster.normal_texels;
         }
+        const auto projected_color = colours ? std::optional<TerrainReceiverColorSource>{
+            {colours->colour, bindings, {transform[12], transform[14]}}} : std::nullopt;
         for (const auto &[keys, slots] : receiver_groups.bindings) {
             if (!bind_terrain_receiver_group(terrain,
                     keys,
                     slots,
                     prepared_receiver_pages,
                     transform[13],
+                    projected_color ? &*projected_color : nullptr,
                     scene,
                     *appearance,
                     failure,
@@ -19471,12 +20043,17 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
+        if (appearance && !bind_original_detail_above_ground(
+                tree, pages, receiver_groups, transform[13], scene, *appearance, failure, read.stop())) {
+            return false;
+        }
         for (const auto &[keys, slots] : decal_receiver_groups.bindings) {
             if (!bind_terrain_receiver_group(terrain,
                     keys,
                     slots,
                     prepared_receiver_pages,
                     std::nullopt,
+                    nullptr,
                     scene,
                     *appearance,
                     failure,
@@ -19503,20 +20080,47 @@ namespace qcodex::asset_readers::frostbite {
                 return false;
             }
         }
-        if (receiver_groups.placements) {
-            scene.diagnostics.push_back({"terrain_receiver_placement_coverage",
-                std::format("Original terrain receivers: {} of {} placements intersect a complete local footprint. "
+        const auto report_receiver_coverage = [&](const TerrainReceiverGroups &groups,
+                                                  std::string_view label,
+                                                  const char *coverage_code,
+                                                  const char *footprint_code) {
+            if (!groups.placements) {
+                return;
+            }
+            scene.diagnostics.push_back({coverage_code,
+                std::format("{}: {} of {} placements intersect a complete local footprint. "
                             "Each fragment requires complete coverage at its own position.",
-                    receiver_groups.intersecting_placements,
-                    receiver_groups.placements)});
-        }
-        if (decal_receiver_groups.placements) {
-            scene.diagnostics.push_back({"terrain_atlas_decal_placement_coverage",
-                std::format("Original terrain atlas decals: {} of {} placements intersect a complete local footprint. "
-                            "Each fragment requires complete coverage at its own position.",
-                    decal_receiver_groups.intersecting_placements,
-                    decal_receiver_groups.placements)});
-        }
+                    label,
+                    groups.placements - groups.uncovered.size(),
+                    groups.placements)});
+            for (const auto &receiver : groups.uncovered) {
+                const auto &placement = scene.instances[receiver.instance];
+                const auto &mesh = scene.meshes[placement.mesh_index];
+                const auto &bounds = receiver.bounds;
+                scene.diagnostics.push_back({footprint_code,
+                    std::format("{} placement {}, partition {}, mesh {}, surface {}, material slot {}: "
+                                "terrain local XZ [{:.6f}, {:.6f}] to [{:.6f}, {:.6f}], {} overlapping prepared pages.",
+                        label,
+                        receiver.instance,
+                        placement.partition,
+                        placement.mesh_index,
+                        mesh.surface_index,
+                        mesh.material_slot,
+                        bounds[0],
+                        bounds[1],
+                        bounds[2],
+                        bounds[3],
+                        receiver.overlapping_pages)});
+            }
+        };
+        report_receiver_coverage(receiver_groups,
+            "Original terrain receivers",
+            "terrain_receiver_placement_coverage",
+            "terrain_receiver_placement_footprint_unavailable");
+        report_receiver_coverage(decal_receiver_groups,
+            "Original terrain atlas decals",
+            "terrain_atlas_decal_placement_coverage",
+            "terrain_atlas_decal_placement_footprint_unavailable");
         if (composed_tiles) {
             scene.diagnostics.push_back({"terrain_composed_surface_render_inputs",
                 std::format(

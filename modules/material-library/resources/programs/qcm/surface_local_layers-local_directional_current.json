@@ -739,6 +739,23 @@
         }
       },
       {
+        "name": "l0_emission",
+        "view": "native",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
         "name": "l0_direction",
         "view": "native",
         "default": [
@@ -772,6 +789,34 @@
         }
       }
     ],
-    "ray_surface": true
+    "ray_surface": true,
+    "accumulation_contribution": {
+      "group": "ff25.current_mfp.source_local.v1",
+      "targets": [
+        "rg11b10_ufloat",
+        "rg11b10_ufloat",
+        "rgba8_unorm",
+        "rg8_unorm"
+      ],
+      "output_locations": [
+        1
+      ],
+      "fragment_entry": "qcm_mfp_diffuse_donor",
+      "grid_scale": [
+        1,
+        1
+      ],
+      "buffers": [
+        {
+          "binding": 2,
+          "resource": "mfp_status",
+          "access": "read_write_storage_buffer",
+          "bytes_per_grid_pixel": 16
+        }
+      ],
+      "libs": [
+        "qcm_mfp_donor"
+      ]
+    }
   }
 }

@@ -8,7 +8,7 @@
     "shading_model": "standard",
     "blend": "translucent",
     "source": "terrain_atlas_decal.hlsl",
-    "libs": ["uv_derivative_normal", "terrain_receiver_response", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
+    "libs": ["uv_derivative_normal", "terrain_atlas_diagnostic", "terrain_atlas_page_lookup", "terrain_atlas_local_normal"],
     "ray_surface": false,
     "texture": [
       {"name": "decal_coverage", "required": true, "view": "native", "default": [0, 0, 0, 0],

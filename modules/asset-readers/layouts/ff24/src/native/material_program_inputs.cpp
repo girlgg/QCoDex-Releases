@@ -1,4 +1,5 @@
 #include <qcodex/localization/message.hpp>
+#include <qcodex/asset_readers/model/encoding.hpp>
 #include "material_program_inputs.hpp"
 #include <algorithm>
 #include <bit>
@@ -6,6 +7,140 @@
 #include <cmath>
 #include <format>
 namespace qcodex::asset_readers::ff24::native::rules {
+    namespace {
+        /// @brief 读取低字节声明的资源对应的高字节下标；同一资源存在不同下标时无唯一绑定。
+        std::optional<std::uint8_t> binding_index(std::span<const std::uint16_t> bindings, std::uint8_t resource) {
+            std::optional<std::uint8_t> result;
+            for (const auto binding : bindings) {
+                if (static_cast<std::uint8_t>(binding) != resource) {
+                    continue;
+                }
+                const auto index = static_cast<std::uint8_t>(binding >> 8u);
+                if (result && *result != index) {
+                    return {};
+                }
+                result = index;
+            }
+            return result;
+        }
+    }
+
+    std::optional<model::BasicMaterialInput> basic_model_preview_input(
+        const MaterialSnapshot &fields, const asset::MaterialData &source, std::size_t image_count) {
+        Input native_input{fields};
+        diagnostics::Failure failure;
+        if (!native_input.initialize(failure)) {
+            return {};
+        }
+        const auto constant = [&](std::uint8_t resource) -> const Block * {
+            const auto index = binding_index(native_input.table38, resource);
+            return index ? &native_input.values[*index] : nullptr;
+        };
+        const auto image = [&](std::uint8_t resource) -> std::optional<std::uint32_t> {
+            const auto slot = binding_index(native_input.table28, resource);
+            if (!slot || *slot >= source.texture_slots.size()) {
+                return {};
+            }
+            const auto index = source.texture_slots[*slot].image;
+            return index && *index < image_count ? index : std::nullopt;
+        };
+
+        // 与层解析相同：C0 控制首层的 R0 基础色（位4）和 R4 NOG（位5）。
+        constexpr std::uint32_t base_color_enabled = 1u << 4u, packed_normal_enabled = 1u << 5u;
+        RuleFailure issue;
+        std::array<std::uint32_t, 4> control{};
+        const auto *base = constant(0u);
+        if (!base || !words(*base, control, issue) || (control[0] & base_color_enabled) == 0u) {
+            return {};
+        }
+        const auto base_color = image(0u);
+        if (!base_color) {
+            return {};
+        }
+
+        model::BasicMaterialInput result;
+        result.color = *base_color;
+        const auto warning = [&](const char *code, const char *behavior, const char *message) {
+            result.issues.push_back({material::IssueSeverity::warning, "algorithm", code, behavior, message});
+        };
+        for (std::uint8_t layer = 1u; layer < 4u; ++layer) {
+            const auto *block = constant(layer);
+            std::array<std::uint32_t, 4> later{};
+            if (block && words(*block, later, issue) && (later[0] | later[1]) != 0u) {
+                warning("native_slot_layers_omitted", "layer_composition", "The preview draws only the first native layer");
+                break;
+            }
+        }
+
+        const auto *color = native_input.technique(24u);
+        State draw_state;
+        if (color && state(*color, draw_state, issue)) {
+            result.two_sided = draw_state.two_sided;
+            if (draw_state.blend == "additive") {
+                result.blend = material::BlendMode::additive;
+            } else if (draw_state.blend == "translucent") {
+                result.blend = material::BlendMode::translucent;
+            } else if (draw_state.blend == "premultiplied") {
+                result.blend = material::BlendMode::premultiplied;
+            } else if (draw_state.blend != "opaque") {
+                warning("native_slot_draw_state_approximated", "blend_and_depth",
+                    "The preview uses opaque draw state for native scene composition");
+            }
+            if (result.blend) {
+                result.depth = !draw_state.depth_test ? material::DepthMode::disabled
+                    : draw_state.depth_write        ? material::DepthMode::read_write
+                                                    : material::DepthMode::read_only;
+                warning("native_slot_opacity_approximated", "opacity",
+                    "The preview retains the native blend mode with unit opacity and local lighting");
+            }
+        } else {
+            warning("native_slot_draw_state_approximated", "blend_and_depth",
+                "The native color pass state is unavailable; the preview uses opaque draw state");
+        }
+        if (native_input.technique(0u)) {
+            warning("native_slot_depth_coverage_omitted", "depth_coverage",
+                "The preview omits native depth-pass coverage outside the local surface implementation");
+        }
+
+        const auto *coefficients_block = constant(4u);
+        std::array<std::uint32_t, 4> coefficients{};
+        const bool has_coefficients = coefficients_block && words(*coefficients_block, coefficients, issue);
+        result.normal_expected = (control[0] & packed_normal_enabled) != 0u;
+        if (has_coefficients) {
+            result.reflectance_word = coefficients[0];
+            result.normal_word = coefficients[1];
+            if (result.normal_expected) {
+                result.normal = image(4u);
+            }
+        }
+        if (const auto *tint = constant(12u)) {
+            result.tint = squared_rgb(*tint);
+        }
+
+        // 仅在原首层静态主 UV 与单格图集下应用文件变换。未知坐标分支仍可用网格 UV 检视基础色。
+        const auto *uv_block = constant(16u);
+        std::array<std::uint32_t, 4> uv{};
+        if (has_coefficients && (coefficients[0] >> 16u) == 0x0101u && control[1] == 0u && uv_block &&
+            words(*uv_block, uv, issue) && (uv[1] >> 16u) == 0u && uv[2] == 0u && uv[3] == 0x3c003c00u) {
+            const auto half = [](std::uint32_t value) {
+                return model::half_float(static_cast<std::uint16_t>(value));
+            };
+            const asset::Vec2 scale{half((control[2] << 4u) & 32752u), half((control[2] >> 7u) & 32752u)};
+            const asset::Vec2 offset{half(control[3]), half(control[3] >> 16u)};
+            const auto angle = half((control[2] >> 22u) << 5u);
+            if (std::isfinite(scale[0]) && std::isfinite(scale[1]) && scale[0] > 0.0f && scale[1] > 0.0f &&
+                std::isfinite(offset[0]) && std::isfinite(offset[1]) && std::isfinite(angle)) {
+                result.scale = scale;
+                result.offset = offset;
+                result.angle = angle;
+                return result;
+            }
+        }
+        warning("native_slot_uv_approximated", "uv",
+            "The preview uses primary mesh UV without unsupported or invalid native UV controls");
+        return result;
+    }
+
     bool Input::initialize(diagnostics::Failure &operation_failure) {
         const auto &value = fields;
         this->header = value.header;
@@ -118,6 +253,19 @@ namespace qcodex::asset_readers::ff24::native::rules {
             key |= std::uint64_t(shader.header[i]) << (i * 8);
         }
         return key;
+    }
+    std::uint64_t native_stage_key(const MaterialTechnique &technique, std::string_view stage) {
+        const MaterialShader *match = nullptr;
+        for (const auto &shader : technique.shaders) {
+            if (!shader || shader->stage != stage) {
+                continue;
+            }
+            if (match) {
+                return 0;
+            }
+            match = &*shader;
+        }
+        return match ? shader_native_key(*match) : 0;
     }
     bool stage_matches(const MaterialTechnique &technique, std::string_view name, std::string_view program) {
         const auto &declared = name == "vs" ? technique.program_vertex : technique.program_pixel;

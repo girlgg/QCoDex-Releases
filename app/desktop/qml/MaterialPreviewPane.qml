@@ -11,7 +11,10 @@ Item {
     readonly property var inspector: controller ? controller.materialInspector : null
     property bool detailsOpen: width >= 660
     property real detailsWidth: 320
-    property bool originalMesh: false
+    property var originalMeshOverride
+    readonly property int documentGeneration: controller ? controller.requestGeneration.geometry : 0
+    readonly property bool originalMesh: originalMeshOverride ?? (inspector ? inspector.primitiveRequiresGeometry : false)
+    onDocumentGenerationChanged: originalMeshOverride = undefined
     readonly property bool busy: controller && (controller.reading || inspector.busy || inspector.previewPreparing || inspector.primitivePreparing)
     property alias viewport: materialView.viewport
     signal originalAssetRequested()
@@ -32,7 +35,7 @@ Item {
         detailsOpen: root.detailsOpen
         onDetailsRequested: root.detailsOpen = !root.detailsOpen
         onReloadRequested: root.controller.readMaterialPreview()
-        onOriginalMeshRequested: enabled => root.originalMesh = enabled
+        onOriginalMeshRequested: enabled => root.originalMeshOverride = enabled
     }
     ViewportDetailsPane {
         id: details

@@ -50,7 +50,12 @@ namespace qcodex::exporting::detail {
             return true;
         }
         bool path_exists(const fs::path &path) {
-            const auto value = GetFileAttributesW(path.c_str());
+            fs::path native;
+            diagnostics::Failure failure;
+            if (!io::win32_file_path(path, native, failure)) {
+                return false;
+            }
+            const auto value = GetFileAttributesW(native.c_str());
             return value != INVALID_FILE_ATTRIBUTES;
         }
         bool tree(const fs::path &root,
@@ -72,8 +77,12 @@ namespace qcodex::exporting::detail {
                 return false;
             }
             if (fs::is_directory(status)) {
+                fs::path native;
+                if (!io::win32_file_path(path, native, operation_failure)) {
+                    return false;
+                }
                 std::error_code error;
-                fs::directory_iterator entry(path, error), end;
+                fs::directory_iterator entry(native, error), end;
                 if (error) {
                     operation_failure = diagnostics::Failure{
                         "export_io", io::error_message(error), diagnostics::FailureKind::error, error};
@@ -85,7 +94,7 @@ namespace qcodex::exporting::detail {
                             "export_io", io::error_message(error), diagnostics::FailureKind::error, error};
                         return false;
                     }
-                    if (!tree(root, entry->path(), files, operation_failure, depth + 1)) {
+                    if (!tree(root, path / entry->path().filename(), files, operation_failure, depth + 1)) {
                         return false;
                     }
                 }
@@ -111,8 +120,12 @@ namespace qcodex::exporting::detail {
             if (diagnostics::Failure cleanup_failure; !tree(root, root, files, cleanup_failure)) {
                 return;
             }
-            std::error_code error;
-            fs::remove_all(root, error);
+            fs::path native;
+            diagnostics::Failure failure;
+            if (io::win32_file_path(root, native, failure)) {
+                std::error_code error;
+                fs::remove_all(native, error);
+            }
         }
         bool reserved(std::string_view value) {
             auto stem = std::string(value.substr(0, value.find('.')));
@@ -212,10 +225,7 @@ namespace qcodex::exporting::detail {
         if (!resolve(directory, root, failure)) {
             return false;
         }
-        bool created;
-        if (!file_system([&](std::error_code &error) {
-            return fs::create_directories(root, error);
-        }, created, failure)) {
+        if (!io::create_directories(root, failure)) {
             return false;
         }
         fs::path verified;
@@ -342,7 +352,11 @@ namespace qcodex::exporting::detail {
         return true;
     }
     bool reject_link(const fs::path &path, diagnostics::Failure &operation_failure) {
-        const auto attributes = GetFileAttributesW(path.c_str());
+        fs::path native;
+        if (!io::win32_file_path(path, native, operation_failure)) {
+            return false;
+        }
+        const auto attributes = GetFileAttributesW(native.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
             operation_failure =
                 io_failure(qcodex::localization::message("message.transaction.read_export_path_attributes"));
@@ -419,9 +433,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
         std::filesystem::path result;
-        if (!file_system([&](std::error_code &error) {
-            return fs::canonical(ancestor, error);
-        }, result, operation_failure)) {
+        if (!io::resolve_path(ancestor, result, operation_failure)) {
             return false;
         }
         for (auto it = suffix.rbegin(); it != suffix.rend(); ++it) {
@@ -447,9 +459,7 @@ namespace qcodex::exporting::detail {
         }
         for (const auto &path : roots) {
             std::filesystem::path read_2;
-            if (!file_system([&](std::error_code &error) {
-                return fs::canonical(path, error);
-            }, read_2, operation_failure)) {
+            if (!io::resolve_path(path, read_2, operation_failure)) {
                 return false;
             }
             if (within(destination, std::move(read_2))) {
@@ -528,9 +538,7 @@ namespace qcodex::exporting::detail {
         if (std::filesystem::path validated_path; !resolve(parent, validated_path, operation_failure)) {
             return false;
         }
-        if (bool validated_value; !file_system([&](std::error_code &error) {
-            return fs::create_directories(parent, error);
-        }, validated_value, operation_failure)) {
+        if (!io::create_directories(parent, operation_failure)) {
             return false;
         }
         if (std::filesystem::path validated_path; !resolve(parent, validated_path, operation_failure)) {
@@ -560,8 +568,12 @@ namespace qcodex::exporting::detail {
     }
     TemporaryFile::~TemporaryFile() {
         if (!path.empty()) {
-            std::error_code error;
-            fs::remove(path, error);
+            fs::path native;
+            diagnostics::Failure ignored;
+            if (io::win32_file_path(path, native, ignored)) {
+                std::error_code error;
+                fs::remove(native, error);
+            }
         }
     }
     bool Transaction::create(fs::path staging,
@@ -583,10 +595,7 @@ namespace qcodex::exporting::detail {
         if (!resolve(destination, output, operation_failure)) {
             return false;
         }
-        bool operation_checked;
-        if (!file_system([&](std::error_code &error) {
-            return fs::create_directories(parent, error);
-        }, operation_checked, operation_failure)) {
+        if (!io::create_directories(parent, operation_failure)) {
             return false;
         }
 
@@ -599,9 +608,13 @@ namespace qcodex::exporting::detail {
             return false;
         }
         auto path = parent / name;
+        fs::path native;
+        if (!io::win32_file_path(path, native, operation_failure)) {
+            return false;
+        }
         bool read_1;
         if (!file_system([&](std::error_code &error) {
-            return fs::create_directory(path, error);
+            return fs::create_directory(native, error);
         }, read_1, operation_failure)) {
             return false;
         }
@@ -731,16 +744,18 @@ namespace qcodex::exporting::detail {
                     invalid(localization::message("message.transaction.output_reserved_more_than_once"));
                 return false;
             }
-            bool operation_checked;
-            if (!file_system([&](std::error_code &error) {
-                return fs::create_directories((this->root / candidate).parent_path(), error);
-            }, operation_checked, operation_failure)) {
+            if (!io::create_directories((this->root / candidate).parent_path(), operation_failure)) {
                 return false;
             }
 
+            fs::path native_relative, native_candidate;
+            if (!io::win32_file_path(this->root / relative, native_relative, operation_failure) ||
+                !io::win32_file_path(this->root / candidate, native_candidate, operation_failure)) {
+                return false;
+            }
             observations.erase(this->root / relative);
             if (!file_system([&](std::error_code &error) {
-                return fs::rename(this->root / relative, this->root / candidate, error);
+                return fs::rename(native_relative, native_candidate, error);
             }, operation_failure)) {
                 return false;
             }
@@ -775,9 +790,7 @@ namespace qcodex::exporting::detail {
         if (std::filesystem::path validated_path; !resolve(result.parent_path(), validated_path, operation_failure)) {
             return false;
         }
-        if (bool validated_value; !file_system([&](std::error_code &error) {
-            return fs::create_directories(result.parent_path(), error);
-        }, validated_value, operation_failure)) {
+        if (!io::create_directories(result.parent_path(), operation_failure)) {
             return false;
         }
         if (std::filesystem::path validated_path; !resolve(result.parent_path(), validated_path, operation_failure)) {
@@ -880,10 +893,7 @@ namespace qcodex::exporting::detail {
             return false;
         }
         const auto receipts = this->parent / L"receipts";
-        bool operation_checked;
-        if (!file_system([&](std::error_code &error) {
-            return fs::create_directories(receipts, error);
-        }, operation_checked, operation_failure)) {
+        if (!io::create_directories(receipts, operation_failure)) {
             return false;
         }
 
@@ -915,9 +925,7 @@ namespace qcodex::exporting::detail {
         if (std::filesystem::path validated_path; !resolve(this->destination, validated_path, operation_failure)) {
             return false;
         }
-        if (bool validated_value; !file_system([&](std::error_code &error) {
-            return fs::create_directories(this->destination, error);
-        }, validated_value, operation_failure)) {
+        if (!io::create_directories(this->destination, operation_failure)) {
             return false;
         }
         if (std::filesystem::path validated_path; !resolve(this->destination, validated_path, operation_failure)) {
@@ -944,7 +952,12 @@ namespace qcodex::exporting::detail {
         const auto backup = this->root / L".previous";
         std::vector<fs::path> written, saved, created;
         const auto move = [](const fs::path &from, const fs::path &to, diagnostics::Failure &operation_failure) {
-            if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
+            fs::path native_from, native_to;
+            if (!io::win32_file_path(from, native_from, operation_failure) ||
+                !io::win32_file_path(to, native_to, operation_failure)) {
+                return false;
+            }
+            if (!MoveFileExW(native_from.c_str(), native_to.c_str(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH)) {
                 operation_failure = io_failure(localization::message("export.publish_move"));
                 return false;
             }
@@ -995,10 +1008,7 @@ namespace qcodex::exporting::detail {
                             "output_exists", localization::message("message.service.target_output_already_exists")};
                         return false;
                     }
-                    bool operation_checked;
-                    if (!file_system([&](std::error_code &error) {
-                        return fs::create_directories((backup / relative).parent_path(), error);
-                    }, operation_checked, committed_failure)) {
+                    if (!io::create_directories((backup / relative).parent_path(), committed_failure)) {
                         return false;
                     }
 
@@ -1015,9 +1025,13 @@ namespace qcodex::exporting::detail {
                     missing.push_back(dir);
                 }
                 for (auto it = missing.rbegin(); it != missing.rend(); ++it) {
+                    fs::path native;
+                    if (!io::win32_file_path(*it, native, committed_failure)) {
+                        return false;
+                    }
                     bool operation_checked;
                     if (!file_system([&](std::error_code &error) {
-                        return fs::create_directory(*it, error);
+                        return fs::create_directory(native, error);
                     }, operation_checked, committed_failure)) {
                         return false;
                     }
@@ -1037,9 +1051,13 @@ namespace qcodex::exporting::detail {
             diagnostics::Failure restored_failure;
             const bool restored = [&]() {
                 for (auto it = written.rbegin(); it != written.rend(); ++it) {
+                    fs::path native;
+                    if (!io::win32_file_path(this->destination / *it, native, restored_failure)) {
+                        return false;
+                    }
                     bool operation_checked;
                     if (!file_system([&](std::error_code &error) {
-                        return fs::remove(this->destination / *it, error);
+                        return fs::remove(native, error);
                     }, operation_checked, restored_failure)) {
                         return false;
                     }
@@ -1050,16 +1068,20 @@ namespace qcodex::exporting::detail {
                     }
                 }
                 for (auto it = created.rbegin(); it != created.rend(); ++it) {
+                    fs::path native;
+                    if (!io::win32_file_path(*it, native, restored_failure)) {
+                        return false;
+                    }
                     bool read_1;
                     if (!file_system([&](std::error_code &error) {
-                        return fs::is_empty(*it, error);
+                        return fs::is_empty(native, error);
                     }, read_1, restored_failure)) {
                         return false;
                     }
                     if (read_1) {
                         bool operation_checked;
                         if (!file_system([&](std::error_code &error) {
-                            return fs::remove(*it, error);
+                            return fs::remove(native, error);
                         }, operation_checked, restored_failure)) {
                             return false;
                         }

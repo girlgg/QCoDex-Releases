@@ -36,7 +36,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
     bool weapon_union_row(Context &, View, diagnostics::Failure &operation_failure);
     bool body_inline_metadata(Context &, View, diagnostics::Failure &operation_failure);
     bool body_compact_attachment(Context &, View, diagnostics::Failure &operation_failure);
-    bool compact_attachment_union_row(Context &, View, diagnostics::Failure &operation_failure);
+    bool compact_attachment_union_row(Context &, View, bool root1784, diagnostics::Failure &operation_failure);
     bool inline_scalar_attachment_union_row(Context &, View, diagnostics::Failure &operation_failure);
     bool body_blueprint_attachment_arrays(Context &, View, diagnostics::Failure &operation_failure);
     bool body_1dc1290(Context &, View, diagnostics::Failure &operation_failure);

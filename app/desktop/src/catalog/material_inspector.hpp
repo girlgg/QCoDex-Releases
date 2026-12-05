@@ -29,7 +29,8 @@ namespace qcodex::desktop {
             none,
             material,
             texture,
-            program
+            program,
+            source_asset
         } link = Link::none;
         std::uint32_t target = 0;
         materials::ProgramKey program;
@@ -42,6 +43,8 @@ namespace qcodex::desktop {
         QString thumbnail;
         /// @brief 关联图像自身的可读名称，不含绑定或诊断文本。
         QString texture_name;
+        /// @brief 当前来源收据中可打开的原始记录 ID。
+        std::string source_asset_id;
     };
     class MaterialInspectionRows final : public QAbstractListModel {
         Q_OBJECT
@@ -133,11 +136,13 @@ namespace qcodex::desktop {
     class MaterialInspector final : public QObject {
         Q_OBJECT
         Q_PROPERTY(QAbstractItemModel *rows READ rows CONSTANT)
+        Q_PROPERTY(QVariantList originalAssetLinks READ original_asset_links NOTIFY originalAssetLinksChanged)
         Q_PROPERTY(QAbstractItemModel *parameters READ parameters CONSTANT)
         Q_PROPERTY(QAbstractItemModel *textures READ textures CONSTANT)
         Q_PROPERTY(QObject *primitivePreview READ primitive_preview CONSTANT)
         Q_PROPERTY(bool primitiveAvailable READ primitive_available NOTIFY primitiveChanged)
         Q_PROPERTY(bool primitivePreparing READ primitive_preparing NOTIFY primitiveChanged)
+        Q_PROPERTY(bool primitiveRequiresGeometry READ primitive_requires_geometry NOTIFY primitiveChanged)
         Q_PROPERTY(QVariant primitiveError READ primitive_error NOTIFY primitiveChanged)
         Q_PROPERTY(int primitiveShape READ primitive_shape WRITE set_primitive_shape NOTIFY primitiveChanged)
         Q_PROPERTY(bool automaticImages READ automatic_images WRITE set_automatic_images NOTIFY automaticImagesChanged)
@@ -208,6 +213,10 @@ namespace qcodex::desktop {
         bool primitive_preparing() const {
             return is_preparing_primitive;
         }
+        /// @brief 当前材质依赖基本体无法提供的原始网格或场景数据。
+        bool primitive_requires_geometry() const {
+            return primitive_needs_geometry;
+        }
         UiText primitive_error() const {
             return primitive_error_text;
         }
@@ -218,6 +227,8 @@ namespace qcodex::desktop {
         QAbstractItemModel *rows() {
             return &row_data;
         }
+        /// @brief 当前材质可直接打开的原始资产入口，行号借用当前检查器模型。
+        QVariantList original_asset_links() const;
         QAbstractItemModel *parameters() {
             return &parameter_rows;
         }
@@ -288,6 +299,8 @@ namespace qcodex::desktop {
         Q_INVOKABLE void openRegistry();
         Q_INVOKABLE void openRow(int);
         Q_INVOKABLE void inspectImage(int mip, int mode);
+        /// @brief 检查保留的 mip 与平面，plane 为 -1 时沿用当前层或切片。
+        Q_INVOKABLE void inspectImagePlane(int mip, int plane);
         bool image_available() const {
             return is_open && page.kind == Page::texture;
         }
@@ -375,6 +388,7 @@ namespace qcodex::desktop {
             std::optional<std::uint32_t> material;
             std::string binding;
             std::optional<std::uint32_t> mip;
+            std::uint32_t plane = 0;
             int mode = 0;
         };
         struct Result {
@@ -434,6 +448,7 @@ namespace qcodex::desktop {
         std::optional<std::uint32_t> primitive_material;
         std::shared_ptr<const asset::SourceReceipt> primitive_source;
         bool is_primitive_available = false, is_preparing_primitive = false;
+        bool primitive_needs_geometry = false;
         UiText primitive_error_text;
         Page page;
         std::optional<std::uint32_t> editor_material;
@@ -462,6 +477,8 @@ namespace qcodex::desktop {
         void slotRequested(int slot);
         /// @brief 请求现有图像文档保留当前可见行的完整绑定来源。
         void imageRequested(int row);
+        void originalAssetLinksChanged();
+        void sourceAssetRequested(const qcodex::asset::AssetRef &asset);
         void automaticImagesChanged();
         void changed();
         void previewChanged();

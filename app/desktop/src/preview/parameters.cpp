@@ -277,6 +277,13 @@ namespace qcodex::desktop {
     }
     void PreviewParameters::setText(const QString &key, const QString &value) {
         const auto utf8 = value.trimmed().toStdString();
+        const auto field = std::ranges::find(rows, key.toStdString(), [](const auto &row) -> const std::string & {
+            return row.field.key;
+        });
+        if (field != rows.end() && field->field.type == preview::ParameterType::string) {
+            set_value(key, utf8.empty() ? Json{} : Json(utf8), value, true);
+            return;
+        }
         Json parsed;
         const bool good = utf8.empty() || !glz::read<serialization::JsonReadOptions{}>(parsed, utf8);
         set_value(key, parsed, value, good);

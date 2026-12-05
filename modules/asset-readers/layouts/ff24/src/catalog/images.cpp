@@ -87,7 +87,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         asset::SourceImage &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
-        const catalog::IReferences *references) try {
+        const catalog::IReferences *references,
+        ContentLease *batch_lease) try {
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -148,8 +149,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
             lease->sources.push_back(observation.receipt.lease);
         }
-        if (!read_image_data(
-                snapshot, installation, options, cdn, decoder, *lease, result.image, operation_failure, cancel)) {
+        if (batch_lease) {
+            lease->streams = batch_lease->streams;
+        }
+        const bool decoded = read_image_data(
+            snapshot, installation, options, cdn, decoder, *lease, result.image, operation_failure, cancel);
+        if (batch_lease) {
+            // 单图仍核验 FastFile 和实际读取的 CDN 缓存。流包由同一次组成读取持有并核验。
+            batch_lease->streams = std::move(lease->streams);
+        }
+        if (!decoded) {
             return false;
         }
         result.lease = lease;

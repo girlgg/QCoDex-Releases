@@ -392,6 +392,10 @@ namespace qcodex::asset_readers::ff25::native {
             1};
         auto water_body_mp_binders = binders;
         water_body_mp_binders[10] = 6;
+        // 同一组 MP 着色器在原始表中也使用这组重编号的绑定索引。
+        auto water_body_mp_reindexed_binders = water_body_mp_binders;
+        water_body_mp_reindexed_binders[20] = 124;
+        water_body_mp_reindexed_binders[28] = 128;
         auto water_body_sp_binders = water_body_mp_binders;
         water_body_sp_binders[20] = 126;
         water_body_sp_binders[28] = 130;
@@ -411,6 +415,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (!c && item.offset == 128 && item.stride == 8 && item.count == 8) {
                 c = water_body_vertex ? std::ranges::equal(contents, water_body_mp_binders) ||
+                        std::ranges::equal(contents, water_body_mp_reindexed_binders) ||
                         std::ranges::equal(contents, water_body_sp_binders)
                                       : std::ranges::equal(contents, binders);
             }

@@ -18,6 +18,7 @@ namespace qcodex::render {
         map_wind,
         map_weather_depth,
         map_water,
+        map_water_sun_moments,
         map_water_depth,
         map_veil,
         map_local_exposure

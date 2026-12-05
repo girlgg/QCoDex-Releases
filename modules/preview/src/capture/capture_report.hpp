@@ -45,12 +45,45 @@ namespace qcodex::preview::capture_records {
         bool map_water_environment_brdf = false;
         bool map_water_hg_phase = false;
         bool map_water_moving_normals = false;
+        bool map_water_vertex_foam = false;
+        bool map_water_local_foam = false;
+        bool map_water_local_foam_detail = false;
+        bool map_water_thin_film = false;
+        bool map_water_direct_lighting = false;
+        bool map_water_static_sun_shadow = false;
+        /// @brief 本帧前向水面绑定了稳定矩阴影纹理。
+        bool map_water_moment_sun_shadow = false;
+        /// @brief 本帧绑定的矩纹理边长，单位为纹素。未绑定时省略。
+        std::optional<std::uint32_t> map_water_moment_sun_edge;
+        /// @brief 本帧水面采用原级联矩混合。
+        bool map_water_moment_sun_blend = false;
+        /// @brief 本帧水面采用原矩阴影瓦片边界采样。
+        bool map_water_moment_sun_tile_filter = false;
+        /// @brief 为本次离屏图像录制的矩阴影时域更新次数。
+        std::uint32_t map_water_moment_sun_history_frames = 0;
+        /// @brief 本帧实际绑定的无阴影水面主光模型。
+        std::optional<std::string> map_water_direct_model;
+        std::optional<float> map_water_sun_radius_radians, map_water_sun_smoothness_scale;
         /// @brief 原覆盖、高度、光学纹理分别使用的每页原层排列，按宽、高、列、行记录。
         std::optional<std::array<std::array<std::uint32_t, 4>, 3>> map_water_layer_pages;
         std::optional<std::size_t> map_water_flow_tiles;
+        /// @brief 反射 pass 使用原高度差分法线的已准备水块数。
+        std::optional<std::size_t> map_water_height_normal_tiles;
+        /// @brief 已准备近水网格顶点泡沫反射的原剖面绑定数。
+        std::optional<std::size_t> map_water_vertex_foam_layers;
+        std::optional<std::size_t> map_water_local_foam_layers;
+        /// @brief 此帧局部泡沫对应的已准备细节光学行数，逐像素距离仍由片段决定。
+        std::optional<std::size_t> map_water_local_foam_detail_layers;
+        std::optional<std::size_t> map_water_thin_film_tiles;
         std::optional<std::size_t> map_water_smoothness_layers;
         std::optional<std::size_t> map_water_base_surface_layers;
         std::optional<std::size_t> map_water_wave_components;
+        /// @brief 波浪顶点实际准备的独立水深水块数。
+        std::optional<std::size_t> map_water_wave_depth_tiles;
+        /// @brief 波浪顶点实际准备的独立原图布局分组数。
+        std::optional<std::size_t> map_water_wave_depth_atlases;
+        /// @brief 此帧波浪顶点使用的有岸线区间的水块数及上传的原始线段总数。
+        std::optional<std::size_t> map_water_wave_shore_tiles, map_water_wave_shore_segments;
         std::optional<float> map_water_wave_time;
         bool map_cloud_shape = false;
         bool map_cloud_profile = false;
@@ -82,6 +115,17 @@ namespace qcodex::preview::capture_records {
         std::optional<SceneGeometry::WeatherDepthView> map_dynamic_weather_depth_view;
         /// @brief 实际帧上传的已核验降雨权重。没有正降雨输入时为空。
         std::optional<float> map_surface_rain_strength;
+        /// @brief 所选原区域发布值，供核对空间页绑定前的降雨和积累。
+        std::vector<SceneRegionalRainSample> prepared_map_regional_rain;
+        std::optional<bool> map_regional_rain_pixel_occlusion;
+        /// @brief 当前帧准备的正积水区域数。材质覆盖与相机命中由实际像素决定。
+        std::size_t map_regional_puddle_regions = 0;
+        std::optional<std::uint32_t> map_spatial_puddle_regions;
+        std::optional<std::uint32_t> map_nearest_puddle_projected_regions;
+        std::optional<std::uint32_t> map_nearest_wetness_regions, map_nearest_wetness_projected_regions;
+        std::optional<std::uint32_t> map_nearest_rain_projected_regions;
+        /// @brief 当前帧发布的原始基底积水量。
+        std::optional<float> map_base_puddles;
         bool map_global_wind = false;
         std::optional<std::uint32_t> map_weather_row;
         std::optional<double> map_weather_time;
@@ -101,6 +145,8 @@ namespace qcodex::preview::capture_records {
         /// @brief 当前原 World 光照状态应用的图集照度倍率。
         std::optional<float> map_surface_lightmap_scale;
         std::uint32_t map_reflection_probes_prepared = 0, map_reflection_probes_selected = 0;
+        /// @brief 当前视图实际选中并上传的带原照度约束的探针行数。
+        std::uint32_t map_reflection_irradiance_limited_selected = 0;
         bool map_sky_irradiance = false;
         bool map_sky_irradiance_blocks = false;
         std::optional<std::uint32_t> map_sky_irradiance_variant;

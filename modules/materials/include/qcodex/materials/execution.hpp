@@ -271,6 +271,15 @@ namespace qcodex::materials {
         std::vector<ContributionBuffer> buffers;
         bool operator==(const ContributionProgram &) const = default;
     };
+    /** @brief 光照前接收面覆层。片元输出随原始写入属性选择，覆盖保留在各附件的 A。 */
+    struct ReceiverOverlay {
+        /// @brief 当前主视图深度格式的常量单位及斜率偏移。
+        float depth_bias_constant, depth_bias_slope;
+        /// @brief 同时写入底色及金属度时，光滑度有独立的覆盖累积。
+        bool writes_color;
+        /// @brief 法线覆层与颜色覆层同帧时分开输出法线和光滑度。
+        std::string split_smoothness_fragment;
+    };
     /**
      * @brief 展开后 program 的原生执行合同，包括通道、资源、阶段与频率。
      */
@@ -278,6 +287,8 @@ namespace qcodex::materials {
         std::string id, vertex, fragment, wire_fragment;
         std::uint32_t material_vertex_channels = 0, material_instance_channels = 0;
         bool deforms_vertices = false, dual_sample_inputs = false, fragment_depth_output = false;
+        /// @brief 在主视图的不透明颜色之前只写深度，保持颜色和可见性附件原值。
+        std::optional<material::CameraDepthBias> depth_only;
         /// @brief 几何提供方必须发布本 mesh 的完整只读 buffer / 已求值局部位置。
         bool mesh_source_buffer = false, prepared_positions = false;
         /// @brief 该程序的光照图 UV 使用标准场景顶点的第二组坐标。
@@ -289,5 +300,7 @@ namespace qcodex::materials {
         std::optional<InputPreparationProgram> input_preparation;
         std::optional<AccumulationProgram> accumulation;
         std::optional<ContributionProgram> contribution;
+        /// @brief 在 GBuffer 产生后绘制，读取原接收面及有效深度，保持接收面身份和深度。
+        std::optional<ReceiverOverlay> receiver_overlay;
     };
 }

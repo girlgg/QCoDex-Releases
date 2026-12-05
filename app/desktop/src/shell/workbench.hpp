@@ -15,6 +15,7 @@ namespace qcodex::desktop {
     class DockController;
     class ViewportPreferences;
     class DownloadPreferences;
+    class UpdateController;
     class DictionaryController;
     class NotificationListModel;
     class CatalogController;
@@ -33,6 +34,7 @@ namespace qcodex::desktop {
         Preferences &preferences,
         ViewportPreferences &viewport_preferences,
         DownloadPreferences &downloads,
+        UpdateController &updater,
         DockController &dock,
         QObject *master_inspector,
         QObject *source_navigation,

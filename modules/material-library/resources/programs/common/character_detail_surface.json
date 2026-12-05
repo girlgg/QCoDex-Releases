@@ -15,7 +15,8 @@
       {"name": "detail_slices_low", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
       {"name": "detail_slices_high", "type": "vec4u", "required": true, "default": [0, 0, 0, 0]},
       {"name": "detail_scale", "type": "f32", "required": true, "default": 1},
-      {"name": "native_frame", "type": "u32", "required": true, "default": 0}
+      {"name": "native_frame", "type": "u32", "required": true, "default": 0},
+      {"name": "metalness_from_alpha", "type": "u32", "required": false, "default": 0}
     ],
     "texture": [
       {"name": "color", "required": true, "view": "native", "default": [0, 0, 0, 1],

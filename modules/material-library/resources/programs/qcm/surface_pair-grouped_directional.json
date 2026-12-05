@@ -107,6 +107,37 @@
         "editable": false
       },
       {
+        "name": "l0_r90",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "l0_r93",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": false,
+        "editable": false
+      },
+      {
+        "name": "source_refracted_groups",
+        "type": "u32",
+        "default": 0,
+        "required": false,
+        "editable": false
+      },
+      {
         "name": "l1_words",
         "type": "vec4u",
         "default": [

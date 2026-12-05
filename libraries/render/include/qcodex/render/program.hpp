@@ -67,6 +67,8 @@ namespace qcodex::render {
             diagnostics::Failure &operation_failure) const;
         std::string_view key() const;
         bool is_compute() const;
+        /** @brief 图形程序由单个顶点阶段组成，仅用于无颜色附件的深度绘制。 */
+        bool is_vertex_only() const;
 
     private:
         Program();

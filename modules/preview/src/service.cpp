@@ -53,6 +53,7 @@ namespace qcodex::preview::detail {
             return false;
         }
         std::set<std::tuple<std::string, std::string, std::string, std::string>> types, ids;
+        std::set<std::tuple<std::string, std::string, std::string>> catalog_record_formats;
         for (const auto &binding : bindings) {
             const auto key = [&](const std::string &value) {
                 return std::tuple{
@@ -64,6 +65,14 @@ namespace qcodex::preview::detail {
                 operation_failure = diagnostics::Failure{"invalid_preview_binding",
                     qcodex::localization::message(
                         "message.service.preview_binding_has_no_unique_identity_default_factory")};
+                return false;
+            }
+            if (binding.accepts_catalog_records &&
+                (binding.previewers != std::vector<std::string>{"builtin.preview.data"} ||
+                    !catalog_record_formats.emplace(binding.identity.provider_id,
+                        binding.identity.family_id, binding.identity.format_version).second)) {
+                operation_failure = {"invalid_preview_binding",
+                    "A format may register only one catalog record binding for the raw asset preview"};
                 return false;
             }
             std::set<std::string> preview_ids;
@@ -150,7 +159,6 @@ namespace qcodex::preview::detail {
         if (!validate(installation, ref, read_1, operation_failure, stop)) {
             return false;
         }
-        (void)std::move(read_1);
         Support result;
         const auto *domain = catalog_service.domain(installation, ref.type_id);
         if (domain && domain->capability.preview == asset::DomainClass::unsupported) {
@@ -159,9 +167,14 @@ namespace qcodex::preview::detail {
             return true;
         }
 
-        const auto found = std::find_if(bindings.begin(), bindings.end(), [&](const auto &b) {
-            return b.identity == ref.identity && std::ranges::find(b.type_ids, ref.type_id) != b.type_ids.end();
+        auto found = std::ranges::find_if(bindings, [&](const Binding &binding) {
+            return binding.identity == ref.identity && std::ranges::contains(binding.type_ids, ref.type_id);
         });
+        if (found == bindings.end() && read_1.record_available) {
+            found = std::ranges::find_if(bindings, [&](const Binding &binding) {
+                return binding.identity == ref.identity && binding.accepts_catalog_records;
+            });
+        }
         if (found == bindings.end()) {
             result.reason =
                 qcodex::localization::message("message.service.this_native_type_has_no_registered_preview_binding");

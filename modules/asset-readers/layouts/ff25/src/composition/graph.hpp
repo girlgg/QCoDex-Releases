@@ -14,6 +14,7 @@ namespace qcodex::asset_readers::ff25::graph {
         const catalog::ReadSession &view;
         std::stop_token stop;
         std::map<std::string, asset::AssetRef> assets;
+        std::span<const asset::AssetRef> model_selections;
         /**
          * @brief 在冻结目录中以普通名称键定位模型，不依赖显示名或可选词库。
          * @param[out] operation_output 成功时为唯一完整引用；未登记时为空，同键多来源返回歧义。

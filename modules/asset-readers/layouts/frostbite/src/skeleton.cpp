@@ -170,7 +170,8 @@ namespace qcodex::asset_readers::frostbite {
         View part_overrides,
         CharacterBindPose &output,
         diagnostics::Failure &failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        const MeshReferenceTransforms *local_motion) {
         asset::SkeletonData skeleton;
         View worlds, inverses;
         if (!skeleton_data(ebx, object, skeleton, failure, stop) || !ebx.array(object + 96, 64, worlds, failure) ||
@@ -187,10 +188,10 @@ namespace qcodex::asset_readers::frostbite {
         };
         std::map<std::uint32_t, BindOverride> overrides;
         View locals;
+        if ((!part_overrides.empty() || local_motion) && !ebx.array(object + 112, 64, locals, failure)) {
+            return false;
+        }
         if (!part_overrides.empty()) {
-            if (!ebx.array(object + 112, 64, locals, failure)) {
-                return false;
-            }
             for (std::size_t at = 0; at < part_overrides.size(); at += bind_override_bytes) {
                 const auto source = part_overrides.subspan(at, bind_override_bytes);
                 const auto joint = little<std::uint32_t>(source, 80);
@@ -214,13 +215,19 @@ namespace qcodex::asset_readers::frostbite {
 
         CharacterBindPose result;
         result.worlds.reserve(skeleton.bones.size());
+        std::vector<bool> moved;
+        if (local_motion) {
+            result.posed_worlds.reserve(skeleton.bones.size());
+            moved.reserve(skeleton.bones.size());
+        }
         for (std::size_t n = 0; n < skeleton.bones.size(); ++n) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            asset::SceneTransform world, inverse;
+            asset::SceneTransform world, inverse, local;
             const auto replacement = overrides.find(static_cast<std::uint32_t>(n));
+            const auto parent = skeleton.bones[n].parent;
             if (replacement != overrides.end()) {
                 inverse = replacement->second.inverse;
             } else if (!transform(inverses, n * 64, inverse, failure)) {
@@ -231,11 +238,9 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
             } else {
-                asset::SceneTransform local;
                 if (!transform(locals, n * 64, local, failure)) {
                     return false;
                 }
-                const auto parent = skeleton.bones[n].parent;
                 if (replacement != overrides.end()) {
                     std::ranges::copy(replacement->second.local_translation, local.begin() + 12);
                 } else if (parent && nearly_equal(local, identity)) {
@@ -255,10 +260,27 @@ namespace qcodex::asset_readers::frostbite {
                 world = parent ? compose(result.worlds[*parent], local) : local;
             }
             result.worlds.push_back(world);
-            const auto skin = compose(world, inverse);
+            auto skin = compose(world, inverse);
+            const bool neutral = nearly_equal(skin, identity);
+            if (local_motion) {
+                const auto rotation = local_motion->find(static_cast<std::uint16_t>(n));
+                const bool changed = rotation != local_motion->end() || (parent && moved[*parent]);
+                moved.push_back(changed);
+                if (changed) {
+                    if (overrides.empty() && !transform(locals, n * 64, local, failure)) {
+                        return false;
+                    }
+                    if (rotation != local_motion->end()) {
+                        local = compose(local, rotation->second);
+                    }
+                    world = parent ? compose(result.posed_worlds[*parent], local) : local;
+                    skin = compose(world, inverse);
+                }
+                result.posed_worlds.push_back(world);
+            }
             // 眼球、下颌和舌头原始记录中的局部平移按原骨架父链重算，必须与同条记录的逆矩阵吻合。
             // 若父链变化波及未提供相应逆矩阵的其他关节，其蒙皮贡献仍由原生索引路径报告为未解析。
-            if (!nearly_equal(skin, identity)) {
+            if (!neutral) {
                 if (replacement != overrides.end()) {
                     return unavailable_content(
                         failure, "Frostbite override data does not establish a neutral bind pose");
@@ -275,6 +297,7 @@ namespace qcodex::asset_readers::frostbite {
         std::size_t object,
         const CharacterBindPose &primary,
         std::vector<asset::SceneTransform> &output,
+        std::vector<std::uint16_t> &inactive_joints,
         diagnostics::Failure &failure,
         std::stop_token stop) {
         constexpr std::size_t stride = 144;
@@ -311,9 +334,13 @@ namespace qcodex::asset_readers::frostbite {
         if (!typed) {
             return invalid_content(failure, "Frostbite Renderbones has no typed source matrix rows");
         }
-        std::vector<asset::SceneTransform> worlds, matrices;
+        std::vector<asset::SceneTransform> worlds, posed_worlds, matrices;
+        auto state_joints = inactive_joints;
         worlds.reserve(count);
         matrices.reserve(count);
+        if (!primary.posed_worlds.empty()) {
+            posed_worlds.reserve(count);
+        }
         for (std::size_t index = 0; index < count; ++index) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
@@ -330,7 +357,7 @@ namespace qcodex::asset_readers::frostbite {
             }
             const auto &parent_world =
                 parent < primary.worlds.size() ? primary.worlds[parent] : worlds[parent - primary.worlds.size()];
-            auto world = compose(parent_world, local);
+            const auto world = compose(parent_world, local);
             // 原生准备阶段转置绑定基并乘以负绑定平移。当前参考姿态沿原始父链重建。
             auto inverse = identity;
             for (std::size_t col = 0; col < 3; ++col) {
@@ -347,9 +374,25 @@ namespace qcodex::asset_readers::frostbite {
                 return unavailable_content(
                     failure, "Frostbite Renderbones reference parents and bind matrices disagree");
             }
+            if (!primary.posed_worlds.empty()) {
+                const auto &pose_parent = parent < primary.worlds.size() ? primary.posed_worlds[parent]
+                                                                         : posed_worlds[parent - primary.worlds.size()];
+                const auto pose_world = compose(pose_parent, local);
+                posed_worlds.push_back(pose_world);
+                skin = compose(pose_world, inverse);
+            }
+            if (!state_joints.empty()) {
+                const auto parent_index = parent < primary.worlds.size()
+                    ? parent
+                    : 0x8000u | static_cast<std::uint32_t>(parent - primary.worlds.size());
+                if (std::ranges::binary_search(state_joints, parent_index)) {
+                    state_joints.push_back(static_cast<std::uint16_t>(0x8000u | index));
+                }
+            }
             worlds.push_back(world);
             matrices.push_back(skin);
         }
+        inactive_joints = std::move(state_joints);
         output = std::move(matrices);
         return true;
     }

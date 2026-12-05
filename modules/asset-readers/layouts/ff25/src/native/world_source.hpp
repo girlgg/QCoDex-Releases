@@ -15,11 +15,32 @@ namespace qcodex::asset {
     struct ImageData;
     struct SceneVirtualTextureSource;
     struct SceneTerrainDecalRegion;
+    struct SceneTerrainPatchTopology;
 }
 namespace qcodex::asset_readers::ff25::native {
     namespace fastfile {
         class PackageGraph;
     }
+    /** @brief ComMap 的两份原始灯表及共用的原 ID，字节视图借用来源图。 */
+    struct ComMapLightTables {
+        static constexpr std::size_t stride = 280;
+        static constexpr std::uint32_t legacy_profile_slot = 0xf4;
+        static constexpr std::uint32_t current_mp_profile_slot = 0xf0;
+        fastfile::ByteSpan primary, secondary, ids;
+        std::uint32_t count_slot = 0;
+        std::uint32_t profile_slot = legacy_profile_slot;
+
+        /// @brief 原类型字节紧随 u16 profile 和形状选择字节。
+        [[nodiscard]] std::uint32_t type_slot() const {
+            return profile_slot + 3;
+        }
+    };
+    /** @brief 核对 ComMap 表范围，并从两份原始零号记录确定同尺寸灯行的布局。 */
+    bool read_com_map_light_tables(const fastfile::PackageGraph &,
+        fastfile::zone::View header,
+        ComMapLightTables &output,
+        diagnostics::Failure &failure);
+
     /// @brief 已核验 World 主体的绘制表长度、瞬态分区与水体引用的字节偏移。
     struct WorldSourceLayout {
         std::size_t draw_bytes, transient_slots, water_system_slot;
@@ -130,7 +151,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         }
     }
-    /// @brief 读取 GfxWorld 主体尾部的天气行表。行大小为 224 字节，视图借用来源图。
+    /// @brief 读取 GfxWorld 主体尾部的天气行表，视图借用来源图。每行按原布局保留 224 或 240 字节。
     bool world_weather_rows(const fastfile::PackageGraph &,
         fastfile::zone::View world,
         std::optional<fastfile::zone::View> &rows,
@@ -212,6 +233,12 @@ namespace qcodex::asset_readers::ff25::native {
     bool read_world_terrain_texture_bindings(const fastfile::PackageGraph &,
         fastfile::zone::View,
         WorldTerrainTextureBindings &,
+        diagnostics::Failure &,
+        std::stop_token);
+    /// @brief 读取两版地形根声明的高 LOD 原 16 位索引。合法空表发布空 optional。
+    bool read_world_terrain_high_lod(const fastfile::PackageGraph &,
+        fastfile::zone::View,
+        std::optional<asset::SceneTerrainPatchTopology> &,
         diagnostics::Failure &,
         std::stop_token);
     /// @brief 解读已核验 stterrain 的驻留贴花区域，保留原槽号和页引用。
@@ -306,24 +333,93 @@ namespace qcodex::asset_readers::ff25::native {
         std::uint32_t index,
         std::optional<fastfile::zone::View> &,
         diagnostics::Failure &);
+    /// @brief 已核对的区域 B 通道生产方式。
+    enum class WorldWeatherPuddlePage : std::uint8_t { unsupported, nearest_xy, spatial };
     /** @brief 读取一条原天气行的区域体。边界与描述符均成功时才发布完整原索引序列。
      * @param[in] rows 已验证的 World 天气行表，row_offset 为其中的字节偏移。
+     * @param[in] puddle_page 决定积水采用哪一种已核对的来源布局和覆盖方式。
      * @param[out] output 成功时替换，失败时由调用方保留作者计数和实际诊断。
      */
     bool read_world_weather_volumes(const fastfile::PackageGraph &,
         fastfile::zone::View rows,
         std::size_t row_offset,
         std::uint16_t count,
+        WorldWeatherPuddlePage puddle_page,
         std::vector<asset::SceneWeatherVolume> &output,
         diagnostics::Failure &);
+    /** @brief 核验紧凑 MP 二维页的基础湿润及原 Weather 区域准入。
+     * @param[in,out] volumes 已读取的完整区域序列。仅在整行通过后发布各区域输入。
+     */
+    bool read_world_nearest_wetness(const fastfile::PackageGraph &,
+        fastfile::zone::View rows,
+        std::size_t row_offset,
+        std::vector<asset::SceneWeatherVolume> &volumes,
+        diagnostics::Failure &,
+        std::stop_token);
     /** @brief WeatherState 的原持续时长和结束策略。时长换算沿用原 32 位浮点乘积。 */
     struct WorldWeatherClockSource {
         float minutes;
         std::uint32_t milliseconds;
         std::uint8_t end_policy;
+        std::uint32_t minutes_slot, end_policy_slot;
+        bool compact_mp;
     };
     /// @brief 返回已核布局的原时钟字段。零毫秒表示该时长不能参与曲线取样。
-    std::optional<WorldWeatherClockSource> world_weather_clock(fastfile::ByteSpan);
+    bool world_weather_clock(const fastfile::PackageGraph &,
+        fastfile::zone::View state,
+        fastfile::ByteSpan fields,
+        std::optional<WorldWeatherClockSource> &output,
+        diagnostics::Failure &);
+    /** @brief 原天气曲线的指定通道。未获支持的节点或空通道返回空序列。
+     * @param[in] descriptor 由 Weather 布局选定的曲线描述符在原记录内的字节偏移。
+     * @param[in] channel_index 原 24 字节通道表内的索引。
+     * @param[in] cubic_interpolation 该天气消费路径核验的三次插值形式。
+     * @param[out] output 完整核验后替换，实际来源读取失败时不发布部分节点。
+     */
+    bool read_world_precipitation_knots(const fastfile::PackageGraph &,
+        fastfile::zone::View curve,
+        std::size_t descriptor,
+        std::size_t channel_index,
+        asset::SceneWeatherRainInterpolation cubic_interpolation,
+        std::vector<asset::SceneWeatherRainKnot> &output,
+        diagnostics::Failure &);
+    /** @brief 现版 MP WeatherState 选择的主降水来源及原缓存的两个通道，用于核对原相位采样。 */
+    struct WorldPrimaryPrecipitation {
+        std::uint16_t index;
+        std::uint64_t native_key;
+        bool author_enabled;
+        std::uint8_t mode;
+        std::uint32_t selection_mask;
+        /// @brief 独立的原查询倍率。原通道缓存和逐区渲染直接取用未乘该倍率的采样值。
+        float query_scale;
+        /// @brief 原曲线描述符声明的采样后转换模式。节点保留原值。
+        std::uint8_t value_transform;
+        std::array<std::vector<asset::SceneWeatherRainKnot>, 2> channels;
+    };
+    /** @brief 读取已核为紧凑 MP 布局的 WeatherState 主降水选择。
+     * @param[out] output 无主选择时为空，有选择时保留作者开关和模式。
+     */
+    bool read_world_primary_precipitation(const fastfile::PackageGraph &,
+        fastfile::zone::View state,
+        fastfile::ByteSpan fields,
+        std::optional<WorldPrimaryPrecipitation> &output,
+        diagnostics::Failure &);
+    /** @brief 现版 MP 一个体实际选中的降雨缓存和累计组，来源由调用方冻结。 */
+    struct WorldWeatherRegionRain {
+        fastfile::zone::View rain_source, accumulation_source;
+        asset::SceneWeatherRegionRain rain;
+        std::optional<fastfile::zone::View> precipitation_image;
+    };
+    /** @brief 沿紧凑 MP World 天气行的并行索引解析区域降雨，并重放原累计相位步进。 */
+    bool read_world_region_rain(const fastfile::PackageGraph &,
+        fastfile::zone::View rows,
+        std::size_t row_offset,
+        fastfile::ByteSpan row_fields,
+        fastfile::zone::View state,
+        const WorldWeatherClockSource &,
+        std::vector<WorldWeatherRegionRain> &,
+        diagnostics::Failure &,
+        std::stop_token);
     /// @brief World Lit 空间帧槽在 WeatherState 和 WeatherLayer 内的原始分派。
     struct WorldWeatherSpatialRoute {
         std::uint32_t frame_slot, source_slot, group;

@@ -48,7 +48,11 @@ Qt Linguist 的 lrelease / lupdate 由 kit 或独立工具前缀提供。已有 
 
 `licenses/` 保存原始许可、来源清单及 Qt 补丁配方，关于页从本地读取；内置环境图的 CC0 来源保存在 `licenses/environment/NOTICE.txt`。Opus 与 minimp3 的许可及来源清单位于 `licenses/audio/`，FLAC 的 `COPYING.Xiph` 及来源清单位于 `licenses/export/`。
 
-发布便携包保留双 EXE、当前运行库、Qt 插件与 QML、`diagnostics/renderdoc-replay.py` 和完整许可目录；从 Visual Studio 的 x64 Redist 目录补齐应用本地 CRT。构建目录中的 `data/`、`config/`、调试符号、导入库、历史 EXE、`qmltooling/`、安装器和未使用的 `dxil.dll` 不进入发布包。配置由首次运行在 EXE 同级 `config/` 创建；业务数据默认在 `data/`。打包后从 ZIP 独立解压并核验文件哈希、PE 依赖、CLI 和可见桌面启动 / 退出，不能以构建目录运行代替便携包验证。
+构建输出末尾会列出独立更新器的路径。默认 Release 路径是 `out/build/windows-release/portable-tools/QCoDex-Updater.exe`，开发用 GUI 与 Console 位于同一个构建目录的 `bin/`。构建 Release 后运行 `pwsh -File scripts/package-portable.ps1`。它从实际构建的双 EXE 读取并核对产品版本，生成 `out/releases/<版本>/QCoDex-<版本>-windows-x64.zip` 和用于发布说明的 SHA-256 输出。正式发布使用 `v<版本>` 标签，在 `girlgg/QCoDex-Releases` 上传 ZIP。用 GitHub Release 资产的 `digest` 字段校验用户下载和应用内下载。
+
+便携包根保留 `QCoDex.exe` 与 `QCoDex-Cmd.exe` 两个固定入口，由 `active-version` 选择 `versions/<版本>/` 内完整的双 EXE、运行库、Qt 插件与 QML、`diagnostics/renderdoc-replay.py` 和许可。更新器位于 `versions/<版本>/QCoDex-Updater.exe`。包内 `package-manifest.json` 记录版本、布局格式和每个程序文件的 SHA-256。打包从 Visual Studio x64 Redist 补齐应用本地 CRT。随包分发的是产品和运行库，用户 `config/`、`data/`、调试符号、导入库、历史 EXE、`qmltooling/`、安装器及未使用的 `dxil.dll` 属于包外。配置和默认数据均以便携根为基准。
+
+打包后从 ZIP 独立解压，校验文件哈希、PE 依赖、CLI 和可见桌面启动 / 退出。首个支持更新的版本需要解压到新目录后迁入兼容的数据。之后通过「帮助 → 检查更新」下载或选择官方 ZIP，再点击「退出并更新」。安装暂存和恢复记录位于便携根的 `updates/`。Windows 11 自带的 `tar.exe` 用于解压已校验包。产品通过带继承句柄的会话启动更新器。更新器等待 GUI 与 CLI 归还安装使用权，备份配置与数据库，试启动新版，工作区初始化后才切换 `active-version`。失败时用事务记录恢复升级前的数据与入口。升级启动器或 ZIP 布局协议时发布新的完整便携包。
 
 `qcodex-fbx.dll` 单独使用与固定 Release SDK 一致的 `/MD` 和 `_ITERATOR_DEBUG_LEVEL=0`，仅私有链接 SDK 及其第三方依赖，不链接 Localization、JSON 或 Diagnostics。应用及普通静态库保留各自 Debug CRT 配置。跨 DLL 仅传借用 UTF-8 字符串、指针 / 数量描述、诊断码和回调；对象在 DLL 内创建与销毁，创建失败详情复制到调用方提供的固定缓冲区。正常 SDK 失败返回操作来源和可用的原始 status，由导出适配本地化；非预期异常不跨 ABI，`noexcept` 交给进程故障处理。双 EXE 仍使用同一桥接 DLL 和许可部署。
 

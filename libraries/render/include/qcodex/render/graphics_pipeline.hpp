@@ -45,6 +45,8 @@ namespace qcodex::render {
         VkFormat depth_format = VK_FORMAT_UNDEFINED, stencil_format = VK_FORMAT_UNDEFINED;
         bool depth_test = false, depth_write = false;
         VkCompareOp depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        /** @brief 固定光栅偏置，常量为深度格式单位，斜率针对实际视图深度方向。 */
+        float depth_bias_constant = 0.0f, depth_bias_slope = 0.0f;
         std::optional<StencilState> stencil;
         std::vector<ColorTarget> colors;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;

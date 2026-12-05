@@ -1,5 +1,8 @@
 VertexOutput palette_glass_vertex(VertexInput input) {
     VertexOutput output = engine_vertex_values(input);
+    if (params.weather_enabled != 0) {
+        return placed_prepare_tangent_basis(input, output);
+    }
     output.uv_normal1.xyz = cross(output.world_normal, output.world_tangent.xyz) * output.world_tangent.w;
     return output;
 }
@@ -47,6 +50,21 @@ NativeScopeColourAttributes evaluate_material(Surface surface) {
         final_normal = normalize(tangent * (dot(detailed_normal, tangent) + slope.x) +
             bitangent * (dot(detailed_normal, bitangent) + slope.y) +
             surface.raw_world_normal * dot(detailed_normal, surface.raw_world_normal));
+    }
+    if (params.weather_enabled != 0) {
+        const float3 source = engine_source_position(surface.world_position);
+        const float3 source_normal = mul(transpose(frame.model_direction), geometric_normal);
+        const float normal_y = mul(transpose(frame.model_direction), detailed_normal).y;
+        const float noise = sample_weather_noise(source.xz * params.weather_uv_scales.y).r;
+        const float uv_mask = sample_weather_mask(surface.uv_layers[2]).r;
+        const float coverage = weathering_coverage(source.y, normal_y, noise, uv_mask, params.weather_polynomial,
+            params.weather_height, params.weather_coverage_range, params.weather_mask_bias);
+        const float2 normal_ba = sample_weather_surface(source.xz * params.weather_uv_scales.x).ba;
+        const float3 direction = weathering_normal(source_normal, normal_ba,
+            0.5 * coverage * params.weather_normal_strength);
+        const float mix_weight = weathering_ramp(coverage * params.weather_tint.a, params.weather_normal_range);
+        final_normal = normalize(lerp(detailed_normal, mul(frame.model_direction, direction), mix_weight));
+        film_view_x = mul(transpose(frame.model_direction), view).x;
     }
 
     float view_dot = dot(geometric_normal, view);

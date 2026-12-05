@@ -539,7 +539,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                     }
                 }
                 return graphics_indices16(header + 17952, failure) && source.read_asset(header + 17968, 135, failure) &&
-                    graphics_images192(header + 18000, failure) && graphics_arrays112(header + 18192, failure) &&
+                    graphics_images192(header + 18000, failure) &&
+                    graphics_compressed_sun_shadow(header + 0x4710, failure) &&
                     graphics_arrays1792(header + 18304, failure) && graphics_sparse336(header + 20096, failure);
             }
 
@@ -590,7 +591,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                         7,
                         true,
                         [&](std::uint64_t data, diagnostics::Failure &failure) {
-                    return graphics_zone_indices48(data, failure);
+                    return graphics_zone_compressed_sun_shadow(data, failure);
                 },
                         failure) &&
                     rows(header + 160,
@@ -870,7 +871,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 return stream_array(header + 120, 48, 4, 2, 1, 13, true, failure);
             }
 
-            bool graphics_arrays112(std::uint64_t header, diagnostics::Failure &failure) {
+            /** @brief 装载 036fbeb0 发布到 compressedSunShadow 的 World 内联头及原数组。 */
+            bool graphics_compressed_sun_shadow(std::uint64_t header, diagnostics::Failure &failure) {
                 return stream_array(header, 16, 0, 1, 0, 3, true, failure) &&
                     counted(header, 88, 4, 4, 4, 3, true, failure) && counted(header, 96, 8, 4, 4, 3, true, failure) &&
                     counted(header, 104, 12, 4, 12, 3, true, failure);
@@ -993,7 +995,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             }
 
             /** @brief 03ae9860：48B头的u16数量分别驱动两个流6数组，最后一项用u32字节数。 */
-            bool graphics_zone_indices48(std::uint64_t header, diagnostics::Failure &failure) {
+            /** @brief 装载 036fcfe0 发布到 compressedSunShadowStreamingData 的分区头及原数组。 */
+            bool graphics_zone_compressed_sun_shadow(std::uint64_t header, diagnostics::Failure &failure) {
                 return source.push_stream(6, failure) && counted(header, 8, 4, 2, 4, 3, true, failure) &&
                     source.pop_stream(failure) && source.push_stream(6, failure) &&
                     counted(header, 16, 4, 2, 4, 3, true, failure) && source.pop_stream(failure) &&

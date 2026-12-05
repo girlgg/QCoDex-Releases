@@ -209,12 +209,21 @@ namespace qcodex::desktop {
             sky_sample = this->item->sky_sample_value;
             map_time = this->item->map_weather_time_value;
             map_surface_weather.reset();
+            map_weather_row.reset();
+            map_regional_rain.clear();
             map_weather_geometry.reset();
             map_sky_atlas_override.reset();
             if (material_display == preview::MaterialDisplay::native &&
                 this->item->selected_technique == render::Technique::forward && this->item->source_geometry) {
                 map_weather_geometry = this->item->source_geometry->scene();
-                map_surface_weather = this->item->map_surface_weather();
+                map_surface_weather = this->item->map_surface_weather().value_or(std::array<float, 3>{});
+                if (map_weather_geometry) {
+                    if (this->item->map_weather_row_value >= 0) {
+                        map_weather_row = static_cast<std::uint32_t>(this->item->map_weather_row_value);
+                    }
+                    const auto phase = map_weather_geometry->weather_phase_for_time(map_weather_row, map_time).value_or(0.f);
+                    map_regional_rain = map_weather_geometry->regional_rain_volumes(map_weather_row, phase);
+                }
                 if (const auto replay = this->item->map_environment_replay()) {
                     map_sky_atlas_override = replay->shader_atlas();
                 }
@@ -521,11 +530,13 @@ namespace qcodex::desktop {
                     if (!this->material) {
                         return true;
                     }
+                    std::optional<std::uint32_t> water_sun_history_updates;
                     if (slot < this->material->execution().frame_slots()) {
                         qcodex::render::PassStatistics validation;
                         const bool use_map_weather = map_weather_geometry &&
                             this->material->geometry() == map_weather_geometry &&
-                            this->material->material_display() == preview::MaterialDisplay::native;
+                            this->material->material_display() == preview::MaterialDisplay::native &&
+                            this->material->matches_weather_resources(map_weather_row);
                         if (!this->material->record(*static_cast<VkCommandBuffer *>(resource),
                                 slot,
                                 render::FrameSnapshot{matrix,
@@ -547,16 +558,22 @@ namespace qcodex::desktop {
                                     sky_sample,
                                     use_map_weather ? map_time : 0,
                                     use_map_weather ? map_surface_weather : std::nullopt,
-                                    use_map_weather ? map_sky_atlas_override : std::nullopt},
+                                    use_map_weather ? map_sky_atlas_override : std::nullopt,
+                                    std::nullopt,
+                                    use_map_weather
+                                        ? std::optional{std::span<const render::MapRegionalRainVolume>(map_regional_rain)}
+                                        : std::nullopt},
                                 validation,
                                 frame_failure)) {
                             return false;
                         }
                         const auto denoising = validation.denoise;
+                        water_sun_history_updates = validation.water_sun_history_updates_remaining;
                         QMetaObject::invokeMethod(this->item,
                             [target = this->item,
                                 current = this->material,
                                 denoising,
+                                water_sun_history_updates,
                                 generation = frame_generation,
                                 revision = view_revision,
                                 image_revision = image_revision_snapshot] {
@@ -588,7 +605,8 @@ namespace qcodex::desktop {
                                 target->denoise_status_value = status;
                                 emit target->denoiseStatusChanged();
                             }
-                            if (denoising.state == render::DenoiseState::queued) {
+                            if (denoising.state == render::DenoiseState::queued ||
+                                water_sun_history_updates.value_or(0)) {
                                 target->update();
                             }
                         },
@@ -653,12 +671,14 @@ namespace qcodex::desktop {
                             generation = frame_generation,
                             revision = view_revision,
                             weather = this->material->execution().recorded_frame().map_weather,
+                            water_sun_history_updates,
                             image = rendered_image_revision] {
                         if (target && target->load_generation == generation) {
                             target->recorded_frame = frame;
                             target->recorded_generation = generation;
                             target->recorded_view_revision = revision;
                             target->recorded_map_weather = weather;
+                            target->recorded_water_sun_history_updates = water_sun_history_updates;
                             target->recorded_image_revision = image;
                         }
                     },
@@ -710,7 +730,9 @@ namespace qcodex::desktop {
         std::uint32_t collision_selection = 0;
         float sky_sample = 0;
         double map_time = 0;
-        std::optional<std::array<float, 2>> map_surface_weather;
+        std::optional<std::uint32_t> map_weather_row;
+        std::optional<std::array<float, 3>> map_surface_weather;
+        std::vector<render::MapRegionalRainVolume> map_regional_rain;
         std::optional<std::uint32_t> map_sky_atlas_override;
         std::shared_ptr<const preview::SceneGeometry> map_weather_geometry;
         render::SceneLighting lighting;
@@ -934,6 +956,8 @@ namespace qcodex::desktop {
         requested_cloud_shape.reset();
         requested_fog.reset();
         requested_projected_weather.reset();
+        requested_classified_weather.reset();
+        requested_weather_regions.reset();
         requested_sky_irradiance.reset();
         is_preparing_material = false;
     }
@@ -1028,15 +1052,17 @@ namespace qcodex::desktop {
         const auto *weather_region = geometry->projected_weather_for_eye({eye.x(), eye.y(), eye.z()});
         const auto selected_weather = weather_region ? weather_region->projection : nullptr;
         const auto replay = map_environment_replay();
+        const bool native_forward = selected_technique == render::Technique::forward &&
+            requested_material_display() == preview::MaterialDisplay::native;
+        const auto selected_classified_weather = native_forward ? geometry->classified_weather_for_row(weather_row) : nullptr;
+        const auto selected_weather_regions = native_forward ? geometry->weather_regions_for_row(weather_row) : nullptr;
         const auto selected_sky_irradiance =
-            selected_technique == render::Technique::forward &&
-                requested_material_display() == preview::MaterialDisplay::native
-            ? geometry->sky_irradiance_for_state(replay ? replay->light_state : 0)
-            : nullptr;
+            native_forward ? geometry->sky_irradiance_for_state(replay ? replay->light_state : 0) : nullptr;
         if (requested_geometry == geometry && requested_extent.width == extent.width &&
             requested_extent.height == extent.height && requested_slots == frame_slots &&
             requested_cloud_shape == selected_cloud && requested_fog == selected_fog &&
-            requested_projected_weather == selected_weather && requested_sky_irradiance == selected_sky_irradiance) {
+            requested_projected_weather == selected_weather && requested_classified_weather == selected_classified_weather &&
+            requested_weather_regions == selected_weather_regions && requested_sky_irradiance == selected_sky_irradiance) {
             return;
         }
         cancel_materials(true);
@@ -1044,6 +1070,8 @@ namespace qcodex::desktop {
         requested_cloud_shape = selected_cloud;
         requested_fog = selected_fog;
         requested_projected_weather = selected_weather;
+        requested_classified_weather = selected_classified_weather;
+        requested_weather_regions = selected_weather_regions;
         requested_sky_irradiance = selected_sky_irradiance;
         requested_extent = extent;
         requested_slots = frame_slots;
@@ -1062,6 +1090,13 @@ namespace qcodex::desktop {
         frame.map_environment_replay = replay;
         frame.map_atmospheric_fog_state = fog_state;
         frame.map_weather_row = weather_row;
+        constexpr VkFormatFeatureFlags water_moment_features =
+            VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+        frame.map_water_moment_sun_history = native_forward && geometry->water_coverage && context &&
+            context->info().features.shaderStorageImageExtendedFormats &&
+            (context->format_properties(VK_FORMAT_R16G16B16A16_UNORM).optimalTilingFeatures & water_moment_features) ==
+                water_moment_features;
+        frame.map_water_moment_sun_shadow = frame.map_water_moment_sun_history;
         frame.technique = selected_technique;
         frame.material_display = requested_material_display();
         frame.denoise = denoise_options();
@@ -1398,7 +1433,7 @@ namespace qcodex::desktop {
         emit mapWeatherChanged();
         update();
     }
-    std::optional<std::array<float, 2>> ViewportItem::map_surface_weather() const {
+    std::optional<std::array<float, 3>> ViewportItem::map_surface_weather() const {
         const auto scene = source_geometry ? source_geometry->scene() : nullptr;
         if (!scene) {
             return {};
@@ -1409,7 +1444,8 @@ namespace qcodex::desktop {
         }
         const auto phase = scene->weather_phase_for_time(row, map_weather_time_value);
         if (const auto weather = scene->surface_weather(row, phase.value_or(0.f))) {
-            return std::array{weather->base_wetness, weather->rain_strength.value_or(0)};
+            return std::array{weather->base_wetness, weather->rain_strength.value_or(0.f),
+                weather->base_puddles.value_or(0.f)};
         }
         return {};
     }
@@ -1480,7 +1516,7 @@ namespace qcodex::desktop {
                 lighting.map_surface_lightmap_scale =
                     scene->surface_lightmap_scale(static_cast<std::uint32_t>(map_environment_state_value));
                 const auto row = replay ? replay->row : scene->map_environment_row({eye.x(), eye.y(), eye.z()});
-                preview::apply_map_directional_light(scene->map_directional_light_at(row), lighting);
+                scene->apply_map_directional_light(row, lighting);
             }
         }
         return lighting;
@@ -2279,6 +2315,8 @@ namespace qcodex::desktop {
             {"recordedMapRainPhase", recorded_map_weather[1] > 0.f ? recorded_map_weather[2] : 0.f},
             {"recordedMapGlobalWind", recorded_map_weather[3] > 0.f},
             {"recordedMapWindPhase", recorded_map_weather[3] > 0.f ? recorded_map_weather[2] : 0.f},
+            {"recordedMapWaterSunHistoryUpdatesRemaining",
+                recorded_water_sun_history_updates ? QVariant(*recorded_water_sun_history_updates) : QVariant{}},
             {"mapDirectionalLightAvailable", map_directional_light_available()},
             {"mapSpotLightsAvailable", map_spot_lights_available()},
             {"mapLighting", use_map_lighting},

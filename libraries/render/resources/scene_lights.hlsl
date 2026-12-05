@@ -58,6 +58,107 @@ struct MapReflectionProbeGpu {
 [[vk::binding(71, 0)]] Texture2D<float4> map_reflection_ggx;
 [[vk::binding(72, 0)]] SamplerState map_reflection_sampler;
 
+// 与 MapReflectionProbe 行数字的原生线性采样标志一致。
+static const uint map_reflection_linear_sampling = 0x80000000u;
+
+/** @brief 将源坐标反射射线投到原六个盒平面，并修正采样方向及平滑度。 */
+void scene_reflection_parallax(MapReflectionProbeGpu probe, float3 position, float3 direction, float smoothness,
+    out float3 sample_direction, out float mip_smoothness) {
+    sample_direction = direction;
+    mip_smoothness = smoothness;
+    if (probe.origin_parallax.w == 0.0) {
+        return;
+    }
+    float cut = 131072.0;
+    [unroll]
+    for (uint j = 0u; j < 6u; ++j) {
+        const float4 plane = probe.planes[j];
+        const float projection = dot(direction, plane.xyz);
+        if (projection >= 0.0000001) {
+            cut = min(cut, abs(dot(position, plane.xyz) - plane.w) / projection);
+        }
+    }
+    const float3 offset = position + cut * direction - probe.origin_parallax.xyz;
+    const float squared = dot(offset, offset);
+    if (squared > 0.0) {
+        sample_direction = offset * rsqrt(squared);
+    }
+    const float ratio = (cut * cut) / (squared + 0.00001);
+    const float root = asfloat((asint(ratio) >> 1) + 0x1fbd1df5);
+    const float gloss = saturate(((2.191299915 * smoothness - 3.873110056) * smoothness +
+        0.6818100214) * smoothness + 1.0);
+    const float x = saturate(root * gloss);
+    mip_smoothness = saturate(((4.277090073 - 3.199270010 * x) * x - 2.077820063) * x + 1.0);
+}
+
+/** @brief FF24 World95e %6648–6802 及水面 %3802–3871 的原方向盒权重。 */
+float scene_reflection_box_weight(MapReflectionProbeGpu probe, float3 position, float remaining, float side_factor) {
+    const float3 relative = position - probe.center_radiance.xyz;
+    const float3 local = float3(dot(probe.axes[0].xyz, relative), dot(probe.axes[1].xyz, relative),
+        dot(probe.axes[2].xyz, relative));
+    const float3 distance = float3(probe.axes[0].w, probe.axes[1].w, probe.axes[2].w) - abs(local);
+    const float3 fade = lerp(probe.inverse_fade_negative.xyz, probe.inverse_fade_positive.xyz,
+        0.5 * (float3(sign(local)) + 1.0));
+    const float3 box = distance * fade;
+    return min(remaining, saturate(min(box.x, min(box.y, box.z)))) * (side_factor - probe.inverse_fade_positive.w);
+}
+
+/** @brief 读取完整六级线性八面体图，保留 FF24 原 256 像素模式的分数 LOD 和边缘缩进。 */
+float3 scene_reflection_linear_radiance(
+    MapReflectionProbeGpu probe, float3 position, float3 direction, float smoothness) {
+    float3 sample_direction;
+    float mip_smoothness;
+    scene_reflection_parallax(probe, position, direction, smoothness, sample_direction, mip_smoothness);
+    const float2 unfolded = sample_direction.xy / dot(abs(sample_direction), 1.0);
+    const float2 folded = (1.0 - abs(unfolded.yx)) *
+        float2(unfolded.x < 0.0 ? -1.0 : 1.0, unfolded.y < 0.0 ? -1.0 : 1.0);
+    const float2 octahedral = (sample_direction.z <= 0.0 ? folded : unfolded) * 0.5 + 0.5;
+    const float lod = max(0.0, 5.0 * (1.0 - mip_smoothness));
+    const float border = exp2(min(lod, 3.0) + 2.0) / 256.0;
+    const uint tiles = probe.indices.z;
+    const uint per_page = tiles * tiles;
+    const uint tile = probe.indices.x % per_page;
+    const float2 tile_origin = float2(tile % tiles, tile / tiles);
+    const float2 uv = (tile_origin + octahedral * (1.0 - 2.0 * border) + border) / float(tiles);
+    const float3 atlas = float3(uv, float(probe.indices.x / per_page));
+    const float level = floor(lod);
+    const float3 low = map_reflection_octahedra.SampleLevel(map_reflection_sampler, atlas, level).rgb;
+    const float3 high = map_reflection_octahedra.SampleLevel(map_reflection_sampler, atlas, min(level + 1.0, 5.0)).rgb;
+    return lerp(low, high, frac(lod));
+}
+
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+/** @brief 原普通不透明受体的探针辐射。由所属材质使用原逐视角能量查找表。 */
+float3 scene_opaque_probe_radiance(float3 world, float3 reflected, float smoothness, float4 vertex_irradiance) {
+    const uint header = map_reflection_probes[0].indices.w;
+    if ((header & map_reflection_linear_sampling) == 0u) {
+        return 0.0;
+    }
+    const uint count = header & ~map_reflection_linear_sampling;
+    const float3 position = engine_source_position(world);
+    const float3 direction = normalize(engine_source_position(engine_column4(frame.model, 3).xyz + reflected));
+    const float irradiance_limit = dot(vertex_irradiance.rgb, float3(0.2126, 0.7152, 0.0722));
+    float3 radiance = 0.0;
+    float remaining = 1.0;
+    for (uint i = 0u; i < count && remaining > 0.0; ++i) {
+        const MapReflectionProbeGpu probe = map_reflection_probes[i];
+        const bool limited = probe.inverse_fade_negative.w != 0.0;
+        if (limited && vertex_irradiance.w == 0.0) {
+            continue;
+        }
+        // %5892 普通受体为 0。原水下接收分支另有水面高度和折射方向。
+        const float weight = scene_reflection_box_weight(probe, position, remaining, 1.0);
+        if (weight <= 0.0) {
+            continue;
+        }
+        const float gain = limited ? min(probe.center_radiance.w, irradiance_limit) : probe.center_radiance.w;
+        radiance += scene_reflection_linear_radiance(probe, position, direction, smoothness) * (weight * gain);
+        remaining -= weight;
+    }
+    return radiance;
+}
+#endif
+
 /** @brief 复用 FF25 MP/SP World PS 的逐级八面体边缘缩进和四个双线性样本。 */
 float3 scene_reflection_mip(float2 uv, uint image, uint tiles, uint level) {
     const uint per_page = tiles * tiles;
@@ -88,7 +189,7 @@ float3 scene_reflection_mip(float2 uv, uint image, uint tiles, uint level) {
 float3 scene_map_reflection(float3 world, float3 normal, float3 geometric_normal, float3 view, float roughness,
     float3 f0, uint baked_sample, float3 baked_irradiance) {
     const uint count = map_reflection_probes[0].indices.w;
-    if (count == 0u) {
+    if (count == 0u || (count & map_reflection_linear_sampling) != 0u) {
         return 0.0;
     }
     const float3 source_position = engine_source_position(world);
@@ -137,30 +238,9 @@ float3 scene_map_reflection(float3 world, float3 normal, float3 geometric_normal
         if (weight <= 0.0) {
             continue;
         }
-        float3 sample_direction = direction;
-        float mip_roughness = roughness;
-        if (probe.origin_parallax.w != 0.0) {
-            float cut = 131072.0;
-            [unroll]
-            for (uint j = 0u; j < 6u; ++j) {
-                const float4 plane = probe.planes[j];
-                const float projection = dot(direction, plane.xyz);
-                if (projection >= 0.0000001) {
-                    cut = min(cut, abs(dot(source_position, plane.xyz) - plane.w) / projection);
-                }
-            }
-            const float3 offset = source_position + cut * direction - probe.origin_parallax.xyz;
-            const float squared = dot(offset, offset);
-            if (squared > 0.0) {
-                sample_direction = offset * rsqrt(squared);
-            }
-            const float ratio = (cut * cut) / (squared + 0.00001);
-            const float root = asfloat((asint(ratio) >> 1) + 0x1fbd1df5);
-            const float gloss = saturate(((2.191299915 * roughness - 3.873110056) * roughness +
-                0.6818100214) * roughness + 1.0);
-            const float x = saturate(root * gloss);
-            mip_roughness = saturate(((4.277090073 - 3.199270010 * x) * x - 2.077820063) * x + 1.0);
-        }
+        float3 sample_direction;
+        float mip_roughness;
+        scene_reflection_parallax(probe, source_position, direction, roughness, sample_direction, mip_roughness);
         if (probe.orientation.w < 1.0) {
             const float3 cross_term = 2.0 * cross(probe.orientation.xyz, sample_direction);
             sample_direction += probe.orientation.w * cross_term + cross(probe.orientation.xyz, cross_term);
@@ -380,6 +460,17 @@ bool scene_baked_sample_available(uint index) {
     return index < length;
 }
 
+/** @brief 将本区烘焙放置记录和源坐标转换为低频体纹理取样坐标。 */
+float3 scene_baked_sample_uv(BakedVolumeSampleGpu sample_data, float3 native_position) {
+    const float4 source_position = float4(native_position, 1.0);
+    const float3 local = saturate(float3(dot(sample_data.row_x, source_position), dot(sample_data.row_y, source_position),
+        dot(sample_data.row_z, source_position)));
+    const float3 texel = sample_data.origin.xyz + local * sample_data.span.xyz + 0.5;
+    uint width, height, depth;
+    map_baked_lighting.GetDimensions(width, height, depth);
+    return texel / float3(width, height, depth);
+}
+
 /** @brief 按主区体纹理及其已准备的系数布局求静态烘焙照度。
  * @note 只接收已准备的本区放置索引。返回线性照度，帧增益由材质处理。
  */
@@ -391,17 +482,8 @@ float3 scene_baked_irradiance(uint index, float3 position, float3 normal) {
     const float3 x = engine_column4(frame.model, 0).xyz;
     const float3 y = engine_column4(frame.model, 1).xyz;
     const float3 z = engine_column4(frame.model, 2).xyz;
-    const float3 rel = position - engine_column4(frame.model, 3).xyz;
-    const float3 native_position = float3(dot(rel, cross(y, z)), dot(rel, cross(z, x)), dot(rel, cross(x, y))) /
-        dot(x, cross(y, z));
     const float3 n = normalize(float3(dot(normal, x), dot(normal, y), dot(normal, z)));
-    const float4 source_position = float4(native_position, 1.0);
-    const float3 local = saturate(float3(dot(sample_data.row_x, source_position), dot(sample_data.row_y, source_position),
-        dot(sample_data.row_z, source_position)));
-    const float3 texel = sample_data.origin.xyz + local * sample_data.span.xyz + 0.5;
-    uint width, height, depth;
-    map_baked_lighting.GetDimensions(width, height, depth);
-    const float3 base_uv = texel / float3(width, height, depth);
+    const float3 base_uv = scene_baked_sample_uv(sample_data, engine_source_position(position));
     const float3 low = map_baked_lighting.SampleLevel(map_baked_sampler, base_uv, 0.0);
     if (!any(low > 0.0)) {
         return 0.0;
@@ -455,12 +537,14 @@ float3 scene_surface_lightmap_irradiance(uint index, float2 uv, float3 n, float3
     return lighting * (normal_response * weight + directional_response) * frame.map_environment_gain.y;
 }
 
-#if defined(QCODEX_MAP_SURFACE_LIGHTMAP) || defined(QCODEX_MAP_BAKED_VOLUME_SKY)
+#if defined(QCODEX_MAP_SURFACE_LIGHTMAP) || defined(QCODEX_MAP_BAKED_VOLUME_SKY) || \
+    defined(QCODEX_WATER_SKY_IRRADIANCE) || defined(QCODEX_MAP_VERTEX_SKY_IRRADIANCE)
 struct MapSkyIrradianceGpu {
     float4 bounds, height_ranges, height_uv, basis_uv, depth_and_normal;
     float3 coefficient_bias;
     uint baked_volume_blend_radius;
-    float4 coefficient_scale;
+    float3 coefficient_scale;
+    uint direct_world;
     float4 basis_bias[2], boundary[2], color[3];
     float4 block_scale, block_extent_distance;
     uint4 fallback[3];
@@ -479,6 +563,299 @@ float2 scene_sky_block_uv(uint key, float2 cell, float2 inverse_extent) {
     const uint2 tile = uint2(key & 255u, key >> 8u);
     return (float2(tile * 9u) + (cell - floor(cell / 8.0) * 8.0) + 0.5) * inverse_extent;
 }
+
+/** @brief 以原体图和六层基底重建两组球谐系数，两个布局共用源通道配对。 */
+void scene_sky_svd_bands(MapSkyIrradianceGpu params, float2 xy, float2 height_uv, float depth,
+    out float4 a, out float4 b) {
+    const float uv_depth = depth * params.depth_and_normal.x + params.depth_and_normal.y;
+    const float3 coeff = params.coefficient_bias + params.coefficient_scale *
+        map_sky_irradiance_coefficients.SampleLevel(map_baked_sampler, float3(height_uv, uv_depth), 0.0);
+    const float2 uv = xy * params.basis_uv.xz + params.basis_uv.yw;
+    a = params.basis_bias[0];
+    b = params.basis_bias[1];
+    [unroll] for (uint channel = 0; channel < 3; ++channel) {
+        const float4 even = map_sky_irradiance_basis.SampleLevel(map_baked_sampler, float3(uv, 2u * channel), 0.0);
+        const float4 odd = map_sky_irradiance_basis.SampleLevel(map_baked_sampler, float3(uv, 2u * channel + 1u), 0.0);
+        a += float4(even.x, odd.x, odd.z, even.w) * coeff[channel];
+        b += float4(even.y, odd.y, even.z, odd.w) * coeff[channel];
+    }
+}
+
+/** @brief 直接 World 布局离开柱图后以原边界系数替代重建的基底。 */
+void scene_direct_world_sky_boundary(MapSkyIrradianceGpu params, float2 source, inout float4 a, inout float4 b) {
+    const float2 edge = max(source - params.bounds.zw, params.bounds.xy - source);
+    const float boundary = saturate(max(edge.x, edge.y) / 512.0);
+    a = lerp(a, params.boundary[0], boundary);
+    b = lerp(b, params.boundary[1], boundary);
+}
+
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+/** @brief World95e 顶点阶段传给间接照度重建的 RGB 照度和方向矩。 */
+struct SceneVertexIrradiance {
+    float3 rgb;
+    float4 moments;
+};
+
+/** @brief VS9d28 %608–872 的六页烘焙体照度及其方向矩，使用源空间法线。 */
+SceneVertexIrradiance scene_vertex_baked_irradiance(uint index, float3 source, float3 n, float gain) {
+    const float3 uv = scene_baked_sample_uv(map_baked_samples[index], source);
+    const float3 low = map_baked_lighting.SampleLevel(map_baked_sampler, uv, 0.0) * gain;
+    const float3 base = uv * float3(0.5, 1.0 / 3.0, 1.0);
+    const float4 a = map_baked_high_bands.SampleLevel(map_baked_sampler, base, 0.0) * 2.0 - 1.0;
+    const float4 b = map_baked_high_bands.SampleLevel(map_baked_sampler, base + float3(0.5, 0.0, 0.0), 0.0) * 2.0 - 1.0;
+    const float4 c = map_baked_high_bands.SampleLevel(map_baked_sampler, base + float3(0.0, 1.0 / 3.0, 0.0), 0.0) * 2.0 - 1.0;
+    const float4 d = map_baked_high_bands.SampleLevel(map_baked_sampler, base + float3(0.5, 1.0 / 3.0, 0.0), 0.0) * 2.0 - 1.0;
+    const float4 e = map_baked_high_bands.SampleLevel(map_baked_sampler, base + float3(0.0, 2.0 / 3.0, 0.0), 0.0) * 2.0 - 1.0;
+    const float4 f = map_baked_high_bands.SampleLevel(map_baked_sampler, base + float3(0.5, 2.0 / 3.0, 0.0), 0.0) * 2.0 - 1.0;
+    const float3 y1 = float3(b.zw, c.x) * low * 1.732050776482;
+    const float3 z1 = a.xyz * low * 1.732050776482;
+    const float3 x1 = c.yzw * low * 1.732050776482;
+    const float3 axis = float3(-n.y, n.z, -n.x);
+    const float3 first = y1 * axis.x + z1 * axis.y + x1 * axis.z;
+    const float3 m0 = float3(a.w, b.xy) * low * 2.236068010330;
+    const float3 xy2 = f.yzw * low * 1.936491727829;
+    const float3 yz2 = float3(d.w, e.xy) * low * 1.936491727829;
+    const float3 xz2 = d.xyz * low * 1.936491727829;
+    const float3 diagonal2 = float3(e.zw, f.x) * low * 1.936491727829;
+    const float3 second = m0 * (0.946174681187 * n.z * n.z - 0.315391570330) +
+        1.092548489571 * (xy2 * n.x * n.y - yz2 * n.y * n.z - xz2 * n.x * n.z) +
+        0.546274244785 * diagonal2 * (n.x * n.x - n.y * n.y);
+    SceneVertexIrradiance value;
+    value.rgb = max(0.0, 0.282094806433 * low + (2.0 / 3.0 * 0.488602519035) * first + 0.25 * second);
+    const float3 sum = 1.0;
+    const float dc = dot(low, sum);
+    const float3 band_1 = float3(dot(y1, sum), dot(z1, sum), dot(x1, sum));
+    const float band_20 = dot(m0, sum);
+    const float3 direction = axis * 1.534990072250;
+    const float xy = dot(xy2, sum);
+    const float yz = dot(yz2, sum);
+    const float xz = dot(xz2, sum);
+    const float diagonal = dot(diagonal2, sum);
+    value.moments.x = 0.282094806433 * (0.590818047523 * dc + dot(direction, band_1) / 3.0);
+    value.moments.yzw = 0.056418959051 * (
+        2.954090118408 * band_1 + 2.558316946030 * dc * axis +
+        band_20 * float3(-1.144114136696 * axis.x, 1.490712046623 * direction.y, -1.144114136696 * axis.z) +
+        1.290994524956 * float3(dot(direction, float3(-diagonal, yz, xy)),
+            dot(direction, float3(yz, 0.0, xz)), dot(direction, float3(xy, xz, diagonal))));
+    return value;
+}
+
+/** @brief VS9d28 %1814–1932 从四个矩解出原高光方向和混合比例。 */
+float scene_vertex_highlight_weight(float4 moments, float3 axis, float3 direction) {
+    const float3 projected = moments.yzw * (2.0 / 3.0);
+    const float3 normal_sh = 1.023326754570 * axis;
+    const float3 direction_sh = 1.023326754570 * float3(-direction.y, direction.z, -direction.x);
+    const float normal_integral = 1.772453904152 * moments.x + dot(projected, normal_sh);
+    const float lambert_integral = 0.282094806433 * moments.x + dot(projected, 0.488602519035 * axis);
+    const float directional_lambert = 0.250000029802 + dot(direction_sh, 0.488602519035 * axis);
+    const float directional_normal = 1.570796370506 + dot(direction_sh, normal_sh);
+    const float directional_integral = 0.886226952076 * moments.x + dot(direction_sh, projected);
+    const float product = directional_lambert * directional_lambert;
+    const float denominator = lambert_integral *
+        (1.832595705986 - 2.0 * directional_lambert * directional_normal + 4.188790321350 * product);
+    if (denominator == 0.0) {
+        return 0.0;
+    }
+    return saturate((1.832595705986 * lambert_integral - directional_integral * directional_lambert +
+        product * normal_integral - directional_normal * lambert_integral * directional_lambert) / denominator);
+}
+
+/** @brief VS9d28 %564–1813 以原 DetailMask 混合烘焙体和 CTSkyLight。 */
+SceneVertexIrradiance scene_vertex_ct_sky_irradiance(MapSkyIrradianceGpu params, float3 source, float3 n,
+    uint baked_sample, bool baked_available, float gain) {
+    const float2 eye = engine_source_position(frame.camera_exposure.xyz).xy;
+    const float distance = length(source.xy - eye);
+    const float2 extent = params.bounds.zw - params.bounds.xy;
+    const float2 xy = (source.xy - params.bounds.xy) / extent;
+    float receiver = 0.0;
+    SceneVertexIrradiance baked = (SceneVertexIrradiance)0;
+    if (baked_available) {
+        receiver = map_sky_irradiance_mask.SampleLevel(map_baked_sampler, xy, 0.0);
+        if (params.baked_volume_blend_radius != 0u) {
+            receiver = min(receiver, saturate((float(params.baked_volume_blend_radius) - distance) / 192.0));
+        }
+        if (receiver > 0.0) {
+            baked = scene_vertex_baked_irradiance(baked_sample, source, n, gain);
+        }
+    }
+
+    const float2 shifted = xy + params.depth_and_normal.z * n.xy / extent;
+    const float2 height_uv = shifted * params.height_uv.xz + params.height_uv.yw;
+    const float2 height_texel = map_sky_irradiance_height.SampleLevel(map_baked_sampler, height_uv, 0.0);
+    const float2 height = lerp(params.height_ranges.xz, params.height_ranges.yw, height_texel);
+    if (height.y <= height.x) {
+        if (baked_available && receiver == 0.0) {
+            return scene_vertex_baked_irradiance(baked_sample, source, n, gain);
+        }
+        return baked;
+    }
+    const float depth = saturate((source.z - height.x) / (height.y - height.x));
+    const bool inside = all(shifted >= 0.0) && all(shifted <= 1.0);
+    const float above = inside ? saturate(7.0 * (source.z - height.y) / (height.y - height.x)) : 0.0;
+    float3 primary = 0.0;
+    float3 secondary = 0.0;
+    if (inside && frame.map_environment_gain.w > 0.0) {
+        const uint2 index = uint2(floor(params.block_scale.zw * shifted));
+        const uint keys = all(index < uint2(params.block_scale.zw))
+            ? map_sky_irradiance_indirection.Load(int3(index, 0)) : 0xffffffffu;
+        const float2 cell = params.block_scale.xy * shifted;
+        const float slice = depth * 0.4375 + 0.03125;
+        const uint first = keys & 65535u;
+        if (receiver < 1.0 && first != 65535u) {
+            const float2 uv = scene_sky_block_uv(first, cell, params.block_extent_distance.xy);
+            primary = map_sky_irradiance_blocks.SampleLevel(map_baked_sampler, float3(uv, slice), 0.0);
+        }
+        const uint second = keys >> 16u;
+        if (second != 65535u && params.block_extent_distance.w > 0.0) {
+            const float fade = smoothstep(0.0, 1.0, (distance - params.block_extent_distance.z) /
+                params.block_extent_distance.w);
+            const float2 uv = scene_sky_block_uv(second, cell, params.block_extent_distance.xy);
+            const float3 color = map_sky_irradiance_blocks.SampleLevel(map_baked_sampler, float3(uv, slice), 0.0);
+            const float3 direction = map_sky_irradiance_blocks.SampleLevel(
+                map_baked_sampler, float3(uv, slice + 0.5), 0.0) * 2.0 - 1.0;
+            const float squared = dot(direction, direction);
+            const float response = squared > 0.0 ? max(0.0, dot(n, direction) * rsqrt(squared)) : 0.0;
+            secondary = color * (fade * response * 3.544907808304);
+        }
+    }
+
+    const float3 axis = float3(-n.y, n.z, -n.x);
+    const float3 baked_block = secondary * ((1.0 - above) * receiver * gain);
+    baked.rgb += max(0.0, baked_block * 0.282094806433);
+    baked.moments += dot(baked_block, 1.0.xxx) * float4(0.166666701436, 0.144337579608 * axis);
+    if (receiver < 1.0) {
+        // %1285–1449 先组装 RGB 的一阶向量，再使用三个颜色共用的限幅系数。
+        float4 a, b;
+        scene_sky_svd_bands(params, shifted, height_uv, depth, a, b);
+        scene_direct_world_sky_boundary(params, source.xy, a, b);
+        const float3 red = float3(a.y * params.color[0].r,
+            a.z * params.color[0].r + b.y * params.color[1].r + b.w * params.color[2].r, a.w * params.color[0].r);
+        const float3 green = float3(a.y * params.color[0].g,
+            a.z * params.color[0].g + b.y * params.color[1].g + b.w * params.color[2].g, a.w * params.color[0].g);
+        const float3 blue = float3(a.y * params.color[0].b,
+            a.z * params.color[0].b + b.y * params.color[1].b + b.w * params.color[2].b, a.w * params.color[0].b);
+        const float3 dc = a.x * params.color[0].xyz + b.x * params.color[1].xyz + b.z * params.color[2].xyz;
+        const float3 magnitude = float3(length(red), length(green), length(blue));
+        const float3 limits = select(magnitude > 0.0, dc * 0.577350258827 / (magnitude + 1e-10), 1.0);
+        const float limit = saturate(min(limits.x, min(limits.y, limits.z)));
+        float4 bands[3] = {float4(max(dc.r, 0.0) + primary.r + secondary.r, red * limit),
+            float4(max(dc.g, 0.0) + primary.g + secondary.g, green * limit),
+            float4(max(dc.b, 0.0) + primary.b + secondary.b, blue * limit)};
+        [unroll] for (uint channel = 0; channel < 3; ++channel) {
+            if (above > 0.0 && params.block_extent_distance.x > 0.0 && params.depth_and_normal.w == 1.0) {
+                bands[channel] = lerp(bands[channel], f16tof32(params.fallback[channel]), above);
+            }
+            bands[channel] *= gain;
+        }
+        const float4 combined = bands[0] + bands[1] + bands[2];
+        const float4 sky_moments = float4(
+            0.282094806433 * (0.590818047523 * combined.x + 0.767495036125 * dot(combined.yzw, axis)),
+            0.056418959051 * (4.431135177612 * combined.yzw + 2.558316946030 * combined.x * axis));
+        const float4 sh = float4(0.282094806433, 0.488602519035 * axis);
+        const float3 sky_rgb = max(0.0, float3(dot(bands[0], sh), dot(bands[1], sh), dot(bands[2], sh)));
+        baked.rgb = lerp(sky_rgb, baked.rgb, receiver);
+        baked.moments = lerp(sky_moments, baked.moments, receiver);
+    }
+    return baked;
+}
+
+/** @brief 为 World95e 原普通色通道产生可插值的逐顶点照度及高光方向。 */
+void scene_vertex_sky_irradiance(float3 world, float3 normal, uint baked_sample,
+    out float4 irradiance, out float4 highlight) {
+    irradiance = 0.0;
+    highlight = 0.0;
+    const bool sky_enabled = frame.map_environment_gain.z > 0.0;
+    const bool baked_available = scene_baked_sample_available(baked_sample);
+    if (!sky_enabled && !baked_available) {
+        return;
+    }
+    const float3 x = engine_column4(frame.model, 0).xyz;
+    const float3 y = engine_column4(frame.model, 1).xyz;
+    const float3 z = engine_column4(frame.model, 2).xyz;
+    const float3 n = normalize(float3(dot(normal, x), dot(normal, y), dot(normal, z)));
+    const float3 source = engine_source_position(world);
+    const float gain = frame.map_environment_gain.y;
+    SceneVertexIrradiance value;
+    if (sky_enabled) {
+        const MapSkyIrradianceGpu params = map_sky_irradiance[0];
+        if (params.direct_world == 0u) {
+            return;
+        }
+        value = scene_vertex_ct_sky_irradiance(params, source, n, baked_sample, baked_available, gain);
+    } else {
+        value = scene_vertex_baked_irradiance(baked_sample, source, n, gain);
+    }
+    const float4 moments = value.moments;
+    const float3 axis = float3(-n.y, n.z, -n.x);
+    const float3 direction = float3(-moments.w, -moments.y, moments.z);
+    const float squared = dot(direction, direction);
+    float3 highlight_direction = n;
+    float visibility = 1.0;
+    if (squared > 0.0) {
+        const float initial = scene_vertex_highlight_weight(moments, axis, direction * rsqrt(squared));
+        const float energy = 0.282094806433 * moments.x + (2.0 / 3.0 * 0.488602519035) * dot(moments.yzw, axis);
+        const float3 corrected = direction - (1.023326754570 * energy * initial) * n;
+        const float corrected_squared = dot(corrected, corrected);
+        if (corrected_squared > 0.0) {
+            highlight_direction = corrected * rsqrt(corrected_squared);
+            visibility = scene_vertex_highlight_weight(moments, axis, highlight_direction);
+        }
+    }
+    const float3 world_highlight = normalize(x * highlight_direction.x + y * highlight_direction.y +
+        z * highlight_direction.z);
+    irradiance = float4(value.rgb, 1.0);
+    highlight = float4(world_highlight, visibility);
+}
+#endif
+
+#ifdef QCODEX_WATER_SKY_IRRADIANCE
+/** @brief FF24 水面 %2412–3010 的零阶照度上限，保持在预览场景线性域。 */
+float scene_water_probe_irradiance_limit(float3 source, float3 n) {
+    const MapSkyIrradianceGpu params = map_sky_irradiance[0];
+    const float2 extent = params.bounds.zw - params.bounds.xy;
+    const float2 xy = (source.xy + params.depth_and_normal.z * n.xy - params.bounds.xy) / extent;
+    const float2 height_uv = xy * params.height_uv.xz + params.height_uv.yw;
+    const float2 range_texel = map_sky_irradiance_height.SampleLevel(map_baked_sampler, height_uv, 0.0);
+    const float2 height = lerp(params.height_ranges.xz, params.height_ranges.yw, range_texel);
+    const float depth = saturate((source.z - height.x) / (height.y - height.x));
+    float4 a, b;
+    scene_sky_svd_bands(params, xy, height_uv, depth, a, b);
+    scene_direct_world_sky_boundary(params, source.xy, a, b);
+    float3 dc = max(0.0, a.x * params.color[0].xyz + b.x * params.color[1].xyz + b.z * params.color[2].xyz);
+    const bool inside = all(xy >= 0.0) && all(xy <= 1.0);
+    if (inside && frame.map_environment_gain.w > 0.0) {
+        const uint2 index = uint2(floor(params.block_scale.zw * xy));
+        const uint keys = all(index < uint2(params.block_scale.zw))
+            ? map_sky_irradiance_indirection.Load(int3(index, 0)) : 0xffffffffu;
+        const float2 cell = params.block_scale.xy * xy;
+        const float slice = depth * 0.4375 + 0.03125;
+        const uint first = keys & 65535u;
+        if (first != 65535u) {
+            const float2 uv = scene_sky_block_uv(first, cell, params.block_extent_distance.xy);
+            dc += map_sky_irradiance_blocks.SampleLevel(map_baked_sampler, float3(uv, slice), 0.0);
+        }
+        const uint second = keys >> 16u;
+        if (second != 65535u) {
+            const float2 eye = engine_source_position(frame.camera_exposure.xyz).xy;
+            const float fade = smoothstep(0.0, 1.0,
+                (length(source.xy - eye) - params.block_extent_distance.z) / params.block_extent_distance.w);
+            const float2 uv = scene_sky_block_uv(second, cell, params.block_extent_distance.xy);
+            const float3 color = map_sky_irradiance_blocks.SampleLevel(map_baked_sampler, float3(uv, slice), 0.0);
+            const float3 direction = map_sky_irradiance_blocks.SampleLevel(
+                map_baked_sampler, float3(uv, slice + 0.5), 0.0) * 2.0 - 1.0;
+            const float squared = dot(direction, direction);
+            const float response = squared > 0.0 ? abs(dot(n, direction) * rsqrt(squared)) : 0.0;
+            dc += color * (fade * response * 3.544907808304);
+        }
+    }
+    if (inside && source.z > height.y && params.depth_and_normal.w == 1.0) {
+        const float above = saturate(7.0 * (source.z - height.y) / (height.y - height.x));
+        const float3 fallback = f16tof32(uint3(params.fallback[0].x, params.fallback[1].x, params.fallback[2].x));
+        dc = lerp(dc, fallback, above);
+    }
+    return dot(dc, float3(0.2126, 0.7152, 0.0722)) * 0.282094806433;
+}
+#endif
 
 /** @brief 原无屏幕遮蔽分支的方向照度，材质 AO 是可见度常量。 */
 float scene_sky_directional_irradiance(float4 bands, float3 geometric, float3 direction, float visibility) {
@@ -504,6 +881,9 @@ float3 scene_sky_irradiance(float3 world, float3 normal, float3 geometric, float
         return receiver;
     }
     const MapSkyIrradianceGpu params = map_sky_irradiance[0];
+    if (params.direct_world != 0u) {
+        return receiver;
+    }
     const float3 source = engine_source_position(world);
     const float2 extent = params.bounds.zw - params.bounds.xy;
     const float2 xy = (source.xy - params.bounds.xy) / extent;
@@ -576,18 +956,8 @@ float3 scene_sky_irradiance(float3 world, float3 normal, float3 geometric, float
         return receiver + receiver_block * receiver_weight;
     }
     const float3 g = normalize(float3(dot(geometric, x), dot(geometric, y), dot(geometric, z)));
-    const float uv_depth = depth * params.depth_and_normal.x + params.depth_and_normal.y;
-    const float3 coeff = params.coefficient_bias.xyz + params.coefficient_scale.xyz *
-        map_sky_irradiance_coefficients.SampleLevel(map_baked_sampler, float3(height_uv, uv_depth), 0.0);
-    const float2 uv = shifted * params.basis_uv.xz + params.basis_uv.yw;
-    float4 a = params.basis_bias[0];
-    float4 b = params.basis_bias[1];
-    [unroll] for (uint channel = 0; channel < 3; ++channel) {
-        const float4 even = map_sky_irradiance_basis.SampleLevel(map_baked_sampler, float3(uv, 2u * channel), 0.0);
-        const float4 odd = map_sky_irradiance_basis.SampleLevel(map_baked_sampler, float3(uv, 2u * channel + 1u), 0.0);
-        a += float4(even.x, odd.x, odd.z, even.w) * coeff[channel];
-        b += float4(even.y, odd.y, even.z, odd.w) * coeff[channel];
-    }
+    float4 a, b;
+    scene_sky_svd_bands(params, shifted, height_uv, depth, a, b);
     const float2 edge = max(source.xy - params.bounds.zw, params.bounds.xy - source.xy);
     const float bound = saturate(max(edge.x, edge.y) / 512.0);
     a = lerp(a, params.boundary[0], bound);

@@ -1,0 +1,31 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.bark_detail_surface",
+    "version": 1,
+    "name": "Bark detail surface",
+    "description": "Opaque bark with scaled base textures and an authored detail array layer",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "ray_surface": false,
+    "source": "bark_detail_surface.hlsl",
+    "vertex_entry": "bark_detail_vertex",
+    "deferred_surface": true,
+    "libs": ["placed_tangent_basis"],
+    "param": [
+      {"name": "tint", "type": "vec3f", "required": true, "default": [0.5, 0.5, 0.5]},
+      {"name": "detail_strength", "type": "f32", "required": true, "default": 0},
+      {"name": "detail_uv_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "base_uv_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "detail_layer", "type": "u32", "required": true, "default": 0}
+    ],
+    "texture": [
+      {"name": "bark_color", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "bark_normal", "required": true, "view": "native", "default": [0.5, 0.5, 1, 0],
+        "sampler_share_with": "bark_color"},
+      {"name": "bark_detail", "dimension": "d2_array", "required": true, "view": "native",
+        "default": [0.5, 0.5, 1, 0.5], "sampler_share_with": "bark_color"}
+    ]
+  }
+}

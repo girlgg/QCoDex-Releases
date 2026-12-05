@@ -964,48 +964,47 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             ff::zone::View header,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            std::optional<ff::zone::View> body;
-            if (!graph.resolve(header, 8, body, failure)) {
+            native::ComMapLightTables tables;
+            if (!native::read_com_map_light_tables(graph, header, tables, failure)) {
                 return false;
             }
-            if (!body || (body->size != 504 && body->size != 520)) {
-                failure = {"unsupported_layout", "FF25 ComMap has no verified authored light body"};
-                return false;
-            }
-            ff::ByteSpan fields;
-            if (!graph.bytes(*body, fields, failure)) {
-                return false;
-            }
-            constexpr auto stride = 280u;
-            const auto delta = static_cast<std::uint32_t>(body->size - 504);
-            const auto count_offset = 0x5cu + delta;
-            const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(count_offset, 4));
-            data.fields.push_back({count_offset, 4, "com_map_authored_light_count", std::to_string(count)});
-            if (count == 0) {
+            constexpr auto stride = native::ComMapLightTables::stride;
+            data.fields.push_back(
+                {tables.count_slot, 4, "com_map_authored_light_count", std::to_string(tables.primary.size() / stride)});
+            if (tables.primary.empty()) {
                 return true;
             }
-            std::optional<ff::zone::View> ids;
-            if (!graph.resolve(*body, 0xe8 + delta, ids, failure)) {
-                return false;
-            }
-            if (!ids || ids->size != std::uint64_t(count) * 2) {
-                failure = {"invalid_content", "FF25 ComMap light IDs differ from their declared count"};
-                return false;
-            }
-            for (const auto slot : {0x60u + delta, 0xe0u + delta}) {
-                std::optional<ff::zone::View> target;
-                if (!graph.resolve(*body, slot, target, failure)) {
-                    return false;
-                }
-                if (!target || target->size != std::uint64_t(count) * stride) {
-                    failure = {"invalid_content", "FF25 ComMap light table differs from its declared count"};
-                    return false;
-                }
-                ff::ByteSpan rows;
-                if (!graph.bytes(*target, rows, failure)) {
-                    return false;
-                }
-                data.fields.push_back(iw_fastfile::common_map_light_table_field(rows, slot, stride, 0xf7, 0x38));
+            data.fields.push_back({tables.count_slot + 4,
+                8,
+                "com_map_authored_light_row_layout",
+                std::format("stride={}, type_offset=0x{:x}, profile_offset=0x{:x}",
+                    stride, tables.type_slot(), tables.profile_slot)});
+            data.fields.push_back(iw_fastfile::common_map_light_table_field(
+                tables.primary, tables.count_slot + 4, stride, tables.type_slot(), 0x38));
+            data.fields.push_back(iw_fastfile::common_map_light_table_field(
+                tables.secondary, tables.count_slot + 0x84, stride, tables.type_slot(), 0x38));
+            for (std::size_t index = 0; index < tables.ids.size() / 2; ++index) {
+                const auto id = ff::zone::decode<std::uint16_t>(tables.ids.subspan(index * 2, 2));
+                const auto add_directional_row = [&](ff::ByteSpan table, std::uint32_t slot) {
+                    const auto row = table.subspan(index * stride, stride);
+                    if (row[tables.type_slot()] != 1) {
+                        return;
+                    }
+                    // 保留原字节与独立记录身份，避免将盘面字段解释为运行时太阳输入。
+                    data.fields.push_back({slot,
+                        8,
+                        "com_map_directional_light_row",
+                        std::format("row={}, id={}, intensity={}, flags_a8={:#010x}, e0={:#010x}, e4={:#010x}, e8={:#010x}",
+                            index,
+                            id,
+                            ff::zone::decode<float>(row.subspan(0x38, 4)),
+                            ff::zone::decode<std::uint32_t>(row.subspan(0xa8, 4)),
+                            ff::zone::decode<std::uint32_t>(row.subspan(0xe0, 4)),
+                            ff::zone::decode<std::uint32_t>(row.subspan(0xe4, 4)),
+                            ff::zone::decode<std::uint32_t>(row.subspan(0xe8, 4)))});
+                };
+                add_directional_row(tables.primary, tables.count_slot + 4);
+                add_directional_row(tables.secondary, tables.count_slot + 0x84);
             }
             return true;
         }
@@ -1233,6 +1232,76 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                 }
                 return world_reflection_probe_routes(graph, table, table_offset, data, failure, stop);
+            }
+            return true;
+        }
+
+        /** @brief 保留现版 MP 原天气主曲线的选择、作者状态和原缓存的两个曲线通道。 */
+        bool weather_primary_precipitation(const ff::PackageGraph &graph,
+            ff::zone::View state,
+            ff::ByteSpan fields,
+            std::uint32_t row,
+            asset::RecordData &data,
+            diagnostics::Failure &failure) {
+            std::optional<native::WorldPrimaryPrecipitation> source;
+            diagnostics::Failure source_failure;
+            if (!native::read_world_primary_precipitation(graph, state, fields, source, source_failure)) {
+                if (!asset::isolatable_content_error(source_failure.code) &&
+                    !source_failure.code.starts_with("dependency_index_")) {
+                    failure = std::move(source_failure);
+                    return false;
+                }
+                data.diagnostics.push_back({source_failure.code,
+                    localization::Text(std::format("FF25 weather row {} primary precipitation: ", row)) +
+                        source_failure.message});
+                return true;
+            }
+            if (!source) {
+                data.fields.push_back({0x60, 2, "world_weather_primary_precipitation",
+                    std::format("world_row={}, primary_index=0x400, source=absent", row)});
+                return true;
+            }
+            data.fields.push_back({0x60,
+                2,
+                "world_weather_primary_precipitation",
+                std::format("world_row={}, primary_index={}, bound_key=0x{:016x}, author_enabled={}, mode={}, "
+                            "selection_mask=0x{:08x}, native_query_scale={}, value_transform={}, "
+                            "channel0_knots={}, channel1_knots={}",
+                    row,
+                    source->index,
+                    source->native_key,
+                    source->author_enabled,
+                    source->mode,
+                    source->selection_mask,
+                    source->query_scale,
+                    source->value_transform,
+                    source->channels[0].size(),
+                    source->channels[1].size())});
+            for (std::size_t channel = 0; channel < source->channels.size(); ++channel) {
+                constexpr std::array interpolation_names{"linear", "step", "cubic", "cubic_segment"};
+                const auto &knots = source->channels[channel];
+                for (std::size_t index = 0; index < knots.size(); ++index) {
+                    const auto &knot = knots[index];
+                    auto value = std::format("world_row={}, channel={}, phase={}, value={}, interpolation={}",
+                        row,
+                        channel,
+                        knot.phase,
+                        knot.value,
+                        interpolation_names[static_cast<std::size_t>(knot.interpolation)]);
+                    if (knot.interpolation == asset::SceneWeatherRainInterpolation::cubic_segment) {
+                        const auto &next = knots[index + 1];
+                        const auto midpoint = (knot.phase + next.phase) * 0.5f;
+                        value += std::format(", cubic_coefficients=[{},{},{}], inverse_phase_span={}, "
+                                             "midpoint_phase={}, midpoint_sample={}",
+                            knot.polynomial[0],
+                            knot.polynomial[1],
+                            knot.polynomial[2],
+                            knot.polynomial[3],
+                            midpoint,
+                            std::clamp(knot.sample_segment(midpoint, next), 0.f, 1.f));
+                    }
+                    data.fields.push_back({0x48, 16, "world_weather_primary_precipitation_knot", std::move(value)});
+                }
             }
             return true;
         }
@@ -1527,6 +1596,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         bool describe_world_weather_projection_images(const ff::PackageGraph &graph,
             ff::zone::View rows,
             ff::ByteSpan row_bytes,
+            std::uint32_t row,
             std::uint32_t index,
             ff::ByteSpan descriptors,
             native::WorldWeatherProjectionGroup group,
@@ -1536,7 +1606,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto slot = first ? 0x60u : 0x70u;
             const auto label = first ? "first" : "second";
             constexpr auto descriptor_stride = native::WorldWeatherVolumeDescriptor::bytes;
-            const auto row = index * 224u;
             native::WorldWeatherProjectionTable table;
             diagnostics::Failure table_failure;
             if (!native::read_world_weather_projection_table(graph, rows, row, row_bytes, group, table, table_failure)) {
@@ -1595,17 +1664,121 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return true;
         }
 
+        /** @brief 记录紧凑 MP 二维页第三投影的原累计组、区域索引及有依据的白图回退。 */
+        bool describe_world_weather_rain_groups(const ff::PackageGraph &graph,
+            ff::zone::View rows,
+            ff::ByteSpan row_bytes,
+            std::uint32_t row,
+            std::uint32_t index,
+            ff::ByteSpan descriptors,
+            asset::RecordData &data,
+            diagnostics::Failure &failure) {
+            constexpr std::size_t group_stride = 40;
+            constexpr auto descriptor_stride = native::WorldWeatherVolumeDescriptor::bytes;
+            const auto group_count = ff::zone::decode<std::uint16_t>(row_bytes.subspan(0x78, 2));
+            data.fields.push_back({row + 0x78, 2, "world_weather_rain_group_count",
+                std::format("world_row={}, count={}", index, group_count)});
+            if (!group_count) {
+                return true;
+            }
+            const auto report = [&](diagnostics::Failure &source_failure, const std::string &context) {
+                if (!asset::isolatable_content_error(source_failure.code) &&
+                    !source_failure.code.starts_with("dependency_index_")) {
+                    failure = std::move(source_failure);
+                    return false;
+                }
+                data.diagnostics.push_back({source_failure.code, localization::Text(context) + source_failure.message});
+                return true;
+            };
+            std::optional<ff::zone::View> groups, indices;
+            diagnostics::Failure table_failure;
+            if (!graph.resolve(rows, row + 0x88, groups, table_failure) ||
+                !graph.resolve(rows, row + 0x80, indices, table_failure)) {
+                return report(table_failure, std::format("World weather row {} rain groups: ", index));
+            }
+            const auto volume_count = descriptors.size() / descriptor_stride;
+            if (!groups || groups->size != std::size_t(group_count) * group_stride ||
+                !indices || indices->size != volume_count * 2) {
+                data.diagnostics.push_back({"invalid_content",
+                    std::format("World weather row {} rain group tables differ from their declared extents", index)});
+                return true;
+            }
+            const auto asset_key = [](ff::ByteSpan fields) {
+                return std::format("0x{:016x}", ff::zone::decode<std::uint64_t>(fields.first(8)));
+            };
+            for (std::uint16_t group = 0; group < group_count; ++group) {
+                const auto offset = std::size_t(group) * group_stride;
+                std::optional<ff::zone::View> weather, image;
+                std::string weather_key = "absent", mode = "unknown", image_binding = "white_fallback";
+                diagnostics::Failure source_failure;
+                if (!graph.asset_field(*groups, offset, 256, weather, source_failure)) {
+                    weather_key = "unresolved";
+                    if (!report(source_failure, std::format("World weather row {} rain group {} Weather: ", index, group))) {
+                        return false;
+                    }
+                } else if (weather) {
+                    ff::ByteSpan fields;
+                    if (!graph.bytes(*weather, fields, failure)) {
+                        return false;
+                    }
+                    if (fields.size() == 168) {
+                        weather_key = asset_key(fields);
+                        mode = std::to_string(fields[0x0a]);
+                    } else {
+                        weather_key = "unsupported_layout";
+                    }
+                }
+                // 原加载器 01cedb5d–01cedb66 读取累计组 +0x18 的 Image，087a7eb0–087a7eea 选择原白图。
+                if (!graph.asset_field(*groups, offset + 0x18, ff::zone::image_kind, image, source_failure)) {
+                    image_binding = "unresolved_image";
+                    if (!report(source_failure, std::format("World weather row {} rain group {} Image: ", index, group))) {
+                        return false;
+                    }
+                } else if (image) {
+                    ff::ByteSpan fields;
+                    if (!graph.bytes(*image, fields, failure)) {
+                        return false;
+                    }
+                    image_binding = fields.size() < 8 ? "unsupported_layout" : "bound_key=" + asset_key(fields);
+                }
+                data.fields.push_back({row + 0x88, 8, "world_weather_rain_group",
+                    std::format("world_row={}, group={}, weather_key={}, mode={}, image_binding={}",
+                        index, group, weather_key, mode, image_binding)});
+            }
+            ff::ByteSpan index_bytes;
+            if (!graph.bytes(*indices, index_bytes, failure)) {
+                return false;
+            }
+            for (std::size_t volume = 0; volume < volume_count; ++volume) {
+                const auto group = ff::zone::decode<std::uint16_t>(index_bytes.subspan(volume * 2, 2));
+                const auto fields = descriptors.subspan(volume * descriptor_stride, descriptor_stride);
+                const auto number = [&](std::size_t offset) {
+                    return ff::zone::decode<float>(fields.subspan(offset, 4));
+                };
+                const auto selection = group == 0xffff ? "white_fallback" :
+                    group < group_count ? "group" : "index_out_of_range";
+                // CS8F06 %195–%233 使用描述符 +0x88/+0x90/+0x98/+0xa0 的原第三投影参数。
+                data.fields.push_back({row + 0x80, 8, "world_weather_volume_rain_projection",
+                    std::format("world_row={}, volume={}, group={}, selection={}, extent=[{},{}], "
+                                "scale=[{},{}], offset=[{},{}], border_r={}",
+                        index, volume, group, selection, number(0x88), number(0x8c), number(0x90), number(0x94),
+                        number(0x98), number(0x9c), number(0xa0))});
+            }
+            return true;
+        }
+
         /** @brief 核验 World 天气体计数及由原加载器按此计数读取的并行数组。 */
         bool world_weather_volume_arrays(const ff::PackageGraph &graph,
             ff::zone::View rows,
             ff::ByteSpan bytes,
             std::uint32_t index,
+            std::uint32_t row_bytes,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            const auto row = index * 224u;
+            const auto row = index * row_bytes;
             // MP 08a331e7、SP 0889f270 和 088a05ee 均读取活动天气行的该计数。
             // body_1e402c0 为七个并行数组使用同一原始计数。
-            const auto count = native::world_weather_volume_count(bytes.subspan(row, 224));
+            const auto count = native::world_weather_volume_count(bytes.subspan(row, row_bytes));
             data.fields.push_back(
                 {row + 0x20, 2, "world_weather_volume_count", std::format("world_row={}, count={}", index, count)});
             constexpr std::array tables{std::pair{0x28u, 64u},
@@ -1658,10 +1831,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     describe_world_weather_volume_records(
                         records, index, offset, static_cast<std::uint32_t>(actual_stride), data);
                     if (slot == 0x28 &&
-                        (!describe_world_weather_projection_images(graph, rows, bytes.subspan(row, 224), index,
+                        (!describe_world_weather_projection_images(graph, rows, bytes.subspan(row, row_bytes), row, index,
                              records, native::WorldWeatherProjectionGroup::first, data, failure) ||
-                            !describe_world_weather_projection_images(graph, rows, bytes.subspan(row, 224), index,
-                                records, native::WorldWeatherProjectionGroup::second, data, failure))) {
+                            !describe_world_weather_projection_images(graph, rows, bytes.subspan(row, row_bytes), row, index,
+                                records, native::WorldWeatherProjectionGroup::second, data, failure) ||
+                            (row_bytes == 240 &&
+                                !describe_world_weather_rain_groups(
+                                    graph, rows, bytes.subspan(row, row_bytes), row, index, records, data, failure)))) {
                         return false;
                     }
                 }
@@ -2054,19 +2230,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*rows, bytes, failure)) {
                 return false;
             }
+            const auto row_bytes = static_cast<std::uint32_t>(rows->size / count);
             for (std::uint32_t index = 0; index < count; ++index) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (!world_weather_volume_arrays(graph, *rows, bytes, index, data, failure)) {
+                if (!world_weather_volume_arrays(graph, *rows, bytes, index, row_bytes, data, failure)) {
                     return false;
                 }
                 for (const auto &[offset, kind, role] : {std::tuple{8u, 257u, "world_weather_state"},
                          std::tuple{16u, 256u, "world_weather_configuration"},
-                         std::tuple{208u, 140u, "world_weather_cloud"},
-                         std::tuple{216u, 140u, "world_weather_cloud_override"}}) {
-                    const auto slot = std::size_t(index) * 224 + offset;
+                         std::tuple{row_bytes - 16, 140u, "world_weather_cloud"},
+                         std::tuple{row_bytes - 8, 140u, "world_weather_cloud_override"}}) {
+                    const auto slot = std::size_t(index) * row_bytes + offset;
                     const auto token = ff::zone::decode<std::uint64_t>(bytes.subspan(slot, 8));
                     std::optional<ff::zone::View> bound;
                     diagnostics::Failure source_failure;
@@ -2090,19 +2267,25 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             ? "unsupported_layout"
                             : std::format("bound_key=0x{:016x}", ff::zone::decode<std::uint64_t>(fields.first(8)));
                         if (kind == 257) {
-                            if (const auto clock = native::world_weather_clock(fields)) {
-                                data.fields.push_back({0x38,
+                            std::optional<native::WorldWeatherClockSource> clock;
+                            if (!native::world_weather_clock(graph, *bound, fields, clock, failure)) {
+                                return false;
+                            }
+                            if (clock) {
+                                data.fields.push_back({clock->minutes_slot,
                                     4,
                                     "world_weather_state_clock_duration",
                                     std::format("world_row={}, minutes={}, milliseconds={}",
                                         index,
                                         clock->minutes,
                                         clock->milliseconds)});
-                                data.fields.push_back({0x44,
+                                data.fields.push_back({clock->end_policy_slot,
                                     1,
                                     "world_weather_state_clock_end",
                                     std::format("world_row={}, policy={}", index, clock->end_policy)});
-                                if (!weather_state_interval_declarations(
+                                if ((clock->compact_mp && !weather_primary_precipitation(
+                                        graph, *bound, fields, index, data, failure)) ||
+                                    !weather_state_interval_declarations(
                                         graph, *bound, fields, index, data, failure, stop) ||
                                     !weather_state_secondary_declarations(
                                         graph, *bound, fields, index, data, failure, stop) ||
@@ -2111,9 +2294,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 }
                             }
                         }
-                        if (kind == 256 && (fields.size() == 176 || fields.size() == 184)) {
-                            const bool enabled = fields[8] == 1;
+                        const bool legacy_surface = kind == 256 && (fields.size() == 176 || fields.size() == 184);
+                        const bool weather_surface = legacy_surface || (kind == 256 && fields.size() == 168);
+                        const bool enabled = weather_surface && fields[8] == 1;
+                        if (weather_surface) {
                             state += enabled ? ", surface_enabled" : ", surface_disabled";
+                            data.fields.push_back({8,
+                                1,
+                                "world_weather_surface_author_enable",
+                                std::format("world_row={}, authored={}, enabled={}", index, fields[8], enabled)});
+                            const auto offset = legacy_surface ? 0x14u : 0x10u;
+                            const auto wetness = ff::zone::decode<float>(fields.subspan(offset, 4));
+                            data.fields.push_back({offset,
+                                4,
+                                "world_weather_surface_base_wetness",
+                                std::format("world_row={}, authored={}, enabled={}", index, wetness, enabled)});
+                        }
+                        if (legacy_surface) {
                             // MP 08a328ba–08a328e2 / SP 0889e945–0889e96d：
                             // 原配置的两个空间层强度分别写入活动帧 +0x38c8 和 +0x38d0。
                             for (const auto &[offset, role] : {

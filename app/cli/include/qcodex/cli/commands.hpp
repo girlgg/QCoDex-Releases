@@ -100,6 +100,7 @@ namespace qcodex::cli {
         std::filesystem::path configuration, selection, document, capture_settings, animation_document;
         asset::AnimPlaybackMode render_animation_mode = asset::AnimPlaybackMode::lerp_to_target;
         std::uint32_t max_edge = 1024, window_bytes = 64000;
+        std::string data_path;
         bool inspect_materials = false, validation = false;
     };
     using ExportArguments = application::ExportOptions;

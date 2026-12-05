@@ -100,7 +100,9 @@ float map_area_lobe(bool rectangle, float3 center, float3 u, float3 v,
 }
 
 /** @brief 用原始面形、光度、远近衰减及 LTC 漫反射和镜面两层计算直接响应。 */
-float3 map_area_direct_lighting(float3 position, float3 normal, float3 view, MaterialSurfaceResponse surface) {
+float3 map_area_direct_lighting(float3 position, float3 normal, float3 view, MaterialSurfaceResponse surface,
+    out float3 diffuse_coefficient) {
+    diffuse_coefficient = 0.0;
     if (frame.map_environment.y == 0.0) {
         return 0.0;
     }
@@ -147,18 +149,29 @@ float3 map_area_direct_lighting(float3 position, float3 normal, float3 view, Mat
             if (light.half_bitangent.w != 0.0) {
                 specular = map_area_lobe(rectangle, source_center, u, v, tangent, bitangent, normal, specular_matrix);
             }
-            color += (surface.diffuse * (diffuse * integrated.b) + specular_color * specular) *
+            const float diffuse_factor = diffuse * integrated.b;
+            color += (surface.diffuse * diffuse_factor + specular_color * specular) *
                 light.radiance.xyz * (PI * attenuation * attenuation);
+            diffuse_coefficient += diffuse_factor * light.radiance.xyz * (PI * attenuation * attenuation);
         }
     }
     return color;
 }
 
-float3 material_surface_lighting(float3 position,float3 view,MaterialSurfaceResponse a){
-    float3 n=normalize(a.normal),lit=a.emission;
-    for(uint i=0;i<frame.light_count.x;++i){LightGpu light=lights[i];float3 l;float attenuation;
-        scene_light_sample(light,position,l,attenuation);
-        lit+=material_surface_brdf(n,view,l,a)*light.radiance.xyz*attenuation;
+/** @brief 同时计算标准表面光照及其对线性基础色的实际漫反射系数。 */
+float3 material_surface_lighting(float3 position, float3 view, MaterialSurfaceResponse a,
+    out float3 diffuse_coefficient) {
+    float3 n = normalize(a.normal);
+    float3 lit = a.emission;
+    diffuse_coefficient = 0.0;
+    for (uint i = 0u; i < frame.light_count.x; ++i) {
+        LightGpu light = lights[i];
+        float3 direction, light_diffuse, non_diffuse;
+        float attenuation;
+        scene_light_sample(light, position, direction, attenuation);
+        lit += material_surface_brdf(n, view, direction, a, -1.0, light_diffuse, non_diffuse) *
+            light.radiance.xyz * attenuation;
+        diffuse_coefficient += light_diffuse * light.radiance.xyz * attenuation;
     }
     const uint map_spot_count = scene_map_spot_light_count();
     for (uint i = 0u; i < map_spot_count; ++i) {
@@ -167,14 +180,25 @@ float3 material_surface_lighting(float3 position,float3 view,MaterialSurfaceResp
         float attenuation, projected_cosine;
         scene_map_spot_light_sample(light, position, n, direction, attenuation, projected_cosine);
         if (attenuation > 0.0) {
-            lit += material_surface_brdf(n, view, direction, a, projected_cosine) *
+            float3 light_diffuse, non_diffuse;
+            lit += material_surface_brdf(n, view, direction, a, projected_cosine, light_diffuse, non_diffuse) *
                 light.radiance_cone_offset.xyz * attenuation;
+            diffuse_coefficient += light_diffuse * light.radiance_cone_offset.xyz * attenuation;
         }
     }
-    lit += map_area_direct_lighting(position, n, view, a);
-    if(frame.environment.y>0.0){
-        float3 specular=scene_specular_environment(reflect(-view,n),a.roughness);
-        lit+=(sh_irradiance(n)*a.diffuse*a.occlusion+specular*a.f0)*frame.environment.y;
+    float3 area_diffuse;
+    lit += map_area_direct_lighting(position, n, view, a, area_diffuse);
+    diffuse_coefficient += area_diffuse;
+    if (frame.environment.y > 0.0) {
+        float3 specular = scene_specular_environment(reflect(-view, n), a.roughness);
+        float3 irradiance = sh_irradiance(n);
+        lit += (irradiance * a.diffuse * a.occlusion + specular * a.f0) * frame.environment.y;
+        diffuse_coefficient += irradiance * a.occlusion * frame.environment.y;
     }
     return lit;
+}
+
+float3 material_surface_lighting(float3 position, float3 view, MaterialSurfaceResponse a) {
+    float3 diffuse_coefficient;
+    return material_surface_lighting(position, view, a, diffuse_coefficient);
 }

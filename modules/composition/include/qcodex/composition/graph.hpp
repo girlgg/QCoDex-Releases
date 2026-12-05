@@ -17,7 +17,8 @@ namespace qcodex::composition {
         weapon_left,
         weapon_right,
         attachment,
-        camo
+        camo,
+        auxiliary
     };
     /**
      * @brief 骨骼映射、挂点或手部关系的边类型。
@@ -26,6 +27,12 @@ namespace qcodex::composition {
         bone_remap,
         mount,
         hand
+    };
+    /// @brief 节点在拼装交付中的职责。骨架锚点和定义留在关系文件中。
+    enum class GraphRole {
+        geometry,
+        skeleton_anchor,
+        definition
     };
     /**
      * @brief 部件节点的引用、解析状态及来源资产标识。
@@ -42,6 +49,7 @@ namespace qcodex::composition {
         std::optional<asset::BoneTransform> placement;
         /// @brief 来源骨索引至 weapon_skeleton 骨索引的完整映射；未完成绑定时为空。
         std::vector<std::uint32_t> bone_map;
+        GraphRole role = GraphRole::geometry;
     };
     /** @brief 组合武器的骨骼层级与绑定基准，不替代各部件来源中的变形程序或私有载荷。 */
     struct GraphSkeleton {
@@ -155,6 +163,8 @@ namespace qcodex::composition {
         std::vector<asset::AssetRef> roots;
         /// @brief 仅在所有武器部件均已完成原生挂接和绑定核验时发布。
         std::optional<GraphSkeleton> weapon_skeleton;
+        /// @brief 角色部件骨骼映射所引用的已组装参考骨架。
+        std::optional<GraphSkeleton> character_skeleton;
         bool verify(diagnostics::Failure &operation_failure) const {
             for (const auto &lease : input_leases) {
                 if (!lease->verify(operation_failure)) {

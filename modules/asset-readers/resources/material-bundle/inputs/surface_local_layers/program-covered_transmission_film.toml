@@ -357,7 +357,7 @@ array_layers = 1
 required = true
 
 [[data.local_operands]]
-operand = "transmission_log"
+operand = "transmission_nonnegative_log"
 scope = "base"
 
 [[data.local_operands]]
@@ -370,12 +370,11 @@ thickness = "always_sampled"
 mfp = "unconsumed"
 back = "ready"
 
-# Own full f107 actually reads these two current code images in the PS texture namespace.
+# The selected pass owns the original energy image, and the active film owns its LUT.
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["499d04825f1e27ea"]
 view = "linear"
 required = true
 
@@ -383,6 +382,6 @@ required = true
 slot = "native_thin_film"
 resource = 36
 source_profile = "code_images_36"
-shader_keys = ["499d04825f1e27ea"]
 view = "native"
 required = true
+when = {resource=85,word=0,bits_set=0x8000}

@@ -69,6 +69,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
 
             return true;
         }
+        bool typed_row_references(Context &c, View v, diagnostics::Failure &operation_failure) {
+            if (!c.asset_pointer(v, 0, 86, 0x1e36960, operation_failure)) {
+                return false;
+            }
+
+            return c.asset_pointer(v, 8, 136, 0x1e411b0, operation_failure);
+        }
         bool typed_row(Context &c, View v, diagnostics::Failure &operation_failure) {
             if (!remap(c, v, 0x10, operation_failure)) {
                 return false;
@@ -78,24 +85,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 return false;
             }
 
-            if (!c.asset_pointer(v, 0, 86, 0x1e36960, operation_failure)) {
-                return false;
-            }
-
-            return c.asset_pointer(v, 8, 136, 0x1e411b0, operation_failure);
+            return typed_row_references(c, v, operation_failure);
         }
     } // namespace
 
     bool body_compact_attachment(Context &c, View root, diagnostics::Failure &operation_failure) {
-        const bool current = root.size == 0x6f0;
+        const bool root1784 = root.size == 0x6f8;
+        const bool compact_root = root1784 || root.size == 0x6f0;
         const bool inline_scalars = root.size == 0x9f8;
-        // 当前 0x6f0 根按原生字段段分别移动；计数区独立移动，保留 0x220 字节引用块。
+        // MP 读取器 0x1db5b10 的 0x6f8 根保留 0x220 字节引用块，字段尾和计数区分别移动。
         // The inline 0x220-byte block replaces an eight-byte reference. The
         // later scalar/count span is independently shorter; it is not padding.
         const auto field = [&](std::size_t at) {
-            if (current) {
+            if (compact_root) {
                 if (at >= 0x578) {
-                    return at - 0x100;
+                    return at - (root1784 ? 0x110 : 0x100);
                 }
                 if (at >= 0x310) {
                     return at - 0x108;
@@ -107,7 +111,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
             return inline_scalars && at >= 0x410 ? at + 0x218 : at;
         };
         const auto count_field = [&](std::size_t at) {
-            return current ? at - 0xfc : !inline_scalars ? at : at + (at >= 0x7d7 ? 0x20b : 0x20c);
+            if (compact_root) {
+                return at - (root1784 ? 0xf8 : 0xfc);
+            }
+            return inline_scalars ? at + (at >= 0x7d7 ? 0x20b : 0x20c) : at;
         };
         const auto pointer = [&](std::size_t at,
                                  std::uint32_t kind,
@@ -256,7 +263,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 return false;
             }
 
-            if (!block(c, root, field(0x400), 1, 0x4c0, true, 0x1f73860, operation_failure, remap_block)) {
+            if (!block(c,
+                    root,
+                    field(0x400),
+                    1,
+                    0x4c0,
+                    true,
+                    0x1f73860,
+                    operation_failure,
+                    root1784 ? Child{} : Child{remap_block})) {
                 return false;
             }
 
@@ -276,11 +291,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                     root,
                     field(0x410),
                     38,
-                    current ? 0x138 : 0x130,
+                    compact_root ? 0x138 : 0x130,
                     true,
                     0x1f73860,
                     operation_failure,
-                    typed_row)) {
+                    root1784 ? typed_row_references : typed_row)) {
                 return false;
             }
 
@@ -323,7 +338,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::weapon {
                 16,
                 false,
                 0x1e4a860,
-                inline_scalars ? inline_scalar_attachment_union_row : compact_attachment_union_row,
+                [inline_scalars, root1784](Context &c, View v, diagnostics::Failure &failure) {
+                if (inline_scalars) {
+                    return inline_scalar_attachment_union_row(c, v, failure);
+                }
+                return compact_attachment_union_row(c, v, root1784, failure);
+            },
                 operation_failure);
         }, validation_failure)) {
             operation_failure = validation_failure;

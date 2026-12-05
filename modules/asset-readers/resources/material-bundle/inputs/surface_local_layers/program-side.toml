@@ -7,7 +7,7 @@ adapter_revision = "material-inputs-1"
 [data]
 geometry = "primary"
 colors = "argb"
-layer_capacity = 3
+layer_capacity = 4
 layer_count_param = "layer_count"
 layer_activation = "execution_enabled"
 layer_execution_bit = 12
@@ -347,6 +347,62 @@ dimension = "d2"
 array_layers = 1
 required = true
 when = {resource=108,word=2,bits_any=0xFFFF0000}
+
+[data.words.l3_words]
+resource = 118
+layer = 3
+lanes = 4
+
+[data.words.l3_r86]
+resource = 119
+layer = 3
+lanes = 4
+
+[data.words.l3_r87]
+resource = 120
+layer = 3
+lanes = 4
+
+[data.words.l3_r88]
+resource = 121
+layer = 3
+lanes = 4
+
+[data.words.l3_r89]
+resource = 122
+layer = 3
+lanes = 4
+
+[data.words.l3_r90]
+resource = 123
+layer = 3
+lanes = 4
+
+[data.words.l3_r93]
+resource = 126
+layer = 3
+lanes = 4
+
+[[data.local_images]]
+slot = "l3_normal"
+resource = 120
+layer = 3
+role = "normal"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+
+[[data.local_images]]
+slot = "l3_gate"
+resource = 129
+layer = 3
+role = "gate"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+validate_before_activation = true
 
 [[data.globals]]
 slot = "native_brdf_energy"

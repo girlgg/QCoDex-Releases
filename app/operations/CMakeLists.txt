@@ -31,5 +31,6 @@ target_link_libraries(qcodex_application_operations
         QCoDex::Materials QCoDex::Crypto QCoDex::Vulkan QCoDex::Render QCoDex::AssetReaders)
 set_target_properties(qcodex_application_operations PROPERTIES AUTOMOC OFF AUTOUIC OFF)
 
-target_sources(qcodex_application_operations PRIVATE src/download_configuration.cpp)
+target_sources(qcodex_application_operations PRIVATE src/download_configuration.cpp src/releases.cpp)
 target_link_libraries(qcodex_application_operations PUBLIC QCoDex::Settings QCoDex::HttpRequest)
+target_link_libraries(qcodex_application_operations PRIVATE QCoDex::PortableUpdate QCoDex::FileDigests)

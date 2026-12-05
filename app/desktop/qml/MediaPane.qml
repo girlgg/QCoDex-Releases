@@ -14,6 +14,8 @@ Item {
     readonly property var info: controller ? controller.imageInfo : ({})
     readonly property int availableChannels: info.channels || 0
     readonly property bool busy: controller && controller.imageReading
+    readonly property bool retainedTexture: !!(controller && controller.inspectionImage)
+    readonly property var retainedMips: retainedTexture ? (info.mips || []) : []
     readonly property bool volume: info.slice !== undefined
     readonly property string planeLabel: L10n.text(volume ? qsTrId("message.media-previewer.image_depth_slice") : qsTrId("message.media-previewer.image_layer_or_face"))
     property bool fitMode: true
@@ -25,6 +27,11 @@ Item {
     signal originalAssetRequested()
     function volumeDepth(mip) { return Math.max(1, Math.floor(root.info.depth / Math.pow(2, mip))) }
     function selectImagePlane(field, value) {
+        if (root.retainedTexture) {
+            root.controller.materialInspector.inspectImagePlane(field === "mip" ? value : root.info.mip,
+                                                                 field === "mip" ? -1 : value)
+            return
+        }
         const parameters = root.controller.previewParameters
         if (field === "mip" && root.volume && parameters.values.slice != null && parameters.values.slice >= root.volumeDepth(value))
             parameters.setText("slice", String(root.volumeDepth(value) - 1))
@@ -187,11 +194,12 @@ Item {
                 Label { text: root.info.formatName || ""; color: Theme.foreground }
             }
             RowLayout {
-                visible: !!root.info.mipSelectable && root.info.mips > 1
+                visible: root.retainedTexture ? root.retainedMips.length > 1 : !!root.info.mipSelectable && root.info.mips > 1
                 Layout.fillWidth: true
                 Label { text: L10n.text(qsTrId("ui.MediaPane.image_mip_level")); color: Theme.secondary; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                 UiSpinBox {
                     objectName: "imageMipLevel"
+                    visible: !root.retainedTexture
                     from: 0
                     to: Math.max(0, (root.info.mips || 1) - 1)
                     value: root.info.mip || 0
@@ -199,6 +207,15 @@ Item {
                     enabled: !root.busy
                     Accessible.name: L10n.text(qsTrId("ui.MediaPane.image_mip_level"))
                     onValueModified: root.selectImagePlane("mip", value)
+                }
+                UiComboBox {
+                    objectName: "retainedImageMipLevel"
+                    visible: root.retainedTexture
+                    model: root.retainedMips.map(String)
+                    currentIndex: root.retainedTexture ? root.retainedMips.indexOf(root.info.mip) : -1
+                    enabled: !root.busy
+                    Accessible.name: L10n.text(qsTrId("ui.MediaPane.image_mip_level"))
+                    onActivated: index => root.selectImagePlane("mip", root.retainedMips[index])
                 }
             }
             RowLayout {
@@ -219,7 +236,7 @@ Item {
             Label {
                 visible: text.length > 0
                 Layout.fillWidth: true
-                text: L10n.text(root.controller ? root.controller.imageError : "")
+                text: L10n.text(root.info.error || (root.controller ? root.controller.imageError : ""))
                 color: Theme.error
                 wrapMode: Text.WrapAnywhere
             }

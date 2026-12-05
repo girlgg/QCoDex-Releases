@@ -19,6 +19,7 @@ namespace qcodex::application {
         std::optional<AssetReferenceDescription> asset;
         std::optional<asset::BoneTransform> placement;
         std::vector<std::uint32_t> bone_map;
+        std::string role;
     };
     /// @brief 已声明的组装关系及原始挂点哈希。
     struct CompositionEdge {
@@ -66,6 +67,7 @@ namespace qcodex::application {
         std::vector<CompositionDiagnostic> diagnostics;
         std::vector<AssetReferenceDescription> roots;
         std::optional<composition::GraphSkeleton> weapon_skeleton;
+        std::optional<composition::GraphSkeleton> character_skeleton;
     };
     /// @brief 核验快照 lease 并生成普通组装呈现数据，成功才发布输出。
     bool describe_composition(const composition::GraphSnapshot &, CompositionDescription &, diagnostics::Failure &);

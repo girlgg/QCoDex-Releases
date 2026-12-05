@@ -45,7 +45,7 @@ namespace qcodex::desktop {
         QVariant headerData(int, Qt::Orientation, int role) const override;
         QHash<int, QByteArray> roleNames() const override;
 
-        /// @brief 展开字段或进入当前资产中的结构、表格和源内目标。
+        /// @brief 展开结构或打开已绑定的源内、源外目标。
         Q_INVOKABLE void activate(int row, int column);
         /// @brief 切换同一结构内的展示内容，保持当前来源与祖先。
         Q_INVOKABLE void selectPresentation(int selection);
@@ -76,6 +76,8 @@ namespace qcodex::desktop {
         void ancestorOpened(int level, const QPoint &cell, bool reveal);
         /// @brief 源内链接进入目标表后，选中并定位到解析出的表格单元。
         void linkedCellOpened(const QPoint &cell);
+        /// @brief 源租约核验后请求预览字段绑定的完整资产发生项。
+        void referencedAssetRequested(const qcodex::asset::AssetRef &asset);
         /// @brief 切换原始资产时重置当前视图的导航状态。
         void sourceChanged();
         /// @brief 按需读取当前资产的字段失败。

@@ -31,6 +31,8 @@ namespace qcodex::desktop {
         ~ReferenceController() override;
         void set_installation(std::optional<source::SourceContext>);
         void open(const asset::AssetRef &);
+        /// @brief 在后台复核已绑定的资产发生项，再进入普通预览入口。
+        void preview_asset(const asset::AssetRef &);
         void suspend();
         void resume();
         int depth() const {

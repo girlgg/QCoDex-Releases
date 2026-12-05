@@ -550,16 +550,22 @@ namespace qcodex::render {
         bindings.push_back({0, 89, prefix + "/classified-weather-volumes"});
         bindings.push_back({0, 90, prefix + "/classified-weather-masks"});
         bindings.push_back({0, 91, prefix +
-            (weather && has_weather_depth ? "/map-weather-depth" : "/classified-weather-noise")});
+            (has_weather_depth ? "/map-weather-depth" : "/classified-weather-noise")});
         bindings.push_back({0, 92, prefix + "/classified-weather-region-params"});
         bindings.push_back({0, 93, prefix + "/classified-weather-sparse"});
+        bindings.push_back({0, 94, map_regional_rain_resource(prefix)});
     }
 
-    void bind_map_reflection(std::vector<PassBinding> &bindings, const std::string &prefix) {
+    void bind_map_reflection(
+        std::vector<PassBinding> &bindings, const std::string &prefix) {
         bindings.push_back({0, 69, prefix + "/map-reflection-probes"});
         bindings.push_back({0, 70, prefix + "/map-reflection-octahedra"});
         bindings.push_back({0, 71, prefix + "/map-reflection-ggx"});
         bindings.push_back({0, 72, prefix + "/map-reflection-sampler"});
+    }
+
+    std::string map_regional_rain_resource(const std::string &prefix) {
+        return prefix + "/regional-rain-volumes";
     }
 
     std::string map_sky_irradiance_parameters_resource(const std::string &prefix) {
@@ -637,19 +643,24 @@ namespace qcodex::render {
             !frame.map_reflection_lighting);
         const auto octahedra_id = prefix + "/map-reflection-octahedra";
         const auto ggx_id = prefix + "/map-reflection-ggx";
+        const vulkan::ImageDescription reflection_black{
+            {1, 1}, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
         if (frame.map_reflection_lighting) {
             auto octahedra = frame.map_reflection_lighting->octahedra;
-            auto ggx = frame.map_reflection_lighting->ggx;
             octahedra.id = octahedra_id;
-            ggx.id = ggx_id;
             plan.resources.push_back(std::move(octahedra));
+        } else {
+            auto black_array = reflection_black;
+            black_array.array_view = true;
+            plan.resources.push_back({octahedra_id, PassImage{black_array, {{0, 0, 1, std::vector<std::byte>(8)}}}, true});
+        }
+        if (frame.map_reflection_lighting && frame.map_reflection_lighting->surface_ggx) {
+            auto ggx = *frame.map_reflection_lighting->surface_ggx;
+            ggx.id = ggx_id;
             plan.resources.push_back(std::move(ggx));
         } else {
-            vulkan::ImageDescription black{
-                {1, 1}, VK_FORMAT_R16G16B16A16_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
-            plan.resources.push_back({ggx_id, PassImage{black, {{0, 0, 1, std::vector<std::byte>(8)}}}, true});
-            black.array_view = true;
-            plan.resources.push_back({octahedra_id, PassImage{black, {{0, 0, 1, std::vector<std::byte>(8)}}}, true});
+            plan.resources.push_back(
+                {ggx_id, PassImage{reflection_black, {{0, 0, 1, std::vector<std::byte>(8)}}}, true});
         }
         VkSamplerCreateInfo reflection_sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         reflection_sampler.minFilter = reflection_sampler.magFilter = VK_FILTER_LINEAR;
@@ -876,14 +887,121 @@ namespace qcodex::render {
                     VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                     bytes(std::span(transmission.layers)),
                     true);
+                if (frame.water_static_sun_shadow_reference()) {
+                    auto shadow = *transmission.static_sun_depth;
+                    shadow.id = prefix + "/" + shadow.id;
+                    plan.resources.push_back(std::move(shadow));
+                    if (frame.water_moment_sun_shadow_reference()) {
+                        const auto edge = frame.map_water_moment_sun_edge;
+                        constexpr std::uint32_t layers = 4;
+                        vulkan::ImageDescription image{{edge, edge},
+                            VK_FORMAT_R16G16B16A16_UNORM,
+                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                        image.array_layers = layers;
+                        image.array_view = true;
+                        const auto moments = prefix + "/water-static-sun-moments";
+                        const auto history = frame.map_water_moment_sun_history;
+                        plan.resources.push_back({moments,
+                            PassImage{image, {}},
+                            false,
+                            history ? ResourceLifetime::view_history : ResourceLifetime::frame});
+                        const auto compute = source(FrameShader::map_water_sun_moments, "map-water-sun-moments.hlsl");
+                        std::vector<PassBinding> bindings{{0, 0, prefix + "/frame"},
+                            {0, 10, prefix + "/water-static-sun-depth"},
+                            {0, 11, moments}};
+                        if (history) {
+                            const auto centers = prefix + "/water-static-sun-centers";
+                            const auto sequences = prefix + "/water-static-sun-sequences";
+                            vulkan::ImageDescription center_image{{layers, 1},
+                                VK_FORMAT_R32G32B32A32_SINT,
+                                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                            vulkan::ImageDescription sequence_image{{edge / 8, edge / 8},
+                                VK_FORMAT_R32_UINT,
+                                VK_IMAGE_USAGE_STORAGE_BIT};
+                            sequence_image.array_layers = layers;
+                            sequence_image.array_view = true;
+                            plan.resources.push_back(
+                                {centers, PassImage{center_image, {}}, false, ResourceLifetime::view_history});
+                            plan.resources.push_back(
+                                {sequences, PassImage{sequence_image, {}}, false, ResourceLifetime::view_history});
+                            plan.passes.push_back({prefix + "/water-update-sun-centers",
+                                PassCompute{compute,
+                                    "cs_water_sun_moment_centers",
+                                    {1, 1, 1},
+                                    {{0, 0, prefix + "/frame"},
+                                        {0, 10, prefix + "/water-static-sun-depth"},
+                                        {0, 12, centers}}}});
+                            bindings.push_back({0, 12, centers});
+                            bindings.push_back({0, 13, sequences});
+                        }
+                        plan.passes.push_back({prefix + "/water-generate-sun-moments",
+                            PassCompute{compute,
+                                history ? "cs_water_update_sun_moments" : "cs_water_sun_moments",
+                                {edge / 8, edge / 8, layers},
+                                std::move(bindings)}});
+                    }
+                }
                 if (frame.water_wave_reference()) {
                     buffer(plan,
                         prefix + "/water-waves",
                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                         bytes(std::span(transmission.waves)),
                         true);
-                    const std::array<float, 4> wave_frame{frame.map_water_wave_time, 0, 0, 0};
+                    const std::array<float, 4> source_time{
+                        frame.map_water_wave_time,
+                        frame.water_vertex_foam_reference() ? 1.0f : 0.0f,
+                        static_cast<float>(transmission.depth_reference_extent),
+                        0.0f};
+                    const auto &shore = transmission.wave_shore_scale_bias;
+                    const std::array wave_frame{source_time, std::array<float, 4>{shore[0], shore[1], 0, 0}};
                     buffer(plan, prefix + "/water-wave-frame", VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, bytes(wave_frame));
+                    if (!transmission.wave_shore_segments.empty()) {
+                        buffer(plan, prefix + "/water-wave-shore", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                            bytes(std::span(transmission.wave_shore_segments)), true);
+                    }
+                    for (auto depth : transmission.wave_depths) {
+                        depth.id = prefix + "/" + depth.id;
+                        plan.resources.push_back(std::move(depth));
+                    }
+                }
+                if ((frame.water_wave_reference() || frame.water_local_foam_reference()) && transmission.depths) {
+                    auto depth = *transmission.depths;
+                    depth.id = prefix + "/" + depth.id;
+                    plan.resources.push_back(std::move(depth));
+                }
+                if ((frame.water_vertex_foam_reference() || frame.water_local_foam_reference()) && transmission.foam_colors) {
+                    auto foam_colors = *transmission.foam_colors;
+                    foam_colors.id = prefix + "/water-foam-colors";
+                    plan.resources.push_back(std::move(foam_colors));
+                }
+                if (frame.water_local_foam_reference()) {
+                    const auto &local = *transmission.local_foam;
+                    auto phase = local.phase;
+                    phase.id = prefix + "/water-foam-phase";
+                    plan.resources.push_back(std::move(phase));
+                    for (auto atlas : local.masks) {
+                        atlas.id = prefix + "/" + atlas.id;
+                        plan.resources.push_back(std::move(atlas));
+                    }
+                    if (frame.water_local_foam_detail_reference()) {
+                        for (auto atlas : local.details) {
+                            atlas.id = prefix + "/" + atlas.id;
+                            plan.resources.push_back(std::move(atlas));
+                        }
+                    }
+                    for (const auto *map : {&local.directions, &local.flows}) {
+                        if (*map) {
+                            auto texture = **map;
+                            texture.id = prefix + "/" + texture.id;
+                            plan.resources.push_back(std::move(texture));
+                        }
+                    }
+                    buffer(plan, prefix + "/water-local-foam-profiles", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                        bytes(std::span(local.profiles)), true);
+                    buffer(plan, prefix + "/water-local-foam-tiles", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                        bytes(std::span(local.tiles)), true);
+                    const std::array<float, 4> parameters{frame.map_water_wave_time, local.tile_extent, local.flow_scale, 0.0f};
+                    buffer(plan, prefix + "/water-local-foam-frame", VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, bytes(parameters));
                 }
                 if (frame.water_hg_phase_reference()) {
                     auto phase = *transmission.hg_phase;
@@ -894,6 +1012,18 @@ namespace qcodex::render {
                     auto brdf = *transmission.environment_brdf;
                     brdf.id = prefix + "/water-environment-brdf";
                     plan.resources.push_back(std::move(brdf));
+                }
+                if (frame.water_thin_film_reference()) {
+                    const auto &film = *transmission.thin_film;
+                    auto lut = film.lut;
+                    lut.id = prefix + "/" + lut.id;
+                    plan.resources.push_back(std::move(lut));
+                    for (const auto *atlases : {&film.masks, &film.depths}) {
+                        for (auto atlas : *atlases) {
+                            atlas.id = prefix + "/" + atlas.id;
+                            plan.resources.push_back(std::move(atlas));
+                        }
+                    }
                 }
                 if (frame.water_moving_normal_reference()) {
                     const auto &motion = *transmission.moving_normals;
@@ -1026,10 +1156,11 @@ namespace qcodex::render {
         plan.resources.push_back({prefix + "/sampler", sampler});
         sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
         plan.resources.push_back({prefix + "/environment-sampler", sampler});
-        if (frame.water_moving_normal_reference()) {
+        if (frame.water_moving_normal_reference() || frame.water_local_foam_reference() ||
+            frame.water_thin_film_reference()) {
             auto water_sampler = sampler;
             water_sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            plan.resources.push_back({prefix + "/water-moving-normal-sampler", water_sampler});
+            plan.resources.push_back({prefix + "/water-repeat-sampler", water_sampler});
         }
         if (frame.map_cloud_density) {
             sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -1052,12 +1183,14 @@ namespace qcodex::render {
                     plan.resources.push_back(std::move(image));
                 }
             }
-            auto noise = classified_weather->projection_noise;
-            noise.id = prefix + "/classified-weather-noise";
-            plan.resources.push_back(std::move(noise));
             auto weather_sampler = sampler;
             weather_sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
             plan.resources.push_back({prefix + "/classified-weather-sampler", weather_sampler, true});
+        }
+        if (frame.map_weather_noise) {
+            auto noise = *frame.map_weather_noise;
+            noise.id = prefix + "/classified-weather-noise";
+            plan.resources.push_back(std::move(noise));
         } else {
             vulkan::ImageDescription noise{{1, 1}, VK_FORMAT_R8_UNORM,
                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
@@ -1073,28 +1206,36 @@ namespace qcodex::render {
             std::array<float, 4> depth;
             std::array<std::uint32_t, 4> counts;
             std::array<float, 4> cascade_steps;
+            std::array<std::uint32_t, 4> channels;
         };
         ClassifiedRegionUniform region_uniform{};
-        if (classified_weather && frame.map_weather_depth) {
+        if (frame.map_weather_depth) {
             const auto &depth = *frame.map_weather_depth;
             region_uniform.counts[1] = depth.shape[2];
-            region_uniform.counts[3] = frame.map_classified_weather_pixel_occlusion ? depth.shape[3] : 0u;
+            region_uniform.counts[3] =
+                frame.map_classified_weather_pixel_occlusion && frame.map_weather_noise ? depth.shape[3] : 0u;
             region_uniform.depth = {depth.domain[3], depth.inverse_height_span, 0.f, 0.f};
             region_uniform.cascade_steps = depth.steps;
         }
-        if (classified_weather && classified_weather->regions) {
-            const auto &regions = *classified_weather->regions;
+        if (frame.map_weather_regions) {
+            const auto &regions = *frame.map_weather_regions;
             auto volumes = regions.volumes;
             volumes.id = prefix + "/" + volumes.id;
             plan.resources.push_back(std::move(volumes));
             auto masks = regions.masks;
             masks.id = prefix + "/" + masks.id;
             plan.resources.push_back(std::move(masks));
-            region_uniform.counts[0] = regions.count;
-            region_uniform.counts[2] = frame.map_classified_weather_secondary_projection ? 1u : 0u;
+            if (classified_weather) {
+                region_uniform.counts[0] = regions.count;
+                region_uniform.counts[2] = frame.map_classified_weather_secondary_projection ? 1u : 0u;
+            }
+            region_uniform.channels[0] = frame.map_spatial_puddles ? regions.puddle_count : 0u;
+            region_uniform.channels[1] = frame.map_nearest_puddle_projection ? regions.nearest_puddle_count : 0u;
+            region_uniform.channels[2] = frame.map_nearest_wetness_projection ? regions.nearest_wetness_count : 0u;
+            region_uniform.channels[3] = frame.map_nearest_rain_projection ? regions.nearest_rain_count : 0u;
         } else {
             buffer(plan, prefix + "/classified-weather-volumes", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                std::vector<std::byte>(10 * 16));
+                std::vector<std::byte>(sizeof(MapSpatialWeatherVolume)));
             buffer(plan, prefix + "/classified-weather-masks", VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                 std::vector<std::byte>(4));
         }
@@ -1102,6 +1243,13 @@ namespace qcodex::render {
             prefix + "/classified-weather-region-params",
             VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
             bytes(region_uniform));
+        auto rain_bytes = bytes(std::span<const MapRegionalRainVolume>(frame.map_regional_rain));
+        rain_bytes.resize((std::max)(std::size_t{1}, frame.map_regional_rain_capacity) * sizeof(MapRegionalRainVolume));
+        buffer(plan,
+            map_regional_rain_resource(prefix),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            std::move(rain_bytes),
+            frame.map_regional_rain_capacity == 0);
         if (classified_weather && classified_weather->sparse && frame.map_classified_weather_sparse) {
             auto sparse = classified_weather->sparse->tiles;
             sparse.id = prefix + "/" + sparse.id;
@@ -1704,11 +1852,42 @@ namespace qcodex::render {
         }
         return names;
     }
+    namespace {
+        std::string receiver_target(PassPlan &plan, std::string_view prefix, VkExtent2D extent, std::string_view suffix) {
+            auto name = std::string(prefix) + "/gbuffer/" + std::string(suffix);
+            plan.resources.push_back({name,
+                PassImage{vulkan::ImageDescription{extent,
+                              VK_FORMAT_R16G16B16A16_SFLOAT,
+                              VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT},
+                    {}}});
+            return name;
+        }
+    }
+
+    std::string deferred_receiver_source(PassPlan &plan, std::string_view prefix, VkExtent2D extent) {
+        return receiver_target(plan, prefix, extent, "receiver-source-material");
+    }
+
+    DeferredReceiverTargets deferred_receiver_targets(
+        PassPlan &plan, std::string_view prefix, VkExtent2D extent, bool has_color) {
+        DeferredReceiverTargets targets;
+        targets.normal = receiver_target(plan, prefix, extent, "receiver-normal-overlay");
+        if (has_color) {
+            targets.smoothness = receiver_target(plan, prefix, extent, "receiver-smoothness-overlay");
+            targets.base_color = receiver_target(plan, prefix, extent, "receiver-color-overlay");
+            targets.metalness = receiver_target(plan, prefix, extent, "receiver-metalness-overlay");
+            targets.source_material = deferred_receiver_source(plan, prefix, extent);
+        }
+        return targets;
+    }
+
     RenderPass deferred_lighting_pass(std::string prefix,
         VkExtent2D extent,
         std::string hdr,
         std::vector<PassBinding> bindings,
-        const std::array<std::string, 5> &buffers) {
+        const std::array<std::string, 5> &buffers,
+        const DeferredReceiverTargets &receiver) {
         PassGraphics lighting;
         lighting.source = source(FrameShader::deferred_lighting, "deferred_lighting.hlsl");
         lighting.vertex = "vs_background";
@@ -1719,6 +1898,17 @@ namespace qcodex::render {
         lighting.bindings = std::move(bindings);
         for (std::uint32_t n = 0; n < buffers.size(); ++n) {
             lighting.bindings.push_back({3, n, buffers[n]});
+        }
+        if (!receiver.normal.empty()) {
+            lighting.fragment = "fs_deferred_receiver_normal";
+            lighting.bindings.push_back({3, 5, receiver.normal});
+        }
+        if (!receiver.base_color.empty()) {
+            lighting.fragment = "fs_deferred_receiver_material";
+            lighting.bindings.push_back({3, 6, receiver.smoothness});
+            lighting.bindings.push_back({3, 7, receiver.base_color});
+            lighting.bindings.push_back({3, 8, receiver.metalness});
+            lighting.bindings.push_back({3, 9, receiver.source_material});
         }
         lighting.draws = {{}};
         return {std::move(prefix) + "/deferred-lighting", std::move(lighting), {}, 3};

@@ -14,6 +14,7 @@
 #include <qcodex/io/error.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/image/pixels.hpp>
+#include <qcodex/update/portable.hpp>
 #include <Windows.h>
 
 #include <memory>
@@ -29,6 +30,10 @@
 
 namespace qcodex::app {
     bool default_data_root(std::filesystem::path &root, diagnostics::Failure &failure) {
+        if (const auto layout = update::installed_layout(); !layout.root.empty()) {
+            root = layout.root / L"data";
+            return true;
+        }
         std::wstring executable(32768, L'\0');
         const auto count = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
         if (!count || count >= executable.size()) {
@@ -123,7 +128,7 @@ namespace qcodex::app {
           definition_index(*database, catalog, sources, *characters, *weapons, *definitions),
           catalog_loading(jobs, catalog, definition_index),
           offline_sequence(asset_readers::make_offline_sequence(catalog)),
-          composition_graph(asset_readers::make_composition_graph(catalog, memory_cache)),
+          composition_graph(asset_readers::make_composition_graph(catalog, *characters, *weapons, memory_cache)),
           previews(catalog, jobs, asset_readers::preview_bindings(), *name_dictionary) {}
 
     Runtime::~Runtime() {

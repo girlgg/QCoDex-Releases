@@ -1,3 +1,5 @@
+// requires: qcm_map_weather_depth, qcm_map_weather_projection
+
 float2 qcm_weather_projection_plane(float3 source, uint plane) {
     if (plane == 0u) {
         return source.yz;
@@ -6,129 +8,6 @@ float2 qcm_weather_projection_plane(float3 source, uint plane) {
         return float2(-source.x, source.z);
     }
     return source.xy;
-}
-
-float qcm_weather_mask_load(uint3 mask, int2 texel) {
-    const uint2 xy = uint2(clamp(texel, 0, int2(mask.yz) - 1));
-    const uint address = mask.x + xy.y * mask.y + xy.x;
-    const uint word = engine_map_classified_mask_word(address & ~3u);
-    return float((word >> (8u * (address & 3u))) & 255u) / 255.0;
-}
-
-float qcm_weather_projection_red(float2 local_uv, float4 transform, uint3 mask, float border) {
-    const float2 uv = (local_uv - transform.zw) * transform.xy;
-    if (mask.y == 0u || any(uv < 0.0) || any(uv > 1.0)) {
-        return border;
-    }
-    const float2 texel = uv * float2(mask.yz) - 0.5;
-    const int2 base = int2(floor(texel));
-    const float2 f = frac(texel);
-    const float a = lerp(qcm_weather_mask_load(mask, base),
-        qcm_weather_mask_load(mask, base + int2(1, 0)), f.x);
-    const float b = lerp(qcm_weather_mask_load(mask, base + int2(0, 1)),
-        qcm_weather_mask_load(mask, base + int2(1, 1)), f.x);
-    return lerp(a, b, f.y);
-}
-
-float qcm_weather_depth_texel(int2 texel, uint edge, uint cascade) {
-    const int2 xy = clamp(texel, 0, int(edge) - 1);
-    return engine_map_classified_depth_load(xy, cascade);
-}
-
-float qcm_weather_depth_compare(float2 texel, uint edge, uint cascade, float reference) {
-    const float2 grid = texel - 0.5;
-    const int2 base = int2(floor(grid));
-    const float2 f = frac(grid);
-    const float a = lerp(float(reference > qcm_weather_depth_texel(base, edge, cascade)),
-        float(reference > qcm_weather_depth_texel(base + int2(1, 0), edge, cascade)), f.x);
-    const float b = lerp(float(reference > qcm_weather_depth_texel(base + int2(0, 1), edge, cascade)),
-        float(reference > qcm_weather_depth_texel(base + int2(1, 1), edge, cascade)), f.x);
-    return lerp(a, b, f.y);
-}
-
-// FF25 MP/SP cs_weather_hash_grid_compute_no_3d: the closest region page compares the top of the cell.
-bool qcm_weather_cell_exposed(float3 center, float step, float2 eye) {
-    const uint edge = engine_map_classified_counts().y;
-    if (edge == 0u || step >= 16.0) {
-        return true;
-    }
-    const float4 depth_mapping = engine_map_classified_depth_mapping();
-    const float texel_step = engine_map_classified_depth_cascade_steps().x;
-    const float2 origin = floor(eye / texel_step) * texel_step;
-    const float2 texel = (center.xy - origin) / texel_step + 0.5 * float(edge);
-    const float height = (center.z + 0.5 * step - depth_mapping.x) * depth_mapping.y;
-    if (any(texel < 0.0) || any(texel > float(edge)) || height < 0.0 || height > 1.0) {
-        return true;
-    }
-    return qcm_weather_depth_compare(texel, edge, 0u, height + 1.0 / 65535.0) > 0.0;
-}
-
-// PS6E91 %3320–%3514 / PS010AC7 %3309–%3497. S1 reads point-clamped depths,
-// and S0 compares before interpolation. The default CB3[271].w radius is 24 source units.
-float qcm_weather_pixel_exposed(float3 position, float normal_z, float random, bool slope_blend) {
-    const uint4 counts = engine_map_classified_counts();
-    const uint edge = counts.y;
-    const float4 mapping = engine_map_classified_depth_mapping();
-    const float height = (position.z - mapping.x) * mapping.y;
-    if (counts.w == 0u || height < 0.0 || height > 1.0) {
-        return 1.0;
-    }
-    const float2 eye = engine_source_position(frame.camera_exposure.xyz).xy;
-    const float4 steps = engine_map_classified_depth_cascade_steps();
-    uint cascade = counts.w;
-    float2 center = 0.0;
-    float radius = 0.0;
-    [loop]
-    for (uint layer = 0u; layer < counts.w; ++layer) {
-        const float step = steps[layer];
-        const float2 origin = floor(eye / step) * step;
-        const float2 delta = (position.xy - origin) / step;
-        if (all(abs(delta) < 0.5 * float(edge))) {
-            cascade = layer;
-            center = delta + 0.5 * float(edge);
-            radius = 24.0 / step;
-        }
-    }
-    if (cascade == counts.w) {
-        return 1.0;
-    }
-
-    const float reference = height + 1.0 / 65535.0;
-    const float angle = random * 1.5707963267948966;
-    const float2 axis = float2(cos(angle), sin(angle));
-    const float2 perpendicular = float2(-axis.y, axis.x);
-    const float depth_a = qcm_weather_depth_texel(int2(floor(center + radius * axis)), edge, cascade);
-    const float depth_b = qcm_weather_depth_texel(int2(floor(center - radius * axis)), edge, cascade);
-    const float depth_c = qcm_weather_depth_texel(int2(floor(center + radius * perpendicular)), edge, cascade);
-    const float depth_d = qcm_weather_depth_texel(int2(floor(center - radius * perpendicular)), edge, cascade);
-    const float visible_a = float(reference >= depth_a);
-    const float visible_count = visible_a + float(reference >= depth_b) +
-        float(reference >= depth_c) + float(reference >= depth_d);
-    if (visible_count == 0.0 || visible_count == 4.0) {
-        return visible_count * 0.25;
-    }
-
-    const float center_visibility = slope_blend ? qcm_weather_depth_compare(center, edge, cascade, reference) : 0.0;
-    const float edge_weight = saturate((normal_z - 0.342) * 6.3291144);
-    if (max(max(depth_a, depth_b), max(depth_c, depth_d)) - height < mapping.y * 48.0) {
-        return slope_blend ? lerp(center_visibility, 1.0, edge_weight) : 1.0;
-    }
-    const float2 gradient = (depth_a - depth_b) * axis + (depth_c - depth_d) * perpendicular;
-    const float magnitude = length(gradient);
-    if (magnitude < 0.001) {
-        return slope_blend ? center_visibility : visible_a;
-    }
-
-    const float2 direction = gradient * (radius / magnitude);
-    float visibility = center_visibility;
-    [loop]
-    for (uint tap = slope_blend ? 1u : 0u; tap < 4u; ++tap) {
-        // The original subtracts a nonnegative fraction before clamping to the tap's quarter.
-        const float offset = float(tap) * 0.25;
-        visibility += qcm_weather_depth_compare(center + offset * direction, edge, cascade, reference);
-    }
-    const float filtered = sqrt(visibility * 0.25);
-    return slope_blend ? lerp(center_visibility, filtered, edge_weight) : filtered;
 }
 
 // FF25 3D weather compute hashes the low and high words of the selected signed 18/18/18-bit cell key.
@@ -192,6 +71,80 @@ float2 qcm_weather_sparse_classified(uint selector, float3 position, float rando
     return float2(float((word >> 16u) & 255u) / 255.0, 1.0);
 }
 
+/** @brief 从原 Source40 噪声选择三维天气格的第一个有符号键。 */
+float3 qcm_weather_select_cell(float3 position, float3 eye, float random, out float lod, out float step) {
+    const float3 delta = position - eye;
+    lod = round(clamp(0.5 * log2(dot(delta, delta)) - 8.0, 1.0, 8.0));
+    step = 4.0 * exp2(lod);
+    const float3 grid = position / step - 0.5;
+    const float3 jitter = float3(random, frac(random + 0.7548776865), frac(random + 0.5698403120));
+    return floor(grid) + float3(frac(grid) >= jitter);
+}
+
+/** @brief 原区域按优先级组记录覆盖上限，并累计本格所有区域的权重。 */
+struct qcm_WeatherRegionMix {
+    float available, priority_coverage, priority, covered;
+};
+
+float qcm_weather_region_weight(EngineClassifiedWeatherVolume volume, float3 center,
+    inout qcm_WeatherRegionMix mix, out float2 local_uv) {
+    const float3 relative = center - volume.center.xyz;
+    const float3 local_position = float3(dot(relative, volume.x.xyz), dot(relative, volume.y.xyz),
+        dot(relative, volume.z.xyz));
+    const float3 inside = float3(volume.x.w, volume.y.w, volume.z.w) - abs(local_position);
+    local_uv = 0.0;
+    if (any(inside <= 0.0)) {
+        return 0.0;
+    }
+    if (volume.projection.w < mix.priority) {
+        mix.available -= mix.priority_coverage;
+        mix.priority_coverage = 0.0;
+        mix.priority = volume.projection.w;
+    }
+    const float edge = volume.projection.x;
+    const float fade = saturate(min(inside.x, inside.y) * edge + (edge == 0.0 ? 1.0 : 0.0));
+    const float weight = min(mix.available, fade * fade * (3.0 - 2.0 * fade));
+    mix.priority_coverage = max(mix.priority_coverage, weight);
+    mix.covered += weight;
+    local_uv = 0.5 + local_position.xy * float2(0.5, -0.5) / float2(volume.x.w, volume.y.w);
+    return weight;
+}
+
+float qcm_weather_pack_region_amount(float amount, float covered, float default_amount) {
+    const float combined = saturate(saturate(amount / max(1.0, covered)) + saturate(1.0 - covered) * default_amount);
+    return round(combined * 255.0) / 255.0;
+}
+
+/** @brief 重放已选有符号区域键中供 FF25 SP PS010AC7 使用的积水字节。 */
+float qcm_weather_spatial_puddles(Surface surface, float3 position, uint count, float default_amount) {
+    const float3 eye = engine_source_position(frame.camera_exposure.xyz);
+    const float random = engine_map_classified_weather_noise(uint2(surface.fragment_position.xy));
+    float lod, step;
+    const float3 cell = qcm_weather_select_cell(position, eye, random, lod, step);
+    const float3 center = (cell + 0.5) * step;
+    const bool exposed = qcm_weather_cell_exposed(center, step, eye.xy);
+    qcm_WeatherRegionMix mix = {1.0, 0.0, 255.0, 0.0};
+    float amount = 0.0;
+    [loop]
+    for (uint index = 0u; index < count; ++index) {
+        const EngineClassifiedWeatherVolume volume = engine_map_classified_volume(index);
+        float2 local_uv;
+        const float weight = qcm_weather_region_weight(volume, center, mix, local_uv);
+        if (exposed && weight > 0.0) {
+            float projected = 1.0;
+            if (volume.puddle.z != 0.0) {
+                projected = qcm_weather_projection_channel(
+                    local_uv, volume.transform, volume.puddle_mask.xyz, volume.puddle.y);
+            }
+            amount += volume.puddle.x * projected * weight;
+        }
+        if (mix.available <= 0.0) {
+            break;
+        }
+    }
+    return qcm_weather_pack_region_amount(amount, mix.covered, default_amount);
+}
+
 // Evaluate the original first selected signed key directly, without a frame-delayed hash cache.
 float qcm_weather_classified_amount(float3 center, float step, float2 eye, float default_amount) {
     const uint count = engine_map_classified_counts().x;
@@ -199,49 +152,29 @@ float qcm_weather_classified_amount(float3 center, float step, float2 eye, float
         return default_amount;
     }
     const bool exposed = qcm_weather_cell_exposed(center, step, eye);
-    float available = 1.0;
-    float priority_coverage = 0.0;
-    float priority = 255.0;
-    float covered = 0.0;
+    qcm_WeatherRegionMix mix = {1.0, 0.0, 255.0, 0.0};
     float amount = 0.0;
     [loop]
     for (uint index = 0; index < count; ++index) {
         const EngineClassifiedWeatherVolume volume = engine_map_classified_volume(index);
-        const float3 relative = center - volume.center.xyz;
-        const float3 local_position = float3(dot(relative, volume.x.xyz), dot(relative, volume.y.xyz),
-            dot(relative, volume.z.xyz));
-        const float3 inside = float3(volume.x.w, volume.y.w, volume.z.w) - abs(local_position);
-        if (any(inside <= 0.0)) {
-            continue;
-        }
-        if (volume.projection.w < priority) {
-            available -= priority_coverage;
-            priority_coverage = 0.0;
-            priority = volume.projection.w;
-        }
-        const float edge = volume.projection.x;
-        const float fade = saturate(min(inside.x, inside.y) * edge + (edge == 0.0 ? 1.0 : 0.0));
-        const float weight = min(available, fade * fade * (3.0 - 2.0 * fade));
-        priority_coverage = max(priority_coverage, weight);
-        covered += weight;
-        if (exposed) {
-            const float2 local_uv = 0.5 + local_position.xy * float2(0.5, -0.5) / float2(volume.x.w, volume.y.w);
+        float2 local_uv;
+        const float weight = qcm_weather_region_weight(volume, center, mix, local_uv);
+        if (exposed && weight > 0.0) {
             if (volume.projection.z != 0.0) {
-                const float reduction = qcm_weather_projection_red(
+                const float reduction = qcm_weather_projection_channel(
                     local_uv, volume.transform, volume.mask.xyz, volume.projection.y);
                 amount += saturate(volume.center.w - reduction) * weight;
             } else if (volume.second_projection.y != 0.0 && engine_map_classified_secondary_projection()) {
                 // MP %374 / SP %373: bit 0x10 selects the second R channel for slot 25.
-                amount += qcm_weather_projection_red(
+                amount += qcm_weather_projection_channel(
                     local_uv, volume.second_transform, volume.second_mask.xyz, volume.second_projection.x) * weight;
             }
         }
-        if (available <= 0.0) {
+        if (mix.available <= 0.0) {
             break;
         }
     }
-    const float classified = saturate(saturate(amount / max(1.0, covered)) + saturate(1.0 - covered) * default_amount);
-    return round(classified * 255.0) / 255.0;
+    return qcm_weather_pack_region_amount(amount, mix.covered, default_amount);
 }
 // FF25 slot 25. The texture-controlled R85 path requires its native R74 projection source.
 void qcm_apply_classified_weather(Surface s, uint4 prefix, uint base_layer_word, uint depth_filter,
@@ -266,12 +199,8 @@ void qcm_apply_classified_weather(Surface s, uint4 prefix, uint base_layer_word,
     float2 sparse = 0.0;
     if (engine_map_classified_counts().x != 0u || sparse_selector != 0u) {
         const float3 eye = engine_source_position(frame.camera_exposure.xyz);
-        const float3 delta = position - eye;
-        const float lod = round(clamp(0.5 * log2(dot(delta, delta)) - 8.0, 1.0, 8.0));
-        const float step = 4.0 * exp2(lod);
-        const float3 grid = position / step - 0.5;
-        const float3 jitter = float3(random, frac(random + 0.7548776865), frac(random + 0.5698403120));
-        const float3 cell = floor(grid) + float3(frac(grid) >= jitter);
+        float lod, step;
+        const float3 cell = qcm_weather_select_cell(position, eye, random, lod, step);
         const float3 center = (cell + 0.5) * step;
         weather_amount = qcm_weather_classified_amount(center, step, eye.xy, layer.x);
         if (sparse_selector != 0u) {

@@ -1,5 +1,5 @@
 // Qualified FF24 PS077/VS445 local surface and primary-light core.
-// Scene overrides, iridescence/coat, lamp cap/width and native SH remain partial.
+// Scene overrides, iridescence/coat, lamp cap/width and indirect response remain partial.
 typedef iw24_PackedLitAttributes PackedLitAttributes;
 typedef PackedLitAttributes MaterialAttributes;
 float iw24_output_opacity(Surface s,PackedLitAttributes a){return a.opacity*a.opacity;}
@@ -69,7 +69,29 @@ float3 engine_shade(Surface s,PackedLitAttributes a,bool scene){
     }
     lit += scene_surface_lightmap_irradiance(s.baked_sample, s.lightmap_uv, n, s.world_normal, s.world_tangent) *
         iw24_077_diffuse(a);
-    lit += scene_baked_irradiance(s.baked_sample, s.world_position, n) * iw24_077_diffuse(a) * a.native_occlusion;
-    return lit;
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+    if (material_uses_vertex_sky_irradiance()) {
+        const float2 uv = float2(saturate(dot(n, v)), a.smoothness) * 0.984375 + 0.0078125;
+        const float4 energy = ff24_brdf_energy_texture.SampleLevel(ff24_brdf_energy_sampler, uv, 0.0);
+        const float3 specular_energy = iw24_077_f0(a) * energy.b + energy.a;
+        // PS95e %7000–7007 and %7188–7190: the ordinary static probe term uses this material's B/A energy.
+        lit += scene_opaque_probe_radiance(s.world_position, reflect(-v, n), a.smoothness, s.vertex_irradiance) *
+            specular_energy;
+        if (s.vertex_irradiance.w > 0.0) {
+            // PS95e %6122–6140 and %6219–6234: front diffuse, before native screen modulation.
+            const float3 geometric = s.world_normal;
+            const float3 direction = normalize(s.irradiance_highlight.xyz);
+            const float visibility = s.irradiance_highlight.w;
+            const float normal_blend = 0.5 * dot(n, geometric);
+            const float directional = saturate(dot(n, direction)) * (1.0 - visibility) /
+                max(0.05, dot(direction, geometric));
+            const float3 diffuse = iw24_077_diffuse(a);
+            const float3 angular = directional + (0.5 + normal_blend) * visibility + (0.5 - normal_blend) * diffuse;
+            const float front_energy = 1.0 - max(specular_energy.x, max(specular_energy.y, specular_energy.z));
+            return lit + s.vertex_irradiance.xyz * angular * diffuse * (a.native_occlusion * front_energy);
+        }
+    }
+#endif
+    return lit + scene_baked_irradiance(s.baked_sample, s.world_position, n) * iw24_077_diffuse(a) * a.native_occlusion;
 }
 uint engine_coverage(float opacity,float dx,float dy,float cutoff){return opacity>=cutoff?0xffffffffu:0u;}

@@ -4,6 +4,7 @@
 #include "local_lighting.hpp"
 #include "transform.hpp"
 
+#include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
 #include <bit>
@@ -23,6 +24,243 @@ namespace qcodex::asset_readers::frostbite {
             Ebx ebx;
         };
 
+        /** @brief 已逐指令核验的表现程序布局。偏移仅适用于完全匹配的原始资源。 */
+        struct TrackMotionProgram {
+            std::string_view file, sha256, author_sha256;
+            std::size_t scale, drive_divisor, origin, left_point;
+            // 原编译图按左导向轮、左驱动轮、右导向轮、右驱动轮执行覆盖。
+            std::array<std::uint32_t, 4> wheel_inputs;
+            // 原始碰撞长度常数，以及左右负重轮的首组 wheel、track、arm 输入。
+            std::size_t clearance, extension, bump;
+            std::uint32_t road_wheels;
+            std::array<std::uint32_t, 2> suspension_inputs;
+            // 已核验的负重轮局部摆动上下限，单位为度。
+            std::size_t wobble_minimum, wobble_maximum;
+        };
+        constexpr std::array track_motion_programs{
+            TrackMotionProgram{"4b35ef156bc0f845bda548fea3040b95",
+                "ce6ac072ae5e6ec53a3ec484146f9ec63e684e9c6f446f338284903955a3ad74",
+                "6bd86ea1084d22ba5b849794cf9ffcc147b55134e992f452a4ffa973e314d56f",
+                768 + 2572,
+                768 + 2580,
+                0,
+                0,
+                {208, 232, 688, 712},
+                768 + 2584,
+                768 + 2588,
+                768 + 2592,
+                6,
+                {256, 736},
+                768 + 2608,
+                768 + 2604},
+            TrackMotionProgram{"794c8bc6d4d6db45ac064bcc1035f5c8",
+                "8979e686c53d0498aa934c4a35cda14f5b91205ce121dd641cb2ad973a66c7d4",
+                "31b753b1457564c4d216f7bdec867f59317ff242cbf4be85bc69f2218613f390",
+                832 + 2956,
+                832 + 2964,
+                832 + 64,
+                832 + 80,
+                {240, 264, 792, 816},
+                832 + 2972,
+                832 + 2976,
+                832 + 2976,
+                7,
+                {288, 840},
+                832 + 2992,
+                832 + 2988}};
+
+        /** @brief 编译输入所引用的原始 GameplayBone，以及显式选择骨架时的 SkeletonID 字段。 */
+        struct TrackBoneSource {
+            std::size_t selector_field = 0;
+            std::size_t bone_field = 0;
+        };
+
+        /** @brief 已认证表现图中的原输入表位置。借用图文档。 */
+        struct TrackMotionSources {
+            const Document *graph = nullptr;
+            std::size_t resource_field = 0;
+        };
+
+        /** @brief 原独立角度及最近一次实际执行骨骼覆盖的步号。 */
+        struct TrackWheelRotation {
+            float angle = 0.0f;
+            std::size_t step = 0;
+        };
+
+        /** @brief 最近一次执行负重轮覆盖的实体输入和原履带侧别角度，时间序号从 1 开始。 */
+        struct RoadWheelReplay {
+            asset::VehicleRoadWheelState state;
+            std::array<float, 2> track_angles;
+            std::size_t step;
+        };
+
+        /** @brief 当前回放帧的材质相位与各写入路径的时间状态。 */
+        struct TrackMotionFrame {
+            std::array<float, 2> phases;
+            std::array<TrackWheelRotation, 4> wheels;
+            std::optional<RoadWheelReplay> road_wheels;
+        };
+
+        /** @brief 原骨架中解析的关节序号及其 GameplayBone 发生项的原始哈希。 */
+        struct TrackSuspensionJoint {
+            std::uint16_t index;
+            std::uint32_t marker;
+        };
+
+        /** @brief 一个已选车身或履带实例的原骨架及局部变化。共享骨架资源的实例各自蒙皮。 */
+        struct VehicleBonePose {
+            const Document *rig = nullptr;
+            std::size_t root = 0;
+            std::size_t variant = 0;
+            std::size_t cache_id = 0;
+            MeshReferenceTransforms deltas;
+        };
+
+        /** @brief 原表现图中使用的 X 轴局部旋转。 */
+        asset::SceneTransform track_rotation_x(float angle) {
+            const float cosine = std::cos(angle), sine = std::sin(angle);
+            auto delta = identity;
+            delta[5] = delta[10] = cosine;
+            delta[6] = sine;
+            delta[9] = -sine;
+            return delta;
+        }
+
+        /** @brief 重放原负重轮均匀随机路径，UInt32 加法保留原寄存器折返。 */
+        float road_wheel_random(std::uint32_t marker, std::uint32_t entity_seed) {
+            std::uint32_t state = (marker + entity_seed + 0x759dc150u) & 0x7fffffffu;
+            state = std::max(state, 1u);
+            for (const std::uint32_t factor : {0x5e30u, 0x661fu}) {
+                const auto low = (state & 0xffffu) * factor;
+                const auto high = (state >> 16) * factor + (low >> 16);
+                state = ((high & 0x7fffu) << 16) + (high >> 15) + (low & 0xffffu) + 0x80000001u;
+                state += (state & 0x80000000u) ? 0x7fffffffu : 0u;
+            }
+            const auto fraction = ((state | 0x80u) >> 7) + 1;
+            return static_cast<float>(fraction) * 0x1p-24f;
+        }
+
+        /** @brief 计算原图在车体速度分支读取的投影速率。 */
+        float track_body_rate(
+            const asset::VehicleTrackBodyMotion &motion, const asset::Vec3 &origin, asset::Vec3 point, float scale) {
+            for (std::size_t i = 0; i < point.size(); ++i) {
+                point[i] -= origin[i];
+            }
+            const auto &omega = motion.angular_velocity;
+            const auto &linear = motion.linear_velocity;
+            const auto &forward = motion.forward;
+            const float x = (omega[1] * point[2] - omega[2] * point[1]) + linear[0];
+            const float y = (omega[2] * point[0] - omega[0] * point[2]) + linear[1];
+            const float z = (omega[0] * point[1] - omega[1] * point[0]) + linear[2];
+            return ((x * forward[0] + y * forward[1]) + z * forward[2]) / scale;
+        }
+
+        /** @brief 原表现程序的 Float32 角度折返。保留原 fmodf 输入和正负分支。 */
+        float wrap_track_angle(float angle) {
+            constexpr auto pi = std::bit_cast<float>(0x40490fdbu);
+            constexpr auto two_pi = std::bit_cast<float>(0x40c90fdbu);
+            constexpr auto three_pi = std::bit_cast<float>(0x4116cbe4u);
+            if (angle >= 0.0f) {
+                const float remainder = std::fmod(angle + pi, two_pi);
+                const float reduced = remainder - pi;
+                return reduced >= 0.0f ? reduced : remainder + pi;
+            }
+            const float remainder = std::fmod(angle - pi, two_pi);
+            const float reduced = remainder + pi;
+            return reduced >= 0.0f ? reduced : remainder + three_pi;
+        }
+
+        /** @brief 从参考状态重放各侧原材质相位以及导向轮和驱动轮的独立角度。 */
+        bool replay_track_motion(const TrackMotionProgram &program,
+            View bytes,
+            std::span<const asset::VehicleTrackMotionStep> steps,
+            TrackMotionFrame &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto original_float = [&](std::size_t at) {
+                return std::bit_cast<float>(little<std::uint32_t>(bytes, at));
+            };
+            const auto original_vector = [&](std::size_t at) -> asset::Vec3 {
+                return {original_float(at), original_float(at + 4), original_float(at + 8)};
+            };
+            if (!contains(bytes, program.scale, 4) || !contains(bytes, program.drive_divisor, 4) ||
+                (program.origin &&
+                    (!contains(bytes, program.origin, 12) || !contains(bytes, program.left_point, 12)))) {
+                return invalid_content(failure, "The Frostbite track motion program lacks its original constants");
+            }
+            const float scale = original_float(program.scale);
+            const float drive_divisor = original_float(program.drive_divisor);
+            std::array<float, 2> angles{};
+            std::size_t ordinal = 0;
+            for (const auto &step : steps) {
+                ++ordinal;
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (!std::isfinite(step.delta_seconds) || step.delta_seconds < 0.0f) {
+                    failure = {"invalid_preview", "Track motion time must be finite and nonnegative"};
+                    return false;
+                }
+                std::array<float, 2> rates;
+                if (const auto *wheel = std::get_if<std::array<float, 2>>(&step.motion)) {
+                    rates = *wheel;
+                } else {
+                    if (!program.origin) {
+                        return unavailable_content(
+                            failure, "The original track motion graph declares only wheel rates");
+                    }
+                    const auto &body = std::get<asset::VehicleTrackBodyMotion>(step.motion);
+                    const auto origin = original_vector(program.origin);
+                    const auto left = original_vector(program.left_point);
+                    const asset::Vec3 right{-left[0], left[1], left[2]};
+                    rates = {track_body_rate(body, origin, left, scale), track_body_rate(body, origin, right, scale)};
+                }
+                for (std::size_t side = 0; side < angles.size(); ++side) {
+                    const float scaled = rates[side] * scale;
+                    const float guide_rate = scaled / scale;
+                    const float delta = guide_rate * step.delta_seconds;
+                    const float angle = angles[side] + delta;
+                    if (!std::isfinite(angle)) {
+                        failure = {"invalid_preview", "Track motion exceeds the finite range of the original graph"};
+                        return false;
+                    }
+                    angles[side] = wrap_track_angle(angle);
+                    auto &guide = output.wheels[2 * side];
+                    if (guide_rate != 0.0f) {
+                        guide = {wrap_track_angle(guide.angle + delta), ordinal};
+                    }
+                    const float drive_rate = scaled / drive_divisor;
+                    auto &drive = output.wheels[2 * side + 1];
+                    if (drive_rate != 0.0f) {
+                        const float drive_angle = drive.angle + drive_rate * step.delta_seconds;
+                        if (!std::isfinite(drive_angle)) {
+                            failure = {
+                                "invalid_preview", "Drive wheel motion exceeds the finite range of the original graph"};
+                            return false;
+                        }
+                        drive = {wrap_track_angle(drive_angle), ordinal};
+                    }
+                }
+                if (step.road_wheel_state) {
+                    const auto &state = *step.road_wheel_state;
+                    if (std::ranges::any_of(state.side_health, [](float health) {
+                        return !std::isfinite(health) || health < 0.0f || health > 1.0f;
+                    })) {
+                        failure = {"invalid_preview", "Road wheel side health must be finite and in [0, 1]"};
+                        return false;
+                    }
+                    output.road_wheels.emplace(state, angles, ordinal);
+                }
+            }
+            constexpr auto two_pi = std::bit_cast<float>(0x40c90fdbu);
+            for (std::size_t side = 0; side < angles.size(); ++side) {
+                const float phase = angles[side] / two_pi;
+                output.phases[side] = phase == 1.0f ? 0.0f : phase;
+            }
+            return true;
+        }
+
         struct UnresolvedPlacement {
             diagnostics::Failure cause;
             std::string sample_asset;
@@ -37,6 +275,7 @@ namespace qcodex::asset_readers::frostbite {
             bool used_equipment_pose = false;
             bool used_character_bind = false;
             bool used_vehicle_bind = false;
+            bool used_track_phase = false;
         };
 
         /** @brief 本模型包部件已准备的布料参考姿态，按原始字段标识缓存。 */
@@ -62,6 +301,7 @@ namespace qcodex::asset_readers::frostbite {
             const asset::AssetRef &group;
             std::optional<std::uint32_t> selector;
             std::optional<diagnostics::Failure> selector_failure;
+            std::string selector_asset;
         };
 
         bool placed_reference(std::string_view type, std::string_view signature) {
@@ -84,6 +324,9 @@ namespace qcodex::asset_readers::frostbite {
 
             bool root(diagnostics::Failure &failure) {
                 const auto &ref = root_asset;
+                if (options.read_progress) {
+                    options.read_progress({asset::GeometryReadPhase::source, 0, 1, {}});
+                }
                 Document document;
                 if (!content.root(ref, document.body, failure) || !parse(document, failure)) {
                     return false;
@@ -96,6 +339,26 @@ namespace qcodex::asset_readers::frostbite {
                 scene.logical_key = ref.native_key.value_or(ref.asset_id);
                 prefab_reference_geometry = ref.type_id == prefab_type || ref.type_id == character_asset_type ||
                     ref.type_id == equipment_asset_type || ref.type_id == vehicle_blueprint_type;
+                if (options.vehicle_context && ref.type_id != vehicle_blueprint_type) {
+                    failure = {"scene_vehicle_context_unavailable",
+                        "An original Frostbite vehicle context requires its vehicle blueprint"};
+                    return false;
+                }
+                if (options.vehicle_track_phases &&
+                    (ref.type_id != vehicle_blueprint_type || !appearance ||
+                        !std::ranges::all_of(*options.vehicle_track_phases, [](float phase) {
+                    return std::isfinite(phase) && phase >= 0.0f && phase < 1.0f;
+                }))) {
+                    failure = {"scene_track_phase_unavailable",
+                        "Track phases require an original Frostbite vehicle and a valid material preparation request"};
+                    return false;
+                }
+                if (!options.vehicle_track_motion.empty() &&
+                    (ref.type_id != vehicle_blueprint_type || !appearance || options.vehicle_track_phases)) {
+                    failure = {"scene_track_motion_unavailable",
+                        "Track motion requires an original Frostbite vehicle with material preparation and no explicit phases"};
+                    return false;
+                }
                 if (ref.type_id == world_type || ref.type_id == layer_type) {
                     mode_ordinal = options.mode_ordinal;
                 }
@@ -111,6 +374,23 @@ namespace qcodex::asset_readers::frostbite {
                         return false;
                     }
                 }
+                if (!options.character_patch_bundles.empty()) {
+                    if (ref.type_id != character_asset_type || !appearance || !options.images) {
+                        failure = {"scene_variant_unavailable",
+                            "Frostbite patch bundles require a character scene with image preparation enabled"};
+                        return false;
+                    }
+                    if (!bundle_materials.character_patches(options.character_patch_bundles, failure)) {
+                        return false;
+                    }
+                    for (const auto &uri : options.character_patch_bundles) {
+                        scene.diagnostics.push_back({"character_selected_patch_bundle",
+                            std::format("Original patch bundle {} is selected.", uri)});
+                    }
+                }
+                if (options.read_progress) {
+                    options.read_progress({asset::GeometryReadPhase::placements, 0, {}, document.body.name});
+                }
                 if (!visit(document, document.ebx.object(0), identity, failure)) {
                     return false;
                 }
@@ -118,7 +398,7 @@ namespace qcodex::asset_readers::frostbite {
                     failure = {"scene_mode_unavailable", "Frostbite scene has no verified GameMode declaration"};
                     return false;
                 }
-                if (world_document && options.images && !options.environment_member) {
+                if (world_document && !options.environment_member) {
                     diagnostics::Failure environment_failure;
                     if (!world_sky(document, environment_failure)) {
                         if (content.stop().stop_requested()) {
@@ -129,13 +409,21 @@ namespace qcodex::asset_readers::frostbite {
                     }
                 }
                 if (world_document && appearance) {
-                    bind_contrail_sky_fade();
+                    bind_sky_fade();
                 }
+                std::size_t prepared_terrain = 0;
                 for (const auto &entry : deferred_terrain) {
+                    if (options.read_progress) {
+                        options.read_progress({asset::GeometryReadPhase::surfaces,
+                            prepared_terrain,
+                            deferred_terrain.size(),
+                            entry.document->body.name});
+                    }
                     partition = entry.partition;
                     if (!terrain(*entry.document, entry.object, entry.placement, failure)) {
                         return false;
                     }
+                    ++prepared_terrain;
                 }
                 if (scene.meshes.empty()) {
                     return unavailable_content(failure, "No supported static mesh placement in this Frostbite scene");
@@ -184,6 +472,18 @@ namespace qcodex::asset_readers::frostbite {
                                     "Event-driven creation remains unresolved.",
                             deferred_reference_factories)});
                 }
+                for (const auto &[mode, result] : reflection_sources) {
+                    scene.diagnostics.push_back({"frostbite_reflection_volume_sources",
+                        std::format(
+                            "Original reflection mode {}: {} placed components; {} of {} cubemap inputs and {} of {} rveg inputs resolved. "
+                            "Native candidate selection, cube filtering and reflection lighting remain unresolved.",
+                            mode,
+                            result.placements,
+                            result.cubes_resolved,
+                            result.cubes_declared,
+                            result.data_resolved,
+                            result.data_declared)});
+                }
                 for (const auto &[layout, count] : unhandled_layouts) {
                     scene.diagnostics.push_back(
                         {"unhandled_scene_layout", std::format("{} placements of {}", count, layout)});
@@ -193,6 +493,15 @@ namespace qcodex::asset_readers::frostbite {
                         localization::Text(
                             std::format("{} mesh placements, source asset {}. ", record.count, record.sample_asset)) +
                             record.cause.message});
+                }
+                for (const auto &[code, unresolved] : unresolved_depth_sections) {
+                    scene.diagnostics.push_back({"frostbite_camera_depth_unresolved",
+                        localization::Text(
+                            std::format("{} candidate depth sections were omitted ({}). Source asset {}. ",
+                                unresolved.count,
+                                code,
+                                unresolved.sample_asset)) +
+                            unresolved.cause.message});
                 }
                 if (source_space_placements) {
                     scene.diagnostics.push_back({"skin_palette_unresolved",
@@ -220,6 +529,9 @@ namespace qcodex::asset_readers::frostbite {
                         std::format("{} model parts have matching original local and inverse bind overrides.",
                             character_bind_override_parts)});
                 }
+                if (options.read_progress) {
+                    options.read_progress({asset::GeometryReadPhase::verification, 0, {}, document.body.name});
+                }
                 return scene.validate(failure);
             }
 
@@ -230,6 +542,12 @@ namespace qcodex::asset_readers::frostbite {
                 std::size_t object;
                 asset::SceneTransform placement;
                 std::uint32_t partition;
+            };
+
+            /** @brief 只统计当前地图经过原始创建条件的实际反射组件及其来源。 */
+            struct ReflectionVolumeSources {
+                std::size_t placements = 0, cubes_declared = 0, cubes_resolved = 0, data_declared = 0,
+                            data_resolved = 0;
             };
 
             void unhandled_object(const Document &document, std::size_t object) {
@@ -273,6 +591,51 @@ namespace qcodex::asset_readers::frostbite {
                 return output->ebx.export_object(ids.last(16), object, failure);
             }
 
+            /** @brief 核验本次场景放置的两处原始反射引用。 */
+            bool reflection_volume_sources(
+                const Document &document, std::size_t object, diagnostics::Failure &failure) {
+                using Component = ReflectionVolumeComponent;
+                const auto bytes = document.ebx.bytes.first(document.ebx.data_end);
+                if (!contains(bytes, object, Component::mode_offset + 4)) {
+                    unhandled_object(document, object);
+                    return true;
+                }
+                auto &row = reflection_sources[little<std::uint32_t>(bytes, object + Component::mode_offset)];
+                ++row.placements;
+                for (const auto &[offset, expected, declared, resolved] :
+                    {std::tuple{Component::texture_offset,
+                         reflection_volume_texture_asset_type,
+                         &ReflectionVolumeSources::cubes_declared,
+                         &ReflectionVolumeSources::cubes_resolved},
+                        std::tuple{Component::data_offset,
+                            reflection_volume_data_asset_type,
+                            &ReflectionVolumeSources::data_declared,
+                            &ReflectionVolumeSources::data_resolved}}) {
+                    const auto field = object + offset;
+                    if (!little<std::uint32_t>(bytes, field)) {
+                        continue;
+                    }
+                    ++(row.*declared);
+                    if (!document.ebx.registered(document.ebx.import_offsets, field)) {
+                        continue;
+                    }
+                    diagnostics::Failure issue;
+                    const Document *target;
+                    std::size_t linked;
+                    if (!follow(document, field, target, linked, issue)) {
+                        if (content.stop().stop_requested() || issue.code == "source_changed") {
+                            failure = std::move(issue);
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (target->body.ref.type_id == expected && linked == target->ebx.object(0)) {
+                        ++(row.*resolved);
+                    }
+                }
+                return true;
+            }
+
             bool visit(const Document &document,
                 std::size_t object,
                 const asset::SceneTransform &placement,
@@ -289,10 +652,15 @@ namespace qcodex::asset_readers::frostbite {
                 ancestry.emplace_back(document.body.ref.asset_id, object);
                 const auto ok = node(document, object, placement, failure, material);
                 ancestry.pop_back();
+                if (ok && options.read_progress && scene.instances.size() >= reported_placements + 128) {
+                    reported_placements = scene.instances.size();
+                    options.read_progress(
+                        {asset::GeometryReadPhase::placements, reported_placements, {}, document.body.name});
+                }
                 return ok;
             }
 
-            /** @brief 沿 LevelData 直系成员与组件表读取静态参考天空及同一预设的太阳输入。 */
+            /** @brief 沿 LevelData 读取原预设的太阳输入，并按请求解码参考天空图像。 */
             bool world_sky(const Document &level, diagnostics::Failure &failure) {
                 View members;
                 if (!level.ebx.array(level.ebx.object(0) + 80, 8, members, failure)) {
@@ -362,10 +730,13 @@ namespace qcodex::asset_readers::frostbite {
                         }
                     }
                 }
-                contrail_sky_fade = constant_sky_fade(sky_components, fog_components);
+                sky_fade_transmission = constant_sky_fade(sky_components, fog_components);
                 diagnostics::Failure light_failure;
                 if (!sky_components.empty() && !world_sun(sky_components, light_components, light_failure)) {
                     scene.diagnostics.push_back({light_failure.code, light_failure.message});
+                }
+                if (!options.images) {
+                    return true;
                 }
                 if (sky_components.size() != 1) {
                     if (!candidate_members.empty()) {
@@ -438,33 +809,47 @@ namespace qcodex::asset_readers::frostbite {
                 return reference;
             }
 
-            /** @brief 给实际选中的原生尾迹实例准备场景来源的常量天空衰减。 */
-            void bind_contrail_sky_fade() {
-                std::size_t count = 0;
+            /** @brief 将地图 Fog 的已核验常量透射交给使用 SkyFadeSampler 的原生前向材质。 */
+            void bind_sky_fade() {
+                std::size_t contrails = 0;
+                std::size_t hair_cards = 0;
                 for (auto &material : appearance->materials) {
                     if (!material.adaptation) {
                         continue;
                     }
                     auto &candidate = material.adaptation->candidates[material.adaptation->selected];
-                    if (!candidate.instance || candidate.instance->algorithm != contrail_algorithm) {
+                    if (!candidate.instance) {
                         continue;
                     }
-                    ++count;
-                    if (contrail_sky_fade) {
-                        candidate.instance->params.insert_or_assign("sky_fade", std::vector{*contrail_sky_fade});
+                    const auto &algorithm = candidate.instance->algorithm;
+                    if (algorithm == contrail_algorithm) {
+                        ++contrails;
+                    } else if (algorithm == hair_algorithm) {
+                        ++hair_cards;
+                    } else {
+                        continue;
+                    }
+                    if (sky_fade_transmission) {
+                        candidate.instance->params.insert_or_assign("sky_fade", std::vector{*sky_fade_transmission});
                     } else {
                         candidate.support.issues.push_back({material::IssueSeverity::warning,
                             "algorithm",
                             "unsupported_native_sky_fade",
                             "coverage",
-                            "Contrails use the initial sky fade reference. The selected world has no verified common constant Fog curve."});
+                            "The material uses the initial sky fade reference. The selected world has no verified common constant Fog curve."});
                     }
                 }
-                if (count != 0 && contrail_sky_fade) {
+                if (contrails != 0 && sky_fade_transmission) {
                     scene.diagnostics.push_back({"frostbite_contrail_sky_fade",
                         std::format("{} contrail material(s) use the common original Fog transmission {}.",
-                            count,
-                            *contrail_sky_fade)});
+                            contrails,
+                            *sky_fade_transmission)});
+                }
+                if (hair_cards != 0 && sky_fade_transmission) {
+                    scene.diagnostics.push_back({"frostbite_hair_sky_fade",
+                        std::format("{} hair card material(s) use the common original Fog transmission {}.",
+                            hair_cards,
+                            *sky_fade_transmission)});
                 }
             }
 
@@ -489,11 +874,20 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     if (!reference) {
                         reference = std::move(light);
-                    } else if (reference->direction != light.direction || reference->linear_rgb != light.linear_rgb ||
-                        reference->intensity != light.intensity) {
-                        return unavailable_content(
-                            failure, "Original panorama profiles disagree on their authored sun settings.");
+                    } else {
+                        if (reference->direction != light.direction || reference->linear_rgb != light.linear_rgb ||
+                            reference->intensity != light.intensity) {
+                            return unavailable_content(
+                                failure, "Original panorama profiles disagree on their authored sun settings.");
+                        }
+                        if (reference->disk != light.disk) {
+                            reference->disk.reset();
+                        }
                     }
+                }
+                if (reference && !reference->disk) {
+                    scene.diagnostics.push_back({"frostbite_outdoor_light_disk_unavailable",
+                        "Original panorama profiles have no common verified SunAngularRadius and SunSpecularScale."});
                 }
                 scene.directional_light = std::move(reference);
                 scene.diagnostics.push_back({"frostbite_outdoor_light_partial",
@@ -503,7 +897,7 @@ namespace qcodex::asset_readers::frostbite {
                 return true;
             }
 
-            /** @brief 以原始 Enable、SunRotationX/Y、SunColor、SunIntensity 准备静态主光参考。 */
+            /** @brief 读取原始 OutdoorLight 授权的静态太阳方位、照度和圆盘参数。 */
             bool directional_reference(const Document &profile,
                 std::size_t component,
                 asset::SceneDirectionalLight &output,
@@ -519,12 +913,18 @@ namespace qcodex::asset_readers::frostbite {
                 const auto real = [&](std::size_t field) {
                     return std::bit_cast<float>(little<std::uint32_t>(bytes, component + field));
                 };
-                const float azimuth = real(0x188) * (std::numbers::pi_v<float> / 180);
-                const float elevation = real(0x120) * (std::numbers::pi_v<float> / 180);
+                constexpr auto radians_per_degree = std::numbers::pi_v<float> / 180;
+                const float azimuth = real(0x188) * radians_per_degree;
+                const float elevation = real(0x120) * radians_per_degree;
                 asset::SceneDirectionalLight light;
                 light.source = profile.body.ref;
                 light.linear_rgb = {real(0xb0), real(0xb4), real(0xb8)};
                 light.intensity = real(0x16c);
+                // 14832ff50 映射 SunAngularRadius 和 SunSpecularScale；145fe9560 求角半径的正余弦。
+                const asset::SceneDirectionalDisk disk{real(0x194) * radians_per_degree, real(0x1a8)};
+                if (disk.valid()) {
+                    light.disk = disk;
+                }
                 if (!std::isfinite(azimuth) || !std::isfinite(elevation) || !std::isfinite(light.intensity) ||
                     light.intensity <= 0 || std::ranges::any_of(light.linear_rgb, [](float value) {
                     return !std::isfinite(value) || value < 0;
@@ -977,6 +1377,9 @@ namespace qcodex::asset_readers::frostbite {
                 }
                 if (root_asset.type_id == world_type || root_asset.type_id == layer_type ||
                     root_asset.type_id == level_layer_type || root_asset.type_id == prefab_type) {
+                    if (type == ReflectionVolumeComponent::type && signature == ReflectionVolumeComponent::signature) {
+                        return reflection_volume_sources(document, object, failure);
+                    }
                     if (type == "288252d06be5ab10434c834bb3d8a821" && signature == "81ba3193") {
                         return point_light(document, object, placement, false, failure);
                     }
@@ -1700,6 +2103,7 @@ namespace qcodex::asset_readers::frostbite {
                 const asset::SceneTransform &parent,
                 asset::SceneTransform &placement,
                 diagnostics::Failure &failure,
+                std::span<const VehicleBonePose> poses,
                 std::size_t depth = 0) {
                 if (depth >= selected_parts.size()) {
                     return invalid_content(failure, "Frostbite selected vehicle part mounts form a cycle");
@@ -1759,6 +2163,7 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 auto mount_placement = parent;
+                auto mount_variant = body_variant;
                 if (!joint) {
                     std::optional<std::size_t> parent_variant;
                     asset::SceneTransform parent_frame;
@@ -1809,9 +2214,11 @@ namespace qcodex::asset_readers::frostbite {
                             parent,
                             parent_mount,
                             failure,
+                            poses,
                             depth + 1)) {
                         return false;
                     }
+                    mount_variant = *parent_variant;
                     mount_placement = compose(parent_mount, parent_frame);
                     std::string_view uri;
                     if (!ebx.string(*parent_variant + 24, uri, failure)) {
@@ -1822,13 +2229,22 @@ namespace qcodex::asset_readers::frostbite {
                             "The original mount uses selected part {} and its skeleton joint {}.", uri, *joint)});
                 }
                 CharacterBindPose bind;
-                if (!skeleton_bind_pose(rig->ebx, rig_root, {}, bind, failure, content.stop())) {
+                auto pose = std::ranges::find(poses, mount_variant, &VehicleBonePose::variant);
+                if (pose == poses.end() && !poses.empty()) {
+                    pose = poses.begin();
+                }
+                const auto *local_motion =
+                    pose != poses.end() && pose->rig == rig && pose->root == rig_root && !pose->deltas.empty()
+                    ? &pose->deltas
+                    : nullptr;
+                if (!skeleton_bind_pose(rig->ebx, rig_root, {}, bind, failure, content.stop(), local_motion)) {
                     return false;
                 }
                 if (*joint >= bind.worlds.size()) {
                     return invalid_content(failure, "Frostbite vehicle part mount is outside the original skeleton");
                 }
-                placement = compose(mount_placement, bind.worlds[*joint]);
+                const auto &worlds = bind.posed_worlds.empty() ? bind.worlds : bind.posed_worlds;
+                placement = compose(mount_placement, worlds[*joint]);
                 if (depth == 0) {
                     scene.diagnostics.push_back({"vehicle_reference_mount",
                         std::format("The selected original part uses skeleton joint {}.", *joint)});
@@ -1858,6 +2274,714 @@ namespace qcodex::asset_readers::frostbite {
             }
 
             /** @brief 沿载具蓝图的模型组件组装原始车身与所选部件参考外观。 */
+            using VehicleAbilityChoices = std::vector<std::array<std::uint8_t, 32>>;
+
+            /** @brief 读取显式原始配置中指向当前 Blueprint 的部件选择，保留同一能力下的部件组合。 */
+            bool vehicle_context_choices(const Document &owner,
+                std::size_t object,
+                std::vector<VehicleAbilityChoices> &choices,
+                diagnostics::Failure &failure) {
+                Document context;
+                if (!content.root(*options.vehicle_context, context.body, failure) || !parse(context, failure)) {
+                    return false;
+                }
+                const auto &ebx = context.ebx;
+                if (ebx.objects.empty()) {
+                    return invalid_content(failure, "Frostbite vehicle context has no root object");
+                }
+                const auto root = ebx.object(0);
+                if (ebx.type(root) != "0140ec679c7f3f0350d6eec69df6096e" || ebx.signature(root) != "8e7cf71c") {
+                    return unavailable_content(failure, "Frostbite vehicle context has an unverified layout");
+                }
+                View blueprint_ids;
+                if (!ebx.external(root + 72, blueprint_ids, failure)) {
+                    return false;
+                }
+                std::size_t blueprint;
+                if (!std::ranges::equal(blueprint_ids.first(16), owner.ebx.file_guid) ||
+                    !owner.ebx.export_object(blueprint_ids.last(16), blueprint, failure) || blueprint != object) {
+                    failure = {"scene_vehicle_context_unavailable",
+                        "The original Frostbite vehicle context references a different vehicle blueprint"};
+                    return false;
+                }
+                std::size_t assignments;
+                if (!ebx.internal(root + 40, assignments, failure)) {
+                    return false;
+                }
+                if (ebx.type(assignments) != "0079384be20a9972ab687756bee18e48" ||
+                    ebx.signature(assignments) != "28f7bea7") {
+                    return unavailable_content(failure, "Frostbite vehicle context has an unverified ability list");
+                }
+                View abilities;
+                if (!ebx.array(assignments + 24, 8, abilities, failure)) {
+                    return false;
+                }
+                for (std::size_t index = 0; index < abilities.size(); index += 8) {
+                    if (!little<std::uint64_t>(abilities, index)) {
+                        continue;
+                    }
+                    const Document *source;
+                    std::size_t ability;
+                    if (!follow(context, abilities.data() - ebx.bytes.data() + index, source, ability, failure)) {
+                        return false;
+                    }
+                    const auto &native = source->ebx;
+                    if (native.type(ability) != "88e3bf0ee94d216fe7d83ec8da70e08a") {
+                        continue;
+                    }
+                    std::size_t selection;
+                    if (native.signature(ability) != "9b48093e") {
+                        return unavailable_content(
+                            failure, "Frostbite vehicle weapon ability has an unverified layout");
+                    }
+                    if (!native.internal(ability + 136, selection, failure)) {
+                        return false;
+                    }
+                    if (native.type(selection) != "af172061cee574c8568a6671255607c5" ||
+                        native.signature(selection) != "bcb11e65") {
+                        return unavailable_content(
+                            failure, "Frostbite vehicle ability selection has an unverified layout");
+                    }
+                    VehicleAbilityChoices group;
+                    for (const auto offset : {88u, 96u}) {
+                        if (!native.registered(native.import_offsets, selection + offset)) {
+                            continue;
+                        }
+                        View ids;
+                        if (!native.external(selection + offset, ids, failure)) {
+                            return false;
+                        }
+                        std::array<std::uint8_t, 32> choice;
+                        std::ranges::copy(ids, choice.begin());
+                        group.push_back(choice);
+                    }
+                    if (!group.empty()) {
+                        choices.push_back(std::move(group));
+                    }
+                }
+                scene.diagnostics.push_back({"vehicle_authored_context",
+                    std::format("Original vehicle context {} provides {} groups of weapon ability choices.",
+                        context.body.name,
+                        choices.size())});
+                return true;
+            }
+
+            /** @brief 显式替换某能力的原部件时，取消同一能力的自动部件选择。 */
+            bool apply_vehicle_context_overrides(const Ebx &definition,
+                View slots,
+                std::vector<VehicleAbilityChoices> &choices,
+                diagnostics::Failure &failure) {
+                for (const auto &requested : options.variant_selections) {
+                    if (choices.empty() || requested.slot >= slots.size() / 8) {
+                        continue;
+                    }
+                    std::size_t slot;
+                    if (!definition.internal(
+                            slots.data() - definition.bytes.data() + requested.slot * 8, slot, failure)) {
+                        return false;
+                    }
+                    if (definition.type(slot) != "254683b22805a2cacf746081516fe298" ||
+                        definition.signature(slot) != "005e120e") {
+                        continue;
+                    }
+                    View variants;
+                    if (!definition.array(slot + 48, 8, variants, failure)) {
+                        return false;
+                    }
+                    if (requested.variant >= variants.size() / 8) {
+                        continue;
+                    }
+                    const auto start = variants.data() - definition.bytes.data();
+                    std::size_t selected;
+                    if (!definition.internal(start + requested.variant * 8, selected, failure)) {
+                        return false;
+                    }
+                    View selected_ids;
+                    if (definition.registered(definition.import_offsets, selected + 56) &&
+                        !definition.external(selected + 56, selected_ids, failure)) {
+                        return false;
+                    }
+                    for (std::size_t ordinal = 0; ordinal < variants.size() / 8; ++ordinal) {
+                        if (ordinal == requested.variant) {
+                            continue;
+                        }
+                        std::size_t variant;
+                        if (!definition.internal(start + ordinal * 8, variant, failure)) {
+                            return false;
+                        }
+                        if (definition.type(variant) != "7d2e4292526e581b2a516899eb9e8a52" ||
+                            definition.signature(variant) != "953cde99" ||
+                            !definition.registered(definition.import_offsets, variant + 56)) {
+                            continue;
+                        }
+                        View ids;
+                        if (!definition.external(variant + 56, ids, failure)) {
+                            return false;
+                        }
+                        if (std::ranges::equal(selected_ids, ids)) {
+                            continue;
+                        }
+                        std::erase_if(choices, [&](const auto &group) {
+                            return std::ranges::any_of(group, [&](const auto &choice) {
+                                return std::ranges::equal(choice, ids);
+                            });
+                        });
+                    }
+                }
+                return true;
+            }
+
+            /** @brief 在原模型组件中解析两侧相位参数引用及其完整原始模型槽作用域。 */
+            bool vehicle_track_phase_slots(const Document &entity,
+                std::size_t component,
+                std::array<View, 2> &slots,
+                diagnostics::Failure &failure) {
+                constexpr std::array<std::string_view, 2> side_slots{
+                    "a1db2b329cb365988805f7f0b108abb5", "569dd659376e9cbfdc6e091a36ed766a"};
+                View members;
+                if (!entity.ebx.array(
+                        component + VehicleModelComponent::shader_parameters_offset, 8, members, failure)) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < members.size(); i += 8) {
+                    const auto at = static_cast<std::size_t>(members.data() - entity.ebx.bytes.data()) + i;
+                    if (!little<std::uint64_t>(members, i) || !entity.ebx.registered(entity.ebx.import_offsets, at)) {
+                        continue;
+                    }
+                    const Document *collection;
+                    std::size_t member;
+                    if (!follow(entity, at, collection, member, failure)) {
+                        return false;
+                    }
+                    using Layout = ShaderParameterMember;
+                    const auto &ebx = collection->ebx;
+                    const auto bytes = ebx.bytes.first(ebx.data_end);
+                    if (collection->body.ref.type_id != shader_parameter_collection_type ||
+                        ebx.signature(ebx.object(0)) != "4848df8f" || ebx.type(member) != Layout::type ||
+                        ebx.signature(member) != Layout::signature ||
+                        !contains(bytes, member, Layout::parameter_offset + 16) ||
+                        hex_bytes(bytes.subspan(member + Layout::parameter_offset, 16)) !=
+                            "59567081a1a92fc7c1b1a01401800e57" ||
+                        !ebx.registered(ebx.import_offsets, member + Layout::slot_offset)) {
+                        continue;
+                    }
+                    View scope;
+                    if (!ebx.external(member + Layout::slot_offset, scope, failure)) {
+                        return false;
+                    }
+                    const auto file = hex_bytes(scope.first(16));
+                    const auto side = std::ranges::find(side_slots, file);
+                    if (side == side_slots.end() || !std::ranges::equal(scope.first(16), scope.last(16))) {
+                        continue;
+                    }
+                    const auto ordinal = static_cast<std::size_t>(side - side_slots.begin());
+                    if (!slots[ordinal].empty()) {
+                        return unavailable_content(
+                            failure, "Frostbite vehicle repeats an original track phase binding");
+                    }
+                    slots[ordinal] = scope;
+                }
+                if (std::ranges::any_of(slots, &View::empty)) {
+                    return unavailable_content(
+                        failure, "Frostbite vehicle lacks the verified left and right track parameters");
+                }
+                return true;
+            }
+
+            /** @brief 按编译输入位置查找原始 boxed 骨骼声明及其可选骨架选择器。 */
+            bool track_bone_sources(const TrackMotionSources &sources,
+                std::span<const std::uint32_t> inputs,
+                std::span<TrackBoneSource> bindings,
+                diagnostics::Failure &failure) {
+                const auto &ebx = sources.graph->ebx;
+                const auto data = ebx.bytes.first(ebx.data_end);
+                constexpr std::size_t stride = 24;
+                View parameters;
+                if (!ebx.array(sources.resource_field - 16, stride, parameters, failure)) {
+                    return false;
+                }
+                if (parameters.empty()) {
+                    return unavailable_content(failure, "The track expression graph has no authored wheel parameters");
+                }
+                const auto declared = [&](View table,
+                                          std::size_t position,
+                                          std::size_t count,
+                                          std::uint32_t hash,
+                                          std::uint16_t flags,
+                                          std::string_view type,
+                                          std::string_view signature) {
+                    for (std::size_t at = 0; at < table.size(); at += 16) {
+                        const auto index = std::size_t{little<std::uint16_t>(table, at + 14)};
+                        if (32ull + little<std::uint32_t>(table, at) == position &&
+                            little<std::uint32_t>(table, at + 4) == count &&
+                            little<std::uint32_t>(table, at + 8) == hash &&
+                            little<std::uint16_t>(table, at + 12) == flags && contains(ebx.types, index * 16, 16) &&
+                            contains(ebx.signatures, index * 4, 4) &&
+                            hex_bytes(ebx.types.subspan(index * 16, 16)) == type &&
+                            hex_bytes(ebx.signatures.subspan(index * 4, 4)) == signature) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                const auto start = static_cast<std::size_t>(parameters.data() - data.data());
+                if (!declared(ebx.arrays,
+                        start,
+                        parameters.size() / stride,
+                        0x7d30537e,
+                        72,
+                        "b5a954df59d64c846f34e08c7668c965",
+                        "72eedd2f")) {
+                    return unavailable_content(failure, "The track expression parameters have an unverified layout");
+                }
+                for (std::size_t at = 0; at < parameters.size(); at += stride) {
+                    const auto value = little<std::uint32_t>(parameters, at + 16);
+                    const auto input = std::ranges::find(inputs, value);
+                    if (input == inputs.end() || little<std::uint32_t>(parameters, at + 20)) {
+                        continue;
+                    }
+                    auto &binding = bindings[input - inputs.begin()];
+                    const auto from = start + at + 8;
+                    const auto relative = std::bit_cast<std::int64_t>(little<std::uint64_t>(parameters, at + 8));
+                    if (binding.bone_field || relative < -static_cast<std::int64_t>(from) ||
+                        relative > static_cast<std::int64_t>(data.size() - from)) {
+                        return invalid_content(
+                            failure, "The track expression repeats a bone input or has an invalid box");
+                    }
+                    const auto target = static_cast<std::size_t>(static_cast<std::int64_t>(from) + relative);
+                    if (!contains(data, target, 16) ||
+                        !declared(
+                            ebx.boxes, target, 1, 0x5bdd8e96, 64, "cb43c562da6833423ae20fd60bee199c", "de23789b") ||
+                        !ebx.registered(ebx.import_offsets, target + 8) ||
+                        (little<std::uint64_t>(data, target) && !ebx.registered(ebx.import_offsets, target))) {
+                        return unavailable_content(failure, "An original track input has an unverified bone reference");
+                    }
+                    binding = {little<std::uint64_t>(data, target) ? target : 0, target + 8};
+                }
+                if (std::ranges::find(bindings, 0, &TrackBoneSource::bone_field) != bindings.end()) {
+                    return unavailable_content(failure, "The track expression lacks a requested original bone binding");
+                }
+                return true;
+            }
+
+            /** @brief 沿当前载具的表现代理回读已核验的履带程序，保持实际原始资源发生项。 */
+            bool vehicle_track_motion_program(const Document &entity,
+                View components,
+                const TrackMotionProgram *&program,
+                Body &body,
+                TrackMotionSources &sources,
+                diagnostics::Failure &failure) {
+                using Presentation = VehiclePresentationComponent;
+                const auto &ebx = entity.ebx;
+                for (std::size_t i = 0; i < components.size(); i += 8) {
+                    if (!little<std::uint64_t>(components, i)) {
+                        continue;
+                    }
+                    std::size_t group;
+                    if (!ebx.internal(components.data() - ebx.bytes.data() + i, group, failure)) {
+                        return false;
+                    }
+                    if (ebx.type(group) != Presentation::group_type ||
+                        ebx.signature(group) != Presentation::group_signature) {
+                        continue;
+                    }
+                    View members;
+                    if (!ebx.array(group + Presentation::members, 8, members, failure)) {
+                        return false;
+                    }
+                    for (std::size_t j = 0; j < members.size(); j += 8) {
+                        if (content.stop().stop_requested()) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        const auto at = static_cast<std::size_t>(members.data() - ebx.bytes.data()) + j;
+                        if (!little<std::uint64_t>(members, j) || ebx.registered(ebx.import_offsets, at)) {
+                            continue;
+                        }
+                        std::size_t component;
+                        if (!ebx.internal(at, component, failure)) {
+                            return false;
+                        }
+                        const auto proxy_field = component + Presentation::proxy;
+                        if (ebx.type(component) != Presentation::type ||
+                            ebx.signature(component) != Presentation::signature ||
+                            !ebx.registered(ebx.import_offsets, proxy_field)) {
+                            continue;
+                        }
+                        const Document *proxy;
+                        std::size_t proxy_root;
+                        if (!follow(entity, proxy_field, proxy, proxy_root, failure)) {
+                            return false;
+                        }
+                        const auto graph_field = proxy_root + Presentation::graph;
+                        if (proxy->body.ref.type_id != vehicle_presentation_proxy_type ||
+                            proxy->ebx.signature(proxy_root) != Presentation::proxy_signature ||
+                            !proxy->ebx.registered(proxy->ebx.import_offsets, graph_field)) {
+                            continue;
+                        }
+                        View graph_ids;
+                        if (!proxy->ebx.external(graph_field, graph_ids, failure)) {
+                            return false;
+                        }
+                        const auto native_file = hex_bytes(graph_ids.first(16));
+                        const auto matched =
+                            std::ranges::find(track_motion_programs, native_file, &TrackMotionProgram::file);
+                        if (matched == track_motion_programs.end()) {
+                            continue;
+                        }
+                        if (program) {
+                            return unavailable_content(
+                                failure, "The original vehicle declares more than one track motion graph");
+                        }
+                        const Document *graph;
+                        std::size_t graph_root;
+                        if (!follow(*proxy, graph_field, graph, graph_root, failure)) {
+                            return false;
+                        }
+                        if (graph->body.ref.type_id != presentation_expression_type ||
+                            graph->ebx.signature(graph_root) != Presentation::graph_signature) {
+                            return unavailable_content(
+                                failure, "The Frostbite track motion graph has an unverified layout");
+                        }
+                        std::optional<std::size_t> field;
+                        if (!expression_program_field(graph->ebx, graph_root, field, failure)) {
+                            return false;
+                        }
+                        if (!field) {
+                            return unavailable_content(
+                                failure, "The Frostbite track motion graph lacks a compiled resource");
+                        }
+                        std::string key, digest;
+                        if (!graph->ebx.resource(*field, key, failure) ||
+                            !content.body(graph->body.ref, expression_program_type, key, body, failure) ||
+                            !crypto::sha256(std::as_bytes(View(body.bytes)), digest, failure, content.stop())) {
+                            return false;
+                        }
+                        if (digest != matched->sha256) {
+                            return unavailable_content(
+                                failure, "The Frostbite track motion resource has an unverified program");
+                        }
+                        sources = {graph, *field};
+                        program = &*matched;
+                    }
+                }
+                if (!program) {
+                    return unavailable_content(failure, "The original vehicle has no verified track motion graph");
+                }
+                return true;
+            }
+
+            /** @brief 用原 GameplayBone 映射将轮组旋转绑定到选定车身的局部骨骼。 */
+            bool track_wheel_pose(const Document &definition,
+                std::size_t variant,
+                const TrackMotionProgram &program,
+                const TrackMotionSources &sources,
+                const std::array<TrackWheelRotation, 4> &rotations,
+                VehicleBonePose &output,
+                diagnostics::Failure &failure) {
+                View frames;
+                if (!definition.ebx.array(variant + 40, 96, frames, failure)) {
+                    return false;
+                }
+                if (frames.size() != 96 || little<std::uint64_t>(frames, 88)) {
+                    return unavailable_content(failure, "Track wheel playback requires the original vehicle body rig");
+                }
+                VehicleBonePose result;
+                result.variant = variant;
+                const auto rig_field = static_cast<std::size_t>(frames.data() - definition.ebx.bytes.data()) + 80;
+                std::array<TrackBoneSource, 4> bindings;
+                if (!follow(definition, rig_field, result.rig, result.root, failure) ||
+                    !track_bone_sources(sources, program.wheel_inputs, bindings, failure)) {
+                    return false;
+                }
+                std::map<std::uint16_t, std::size_t> written;
+                for (std::size_t i = 0; i < bindings.size(); ++i) {
+                    if (bindings[i].selector_field) {
+                        return unavailable_content(
+                            failure, "An original guide or drive input selects an unverified rig");
+                    }
+                    const Document *bone;
+                    std::size_t bone_object;
+                    std::optional<std::uint32_t> joint;
+                    if (!follow(*sources.graph, bindings[i].bone_field, bone, bone_object, failure) ||
+                        !gameplay_bone(*bone, bone_object, *result.rig, result.root, joint, failure)) {
+                        return false;
+                    }
+                    if (!joint || *joint >= 0x8000) {
+                        return unavailable_content(
+                            failure, "An original track wheel has no unique body skeleton joint");
+                    }
+                    const auto &rotation = rotations[i];
+                    std::string_view name;
+                    if (!bone->ebx.string(bone_object + 24, name, failure)) {
+                        return false;
+                    }
+                    scene.diagnostics.push_back({"vehicle_track_wheel_resolved",
+                        std::format("Original {} uses body joint {} with angle {} at step {}.",
+                            name,
+                            *joint,
+                            rotation.angle,
+                            rotation.step)});
+                    if (!rotation.step) {
+                        continue;
+                    }
+                    const auto ordinal = static_cast<std::uint16_t>(*joint);
+                    // 两个作者引用可落在同一主骨。保留过程中的最后一次实际覆盖。
+                    auto &last_step = written[ordinal];
+                    if (last_step > rotation.step) {
+                        continue;
+                    }
+                    last_step = rotation.step;
+                    result.deltas.insert_or_assign(ordinal, track_rotation_x(rotation.angle));
+                }
+                result.cache_id = ++last_vehicle_pose_id;
+                output = std::move(result);
+                return true;
+            }
+
+            /** @brief 从已认证编译图的查询结果重放负重轮悬挂行程，单位为米。 */
+            bool suspension_travel(const TrackMotionProgram &program,
+                View bytes,
+                std::array<std::vector<float>, 2> &travel,
+                std::array<std::vector<float>, 2> &road_travel,
+                std::size_t road_step,
+                diagnostics::Failure &failure) {
+                const auto original_float = [&](std::size_t offset) {
+                    return std::bit_cast<float>(little<std::uint32_t>(bytes, offset));
+                };
+                const float base = original_float(program.scale) + original_float(program.clearance);
+                const float ray = base + original_float(program.extension);
+                const float minimum = base - original_float(program.bump);
+                for (auto &side : travel) {
+                    side.resize(program.road_wheels);
+                }
+                using State = asset::VehicleSuspensionContact::State;
+                std::size_t ordinal = 0;
+                for (const auto &step : options.vehicle_track_motion) {
+                    ++ordinal;
+                    if (content.stop().stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    if (step.suspension_contacts) {
+                        const auto &contacts = *step.suspension_contacts;
+                        for (std::size_t side = 0; side < contacts.size(); ++side) {
+                            if (contacts[side].size() != program.road_wheels) {
+                                failure = {"invalid_preview",
+                                    std::format(
+                                        "The original suspension expects {} contacts per track.", program.road_wheels)};
+                                return false;
+                            }
+                            for (std::size_t wheel = 0; wheel < contacts[side].size(); ++wheel) {
+                                const auto &sample = contacts[side][wheel];
+                                if (sample.state == State::pending) {
+                                    continue;
+                                }
+                                const float distance = sample.state == State::miss ? ray : sample.distance_metres;
+                                if (!std::isfinite(distance) || distance < 0.0f || distance > ray) {
+                                    failure = {"invalid_preview",
+                                        std::format(
+                                            "Suspension contact distance must be within the original {} m query.",
+                                            ray)};
+                                    return false;
+                                }
+                                travel[side][wheel] = base - std::max(distance, minimum);
+                            }
+                        }
+                    }
+                    if (ordinal == road_step) {
+                        road_travel = travel;
+                    }
+                }
+                return true;
+            }
+
+            /** @brief 在编译骨骼输入的原 SkeletonID 作用域内解析关节序号。 */
+            bool suspension_joint(const Document &graph,
+                const TrackBoneSource &binding,
+                const VehicleBonePose &pose,
+                View selector,
+                TrackSuspensionJoint &output,
+                diagnostics::Failure &failure) {
+                if (selector.empty() != (binding.selector_field == 0)) {
+                    return unavailable_content(failure, "The authored suspension input selects a different rig scope");
+                }
+                if (binding.selector_field) {
+                    View original;
+                    if (!graph.ebx.external(binding.selector_field, original, failure)) {
+                        return false;
+                    }
+                    if (!std::ranges::equal(selector, original)) {
+                        return unavailable_content(
+                            failure, "The selected track lacks the authored suspension SkeletonID");
+                    }
+                }
+                const Document *bone;
+                std::size_t object;
+                std::optional<std::uint32_t> joint;
+                if (!follow(graph, binding.bone_field, bone, object, failure) ||
+                    !gameplay_bone(*bone, object, *pose.rig, pose.root, joint, failure)) {
+                    return false;
+                }
+                if (!joint || *joint >= 0x8000) {
+                    return unavailable_content(failure, "The suspension input has no unique joint in its original rig");
+                }
+                output = {static_cast<std::uint16_t>(*joint), little<std::uint32_t>(bone->ebx.bytes, object + 32)};
+                return true;
+            }
+
+            /** @brief 分别重建原车身摆臂、负重轮和两条履带的局部姿态，保持编译写入顺序。 */
+            bool track_suspension_pose(const Document &definition,
+                const TrackMotionProgram &program,
+                const TrackMotionSources &sources,
+                View bytes,
+                const std::array<std::optional<std::size_t>, 2> &variants,
+                const std::optional<RoadWheelReplay> &road,
+                std::array<VehicleBonePose, 3> &poses,
+                diagnostics::Failure &failure) {
+                std::array<std::vector<float>, 2> travel, road_travel;
+                if (!suspension_travel(program, bytes, travel, road_travel, road ? road->step : 0, failure)) {
+                    return false;
+                }
+                if (road) {
+                    std::string author_digest;
+                    if (!crypto::sha256(
+                            std::as_bytes(View(sources.graph->body.bytes)), author_digest, failure, content.stop())) {
+                        return false;
+                    }
+                    if (author_digest != program.author_sha256) {
+                        return unavailable_content(
+                            failure, "The original road wheel expression has unverified author bindings");
+                    }
+                }
+                const float wobble_minimum = std::bit_cast<float>(little<std::uint32_t>(bytes, program.wobble_minimum));
+                const float wobble_maximum = std::bit_cast<float>(little<std::uint32_t>(bytes, program.wobble_maximum));
+                std::vector<std::uint32_t> inputs;
+                for (const auto first : program.suspension_inputs) {
+                    for (std::uint32_t wheel = 0; wheel < program.road_wheels; ++wheel) {
+                        inputs.push_back(first + wheel * 72);
+                        inputs.push_back(first + wheel * 72 + 24);
+                        inputs.push_back(first + wheel * 72 + 48);
+                    }
+                }
+                std::vector<TrackBoneSource> bindings(inputs.size());
+                auto &body_pose = poses[0];
+                CharacterBindPose rest;
+                if (!track_bone_sources(sources, inputs, bindings, failure) ||
+                    !skeleton_bind_pose(body_pose.rig->ebx, body_pose.root, {}, rest, failure, content.stop())) {
+                    return false;
+                }
+                std::size_t input = 0;
+                const auto &ebx = definition.ebx;
+                for (std::size_t side = 0; side < variants.size(); ++side) {
+                    auto &track = poses[side + 1];
+                    track.variant = *variants[side];
+                    View frames;
+                    if (!ebx.array(track.variant + 40, 96, frames, failure)) {
+                        return false;
+                    }
+                    if (frames.size() != 96) {
+                        return unavailable_content(
+                            failure, "Suspension playback requires one authored frame per track");
+                    }
+                    const auto frame = static_cast<std::size_t>(frames.data() - ebx.bytes.data());
+                    if (!ebx.registered(ebx.import_offsets, frame + 72)) {
+                        return unavailable_content(failure, "The selected track has no original SkeletonID");
+                    }
+                    View selector;
+                    if (!ebx.external(frame + 72, selector, failure) ||
+                        !follow(definition, frame + 80, track.rig, track.root, failure)) {
+                        return false;
+                    }
+                    track.cache_id = ++last_vehicle_pose_id;
+                    for (std::size_t wheel = 0; wheel < travel[side].size(); ++wheel) {
+                        TrackSuspensionJoint wheel_joint, track_joint, arm_joint;
+                        if (!suspension_joint(*sources.graph, bindings[input], body_pose, {}, wheel_joint, failure) ||
+                            !suspension_joint(
+                                *sources.graph, bindings[input + 1], track, selector, track_joint, failure) ||
+                            !suspension_joint(*sources.graph, bindings[input + 2], body_pose, {}, arm_joint, failure)) {
+                            return false;
+                        }
+                        input += 3;
+                        if (wheel_joint.index >= rest.worlds.size() || arm_joint.index >= rest.worlds.size()) {
+                            return invalid_content(failure, "A suspension bone is outside the authored body rig");
+                        }
+                        const auto &arm = rest.worlds[arm_joint.index];
+                        const auto &wheel_rest = rest.worlds[wheel_joint.index];
+                        const float dy = arm[13] - wheel_rest[13];
+                        const float dz = arm[14] - wheel_rest[14];
+                        const float rest_angle = std::atan2(dy, dz);
+                        const float length = std::sqrt(dy * dy + dz * dz);
+                        const float slide = travel[side][wheel];
+                        const auto contact_angle = [&](float distance) {
+                            return std::asin(std::sin(rest_angle) - (-distance / length));
+                        };
+                        const float angle = contact_angle(slide);
+                        const float mirror = arm[0] >= 0.0f ? 1.0f : -1.0f;
+                        const float rotation = (angle - rest_angle) * mirror;
+                        const float longitudinal = (std::cos(angle) - std::cos(rest_angle)) * length;
+                        if (!std::isfinite(rotation) || !std::isfinite(longitudinal)) {
+                            return unavailable_content(failure, "An original suspension transform is nonfinite");
+                        }
+                        body_pose.deltas.insert_or_assign(arm_joint.index, track_rotation_x(rotation));
+                        if (road) {
+                            constexpr auto two_pi = std::bit_cast<float>(0x40c90fdbu);
+                            constexpr auto degrees_to_radians = std::bit_cast<float>(0x3c8efa35u);
+                            const float arm_at_write = (contact_angle(road_travel[side][wheel]) - rest_angle) * mirror;
+                            if (!std::isfinite(arm_at_write)) {
+                                return unavailable_content(
+                                    failure, "The road wheel step has a nonfinite suspension angle");
+                            }
+                            const float spin = road->track_angles[side] - arm_at_write;
+                            const float noise = road_wheel_random(wheel_joint.marker, road->state.entity_seed);
+                            const float jitter = noise * two_pi;
+                            float wobble = 0.0f;
+                            if (road->state.side_health[side] < noise) {
+                                wobble = ((wobble_minimum - wobble_minimum * noise) + wobble_maximum * noise) *
+                                    degrees_to_radians;
+                            }
+                            auto y = identity;
+                            const float cosine = std::cos(wobble), sine = std::sin(wobble);
+                            y[0] = y[10] = cosine;
+                            y[2] = -sine;
+                            y[8] = sine;
+                            const auto delta = compose(track_rotation_x(spin), compose(track_rotation_x(jitter), y));
+                            body_pose.deltas.insert_or_assign(wheel_joint.index, delta);
+                            scene.diagnostics.push_back({"vehicle_road_wheel_state_replayed",
+                                std::format("Original {} wheel {} uses body joint {} with seed {} at step {}: "
+                                            "spin {} rad, offset {} rad, wobble {} rad.",
+                                    side == 0 ? "left" : "right",
+                                    wheel + 1,
+                                    wheel_joint.index,
+                                    road->state.entity_seed,
+                                    road->step,
+                                    spin,
+                                    jitter,
+                                    wobble)});
+                        }
+                        auto offset = identity;
+                        offset[13] = slide;
+                        offset[14] = longitudinal;
+                        track.deltas.insert_or_assign(track_joint.index, offset);
+                        scene.diagnostics.push_back({"vehicle_suspension_contact_replayed",
+                            std::format("Original {} wheel {} body joints {}/{} and SkeletonID {} track joint {}: "
+                                        "travel {} m, longitudinal {} m, arm {} rad.",
+                                side == 0 ? "left" : "right",
+                                wheel + 1,
+                                arm_joint.index,
+                                wheel_joint.index,
+                                hex_bytes(selector.last(16)),
+                                track_joint.index,
+                                slide,
+                                longitudinal,
+                                rotation)});
+                    }
+                }
+                scene.diagnostics.push_back({"vehicle_suspension_state_unresolved",
+                    "Runtime suspension queries and track damage mesh selection require separate source bindings."});
+                return true;
+            }
+
             bool vehicle(const Document &owner,
                 std::size_t object,
                 const asset::SceneTransform &placement,
@@ -1868,16 +2992,42 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 const auto &entity_ebx = entity_document->ebx;
-                if (entity_ebx.type(entity) != "aafd391be39565c4c24306f97c377628" ||
-                    entity_ebx.signature(entity) != "c2362510") {
+                using Component = VehicleModelComponent;
+                if (entity_ebx.type(entity) != Component::entity_type ||
+                    entity_ebx.signature(entity) != Component::entity_signature) {
                     return unavailable_content(failure, "Frostbite vehicle blueprint has an unverified entity layout");
                 }
                 View components;
-                if (!entity_ebx.array(entity + 96, 8, components, failure)) {
+                if (!entity_ebx.array(entity + Component::components_offset, 8, components, failure)) {
                     return false;
+                }
+                auto track_phases = options.vehicle_track_phases;
+                TrackMotionSources motion_sources;
+                const TrackMotionProgram *motion_program = nullptr;
+                Body motion_body;
+                TrackMotionFrame motion;
+                if (!options.vehicle_track_motion.empty()) {
+                    if (!vehicle_track_motion_program(
+                            *entity_document, components, motion_program, motion_body, motion_sources, failure) ||
+                        !replay_track_motion(*motion_program,
+                            motion_body.bytes,
+                            options.vehicle_track_motion,
+                            motion,
+                            failure,
+                            content.stop())) {
+                        return false;
+                    }
+                    track_phases = motion.phases;
+                    scene.diagnostics.push_back({"vehicle_track_motion_replayed",
+                        std::format("Original graph {} ResourceRef {} SHA-256 {} replayed {} steps.",
+                            motion_program->file,
+                            motion_body.ref.native_key.value_or(motion_body.ref.asset_id),
+                            motion_program->sha256,
+                            options.vehicle_track_motion.size())});
                 }
                 const Document *definition = nullptr;
                 std::size_t root = 0;
+                std::array<View, 2> track_slots;
                 for (std::size_t index = 0; index < components.size(); index += 8) {
                     if (!little<std::uint64_t>(components, index)) {
                         continue;
@@ -1886,14 +3036,17 @@ namespace qcodex::asset_readers::frostbite {
                     if (!entity_ebx.internal(components.data() - entity_ebx.bytes.data() + index, component, failure)) {
                         return false;
                     }
-                    if (entity_ebx.type(component) != "57a7a532547aa6d8f3fbaf0fc41b17d9" ||
-                        entity_ebx.signature(component) != "fcc8426e") {
+                    if (entity_ebx.type(component) != Component::type ||
+                        entity_ebx.signature(component) != Component::signature) {
                         continue;
                     }
                     if (definition) {
                         return unavailable_content(failure, "Frostbite vehicle declares multiple model components");
                     }
-                    if (!follow(*entity_document, component + 304, definition, root, failure)) {
+                    if (!follow(*entity_document, component + Component::model_offset, definition, root, failure)) {
+                        return false;
+                    }
+                    if (track_phases && !vehicle_track_phase_slots(*entity_document, component, track_slots, failure)) {
                         return false;
                     }
                 }
@@ -1907,8 +3060,33 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 const auto &requested = options.variant_selections;
+                std::vector<VehicleAbilityChoices> context_choices;
+                if (options.vehicle_context &&
+                    (!vehicle_context_choices(owner, object, context_choices, failure) ||
+                        !apply_vehicle_context_overrides(ebx, slots, context_choices, failure))) {
+                    return false;
+                }
                 std::optional<std::size_t> body_variant;
                 std::vector<std::size_t> part_variants, selected_variants;
+                std::array<std::optional<std::size_t>, 2> track_variants;
+                const auto remember_track_slot = [&](std::size_t slot, std::size_t variant) {
+                    if (!track_phases || !ebx.registered(ebx.import_offsets, slot + 24)) {
+                        return true;
+                    }
+                    View scope;
+                    if (!ebx.external(slot + 24, scope, failure)) {
+                        return false;
+                    }
+                    for (std::size_t side = 0; side < track_slots.size(); ++side) {
+                        if (std::ranges::equal(scope, track_slots[side])) {
+                            if (track_variants[side]) {
+                                return unavailable_content(failure, "Frostbite vehicle repeats a selected track part");
+                            }
+                            track_variants[side] = variant;
+                        }
+                    }
+                    return true;
+                };
                 struct PartSlot {
                     std::size_t index, object;
                 };
@@ -1936,7 +3114,41 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     const auto body =
                         ascii_equal(name, "common/gameplay/vehicles/template/meshdefinitionslots/vehicle_base");
-                    const auto selected = requested_variant(index);
+                    const auto explicit_selection = requested_variant(index);
+                    auto selected = explicit_selection;
+                    View variants;
+                    if ((!context_choices.empty() || body || selected) && !ebx.array(slot + 48, 8, variants, failure)) {
+                        return false;
+                    }
+                    if (!body && !selected && !context_choices.empty()) {
+                        for (std::size_t ordinal = 0; ordinal < variants.size() / 8; ++ordinal) {
+                            std::size_t variant;
+                            if (!ebx.internal(variants.data() - ebx.bytes.data() + ordinal * 8, variant, failure)) {
+                                return false;
+                            }
+                            if (ebx.type(variant) != "7d2e4292526e581b2a516899eb9e8a52" ||
+                                ebx.signature(variant) != "953cde99" ||
+                                !ebx.registered(ebx.import_offsets, variant + 56)) {
+                                continue;
+                            }
+                            View ids;
+                            if (!ebx.external(variant + 56, ids, failure)) {
+                                return false;
+                            }
+                            if (std::ranges::none_of(context_choices, [&](const auto &group) {
+                                return std::ranges::any_of(group, [&](const auto &choice) {
+                                    return std::ranges::equal(choice, ids);
+                                });
+                            })) {
+                                continue;
+                            }
+                            if (selected) {
+                                return unavailable_content(
+                                    failure, "Frostbite vehicle context selects multiple variants in a slot");
+                            }
+                            selected = static_cast<std::uint32_t>(ordinal);
+                        }
+                    }
                     if (!body && !selected) {
                         if (!requested.empty()) {
                             other_parts.push_back({index, slot});
@@ -1947,11 +3159,7 @@ namespace qcodex::asset_readers::frostbite {
                         return invalid_content(failure, "Frostbite vehicle repeats its original body slot");
                     }
                     const auto ordinal = selected.value_or(0u);
-                    View variants;
                     std::size_t variant;
-                    if (!ebx.array(slot + 48, 8, variants, failure)) {
-                        return false;
-                    }
                     if (ordinal >= variants.size() / 8) {
                         failure = {"scene_variant_unavailable", "Frostbite vehicle variant is outside its source slot"};
                         return false;
@@ -1970,9 +3178,12 @@ namespace qcodex::asset_readers::frostbite {
                     if (body) {
                         body_variant = variant;
                     } else {
+                        if (!remember_track_slot(slot, variant)) {
+                            return false;
+                        }
                         part_variants.push_back(variant);
                     }
-                    if (selected) {
+                    if (explicit_selection) {
                         selected_variants.push_back(variant);
                     }
                 }
@@ -2041,6 +3252,9 @@ namespace qcodex::asset_readers::frostbite {
                             ++choice->related_slots;
                         }
                         if (related) {
+                            if (!remember_track_slot(slot.object, *related)) {
+                                return false;
+                            }
                             part_variants.push_back(*related);
                         }
                     }
@@ -2064,16 +3278,81 @@ namespace qcodex::asset_readers::frostbite {
                                 choice.related_slots)});
                     }
                 }
-                if (!bundle_variant(*definition, *body_variant, placement, BundleReference::vehicle, failure)) {
+                if (track_phases &&
+                    (!track_variants[0] || !track_variants[1] || track_variants[0] == track_variants[1])) {
+                    return unavailable_content(
+                        failure, "Frostbite track phases require both original track parts to be selected");
+                }
+                std::array<VehicleBonePose, 3> poses;
+                std::span<const VehicleBonePose> active_poses;
+                if (motion_program) {
+                    if (!track_wheel_pose(*definition,
+                            *body_variant,
+                            *motion_program,
+                            motion_sources,
+                            motion.wheels,
+                            poses[0],
+                            failure)) {
+                        return false;
+                    }
+                    active_poses = std::span(poses).first(1);
+                    if (motion.road_wheels || std::ranges::any_of(options.vehicle_track_motion, [](const auto &step) {
+                        return step.suspension_contacts.has_value();
+                    })) {
+                        if (!track_suspension_pose(*definition,
+                                *motion_program,
+                                motion_sources,
+                                motion_body.bytes,
+                                track_variants,
+                                motion.road_wheels,
+                                poses,
+                                failure)) {
+                            return false;
+                        }
+                        active_poses = poses;
+                    }
+                }
+                const auto *body_pose = active_poses.empty() ? nullptr : &active_poses.front();
+                if (!bundle_variant(
+                        *definition, *body_variant, placement, BundleReference::vehicle, failure, nullptr, body_pose)) {
                     return false;
                 }
                 for (const auto part_variant : part_variants) {
                     asset::SceneTransform mounted;
-                    if (!vehicle_part_placement(
-                            *definition, *body_variant, part_variant, part_variants, placement, mounted, failure) ||
-                        !bundle_variant(*definition, part_variant, mounted, BundleReference::vehicle, failure)) {
+                    std::optional<TrackMaterialPhase> phase;
+                    for (std::size_t side = 0; side < track_variants.size(); ++side) {
+                        if (track_variants[side] == part_variant) {
+                            phase.emplace((*track_phases)[side]);
+                        }
+                    }
+                    const auto part_pose = std::ranges::find(active_poses, part_variant, &VehicleBonePose::variant);
+                    if (!vehicle_part_placement(*definition,
+                            *body_variant,
+                            part_variant,
+                            part_variants,
+                            placement,
+                            mounted,
+                            failure,
+                            active_poses) ||
+                        !bundle_variant(*definition,
+                            part_variant,
+                            mounted,
+                            BundleReference::vehicle,
+                            failure,
+                            phase ? &*phase : nullptr,
+                            part_pose != active_poses.end() ? &*part_pose : body_pose)) {
                         return false;
                     }
+                    if (phase && !phase->applied) {
+                        return unavailable_content(
+                            failure, "The original track phase has no prepared material consumer");
+                    }
+                }
+                if (track_phases) {
+                    scene.diagnostics.push_back({"vehicle_track_phases_bound",
+                        std::format("Original material phase parameter 59567081: left {}, right {}.",
+                            (*track_phases)[0],
+                            (*track_phases)[1])});
                 }
                 scene.diagnostics.push_back({"vehicle_state_unresolved",
                     "The original vehicle reference is prepared. Default part selection, runtime states and decals need source bindings."});
@@ -2473,12 +3752,125 @@ namespace qcodex::asset_readers::frostbite {
                 return true;
             }
 
+            /** @brief 解析原始履带完好参考态中禁用的备选关节及其子链。
+             * @note 原状态表以 GameplayBone 为基准。原程序为基准关节插入阈值 1，
+             * 再以带符号相对索引和作者阈值装入备选关节。此处仅准备已核验的零阈值备选状态。
+             */
+            bool vehicle_reference_joints(const Document &definition,
+                std::size_t variant,
+                std::size_t frame,
+                const Document &skeleton,
+                std::size_t rig,
+                std::vector<std::uint16_t> &inactive,
+                diagnostics::Failure &failure) {
+                using Layout = VehicleBoneStateLayout;
+                const auto &ebx = definition.ebx;
+                View groups;
+                if (!ebx.array(variant + Layout::groups, 8, groups, failure)) {
+                    return false;
+                }
+                if (groups.size() != 8 || !little<std::uint64_t>(groups, 0)) {
+                    return true;
+                }
+                std::size_t group;
+                if (!ebx.internal(groups.data() - ebx.bytes.data(), group, failure)) {
+                    return false;
+                }
+                if (ebx.type(group) != Layout::group_type || ebx.signature(group) != Layout::group_signature ||
+                    !ebx.registered(ebx.import_offsets, frame + 72) ||
+                    !ebx.registered(ebx.import_offsets, group + Layout::skeleton_id) ||
+                    !ebx.registered(ebx.import_offsets, group + Layout::skeleton)) {
+                    return true;
+                }
+                View frame_selector, group_selector, frame_rig, group_rig, bindings;
+                if (!ebx.external(frame + 72, frame_selector, failure) ||
+                    !ebx.external(group + Layout::skeleton_id, group_selector, failure) ||
+                    !ebx.external(frame + 80, frame_rig, failure) ||
+                    !ebx.external(group + Layout::skeleton, group_rig, failure) ||
+                    !ebx.array(group + Layout::bindings, 8, bindings, failure)) {
+                    return false;
+                }
+                if (!std::ranges::equal(frame_selector, group_selector) || !std::ranges::equal(frame_rig, group_rig) ||
+                    bindings.size() != 8 || !little<std::uint64_t>(bindings, 0)) {
+                    return true;
+                }
+                std::size_t binding;
+                if (!ebx.internal(bindings.data() - ebx.bytes.data(), binding, failure)) {
+                    return false;
+                }
+                if (ebx.type(binding) != Layout::binding_type || ebx.signature(binding) != Layout::binding_signature ||
+                    !ebx.registered(ebx.import_offsets, binding + Layout::gameplay_bone)) {
+                    return true;
+                }
+                const Document *bone;
+                std::size_t bone_object;
+                std::optional<std::uint32_t> original_joint;
+                View states;
+                if (!follow(definition, binding + Layout::gameplay_bone, bone, bone_object, failure) ||
+                    !gameplay_bone(*bone, bone_object, skeleton, rig, original_joint, failure) ||
+                    !ebx.array(binding + Layout::states, 8, states, failure)) {
+                    return false;
+                }
+                if (!original_joint || states.size() != 8 || !little<std::uint64_t>(states, 0)) {
+                    return true;
+                }
+                std::string_view bone_name;
+                if (!bone->ebx.string(bone_object + 24, bone_name, failure)) {
+                    return false;
+                }
+                if (bone_name != "Track") {
+                    return true;
+                }
+                std::size_t state;
+                if (!ebx.internal(states.data() - ebx.bytes.data(), state, failure)) {
+                    return false;
+                }
+                const auto bytes = ebx.bytes.first(ebx.data_end);
+                if (ebx.type(state) != Layout::state_type || ebx.signature(state) != Layout::state_signature) {
+                    return true;
+                }
+                if (!contains(bytes, state, Layout::state_bytes)) {
+                    return invalid_content(failure, "Frostbite vehicle bone state exceeds its source object");
+                }
+                const auto threshold = std::bit_cast<float>(little<std::uint32_t>(bytes, state + Layout::threshold));
+                if (threshold != 0.0f || bytes[state + Layout::flags] || bytes[state + Layout::flags + 1]) {
+                    return true;
+                }
+                View parents;
+                if (!skeleton.ebx.array(rig + 72, 4, parents, failure)) {
+                    return false;
+                }
+                const auto alternate = std::int64_t{*original_joint} +
+                    std::bit_cast<std::int32_t>(little<std::uint32_t>(bytes, state + Layout::relative_joint));
+                if (alternate <= *original_joint || alternate >= 0x8000 ||
+                    static_cast<std::uint64_t>(alternate) >= parents.size() / 4) {
+                    return unavailable_content(
+                        failure, "Frostbite vehicle bone state cannot resolve its alternate joint");
+                }
+                const auto first_inactive = static_cast<std::size_t>(alternate);
+                for (auto n = first_inactive; n < parents.size() / 4; ++n) {
+                    const auto parent = little<std::uint32_t>(parents, n * 4);
+                    if (n == first_inactive || std::ranges::binary_search(inactive, parent)) {
+                        inactive.push_back(static_cast<std::uint16_t>(n));
+                    }
+                }
+                scene.diagnostics.push_back({"vehicle_authored_reference_state",
+                    std::format(
+                        "Original Track has active reference joint {} and inactive alternate joint {} at threshold {}.",
+                        *original_joint,
+                        alternate,
+                        threshold)});
+                return true;
+            }
+
             /** @brief 沿变体的原始包 URI 和有序绑定记录恢复部件及其原始参考矩阵。 */
             bool bundle_variant(const Document &definition,
                 std::size_t variant,
                 const asset::SceneTransform &parent,
                 BundleReference reference,
-                diagnostics::Failure &failure) {
+                diagnostics::Failure &failure,
+                TrackMaterialPhase *track_phase = nullptr,
+                const VehicleBonePose *wheel_pose = nullptr) {
                 const auto character_reference = reference == BundleReference::character;
                 const auto vehicle_reference = reference == BundleReference::vehicle;
                 const auto &ebx = definition.ebx;
@@ -2584,10 +3976,25 @@ namespace qcodex::asset_readers::frostbite {
                     const CharacterBindPose *reference_bind = nullptr;
                     const auto bind_source =
                         vehicle_reference ? MeshSkinSource::vehicle_bind : MeshSkinSource::character_bind;
+                    const auto *local_motion = wheel_pose && wheel_pose->rig == skeleton &&
+                            wheel_pose->root == joint_root && !wheel_pose->deltas.empty()
+                        ? &wheel_pose->deltas
+                        : nullptr;
                     if (character_reference || vehicle_reference) {
                         diagnostics::Failure issue;
-                        if (!bundle_part_bind(
-                                bundle, part, *skeleton, joint_root, bind_source, reference_bind, issue)) {
+                        if (!bundle_part_bind(bundle,
+                                part,
+                                *skeleton,
+                                joint_root,
+                                bind_source,
+                                reference_bind,
+                                issue,
+                                local_motion,
+                                local_motion ? wheel_pose->cache_id : 0)) {
+                            if (local_motion) {
+                                failure = std::move(issue);
+                                return false;
+                            }
                             if (issue.code != "unsupported_content") {
                                 failure = std::move(issue);
                                 return false;
@@ -2596,6 +4003,12 @@ namespace qcodex::asset_readers::frostbite {
                                                                            : "character_bind_override_unavailable",
                                 std::move(issue.message)});
                         }
+                    }
+                    std::vector<std::uint16_t> inactive_joints;
+                    if (vehicle_reference && reference_bind &&
+                        !vehicle_reference_joints(
+                            definition, variant, matrix_at, *skeleton, joint_root, inactive_joints, failure)) {
+                        return false;
                     }
                     if (!transform(matrices, basis, local, failure) ||
                         !follow(bundle, part.mesh_field, target, mesh_object, failure) ||
@@ -2611,7 +4024,9 @@ namespace qcodex::asset_readers::frostbite {
                             placed_in_skin ? &parent : nullptr,
                             reference_bind,
                             cloth.field ? &cloth : nullptr,
-                            bind_source)) {
+                            bind_source,
+                            inactive_joints,
+                            track_phase)) {
                         return false;
                     }
                 }
@@ -2626,7 +4041,9 @@ namespace qcodex::asset_readers::frostbite {
                 std::size_t object,
                 MeshSkinSource bind_source,
                 const CharacterBindPose *&output,
-                diagnostics::Failure &failure) {
+                diagnostics::Failure &failure,
+                const MeshReferenceTransforms *local_motion,
+                std::size_t motion_id) {
                 View overrides;
                 if (!model_bundle_skin_overrides(bundle.ebx, part, overrides, failure)) {
                     return false;
@@ -2635,11 +4052,13 @@ namespace qcodex::asset_readers::frostbite {
                     object,
                     overrides.empty() ? std::string{} : bundle.body.ref.asset_id,
                     overrides.empty() ? std::size_t{0}
-                                      : static_cast<std::size_t>(overrides.data() - bundle.ebx.bytes.data())};
+                                      : static_cast<std::size_t>(overrides.data() - bundle.ebx.bytes.data()),
+                    motion_id};
                 auto found = character_frames.find(key);
                 if (found == character_frames.end()) {
                     CharacterBindPose frames;
-                    if (!skeleton_bind_pose(skeleton.ebx, object, overrides, frames, failure, content.stop())) {
+                    if (!skeleton_bind_pose(
+                            skeleton.ebx, object, overrides, frames, failure, content.stop(), local_motion)) {
                         return false;
                     }
                     found = character_frames.emplace(key, std::move(frames)).first;
@@ -3275,7 +4694,7 @@ namespace qcodex::asset_readers::frostbite {
                     return true;
                 }
                 std::uint32_t value;
-                if (object_variation(document, field, value, failure)) {
+                if (object_variation(document, field, value, failure, &source.selector_asset)) {
                     source.selector = value;
                     return true;
                 }
@@ -3289,7 +4708,8 @@ namespace qcodex::asset_readers::frostbite {
 
             /** @brief 读取实体或部件指向的原始 ObjectVariation 键。 */
             bool object_variation(
-                const Document &document, std::size_t field, std::uint32_t &output, diagnostics::Failure &failure) {
+                const Document &document, std::size_t field, std::uint32_t &output, diagnostics::Failure &failure,
+                std::string *source_asset = nullptr) {
                 const Document *target;
                 std::size_t object;
                 if (!follow(document, field, target, object, failure)) {
@@ -3303,6 +4723,9 @@ namespace qcodex::asset_readers::frostbite {
                     return invalid_content(failure, "Frostbite ObjectVariation source is truncated");
                 }
                 output = little<std::uint32_t>(ebx.bytes, object + 32);
+                if (source_asset) {
+                    *source_asset = target->body.ref.asset_id;
+                }
                 return true;
             }
 
@@ -3318,7 +4741,9 @@ namespace qcodex::asset_readers::frostbite {
                 const asset::SceneTransform *skinned_placement = nullptr,
                 const CharacterBindPose *reference_bind = nullptr,
                 const ClothModelPart *cloth = nullptr,
-                MeshSkinSource bind_source = MeshSkinSource::character_bind) {
+                MeshSkinSource bind_source = MeshSkinSource::character_bind,
+                std::span<const std::uint16_t> inactive_joints = {},
+                TrackMaterialPhase *track_phase = nullptr) {
                 const auto section_scope = frame_source ? &frame_source->document.body.ref
                     : material_source                   ? material_source
                     : appearance && placement_source    ? &placement_source->group
@@ -3332,7 +4757,9 @@ namespace qcodex::asset_readers::frostbite {
                     apply_equipment_pose,
                     reference_bind,
                     reference_bind ? bind_source : MeshSkinSource::model_group,
-                    cloth ? cloth->field : std::size_t{0}};
+                    cloth ? cloth->field : std::size_t{0},
+                    std::vector<std::uint16_t>(inactive_joints.begin(), inactive_joints.end()),
+                    track_phase ? std::optional{track_phase->value} : std::nullopt};
                 auto found = mesh_indices.find(key);
                 if (found == mesh_indices.end()) {
                     if (object != document.ebx.object(0) || !model_type(document.body.ref.type_id)) {
@@ -3349,6 +4776,7 @@ namespace qcodex::asset_readers::frostbite {
                     }
                     std::optional<MeshSkinPose> skin;
                     std::vector<asset::SceneTransform> render_bones;
+                    std::vector<std::uint16_t> state_joints(inactive_joints.begin(), inactive_joints.end());
                     if (apply_equipment_pose) {
                         skin.emplace(equipment_frames, MeshSkinSource::equipment_pose);
                     } else if (reference_bind) {
@@ -3365,6 +4793,7 @@ namespace qcodex::asset_readers::frostbite {
                                     bones_object,
                                     *reference_bind,
                                     render_bones,
+                                    state_joints,
                                     bones_failure,
                                     content.stop())) {
                                 if (bones_failure.code != "unsupported_content" &&
@@ -3378,7 +4807,7 @@ namespace qcodex::asset_readers::frostbite {
                                         std::move(bones_failure.message)});
                             }
                         }
-                        skin.emplace(reference_bind->palette, bind_source, render_bones);
+                        skin.emplace(reference_bind->palette, bind_source, render_bones, state_joints);
                     } else if (!frames.empty()) {
                         skin.emplace(frames, MeshSkinSource::model_group);
                     }
@@ -3390,8 +4819,10 @@ namespace qcodex::asset_readers::frostbite {
                             issue,
                             true,
                             skin ? &*skin : nullptr,
-                            prefab_reference_geometry || placement_source || cloth_reference_pose ? &section_sources
-                                                                                                  : nullptr,
+                            prefab_reference_geometry || placement_source || cloth_reference_pose ||
+                                    !state_joints.empty()
+                                ? &section_sources
+                                : nullptr,
                             appearance != nullptr,
                             cloth_reference_pose);
                     };
@@ -3409,28 +4840,92 @@ namespace qcodex::asset_readers::frostbite {
                         }
                         found = mesh_indices.emplace(key, SceneMesh{{}, std::move(issue)}).first;
                     } else {
+                        std::optional<TrackMaterialPhase> material_phase;
+                        if (track_phase) {
+                            material_phase.emplace(track_phase->value);
+                        }
                         std::vector<std::uint32_t> indices;
+                        std::size_t inactive_triangles = 0;
+                        std::size_t mixed_state_triangles = 0;
                         for (auto &section : geometry.meshes) {
-                            if (!section_sources.empty() && !section_sources[section.surface_index].surface) {
+                            const auto *source =
+                                section_sources.empty() ? nullptr : &section_sources[section.surface_index];
+                            const bool depth_section = source && !source->surface;
+                            if (depth_section && (!appearance || !source->depth)) {
                                 continue;
                             }
+                            if (depth_section && !source->software_half_position && !source->software_float_position) {
+                                auto &unresolved = unresolved_depth_sections["unsupported_vertex_layout"];
+                                if (!unresolved.count) {
+                                    unresolved.sample_asset = document.body.ref.asset_id;
+                                    unresolved.cause.message =
+                                        "The section has no verified original software position stream.";
+                                }
+                                ++unresolved.count;
+                                continue;
+                            }
+                            if (source && !source->inactive_joint_weights.empty()) {
+                                const auto &weights = source->inactive_joint_weights;
+                                inactive_triangles += std::erase_if(section.triangles, [&](const auto &triangle) {
+                                    if (std::ranges::all_of(triangle, [&](auto vertex) {
+                                        return weights[vertex] == 255;
+                                    })) {
+                                        return true;
+                                    }
+                                    if (std::ranges::any_of(triangle, [&](auto vertex) {
+                                        return weights[vertex] != 0;
+                                    })) {
+                                        ++mixed_state_triangles;
+                                    }
+                                    return false;
+                                });
+                                if (section.triangles.empty()) {
+                                    continue;
+                                }
+                            }
                             const auto index = static_cast<std::uint32_t>(scene.meshes.size());
-                            indices.push_back(index);
+                            const auto original_slot = section.material_slot;
                             const auto slot = static_cast<std::uint32_t>(scene.material_keys.size());
-                            scene.material_keys.push_back(std::move(geometry.material_keys.at(section.material_slot)));
                             section.material_slot = slot;
-                            if (appearance && !section_sources.empty() &&
+                            diagnostics::Failure section_failure;
+                            if (appearance && source &&
                                 !bind_section(document,
-                                    section_sources[section.surface_index],
+                                    *source,
                                     index,
                                     section,
                                     material_source,
                                     placement_source,
                                     bundle_variation,
-                                    failure)) {
+                                    section_failure,
+                                    material_phase ? &*material_phase : nullptr)) {
+                                if (depth_section &&
+                                    (section_failure.code == "unsupported_content" ||
+                                        section_failure.code == "missing_dependency" ||
+                                        section_failure.code == "ambiguous_dependency")) {
+                                    auto &unresolved = unresolved_depth_sections[section_failure.code];
+                                    if (!unresolved.count) {
+                                        unresolved.sample_asset = document.body.ref.asset_id;
+                                        unresolved.cause = std::move(section_failure);
+                                    }
+                                    ++unresolved.count;
+                                    continue;
+                                }
+                                failure = std::move(section_failure);
                                 return false;
                             }
+                            indices.push_back(index);
+                            scene.material_keys.push_back(std::move(geometry.material_keys.at(original_slot)));
                             scene.meshes.push_back(std::move(section));
+                        }
+                        if (inactive_triangles) {
+                            scene.diagnostics.push_back({"vehicle_inactive_reference_triangles",
+                                std::format("{} source triangles are fully weighted to inactive vehicle joints.",
+                                    inactive_triangles)});
+                        }
+                        if (mixed_state_triangles) {
+                            scene.diagnostics.push_back({"vehicle_mixed_state_geometry_unresolved",
+                                std::format("{} source triangles have mixed active and inactive vehicle joint weights.",
+                                    mixed_state_triangles)});
                         }
                         const auto &diagnostic = geometry.skeleton_diagnostic;
                         if (diagnostic && diagnostic->code == "cloth_reference_pose") {
@@ -3449,7 +4944,8 @@ namespace qcodex::asset_readers::frostbite {
                                             diagnostic && diagnostic->code == "part_selection_unresolved",
                                             diagnostic && diagnostic->code == "equipment_reference_pose",
                                             diagnostic && diagnostic->code == "character_reference_pose",
-                                            diagnostic && diagnostic->code == "vehicle_reference_pose"})
+                                            diagnostic && diagnostic->code == "vehicle_reference_pose",
+                                            material_phase && material_phase->applied})
                                     .first;
                     }
                 }
@@ -3472,6 +4968,9 @@ namespace qcodex::asset_readers::frostbite {
                 vehicle_bind_placements += found->second.used_vehicle_bind;
                 const auto &world =
                     skinned_placement && found->second.used_equipment_pose ? *skinned_placement : placement;
+                if (track_phase && found->second.used_track_phase) {
+                    track_phase->applied = true;
+                }
                 for (const auto index : found->second.indices) {
                     scene.instances.push_back({index, partition, world});
                 }
@@ -3485,7 +4984,8 @@ namespace qcodex::asset_readers::frostbite {
                 const asset::AssetRef *material_source,
                 std::optional<PlacementMaterialSource> placement_source,
                 std::optional<std::uint32_t> bundle_variation,
-                diagnostics::Failure &failure) {
+                diagnostics::Failure &failure,
+                TrackMaterialPhase *track_phase) {
                 diagnostics::Failure issue;
                 bool ready;
                 if (!placement_source) {
@@ -3500,13 +5000,15 @@ namespace qcodex::asset_readers::frostbite {
                             index,
                             mesh,
                             *appearance,
-                            issue);
+                            issue,
+                            track_phase);
                     }
                 } else if (placement_source->selector) {
                     ready = bundle_materials.bind_placement(placement_source->group,
                         material_ancestors,
                         document.ebx,
                         *placement_source->selector,
+                        placement_source->selector_asset,
                         source,
                         index,
                         mesh,
@@ -3519,8 +5021,29 @@ namespace qcodex::asset_readers::frostbite {
                     ready =
                         unavailable_content(issue, "Frostbite static placement has no verified variation selection");
                 }
+                if (source.depth && source.surface) {
+                    const bool depth_prepared = ready &&
+                        std::ranges::any_of(appearance->model_slots.back().vertex_candidates, [](const auto &v) {
+                        return v.selected && v.camera_depth_prepass.has_value();
+                    });
+                    if (!depth_prepared) {
+                        auto &unresolved = unresolved_depth_sections[ready ? "unverified_shared_prepass" : issue.code];
+                        if (!unresolved.count) {
+                            unresolved.sample_asset = document.body.ref.asset_id;
+                            unresolved.cause.message = ready
+                                ? localization::Text(
+                                      "The original surface section also declares camera depth, but its shared prepass is unverified.")
+                                : issue.message;
+                        }
+                        ++unresolved.count;
+                    }
+                }
                 if (ready) {
                     return true;
+                }
+                if (source.depth && !source.surface) {
+                    failure = std::move(issue);
+                    return false;
                 }
                 const auto selected = bundle_variation && source.additive_variation
                     ? std::optional{source.compiled_key + *bundle_variation}
@@ -3542,8 +5065,9 @@ namespace qcodex::asset_readers::frostbite {
             BundleMaterials bundle_materials;
             MeshReferenceTransforms equipment_frames;
             std::map<std::size_t, EquipmentAttachment> equipment_attachments;
-            std::map<std::tuple<std::string, std::size_t, std::string, std::size_t>, CharacterBindPose>
+            std::map<std::tuple<std::string, std::size_t, std::string, std::size_t, std::size_t>, CharacterBindPose>
                 character_frames;
+            std::size_t last_vehicle_pose_id = 0;
             const Document *equipment_skeleton = nullptr;
             std::size_t equipment_skeleton_root = 0;
             std::map<std::tuple<std::filesystem::path, std::optional<std::string>, std::string>, Document> documents;
@@ -3556,22 +5080,28 @@ namespace qcodex::asset_readers::frostbite {
                          bool,
                          const CharacterBindPose *,
                          MeshSkinSource,
-                         std::size_t>,
+                         std::size_t,
+                         std::vector<std::uint16_t>,
+                         std::optional<float>>,
                 SceneMesh>
                 mesh_indices;
             std::vector<const asset::AssetRef *> material_ancestors;
             std::map<std::string, std::size_t> unhandled_layouts;
+            std::map<std::uint32_t, ReflectionVolumeSources> reflection_sources;
             std::optional<diagnostics::Failure> area_lighting_issue;
             std::vector<UnresolvedPlacement> unavailable_causes;
+            // 只统计本次实际读取中不同的网格及外观区段，实例复用不会增加候选数量。
+            std::map<std::string, UnresolvedPlacement> unresolved_depth_sections;
             std::vector<std::pair<std::string, std::size_t>> ancestry;
             std::vector<DeferredTerrain> deferred_terrain;
             std::vector<TerrainDecalPlacement> terrain_decal_placements;
             const Document *world_document = nullptr;
-            std::optional<float> contrail_sky_fade;
+            std::optional<float> sky_fade_transmission;
             std::optional<std::uint32_t> mode_ordinal;
             std::optional<std::string> selected_mode;
             bool prefab_reference_geometry = false;
             std::uint32_t partition = 0;
+            std::size_t reported_placements = 0;
             std::size_t unhandled = 0, unavailable = 0, filtered_layers = 0, source_space_placements = 0,
                         reference_part_placements = 0, character_bind_placements = 0, vehicle_bind_placements = 0,
                         character_bind_override_parts = 0, disabled_reference_defaults = 0,

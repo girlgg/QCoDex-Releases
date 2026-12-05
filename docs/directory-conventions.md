@@ -26,7 +26,8 @@ modules/example/
 
 | 位置 | 当前职责与入口 |
 | --- | --- |
-| `app/entry/` | `main.cpp` 提供共用 Windows 入口，生成 GUI `qcodex_gui` 和 Console `qcodex_cmd` 两个 EXE |
+| `app/entry/` | `main.cpp` 提供 GUI `qcodex_gui` 和 Console `qcodex_cmd` 的共用入口；`portable_launcher.cpp` 提供便携包根的两个固定入口，启动同一个已提交版本 |
+| `app/update/` | `QCoDex::PortableUpdate` 拥有便携布局、ZIP 和文件清单核验、Windows 进程交接与试启动；独立 Win32 更新器持有安装锁和恢复记录，原子切换版本 |
 | `app/runtime/` | `launch.cpp` 直接组织 `pre_init`、`init`、`run`、关闭请求和作用域退出清理，启动上下文持有所需资源；`runtime.cpp` 完成私有构造与初始化后才发布 Runtime，按依赖顺序持有服务；启动上下文按需持有共享材质编译器与缓存，定义桌面实例标识、启用范围及所有权持有周期 |
 | `app/operations/` | `QCoDex::ApplicationOperations`；公共 `qcodex/application/`，来源、目录、名称、组装、预览、工程、导出、材质扫描与测量诊断的普通 C++ 请求、结果和跨模块应用流程；`notification.hpp` 拥有进程通知中心、独立通知身份、业务进度 / 终态和操作委托，不依赖 Qt / Jobs；Desktop 按通知身份事件合并更新 Qt 行，在实际异步边界订阅已有工作的调度事实，业务进度由普通回调直接交付；`catalog_loading.hpp` 汇集 Catalog 提交事件并显式等待目录、名称及 Composition 定义处理结清，`load_session` 按冻结名称计划和成功覆盖补齐面板需求，执行进度与数据提交通道分别交付；名称交换按具体动作提供入口 |
 | `app/cli/` | `QCoDex::Cli`；`frontend.hpp` / `application.hpp` 提供前端与借用依赖；私有 `src/frontend.cpp` 处理全局输入和脚本，`parser.cpp` 路由语法，`dispatch.cpp` 普通分发，`console/` 适配取消，`commands/` 按功能集中参数解析、请求映射和结果呈现 |
@@ -36,6 +37,8 @@ modules/example/
 `app/CMakeLists.txt` 的 `qcodex_app` OBJECT target 仅编译 `entry` 和 `runtime`，两个 EXE 链接同一组对象及完整产品实现。CLI、Desktop 分别链接共享操作；依赖方向为 `CLI / Desktop → ApplicationOperations → Modules → Libraries`，runtime 位于装配端，创建具体实现并传入实际依赖。共享操作不接收 Runtime、CLI 命令行、Qt 展示对象、输出流或退出码。
 
 CLI 命令组包括 `sources`、`catalog`、`dictionary`、`names`、`export`、`preview`、`composition`、`animation` 和 `audio`；较小诊断命令集中在 `commands/diagnostics.cpp`。组内按真实职责集中文件，解析和执行保持两步，借用服务由启动端持有；完整应用流程继续归 `app/operations`。预览状态由 Preview 模块提供，CLI 只呈现。
+
+产品发布列表、官方 ZIP 选择与下载归 `ApplicationOperations` 的 `releases.hpp`。Desktop 的 `UpdateController` 使用 Jobs 调用普通同步操作并在正常关闭确认时交接。便携入口和独立更新器无需 Qt；产品运行时持有安装与数据根的使用权，并在更新试启动完成工作区初始化后确认。发布包由 `scripts/package-portable.ps1` 从构建部署文件生成。
 
 Desktop 的 `composition/model_configuration.*` 管理模型配置草稿、异步来源重读、完整结果发布与用户文件读写。`ModelConfigurationPane.qml` 在右侧 Tab 呈现实际挂接树。`RenderWorkspace.qml` 在现有视口下方装配 `AnimationPane.qml`，`AnimationTracks.qml` 管理滚动、缩放、时间和顺序编辑与事件定位。`AnimationConfigurationDetails.qml` 呈现轨道混合与求值骨架，`AnimationEventDetails.qml` 显示所选事件及原始参数。`sequence/` 管理会话内序列、选定模型和骨骼相机的预览发布。原生来源、选择及部件挂点由提供方读取和核验，模型配置的挂载和编码归 Composition。
 
@@ -80,6 +83,8 @@ glTF 的节点、蒙皮、材质、动画和缓冲区记录由其格式实现维
 
 导出工厂的动态参数值使用完整 64 位整数的 Glaze 值；工厂 schema 负责键、类型、范围和来源引用核验。配置文件、profile、冻结计划、报告与绑定描述使用各自的普通记录，不经 JSON 文本往返转换。CLI 配置版本严格按整数读取；桌面参数编辑器同时拒绝重复和未知的信封键。
 
+拼装由提供方消费原生角色或武器定义，并向应用投影完整部件引用、参考放置和骨架。应用按节点职责将几何部件交给共享 Export 重新读源，骨架锚点和原生定义保留在关系文件中。FF25 导出字段由原生材质读取器从同一材质根和引用表产生，公共格式编码只读取 `MaterialSourceData`。
+
 FBX 格式适配拥有坐标 / 单位声明、UV、版本、来源元数据序列化与普通 Failure 映射。JSON、几何及动画通道先在导出层准备，再进入同步 SDK 会话；写入进度以普通回调接入既有导出进度和取消，回调仅通知状态，不重入 SDK。
 
 Preview 的具体 MediaPreviewer / WindowPreviewer 在装配时登记参数核验和原生来源读取处理器；Service 核对绑定、引用、依赖和 lease 后发布不可变快照，不按工厂 ID 分派读取。Session 只维护最新请求、读取代次和有界事件，实际排队、取消与执行借用由 Jobs 托管；锁内发布对应代次状态，锁外取消和结算，回调可以读取会话。相同规范化配置保留快照及代次，现有媒体参数变化影响原生读取；派生组合和序列变化须按原合同重新组装后 adopt，视口显示独立管理。
@@ -90,7 +95,7 @@ Preview 的几何/材质覆盖描述使用 `GeometryDescription` 普通值，来
 
 音频资产组合 `audio::Pcm16` 和来源、包 / 裁剪信息及诊断；序列化保留原字段次序与名称。Preview 的 `AudioDocument::prepare` 在后台来源加载中准备峰值索引，`AudioSession` 管理播放、暂停、停止、定位和设备输出状态。别名共享指针保留来源及既有内存计账，不复制 PCM。Desktop 只适配 Qt 属性、时间轴 / 选区和实际宽度的列采样；导出选择、参数、进度和报告共用 ExportController，导出始终独立重读原始来源。
 
-`sources` 定位来源，`assets` 统一分派，`asset-readers` 解释私有格式，`catalog` 组织索引业务和核验；`database` 的 VersionRepository 管根路径、成功文件记录与依赖，AssetRepository 管资产及同库名称关联，DictionaryRepository 管词库来源/候选/人工选择、当前输入清单与连接局部有界暂存，ReferenceRepository 管引用图。业务实现不创建连接、拼 SQL 或管理索引。Preview 的 `image_loading.hpp` 拥有材质图像候选、mip 优先级、窗口和根/子任务，Catalog 只负责按引用读取原始图像及来源核验。Desktop 的 MaterialInspector 拥有整轮补图的唯一通知、固定候选总量及最终发布状态；ImageUpgradeLoader 只更新借用通知，不按窗口新建或结算通知。未指定 mip 的读取选择可用本地数据和缓存，指定 mip 按需回退 CDN，公共请求不携带联网授权。`asset-readers/layouts/ff24/`、`ff25/`、`frostbite/` 保存实际格式实现，不以固定游戏版本另建业务模块。目录内现存读取、组装和导出适配暂时整体保留。Frostbite 的 `directory` 提供 TOC 目录和共用 CAS 块读取，`content` 持有一次请求的冻结发生项、实际物理输入与来源收据，`ebx` 核验 RIFF、EFIX、EBXX 和受支持的原始字段。模型、贴图、场景、NewWave 和编译材质读取各自解释本格式声明，并输出现有 Preview 合同。Catalog 与 AssetRepository 提供安装内的完整原生键查询。
+`sources` 定位来源，`assets` 统一分派，`asset-readers` 解释私有格式，`catalog` 组织索引业务和核验；`database` 的 VersionRepository 管根路径、成功文件记录与依赖，AssetRepository 管资产及同库名称关联，DictionaryRepository 管词库来源/候选/人工选择、当前输入清单与连接局部有界暂存，ReferenceRepository 管引用图。业务实现不创建连接、拼 SQL 或管理索引。Preview 的 `image_loading.hpp` 拥有材质图像候选、mip 优先级、窗口和根/子任务，Catalog 只负责按引用读取原始图像及来源核验。Desktop 的 MaterialInspector 拥有整轮补图的唯一通知、固定候选总量及最终发布状态；ImageUpgradeLoader 只更新借用通知，不按窗口新建或结算通知。未指定 mip 的读取选择可用本地数据和缓存，指定 mip 按需回退 CDN，公共请求不携带联网授权。`asset-readers/layouts/ff24/`、`ff25/`、`frostbite/` 保存实际格式实现，不以固定游戏版本另建业务模块。目录内现存读取、组装和导出适配暂时整体保留。Frostbite 的 `directory` 提供 TOC 目录和共用 CAS 块读取，`content` 持有一次请求的冻结发生项、实际物理输入与来源收据，`ebx` 核验 RIFF、EFIX、EBXX 和受支持的原始字段。`rfl2` 读取同一租约下安装的共享描述，`rfl2_record` 按实际类型和对象布局生成已有原始资产字段合同。模型、贴图、场景、NewWave 和编译材质读取各自解释本格式声明，并输出现有 Preview 合同。Catalog 与 AssetRepository 提供安装内的完整原生键查询。
 
 FF25 `fastfile/PackageLoader` 统一打开独立 FF/FP 及明确声明的分片；`PackageRequest` 只在同步读取期间借用冻结 `IReferences`，按真实类型和原始资产键定位外部定义。`IReferences::reference_revision` 提供冻结目录内容及查询范围的进程内身份，不随显示名称改变。`PreparedPackage` 保存只读原生会话、已解析依赖及冻结输入租约，以完整来源修订、region、解析边界、目录修订和缓存代次合并构建，各请求绑定独立 `PackageGraph` 后继续核验完整引用。图拥有实际来源、原生记录、已决完整引用和组合输入租约；独立类型依赖不混入有原始顺序语义的共享池链。`NativePreparations` 保留当前修订，以既有 CPU 缓存目标淘汰空闲准备；请求图与替换的准备在提供方释放线程退休，关闭时结清队列，不把目录借用或取消上下文转交后台。
 
@@ -116,7 +121,7 @@ FF24 `native/xanim.*` 解释本地 / 外部 XAnim 流、原量化尺度、时间
 
 FF24 `native/sndasset.*` 解释原生头、包索引和播放帧范围，`catalog/sound.*` 按发生项读取原始 FF/FP 与本地 KAPI 对象并组合租约。FF25 `native/audio.*` 通过 PackageGraph 绑定内联流，负责完整流及预载前缀的读取和校验。两侧共享 Opus 包解码器与普通 PCM 合同，格式私有字段仍由各自读取器解释。
 
-FF25 `fastfile/zone` 保留原生角色定义的 scriptstrings 来源视图及脚本字段完整哈希和伴随字；`PackageRequest` 按已知解码规则建立只含文本值的索引，以字段声明的完整原生哈希核验匹配。格式内 `composition/characters.cpp` 拥有原始模型键与完整引用绑定，并通过已有角色组装边界发布选择和部件。operator / operatorskin 与原生 character 定义共用角色能力合同，各自读取实际字段。
+FF25 `fastfile/zone` 保留原生角色定义的 scriptstrings 来源视图及脚本字段完整哈希和伴随字；`PackageRequest` 按已知解码规则建立只含文本值的索引，以字段声明的完整原生哈希核验匹配。格式内 `composition/characters.cpp` 拥有原始模型键与完整引用绑定，并通过已有角色组装边界发布选择和部件。operator / operatorskin 与原生 character 定义共用角色能力合同，各自读取实际字段。operator 预览的同键模型候选由 `PackageRequest` 核对已物化的模型结构、各级 LOD 数据与原生资产引用，等值候选的完整来源随消费图保留。
 
 FF25 `fastfile/source_input.*` 拥有物理来源准备及范围 / 完整读取交接，`transport.*` 只消费已打开的 Region，保留 base BODY 和 FP delta 描述；`patch.*` 分别合成有效 metadata 和完成正文。`asset_directory.*` 读取 metadata 身份目录、核验正文范围闭合并返回 `zone::PreparedDirectory`，名称及 Package 解析沿用该结果；capture 与前序共享链仍建立本次需要的状态。`containers.*` 拥有 XSUB 表行核验及不借用窗口字节的内嵌定位，列表读取沿用同一容器文件。来源 lease、缺席补丁成员关系、取消和发布前核验保留，公共 IO 不解释这些格式状态。
 

@@ -2,10 +2,10 @@
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/localization/message.hpp>
 #include "model_export.hpp"
+#include "materials.hpp"
 #include "geometry.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
-#include <map>
 
 namespace qcodex::asset_readers::ff25::native {
     namespace export_records {
@@ -34,28 +34,9 @@ namespace qcodex::asset_readers::ff25::native {
         struct ConstantBinding {
             std::uint32_t resource = 0, value_slot = 0;
         };
-        struct ConstantValue {
-            serialization::Binary bytes;
-        };
         struct Dependency {
             std::uint32_t kind = 0;
             std::optional<std::string> key;
-        };
-        struct Gpu {
-            std::uint32_t allocation_or_runtime_index = 0, byte_count_or_runtime_index = 0, layer_count = 0;
-            std::uint32_t flags = 0, texture_binding_count = 0, constant_binding_count = 0;
-            std::uint32_t layer_texture_binding_count = 0, layer_constant_binding_count = 0;
-            std::uint32_t image_count = 0, constant_value_count = 0;
-            serialization::Binary state;
-        };
-        /// @brief ff25.material/2 原生字段导出视图；未使用的扩展成员由 CBOR 解码器跳过。
-        struct MaterialSnapshot {
-            Gpu gpu;
-            std::vector<TextureBinding> texture_bindings;
-            std::vector<ConstantBinding> constant_bindings;
-            std::vector<ConstantValue> constant_values;
-            std::optional<Dependency> dependency;
-            std::optional<std::string> techset;
         };
     }
     namespace {
@@ -139,8 +120,7 @@ namespace qcodex::asset_readers::ff25::native {
         template<class T>
         bool snapshot(
             const asset::ProviderPayload &payload, const char *format, T &output, diagnostics::Failure &failure) {
-            if (payload.provider_id != "native" || payload.format != format ||
-                payload.version != (std::string_view{format} == "ff25.material" ? 2u : 1u)) {
+            if (payload.provider_id != "native" || payload.format != format || payload.version != 1u) {
                 failure = {"invalid_content", "Native export source payload format differs"};
                 return false;
             }
@@ -177,10 +157,109 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
     } // namespace
+    bool MaterialReader::record_export_material(const asset::MaterialData &material,
+        const material_evidence::MaterialSnapshot &raw,
+        std::optional<View> image_refs,
+        diagnostics::Failure &failure) const {
+        asset::MaterialSourceData source;
+        source.name = material.logical_key;
+        std::vector<std::optional<std::string>> textures;
+        for (const auto &slot : material.texture_slots) {
+            std::optional<std::string> texture;
+            if (slot.image) {
+                if (*slot.image >= result.images.size()) {
+                    failure = {"invalid_content", "Native material image reference is out of range"};
+                    return false;
+                }
+                texture = result.images[*slot.image].description.logical_key;
+            }
+            textures.push_back(std::move(texture));
+            source.texture_slots.push_back({slot.index, slot.image, {}});
+        }
+        std::vector<std::string> refs;
+        if (image_refs) {
+            ByteSpan bytes;
+            if (!graph.bytes(*image_refs, bytes, failure)) {
+                return false;
+            }
+            for (std::size_t offset = 0; offset < bytes.size(); offset += 8) {
+                std::uint64_t reference;
+                if (!u64(bytes, offset, reference, failure)) {
+                    return false;
+                }
+                refs.push_back(std::format("{:016x}", reference));
+            }
+        }
+        std::vector<export_records::TextureBinding> texture_bindings;
+        for (const auto &binding : raw.texture_bindings) {
+            texture_bindings.push_back({binding.resource, binding.image_slot});
+            source.bindings.push_back({binding.resource, binding.image_slot});
+        }
+        std::vector<export_records::ConstantBinding> constant_bindings;
+        for (const auto &binding : raw.constant_bindings) {
+            constant_bindings.push_back({binding.resource, binding.value_slot});
+        }
+        std::vector<std::string> values;
+        for (const auto &value : raw.constant_values) {
+            values.push_back(hex(value.bytes.bytes));
+        }
+        std::optional<export_records::Dependency> dependency;
+        if (raw.dependency) {
+            dependency = export_records::Dependency{raw.dependency->kind, raw.dependency->key};
+        }
+        const auto &gpu = raw.gpu;
+        const auto fields = glz::obj{"name",
+            source.name,
+            "header",
+            hex(raw.header.bytes),
+            "dependency",
+            dependency,
+            "techset",
+            raw.techset,
+            "textures",
+            textures,
+            "image_references",
+            refs,
+            "texture_bindings",
+            texture_bindings,
+            "constant_bindings",
+            constant_bindings,
+            "constant_values",
+            values,
+            "state",
+            hex(gpu.state.bytes),
+            "allocation_or_runtime_index",
+            gpu.allocation_or_runtime_index,
+            "byte_count_or_runtime_index",
+            gpu.byte_count_or_runtime_index,
+            "layer_count",
+            gpu.layer_count,
+            "flags",
+            gpu.flags,
+            "texture_binding_count",
+            gpu.texture_binding_count,
+            "constant_binding_count",
+            gpu.constant_binding_count,
+            "layer_texture_binding_count",
+            gpu.layer_texture_binding_count,
+            "layer_constant_binding_count",
+            gpu.layer_constant_binding_count,
+            "image_count",
+            gpu.image_count,
+            "constant_value_count",
+            gpu.constant_value_count};
+        if (const auto error = glz::write<serialization::JsonWriteOptions{}>(fields, source.fields_json)) {
+            failure = {"invalid_content", glz::format_error(error, source.fields_json)};
+            return false;
+        }
+        export_materials->push_back(std::move(source));
+        return true;
+    }
     bool model_export_source(const PackageGraph &graph,
         View view,
         const asset::ModelGeometry &model,
         const asset::AppearanceData &appearance,
+        std::vector<asset::MaterialSourceData> materials,
         asset::ModelSourceData &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -379,144 +458,14 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         const auto count = std::size_t(read_13);
-        std::optional<View> handles;
-        if (count) {
-            View read_14;
-            if (!required(graph, view, 0x88, count * 8, read_14, operation_failure)) {
-                return false;
-            }
-            handles = std::move(read_14);
-            qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_15;
-            if (!graph.bytes(*handles, read_15, operation_failure)) {
-                return false;
-            }
-            result.properties.push_back({"material_handles", copied(std::move(read_15))});
+        Bytes handles;
+        if (!array(graph, view, 0x88, count, 8, handles, operation_failure)) {
+            return false;
         }
-        std::map<std::uint32_t, View> views;
-        if (handles) {
-            for (const auto &mesh : model.meshes) {
-                if (mesh.material_slot >= appearance.model_slots.size()) {
-                    operation_failure = diagnostics::Failure{"invalid_content", "Native material slot is out of range"};
-                    return false;
-
-                } else if (const auto material = appearance.model_slots[mesh.material_slot].material) {
-                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
-                    if (!graph.asset_field(
-                            *handles, std::size_t(mesh.material_slot) * 8, 10, target, operation_failure)) {
-                        return false;
-                    }
-                    if (!target) {
-                        operation_failure = diagnostics::Failure{"invalid_content",
-                            qcodex::localization::message(
-                                "message.model-export.loaded_material_has_no_native_model_reference")};
-                        return false;
-                    }
-                    views[*material] = *target;
-                }
-            }
+        if (!handles.empty()) {
+            result.properties.push_back({"material_handles", std::move(handles)});
         }
-        for (std::size_t n = 0; n < appearance.materials.size(); ++n) {
-            if ((stop).stop_requested()) {
-                operation_failure = diagnostics::cancellation_failure();
-                return false;
-            }
-
-            const auto &material = appearance.materials[n];
-            MaterialSnapshot raw;
-            if (!snapshot(material.payload, "ff25.material", raw, operation_failure)) {
-                return false;
-            }
-            const auto &gpu = raw.gpu;
-            const auto found = views.find(static_cast<std::uint32_t>(n));
-            if (found == views.end()) {
-                operation_failure = diagnostics::Failure{"invalid_content",
-                    qcodex::localization::message(
-                        "message.model-export.material_is_outside_selected_model_references")};
-                return false;
-            }
-            ByteSpan bytes;
-            if (!exact(graph, found->second, 0x78, bytes, operation_failure)) {
-                return false;
-            }
-            Bytes image_refs;
-            if (!array(graph, found->second, 0x30, material.texture_slots.size(), 8, image_refs, operation_failure)) {
-                return false;
-            }
-            std::vector<std::optional<std::string>> textures;
-            std::vector<std::string> refs, values;
-            asset::MaterialSourceData source;
-            source.name = material.logical_key;
-            for (const auto &slot : material.texture_slots) {
-                std::optional<std::string> texture;
-                if (slot.image) {
-                    if (*slot.image >= appearance.images.size()) {
-                        operation_failure = {"invalid_content", "Native material image reference is out of range"};
-                        return false;
-                    }
-                    texture = appearance.images[*slot.image].description.logical_key;
-                }
-                textures.push_back(std::move(texture));
-                source.texture_slots.push_back({slot.index, slot.image, {}});
-            }
-            for (std::size_t i = 0; i < image_refs.size(); i += 8) {
-                std::uint64_t key;
-                if (!u64(image_refs, i, key, operation_failure)) {
-                    return false;
-                }
-                refs.push_back(std::format("{:016x}", key));
-            }
-            for (const auto &value : raw.constant_values) {
-                values.push_back(hex(value.bytes.bytes));
-            }
-            const auto fields = glz::obj{"name",
-                source.name,
-                "header",
-                hex(bytes),
-                "dependency",
-                raw.dependency,
-                "techset",
-                raw.techset,
-                "textures",
-                textures,
-                "image_references",
-                refs,
-                "texture_bindings",
-                raw.texture_bindings,
-                "constant_bindings",
-                raw.constant_bindings,
-                "constant_values",
-                values,
-                "state",
-                hex(gpu.state.bytes),
-                "allocation_or_runtime_index",
-                gpu.allocation_or_runtime_index,
-                "byte_count_or_runtime_index",
-                gpu.byte_count_or_runtime_index,
-                "layer_count",
-                gpu.layer_count,
-                "flags",
-                gpu.flags,
-                "texture_binding_count",
-                gpu.texture_binding_count,
-                "constant_binding_count",
-                gpu.constant_binding_count,
-                "layer_texture_binding_count",
-                gpu.layer_texture_binding_count,
-                "layer_constant_binding_count",
-                gpu.layer_constant_binding_count,
-                "image_count",
-                gpu.image_count,
-                "constant_value_count",
-                gpu.constant_value_count};
-            if (const auto error = glz::write<serialization::JsonWriteOptions{}>(fields, source.fields_json)) {
-                operation_failure = {"invalid_content", glz::format_error(error, source.fields_json)};
-                return false;
-            }
-            for (const auto &binding : raw.texture_bindings) {
-                source.bindings.push_back({binding.resource, binding.image_slot});
-            }
-            result.materials.push_back(std::move(source));
-        }
+        result.materials = std::move(materials);
         if (!result.validate(model, appearance, operation_failure)) {
             return false;
         }

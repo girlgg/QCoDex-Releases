@@ -184,26 +184,154 @@ namespace qcodex::render {
             for (const auto &image : gbuffers) {
                 result.emplace_back(RenderPass{image + "/clear", PassImageClear{image, {0, 0, 0, 0}}});
             }
-        }
-
-        if (deferred) {
+            const auto &receiver = request.receiver;
+            if (!receiver.source_material.empty()) {
+                const auto &source = receiver.source_material;
+                result.emplace_back(RenderPass{source + "/clear", PassImageClear{source, {0, 0, 0, -1}}});
+            }
             result.emplace_back(ViewContribution::gbuffer);
-            result.emplace_back(deferred_lighting_pass(prefix, frame.extent, hdr, request.frame_bindings, gbuffers));
+            if (!receiver.normal.empty()) {
+                for (const auto *overlay : {&receiver.normal, &receiver.smoothness, &receiver.base_color,
+                         &receiver.metalness}) {
+                    if (!overlay->empty()) {
+                        result.emplace_back(RenderPass{*overlay + "/clear", PassImageClear{*overlay, {0, 0, 0, 0}}});
+                    }
+                }
+                result.emplace_back(ViewContribution::receiver_overlay);
+            }
+            result.emplace_back(deferred_lighting_pass(
+                prefix, frame.extent, hdr, request.frame_bindings, gbuffers, receiver));
             result.emplace_back(ViewContribution::residual);
         }
         result.emplace_back(ViewContribution::opaque);
         const auto water_pass = [&] {
             const bool terrain = frame.water_coverage->heights.has_value();
             const bool waves = frame.water_wave_reference();
+            const bool wave_shore = waves && !frame.water_coverage->transmission->wave_shore_segments.empty();
+            const bool height_normals = terrain && frame.water_surface_reference() && frame.map_water_height_normals;
+            const bool local_foam = frame.water_local_foam_reference();
+            const bool foam_detail = frame.water_local_foam_detail_reference();
+            const auto *foam = local_foam ? &*frame.water_coverage->transmission->local_foam : nullptr;
+            const auto *film = frame.water_thin_film_reference() ? &*frame.water_coverage->transmission->thin_film : nullptr;
+            const auto foam_mask_count = foam ? foam->masks.size() : 0u;
+            const auto foam_detail_count = foam_detail ? foam->details.size() : 0u;
+            constexpr std::uint32_t foam_mask_binding = 103;
+            const auto foam_detail_binding = foam_mask_binding + static_cast<std::uint32_t>(foam_mask_count);
+            const auto wave_depth_count = waves ? frame.water_coverage->transmission->wave_depths.size() : 0u;
+            const auto wave_depth_binding = foam_detail_binding + static_cast<std::uint32_t>(foam_detail_count);
+            const auto film_lut_binding = wave_depth_binding + static_cast<std::uint32_t>(wave_depth_count);
+            const auto film_mask_binding = film_lut_binding + 1u;
+            const auto film_depth_binding = film_mask_binding + static_cast<std::uint32_t>(film ? film->masks.size() : 0u);
+            const auto static_sun_binding = film_depth_binding + static_cast<std::uint32_t>(film ? film->depths.size() : 0u);
             PassGraphics water;
-            water.source = PassSource{
-                "map-water.hlsl", std::make_shared<const std::string>(frame_shader_source(FrameShader::map_water))};
+            std::string source(frame_shader_source(FrameShader::map_water));
+            if (frame.water_direct_light_reference()) {
+                source.insert(0, "#define QCODEX_WATER_DIRECT_LIGHT 1\n");
+            }
+            if (!frame.water_reflection_reference()) {
+                source.insert(0, "#define QCODEX_WATER_NO_SCREEN_REFLECTION 1\n");
+            }
+            if (frame.water_probe_reflection_reference()) {
+                source.insert(0, "#define QCODEX_WATER_REFLECTION_PROBES 1\n");
+            }
+            if (frame.water_probe_irradiance_limit_reference()) {
+                source.insert(0, "#define QCODEX_WATER_SKY_IRRADIANCE 1\n");
+            }
+            if (frame.water_static_sun_shadow_reference()) {
+                source.insert(0, "#define QCODEX_WATER_STATIC_SUN_DEPTH " + std::to_string(static_sun_binding) + "\n");
+            }
+            if (frame.water_moment_sun_shadow_reference()) {
+                source.insert(0, "#define QCODEX_WATER_SUN_MOMENTS " + std::to_string(static_sun_binding + 1) + "\n");
+                if (frame.map_water_moment_sun_blend) {
+                    source.insert(0, "#define QCODEX_WATER_SUN_MOMENT_BLEND 1\n");
+                }
+                if (frame.map_water_moment_sun_tile_filter) {
+                    source.insert(0, "#define QCODEX_WATER_SUN_MOMENT_TILE_FILTER 1\n");
+                }
+                if (frame.map_water_moment_sun_history) {
+                    source.insert(0,
+                        "#define QCODEX_WATER_SUN_MOMENT_CENTERS " + std::to_string(static_sun_binding + 2) + "\n");
+                }
+            }
+            if (wave_shore) {
+                source.insert(0, "#define QCODEX_WATER_WAVE_SHORE 1\n");
+            }
+            if (foam) {
+                std::string shader = "#define QCODEX_WATER_LOCAL_FOAM 1\n";
+                const auto declare_atlases = [&](std::size_t count, std::uint32_t first_binding,
+                                                 const std::string &tag, const std::string &type) {
+                    for (std::size_t index = 0; index < count; ++index) {
+                        shader += "[[vk::binding(" + std::to_string(first_binding + index) + ", 0)]] Texture2DArray<" +
+                            type + "> foam_" + tag + "_" + std::to_string(index) + ";\n";
+                    }
+                    shader += type + " water_local_sample_" + tag +
+                        "(uint atlas, float3 uv, SamplerState repeating_sampler) { switch (atlas) {\n";
+                    for (std::size_t index = 0; index < count; ++index) {
+                        const auto number = std::to_string(index);
+                        shader += "case " + number + ": return foam_" + tag + "_" + number +
+                            ".Sample(repeating_sampler, uv);\n";
+                    }
+                    shader += "default: return 0.0; } }\n";
+                };
+                declare_atlases(foam_mask_count, foam_mask_binding, "mask", "float");
+                if (foam_detail) {
+                    shader += "#define QCODEX_WATER_FOAM_DETAIL 1\n";
+                    declare_atlases(foam_detail_count, foam_detail_binding, "detail", "float4");
+                }
+                source.insert(0, shader);
+            }
+            if (wave_depth_count != 0) {
+                source.insert(0, "#define QCODEX_WATER_WAVE_DEPTH 1\n");
+                for (std::size_t index = 0; index < wave_depth_count; ++index) {
+                    source += "\n[[vk::binding(" + std::to_string(wave_depth_binding + index) +
+                        ", 0)]] Texture2DArray<float> water_wave_depth_" + std::to_string(index) + ";\n";
+                }
+                source += "float water_wave_depth_sample(uint atlas, uint layer, float2 scale_bias, float2 uv, "
+                    "float base_lod, float extent) { switch (atlas) {\n";
+                for (std::size_t index = 0; index < wave_depth_count; ++index) {
+                    const auto number = std::to_string(index);
+                    source += "case " + number + ": return water_depth_value(water_wave_depth_" + number +
+                        ", 1u, layer, scale_bias, uv, base_lod, extent);\n";
+                }
+                source += "default: return 0.0; } }\n";
+            }
+            if (film) {
+                source.insert(0, "#define QCODEX_WATER_THIN_FILM 1\n#define QCODEX_WATER_THIN_FILM_LUT " +
+                        std::to_string(film_lut_binding) + "\n");
+                for (std::size_t i = 0; i < film->masks.size(); ++i) {
+                    source += "\n[[vk::binding(" + std::to_string(film_mask_binding + i) +
+                        ", 0)]] Texture2DArray<float> film_mask_" + std::to_string(i) + ";\n";
+                }
+                for (std::size_t i = 0; i < film->depths.size(); ++i) {
+                    source += "\n[[vk::binding(" + std::to_string(film_depth_binding + i) +
+                        ", 0)]] Texture2DArray<float> film_depth_" + std::to_string(i) + ";\n";
+                }
+                source += "float water_thin_film_mask_sample(uint atlas, float3 uv, SamplerState repeating_sampler) "
+                    "{ switch (atlas) {\n";
+                for (std::size_t i = 0; i < film->masks.size(); ++i) {
+                    const auto index = std::to_string(i);
+                    source += "case " + index + ": return film_mask_" + index + ".Sample(repeating_sampler, uv);\n";
+                }
+                source += "default: return 0.0; } }\n";
+                source += "float water_thin_film_depth_sample(uint atlas, uint layer, float2 scale_bias, float2 uv, "
+                    "float lod, float extent) { switch (atlas) {\n";
+                for (std::size_t i = 0; i < film->depths.size(); ++i) {
+                    const auto index = std::to_string(i);
+                    source += "case " + index + ": return water_depth_value(film_depth_" + index +
+                        ", 1u, layer, scale_bias, uv, lod, extent);\n";
+                }
+                source += "default: return 0.0; } }\n";
+            }
+            water.source = PassSource{"map-water.hlsl", std::make_shared<const std::string>(std::move(source))};
             if (waves) {
                 water.vertex = terrain ? "vs_water_wave_height_coverage" : "vs_water_wave_coverage";
             } else {
                 water.vertex = terrain ? "vs_water_height_coverage" : "vs_water_coverage";
             }
-            if (frame.water_reflection_reference()) {
+            if (height_normals) {
+                water.vertex += "_normals";
+            }
+            if (frame.water_surface_reference()) {
                 water.fragment = frame.water_reflection_brdf_reference() ? "fs_water_depth_reflection_brdf"
                                                                          : "fs_water_depth_reflection";
             } else {
@@ -238,19 +366,79 @@ namespace qcodex::render {
                 water.bindings.push_back({0, 36, prefix + "/scene"});
                 water.bindings.push_back({0, 38, prefix + "/water-optical-layers"});
                 water.bindings.push_back({0, 39, prefix + "/water-optical-masks"});
+                if (frame.water_static_sun_shadow_reference()) {
+                    water.bindings.push_back({0, static_sun_binding, prefix + "/water-static-sun-depth"});
+                }
+                if (frame.water_moment_sun_shadow_reference()) {
+                    water.bindings.push_back({0, static_sun_binding + 1, prefix + "/water-static-sun-moments"});
+                    if (frame.map_water_moment_sun_history) {
+                        water.bindings.push_back({0, static_sun_binding + 2, prefix + "/water-static-sun-centers"});
+                    }
+                }
                 if (frame.water_hg_phase_reference()) {
                     water.bindings.push_back({0, 54, prefix + "/water-hg-phase"});
                 }
                 if (waves) {
                     water.bindings.push_back({0, 51, prefix + "/water-waves"});
                     water.bindings.push_back({0, 52, prefix + "/water-wave-frame"});
+                    const auto &wave_depths = frame.water_coverage->transmission->wave_depths;
+                    for (std::uint32_t index = 0; index < wave_depths.size(); ++index) {
+                        water.bindings.push_back({0, wave_depth_binding + index, prefix + "/" + wave_depths[index].id});
+                    }
+                }
+                if (waves || local_foam) {
+                    const auto &shared_depth = frame.water_coverage->transmission->depths;
+                    water.bindings.push_back({0, 97, prefix + (shared_depth ? "/" + shared_depth->id : "/water-optical-masks")});
                 }
                 if (frame.water_reflection_reference()) {
                     water.bindings.push_back({0, 49, prefix + "/water-reflection-depth"});
                     water.bindings.push_back({0, 50, prefix + "/water-reflection-levels"});
+                }
+                if (frame.water_probe_reflection_reference()) {
+                    water.bindings.push_back({0, 69, prefix + "/map-reflection-probes"});
+                    water.bindings.push_back({0, 70, prefix + "/map-reflection-octahedra"});
+                    water.bindings.push_back({0, 72, prefix + "/map-reflection-sampler"});
+                }
+                if (frame.water_probe_irradiance_limit_reference()) {
+                    water.bindings.push_back({0, 21, prefix + "/sampler"});
+                    bind_map_sky_irradiance(water.bindings, prefix);
+                }
+                if (frame.water_surface_reference()) {
+                    const bool foam_colors = (frame.water_vertex_foam_reference() || local_foam) &&
+                        frame.water_coverage->transmission->foam_colors.has_value();
+                    water.bindings.push_back({0, 84, prefix + (foam_colors ? "/water-foam-colors" : "/water-optical-masks")});
                     if (frame.water_reflection_brdf_reference()) {
                         water.bindings.push_back({0, 53, prefix + "/water-environment-brdf"});
                     }
+                }
+                if (film) {
+                    water.bindings.push_back({0, film_lut_binding, prefix + "/" + film->lut.id});
+                    for (std::uint32_t i = 0; i < film->masks.size(); ++i) {
+                        water.bindings.push_back({0, film_mask_binding + i, prefix + "/" + film->masks[i].id});
+                    }
+                    for (std::uint32_t i = 0; i < film->depths.size(); ++i) {
+                        water.bindings.push_back({0, film_depth_binding + i, prefix + "/" + film->depths[i].id});
+                    }
+                    if (!foam && !film->masks.empty()) {
+                        water.bindings.push_back({0, 102, prefix + "/water-repeat-sampler"});
+                    }
+                }
+                if (foam) {
+                    water.bindings.push_back({0, 94, prefix + "/water-foam-phase"});
+                    water.bindings.push_back({0, 96,
+                        prefix + (foam->directions ? "/" + foam->directions->id : "/water-optical-masks")});
+                    water.bindings.push_back({0, 98,
+                        prefix + (foam->flows ? "/" + foam->flows->id : "/water-optical-masks")});
+                    for (std::uint32_t index = 0; index < foam_mask_count; ++index) {
+                        water.bindings.push_back({0, foam_mask_binding + index, prefix + "/" + foam->masks[index].id});
+                    }
+                    for (std::uint32_t index = 0; index < foam_detail_count; ++index) {
+                        water.bindings.push_back({0, foam_detail_binding + index, prefix + "/" + foam->details[index].id});
+                    }
+                    water.bindings.push_back({0, 99, prefix + "/water-local-foam-profiles"});
+                    water.bindings.push_back({0, 100, prefix + "/water-local-foam-tiles"});
+                    water.bindings.push_back({0, 101, prefix + "/water-local-foam-frame"});
+                    water.bindings.push_back({0, 102, prefix + "/water-repeat-sampler"});
                 }
                 if (frame.water_moving_normal_reference()) {
                     water.bindings.push_back({0, 55, prefix + "/water-flow-images"});
@@ -258,8 +446,11 @@ namespace qcodex::render {
                     water.bindings.push_back({0, 57, prefix + "/water-flow-tiles"});
                     water.bindings.push_back({0, 58, prefix + "/water-moving-normal-layers"});
                     water.bindings.push_back({0, 59, prefix + "/water-moving-normal-frame"});
-                    water.bindings.push_back({0, 60, prefix + "/water-moving-normal-sampler"});
+                    water.bindings.push_back({0, 60, prefix + "/water-repeat-sampler"});
                 }
+            }
+            if (wave_shore) {
+                water.bindings.push_back({0, 95, prefix + "/water-wave-shore"});
             }
             PassDraw draw;
             draw.count = terrain || waves ? 16 * 16 * 6 : 6;
@@ -358,7 +549,8 @@ namespace qcodex::render {
                     return false;
                 }
 
-                if (!request(p->source, p->fragment, shader::Stage::fragment, operation_failure)) {
+                if (!p->fragment.empty() &&
+                    !request(p->source, p->fragment, shader::Stage::fragment, operation_failure)) {
                     return false;
                 }
 
@@ -434,7 +626,8 @@ namespace qcodex::render {
                     return false;
                 }
 
-                if (!inspect(p->source, p->fragment, shader::Stage::fragment, p->bindings, failure)) {
+                if (!p->fragment.empty() &&
+                    !inspect(p->source, p->fragment, shader::Stage::fragment, p->bindings, failure)) {
                     return false;
                 }
 

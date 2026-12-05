@@ -1,4 +1,5 @@
 #include <qcodex/io/writable_file.hpp>
+#include <qcodex/io/path.hpp>
 #include "native_file.hpp"
 namespace qcodex::io {
     struct WritableFile::Impl {
@@ -26,7 +27,11 @@ namespace qcodex::io {
             : creation == FileCreation::open_existing                  ? OPEN_EXISTING
                                                                        : CREATE_ALWAYS;
         auto state = std::make_unique<Impl>();
-        state->handle = CreateFileW(path.c_str(),
+        std::filesystem::path native;
+        if (!win32_file_path(path, native, failure)) {
+            return false;
+        }
+        state->handle = CreateFileW(native.c_str(),
             GENERIC_WRITE,
             sharing == WriteSharing::allow_readers ? FILE_SHARE_READ : 0,
             nullptr,

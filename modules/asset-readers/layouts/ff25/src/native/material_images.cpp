@@ -1,4 +1,3 @@
-#include "fastfile/source_input.hpp"
 #include <qcodex/materials/declaration_values.hpp>
 #include <qcodex/localization/message.hpp>
 // Source references, image metadata and native payloads have separate duties.
@@ -6,6 +5,7 @@
 #include "fastfile/source_input.hpp"
 #include "material_layers.hpp"
 #include <qcodex/image/pixels.hpp>
+#include <qcodex/io/path.hpp>
 #include <qcodex/material/bundle.hpp>
 #include <glaze/toml.hpp>
 #include <algorithm>
@@ -1454,6 +1454,16 @@ namespace qcodex::asset_readers::ff25::native {
                 return r.slot == slot;
             });
             if (request == requests.end()) {
+                // 部分程序变体按实际 CodeImage 声明启用全局槽。已声明的来源仍按 required 核验。
+                bool require_owner;
+                if (diagnostics::Failure owner_failure;
+                    !materials::declarations::optional(input, "require_owner", true, require_owner, owner_failure)) {
+                    operation_failure = owner_failure;
+                    return false;
+                }
+                if (!require_owner) {
+                    continue;
+                }
                 if (input.contains("shader_keys")) {
                     const material_evidence::Technique *selected;
                     std::optional<std::string> identity;

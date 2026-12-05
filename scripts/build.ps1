@@ -67,8 +67,11 @@ try {
     & $cmake @buildArguments
     if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE." }
 
-    $binary = Join-Path $projectRoot "$buildScope/bin/QCoDex.exe"
+    $buildRoot = [IO.Path]::GetFullPath($buildScope, $projectRoot)
+    $binary = Join-Path $buildRoot 'bin/QCoDex.exe'
+    $updater = Join-Path $buildRoot 'portable-tools/QCoDex-Updater.exe'
     Write-Output "Built $binary and QCoDex-Cmd.exe"
+    Write-Output "Built portable updater $updater"
 }
 finally {
     Pop-Location

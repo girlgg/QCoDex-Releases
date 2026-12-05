@@ -4,6 +4,7 @@
 #include <qcodex/diagnostics/crash.hpp>
 #include <qcodex/localization/message.hpp>
 #include "material_fields.hpp"
+#include "material_programs.hpp"
 #include "material_record.hpp"
 #include "../catalog/dependencies.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -248,6 +249,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto route = index.materials.find(key);
             if (route == index.materials.end()) {
+                assign_verified_world_programs(*material.techset);
                 return;
             }
             const auto &stages = index.declarations[route->second].stages;

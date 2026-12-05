@@ -21,10 +21,7 @@ SurfaceLitAttributes evaluate_material(Surface s) {
     precise float mask = mat_channel(sample_tint_mask(uv), params.tint_mask_channel);
     a.albedo = lerp(color.rgb, tinted, mask);
     if (mode == 2u && mask != 1.0) {
-        precise float3 q = ((float3)(0.5)) + mask * (sqrt(params.tint) - ((float3)(0.5)));
-        precise float3 x = sqrt(color.rgb);
-        precise float3 y = ((((float3)(1.0)) - 2.0 * q) * x + 2.0 * q) * x;
-        a.albedo = y * y;
+        a.albedo = qcm_layer_masked_nonlinear_tint(color.rgb, params.tint, mask);
     }
     a.opacity = color.a;
     precise float3 local = qcm_normal_ga(sample_normal(uv), params.normal_strength);

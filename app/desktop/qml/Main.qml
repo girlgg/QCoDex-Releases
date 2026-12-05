@@ -31,6 +31,7 @@ Page {
     property var modelConfiguration: null
     property var graphics: null
     required property string applicationVersion
+    required property QtObject updates
     property bool showProviders: preferences.initial.showProviders
     property bool showDetails: preferences.initial.showDetails
     readonly property bool showTasks: taskPopup.visible
@@ -139,6 +140,8 @@ Page {
             settingsFailure.open();
             return false;
         }
+        if (!root.updates.commitClose(String(L10n.effectiveLanguage).startsWith("zh")))
+            return false;
         sourceNavigation.cancel();
         gameLibrary.prepareClose();
         nameDictionary.prepareClose();
@@ -488,6 +491,14 @@ Page {
                 UiMenu {
                     popupType: Popup.Item
                     title: L10n.text(qsTrId("ui.Main.help"))
+                    Action {
+                        text: L10n.text(qsTrId("ui.UpdateDialog.check"))
+                        onTriggered: {
+                            updateDialog.open();
+                            if (root.updates.phase === "ui.UpdateDialog.idle")
+                                root.updates.check();
+                        }
+                    }
                     Action {
                         text: L10n.text(qsTrId("ui.Main.about_qcodex"))
                         onTriggered: about.open()
@@ -1060,6 +1071,19 @@ Page {
             }
         }
     }
+    UpdateDialog {
+        id: updateDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        controller: root.updates
+        currentVersion: root.applicationVersion
+        onInstallRequested: {
+            root.updates.armInstall(true);
+            root.close();
+            root.updates.armInstall(false);
+        }
+    }
+
     AboutDialog {
         id: about
         anchors.centerIn: parent

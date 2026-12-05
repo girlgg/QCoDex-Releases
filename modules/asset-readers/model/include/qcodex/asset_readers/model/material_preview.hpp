@@ -12,8 +12,10 @@ namespace qcodex::asset_readers::model {
         std::optional<std::uint32_t> normal, tint_mask;
         asset::Vec2 scale{1, 1}, offset{};
         float angle = 0;
+        /// @brief 线性染色增益，或启用 nonlinear_tint 时的原生归一化染色系数。
         asset::Vec3 tint{1, 1, 1};
         std::uint32_t reflectance_word = 0, normal_word = 0;
+        bool nonlinear_tint = false;
         bool normal_expected = false, tint_mask_expected = false, two_sided = false;
         std::optional<material::BlendMode> blend;
         std::optional<material::DepthMode> depth;

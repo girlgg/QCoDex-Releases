@@ -4,7 +4,7 @@
 
 namespace qcodex::preview {
     /// @brief 冻结预览归档包含原生模型/动画元数据及逐 mesh 材质来源；旧布局按实际版本独立读取。
-    inline constexpr std::uint32_t document_format_version = 115;
+    inline constexpr std::uint32_t document_format_version = 154;
     /**
      * @brief 预览文档格式版本、字节长度及完整内容摘要。
      */

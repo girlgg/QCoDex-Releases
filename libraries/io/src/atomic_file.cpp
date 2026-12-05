@@ -22,12 +22,12 @@ namespace qcodex::io {
         }
         struct Temporary {
             WritableFile file;
-            std::filesystem::path path;
+            std::filesystem::path path, native_path;
             ~Temporary() {
                 diagnostics::Failure ignored;
                 file.close(ignored);
                 if (!path.empty()) {
-                    DeleteFileW(path.c_str());
+                    DeleteFileW(native_path.c_str());
                 }
             }
         };
@@ -51,6 +51,10 @@ namespace qcodex::io {
                     "io_error", error_message(path_error), diagnostics::FailureKind::error, path_error};
                 return false;
             }
+            std::filesystem::path native_destination;
+            if (!win32_file_path(destination, native_destination, failure)) {
+                return false;
+            }
             Temporary temporary;
             std::array<UCHAR, 16> random{};
             constexpr wchar_t hex[] = L"0123456789abcdef";
@@ -69,8 +73,13 @@ namespace qcodex::io {
                 }
                 name += L".tmp";
                 auto candidate = destination.parent_path() / name;
-                if (WritableFile::open(candidate, FileCreation::create_new, temporary.file, failure)) {
+                std::filesystem::path native_candidate;
+                if (!win32_file_path(candidate, native_candidate, failure)) {
+                    return false;
+                }
+                if (WritableFile::open(native_candidate, FileCreation::create_new, temporary.file, failure)) {
                     temporary.path = std::move(candidate);
+                    temporary.native_path = std::move(native_candidate);
                     break;
                 }
                 if (failure.system_error != std::error_code(ERROR_FILE_EXISTS, std::system_category())) {
@@ -111,8 +120,8 @@ namespace qcodex::io {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (MoveFileExW(temporary.path.c_str(),
-                        destination.c_str(),
+                if (MoveFileExW(temporary.native_path.c_str(),
+                        native_destination.c_str(),
                         (replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
                     break;
                 }
@@ -162,7 +171,14 @@ namespace qcodex::io {
             failure = diagnostics::cancellation_failure();
             return false;
         }
-        if (!MoveFileExW(staged.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        std::filesystem::path native_staged, native_destination;
+        if (!win32_file_path(staged, native_staged, failure) ||
+            !win32_file_path(destination, native_destination, failure)) {
+            return false;
+        }
+        if (!MoveFileExW(native_staged.c_str(),
+                native_destination.c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
             failure = detail::system_failure("message.atomic-file.publish_staged_file", GetLastError());
             return false;
         }

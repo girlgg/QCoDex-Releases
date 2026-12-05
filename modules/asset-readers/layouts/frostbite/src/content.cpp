@@ -106,6 +106,25 @@ namespace qcodex::asset_readers::frostbite {
             crypto::sha256_file(*file, digest, failure, cancel);
     }
 
+    bool ContentRead::installation_file(const std::filesystem::path &relative,
+        std::size_t limit,
+        Bytes &output,
+        diagnostics::Failure &failure) {
+        const io::ReadOnlyFile *file;
+        if (!open(context.asset_root / relative, file, failure)) {
+            return false;
+        }
+        if (file->opened_observation().size > limit) {
+            return unavailable_content(failure, "Frostbite installation file exceeds the supported read size");
+        }
+        Bytes bytes(static_cast<std::size_t>(file->opened_observation().size));
+        if (!file->read_into(0, std::as_writable_bytes(std::span(bytes)), failure, cancel)) {
+            return false;
+        }
+        output = std::move(bytes);
+        return true;
+    }
+
     bool ContentRead::installation_file_region(const std::filesystem::path &relative,
         std::uint64_t offset,
         std::span<std::byte> output,

@@ -463,6 +463,10 @@ namespace qcodex::materials {
         if (declarations::builtin_optional(m, "map_baked_volume_sky", false)) {
             main.push("<map baked volume sky feature>", "#define QCODEX_MAP_BAKED_VOLUME_SKY 1");
         }
+        const bool vertex_sky_irradiance = declarations::builtin_optional(m, "map_vertex_sky_irradiance", false);
+        if (vertex_sky_irradiance) {
+            main.push("<map vertex sky irradiance feature>", "#define QCODEX_MAP_VERTEX_SKY_IRRADIANCE 1");
+        }
         if (declarations::builtin_optional(m, "map_reflection_probes", false)) {
             main.push("<map reflection probes feature>", "#define QCODEX_MAP_REFLECTION_PROBES 1");
         }
@@ -478,8 +482,17 @@ namespace qcodex::materials {
         }
         // Generated accessors depend on Surface; models consume the bindings.
         main.push("<shared surface response>", material::surface_response_source());
+        if (m.contains("receiver_overlay")) {
+            main.push("<receiver normal overlay>", material::receiver_normal_overlay_source());
+            const auto path = std::string("engine/receiver_normal_inputs") + extension;
+            main.push(path, owner.read(path));
+        }
         main.push("<scene surface lighting>", render::surface_lighting_source());
         main.push("<generated bindings>", hlsl_bindings(m));
+        if (vertex_sky_irradiance) {
+            main.push("<generated map vertex sky selection>",
+                "bool material_uses_vertex_sky_irradiance() { return params.source_vertex_sky_irradiance != 0u; }");
+        }
         main.push("<generated preparation bindings>", hlsl_main_preparation_bindings(m));
         owner.append_libraries(main, owner.libraries(model->hlsl_libraries));
         for (const auto &shared_source : model->hlsl_shared_sources) {
@@ -524,6 +537,12 @@ namespace qcodex::materials {
         Phase main_phase{"main",
             std::move(main.source),
             {{vertex, shader::Stage::vertex}, {fragment, shader::Stage::fragment}, {wire, shader::Stage::fragment}}};
+        if (m.contains("receiver_overlay")) {
+            const auto &overlay = m.at("receiver_overlay");
+            if (overlay.contains("split_smoothness_fragment")) {
+                main_phase.entries.push_back({overlay.at("split_smoothness_fragment").get_string(), shader::Stage::fragment});
+            }
+        }
         if (m.contains("accumulation")) {
             const auto &a = m["accumulation"];
             main_phase.entries.push_back({a.at("fragment_entry").get_string(), shader::Stage::fragment});
@@ -545,6 +564,7 @@ namespace qcodex::materials {
             stages.push("engine/gbuffer.hlsl", owner.read("engine/gbuffer.hlsl"));
             main_phase.source = std::move(stages.source);
             main_phase.entries.push_back({"fs_gbuffer", shader::Stage::fragment});
+            main_phase.entries.push_back({"fs_gbuffer_receiver", shader::Stage::fragment});
             main_phase.entries.push_back({"fs_deferred_residual", shader::Stage::fragment});
         }
         if (result.ray_coverage) {
@@ -833,6 +853,7 @@ namespace qcodex::materials {
         const std::string stage_scope_end =
             "#undef QCODEX_MATERIAL_RAY_STAGE\n#undef QCODEX_FRAGMENT_DEPTH\n#undef QCODEX_FRAGMENT_IDENTITY\n"
             "#undef QCODEX_MAP_SURFACE_LIGHTMAP\n#undef QCODEX_MAP_BAKED_VOLUME_SKY\n#undef QCODEX_MAP_REFLECTION_PROBES\n"
+            "#undef QCODEX_MAP_VERTEX_SKY_IRRADIANCE\n"
             "#undef QCODEX_FLAT_NORMAL_TRANSFORM_SIGNS\n";
         for (auto &phase : result.phases) {
             std::string texture_scope_end = stage_scope_end;

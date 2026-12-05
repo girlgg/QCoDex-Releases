@@ -42,6 +42,7 @@ namespace qcodex::preview {
     enum class ParameterType {
         boolean,
         integer,
+        string,
         array
     };
     /**

@@ -91,6 +91,11 @@ namespace qcodex::asset_readers::ff25::native {
         }
         input_contract = std::move(contract);
         this->layers = raw.gpu.layer_count;
+        if (diagnostics::Failure control_failure; !materials::declarations::optional(
+                input_contract, "layer_control_resource", std::uint8_t{85}, layer_control_resource, control_failure)) {
+            operation_failure = control_failure;
+            return false;
+        }
 
         std::string read_1;
         if (!choice(input_contract,
@@ -215,7 +220,7 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = i->second;
             return true;
         }
-        const auto resource = 85ull + 11ull * layer;
+        const auto resource = layer_control_resource + 11ull * layer;
         if (resource > 255) {
             operation_failure = MaterialInputError(MaterialFailure::invalid_operand,
                 "layer_control_words",
@@ -719,6 +724,27 @@ namespace qcodex::asset_readers::ff25::native {
     }
     bool MaterialDemand::image_active(
         const materials::Declaration &declared, bool &operation_output, MaterialError &operation_failure) const {
+        if (declared.contains("pixel_shader_keys")) {
+            // pass_id 是原 technique 掩码位，紧凑表下标随 techset 变化。
+            std::vector<std::string> keys;
+            std::uint32_t pass_id;
+            diagnostics::Failure declaration_failure;
+            if (!materials::declarations::named(declared, "pixel_shader_keys", keys, declaration_failure) ||
+                !materials::declarations::named(declared, "pass_id", pass_id, declaration_failure)) {
+                operation_failure = declaration_failure;
+                return false;
+            }
+            const material_evidence::Technique *pass;
+            std::optional<std::string> pixel;
+            if (!require_material_pass(raw, pass_id, pass, operation_failure) ||
+                !material_shader_key(pass, "ps", pixel, operation_failure)) {
+                return false;
+            }
+            if (!pixel || !std::ranges::contains(keys, *pixel)) {
+                operation_output = false;
+                return true;
+            }
+        }
         auto image = declared;
         if (image.contains("select_layer")) {
             const materials::Declaration *select_layer_field;
@@ -965,8 +991,7 @@ namespace qcodex::asset_readers::ff25::native {
                             static_cast<bool>(!vertex_field->is_string() || vertex_field->get_string() != *vertex);
                     }
                     if (condition_read_3) {
-                        operation_output = std::optional<std::uint32_t>{};
-                        return true;
+                        continue;
                     }
                 }
                 if (input_contract.contains("globals")) {
@@ -1507,7 +1532,10 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const auto &s = (*std::move(read_8))[layer];
-            operation_output = t.thickness || t.mfp || s.sampled;
+            const bool film = layer == 0u && (flags & (1u << 15)) != 0u && (flags & (1u << 24)) == 0u &&
+                input_contract.contains("layer_outputs") && input_contract.at("layer_outputs").contains("side_film") &&
+                serialization::equal_values(input_contract.at("layer_outputs").at("side_film"), materials::Declaration(true));
+            operation_output = t.thickness || t.mfp || s.sampled || film;
             return true;
         }
         if (role == "ready_thickness_retro") {

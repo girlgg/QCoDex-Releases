@@ -90,10 +90,10 @@ namespace qcodex::desktop {
                 }
                 return *type.native_name;
             }
-            if (!type.native_id.empty()) {
-                return type.native_id;
+            if (!type.display_name.empty()) {
+                return type.display_name;
             }
-            return type.display_name.empty() ? type.type_id : type.display_name;
+            return type.native_id.empty() ? type.type_id : type.native_id;
         }
         void finish_read(const std::shared_ptr<application::Notification> &observation,
             const jobs::Outcome &outcome,
@@ -136,6 +136,20 @@ namespace qcodex::desktop {
             raw_error = ui_text(localization::Text(reason.toStdString()));
             emit changed();
         });
+        connect(&data_preview,
+            &DataPreviewModel::referencedAssetRequested,
+            &reference_controller,
+            &ReferenceController::preview_asset);
+        if (primary) {
+            for (const auto kind : {MediaDocument::Kind::model, MediaDocument::Kind::map, MediaDocument::Kind::material}) {
+                connect(&media_workspace.document(kind).inspector(),
+                    &MaterialInspector::sourceAssetRequested,
+                    this,
+                    [this](const asset::AssetRef &ref) {
+                        read_original_asset(ref, {});
+                    });
+            }
+        }
         show_map = !this->primary;
         struct Delivery {
             std::mutex mutex;

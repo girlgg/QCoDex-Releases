@@ -129,12 +129,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::size_t,
             std::optional<zone::View> &operation_output,
             diagnostics::Failure &operation_failure) const;
-        /// @brief 按原生类型和键读取注册资产，材质图像允许复用同键的真实发生项。
+        /// @brief 同键名称引用的实际消费范围。
+        enum class NameReference {
+            regular,
+            material_image,
+            operator_model
+        };
+        /// @brief 按原生类型和键读取注册资产，并按已声明的消费范围核验重复发生项。
         bool assets_by_name(std::uint32_t,
             std::uint64_t,
             std::optional<zone::View> &operation_output,
             diagnostics::Failure &operation_failure,
-            bool material_image = false) const;
+            NameReference use = NameReference::regular) const;
         /** @brief 返回本图已验证的完整外部引用；多个不同目录发生项不能任选其一。 */
         bool asset_reference(zone::View, std::optional<asset::AssetRef> &, diagnostics::Failure &) const;
         /** @brief 返回完整值等价组去重后的完整来源引用；普通拥有型值不借用 IReferences，供依赖发布与准备命中复核，不改变字段代表。 */
@@ -162,7 +168,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<zone::View> &,
             diagnostics::Failure &,
             const LoadedZone * = nullptr,
-            bool material_image = false) const;
+            bool material_image = false,
+            bool operator_model = false) const;
         bool append(const PackageGraph &, diagnostics::Failure &) const;
         bool registered_target(zone::View, zone::View &operation_output, diagnostics::Failure &operation_failure) const;
         std::deque<LoadedZone> native_zones;
@@ -172,7 +179,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             asset::AssetRef reference;
             zone::View target;
         };
-        mutable std::map<std::tuple<std::uint64_t, std::uint32_t, std::uint64_t>, ResolvedAsset> resolved_assets;
+        using ResolutionKey = std::tuple<std::uint64_t, std::uint32_t, std::uint64_t, bool>;
+        mutable std::map<ResolutionKey, ResolvedAsset> resolved_assets;
         std::weak_ptr<PackageRequestState> request;
         std::shared_ptr<PackageInputs> inputs;
         std::shared_ptr<memory::Budget> cpu;

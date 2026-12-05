@@ -13,6 +13,7 @@
 #include "../native/packed_geometry.hpp"
 #include "../native/material_record.hpp"
 #include "../native/model_geometry.hpp"
+#include "../native/sun_shadow.hpp"
 #include "../native/serialization/rawfile.hpp"
 #include <qcodex/compression/zlib.hpp>
 #include <qcodex/asset_readers/iw_fastfile/baked_lighting.hpp>
@@ -119,6 +120,708 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             ref = values.front()->ref;
+            return true;
+        }
+
+        /** @brief 按原 World 直属布局冻结 CTSkyLight 的 SVD、列高和可选块图输入。 */
+        bool read_world_sky_irradiance(const std::shared_ptr<cache::ICache> &cpu_cache,
+            const source::SourceContext &installation,
+            const LoadedSource &root,
+            std::size_t header,
+            const asset::AssetRef &world,
+            const catalog::IReferences &references,
+            const native::CdnStore &cdn,
+            asset::SourceScene &scene,
+            ContentLease &lease,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto &memory = root.records;
+            ByteSpan fields;
+            if (!memory.bytes(header + 0x640, 0x198, fields, failure)) {
+                return false;
+            }
+            const auto value = [&](std::size_t offset) {
+                const auto word = iw_fastfile::data_word(fields.subspan(offset - 0x640, 4));
+                return std::bit_cast<float>(static_cast<std::uint32_t>(word));
+            };
+            const auto vec4 = [&](std::size_t offset) {
+                return asset::Vec4{value(offset), value(offset + 4), value(offset + 8), value(offset + 12)};
+            };
+            const auto vec3 = [&](std::size_t offset) {
+                return asset::Vec3{value(offset), value(offset + 4), value(offset + 8)};
+            };
+            constexpr std::array<std::size_t, 6> slots{0x640, 0x648, 0x650, 0x658, 0x7c8, 0x7d0};
+            // 0571bbb9–0571bc0d 同时要求有效 X 包络和四张原图。
+            if (!(value(0x670) > value(0x660)) ||
+                std::ranges::any_of(std::span(slots).first<4>(), [&](std::size_t slot) {
+                    return iw_fastfile::data_word(fields.subspan(slot - 0x640, 8)) == 0;
+                })) {
+                return true;
+            }
+            asset::SceneSkySvd result;
+            result.source_layout = asset::SceneSkySvd::SourceLayout::direct_world;
+            result.minimum_xy = {value(0x660), value(0x664)};
+            result.maximum_xy = {value(0x670), value(0x674)};
+            // Water 008 PS %2415–2416 与 World95e 024 VS %1098–1099 使用同一源空间偏移。
+            result.normal_offset = 32.f;
+            // 055b0fd8–055b0ffd 注册基础接收距离。普通预览没有 0571bd02 的附加帧偏移。
+            result.baked_volume_blend_radius = 4500u;
+            result.coefficient_bias = vec3(0x680);
+            result.coefficient_scale = vec3(0x690);
+            result.column_height_ranges = vec4(0x6a0);
+            result.basis_uv = vec4(0x6b0);
+            result.height_uv = vec4(0x6c0);
+            result.depth_uv = {value(0x6d0), value(0x6d4)};
+            result.basis_bias = {vec4(0x6e0), vec4(0x6f0)};
+            result.lighting_colors = {vec3(0x700), vec3(0x710), vec3(0x720)};
+            result.boundary_coefficients = std::array{vec4(0x760), vec4(0x770)};
+            std::array<asset::SceneImageSource *, slots.size()> textures{
+                &result.detail_mask, &result.height_map, &result.coefficients, &result.basis};
+            std::size_t texture_count = 4;
+            if (value(0x740) > 0.f) {
+                auto &blocks = result.blocks.emplace();
+                blocks.cell_scale = {value(0x730), value(0x734)};
+                blocks.indirection_scale = {value(0x738), value(0x73c)};
+                blocks.atlas_inv_extent = {value(0x748), value(0x74c)};
+                blocks.secondary_distance = asset::Vec2{value(0x750), value(0x754)};
+                textures[4] = &blocks.indirection;
+                textures[5] = &blocks.atlas;
+                texture_count = slots.size();
+            }
+            ReferenceCandidates candidates(root, world, references, stop);
+            asset::ImageReadOptions options;
+            options.mip = 0;
+            options.rgba = false;
+            options.native_mips = false;
+            auto image_streams = std::make_shared<ContentLease>();
+            std::array<asset::SourceImage, slots.size()> sources;
+            for (std::size_t index = 0; index < texture_count; ++index) {
+                std::optional<std::size_t> address;
+                if (!memory.resolve_asset(header + slots[index], 21, 64, address, failure)) {
+                    return false;
+                }
+                if (!address) {
+                    failure = {"missing_dependency", "FF24 enabled CTSkyLight texture is unbound"};
+                    return false;
+                }
+                auto &texture = *textures[index];
+                auto &source = sources[index];
+                if (!scene_dependency(memory, candidates, 21, *address, texture.source, failure) ||
+                    !image(cpu_cache,
+                        installation,
+                        texture.source,
+                        options,
+                        cdn,
+                        source,
+                        failure,
+                        stop,
+                        &references,
+                        image_streams.get())) {
+                    return false;
+                }
+                if (source.image.diagnostic) {
+                    failure = {source.image.diagnostic->code, source.image.diagnostic->message};
+                    return false;
+                }
+                texture.image = std::move(source.image);
+            }
+            if (!result.valid()) {
+                failure = {"unsupported_layout", "FF24 CTSkyLight inputs differ from the verified World layout"};
+                return false;
+            }
+            for (std::size_t index = 0; index < texture_count; ++index) {
+                const auto &source = sources[index];
+                if (!source_components(scene, source, failure)) {
+                    return false;
+                }
+                lease.sources.push_back(source.lease);
+                const auto &ref = textures[index]->source;
+                if (std::ranges::find(scene.dependencies, ref) == scene.dependencies.end()) {
+                    scene.dependencies.push_back(ref);
+                }
+                for (const auto &dependency : source.dependencies) {
+                    if (std::ranges::find(scene.dependencies, dependency) == scene.dependencies.end()) {
+                        scene.dependencies.push_back(dependency);
+                    }
+                }
+            }
+            if (image_streams->streams) {
+                if (!stream_components(scene, *image_streams, failure)) {
+                    return false;
+                }
+                lease.sources.push_back(std::move(image_streams));
+            }
+            scene.scene.sky_svd = std::move(result);
+            return true;
+        }
+
+        /** @brief 同一 FF24 World 的原地图分区文件表，借用已冻结的 StreamingInfo 正文。 */
+        struct WorldTransientFiles {
+            ResolvedRecord directory;
+            std::size_t files = 0;
+            std::uint32_t count = 0;
+        };
+
+        /** @brief 核对 World 所属 FastFile 中同键 StreamingInfo 的原文件索引。 */
+        bool read_world_transient_files(ReferenceCandidates &candidates,
+            Dependencies &dependencies,
+            const asset::AssetRef &world,
+            std::uint64_t key,
+            WorldTransientFiles &output,
+            diagnostics::Failure &failure) {
+            std::vector<const catalog::CatalogEntry *> entries;
+            if (!candidates.find(80, key, std::nullopt, entries, failure)) {
+                return false;
+            }
+            const asset::AssetRef *ref = nullptr;
+            for (const auto *entry : entries) {
+                const auto &candidate = entry->ref;
+                if (candidate.source_id == world.source_id && candidate.source_generation == world.source_generation &&
+                    candidate.source_revision == world.source_revision) {
+                    if (ref) {
+                        failure = {"missing_dependency", "FF24 World StreamingInfo occurrence is ambiguous"};
+                        return false;
+                    }
+                    ref = &candidate;
+                }
+            }
+            if (!ref) {
+                failure = {"missing_dependency", "FF24 World has no matching StreamingInfo occurrence"};
+                return false;
+            }
+            WorldTransientFiles result;
+            if (!dependencies.read_candidate(*ref, result.directory, failure)) {
+                return false;
+            }
+            const auto &memory = result.directory.source->records;
+            std::optional<std::size_t> source;
+            // 03b113c0／03b13c90：根 +152 指向私有头，+112 的文件表按 +168 的数量读取 24 B 行。
+            if (!memory.resolve(result.directory.header + 152, 192, source, failure)) {
+                return false;
+            }
+            if (!source) {
+                failure = {"missing_dependency", "FF24 World StreamingInfo has no transient file directory"};
+                return false;
+            }
+            ByteSpan count;
+            if (!memory.bytes(*source + 168, 4, count, failure) || !u32(count, 0, result.count, failure) ||
+                !array(memory, *source + 112, result.count, 24, result.files, failure)) {
+                return false;
+            }
+            output = std::move(result);
+            return true;
+        }
+
+        /** @brief 使用原文件名和键核对分区来源，再验证该记录声明的 World 标识与分区号。 */
+        bool read_world_transient_zone(const WorldTransientFiles &files,
+            std::uint32_t index,
+            std::uint32_t world_id,
+            ReferenceCandidates &candidates,
+            Dependencies &dependencies,
+            ResolvedRecord &output,
+            diagnostics::Failure &failure) {
+            if (index >= files.count) {
+                failure = {"missing_dependency", "FF24 partition is outside the original transient file directory"};
+                return false;
+            }
+            const auto &memory = files.directory.source->records;
+            const auto row = files.files + std::size_t(index) * 24;
+            std::optional<std::size_t> name_source;
+            ByteSpan key_source;
+            std::uint64_t key;
+            if (!memory.resolve(row, 1, name_source, failure) || !memory.bytes(row + 8, 8, key_source, failure) ||
+                !u64(key_source, 0, key, failure)) {
+                return false;
+            }
+            if (!name_source || key == 0 || key >> 63) {
+                failure = {"missing_dependency", "FF24 partition has no original transient file identity"};
+                return false;
+            }
+            std::string name;
+            bool terminated;
+            std::filesystem::path filename;
+            if (!memory.text(*name_source, 256, name, terminated, failure) ||
+                !io::decode_path(name, filename, failure)) {
+                return false;
+            }
+            if (!terminated || filename.empty() || filename.has_parent_path() || filename.has_root_path()) {
+                failure = {"unsupported_layout", "FF24 partition filename is outside the verified source layout"};
+                return false;
+            }
+            if (filename.extension().empty()) {
+                filename += L".ff";
+            }
+            std::vector<const catalog::CatalogEntry *> entries;
+            if (!candidates.find(51, key, std::nullopt, entries, failure)) {
+                return false;
+            }
+            const asset::AssetRef *ref = nullptr;
+            for (const auto *entry : entries) {
+                if (io::filename_equals(entry->ref.source_path.filename(), filename.native())) {
+                    if (ref) {
+                        failure = {"missing_dependency", "FF24 partition matches multiple transient file occurrences"};
+                        return false;
+                    }
+                    ref = &entry->ref;
+                }
+            }
+            if (!ref) {
+                failure = {"missing_dependency", "FF24 partition has no matching transient file occurrence"};
+                return false;
+            }
+            ResolvedRecord zone;
+            if (!dependencies.read_candidate(*ref, zone, failure)) {
+                return false;
+            }
+            ByteSpan identity;
+            std::uint32_t owner, partition;
+            if (!zone.source->records.bytes(zone.header + 16, 8, identity, failure) ||
+                !u32(identity, 0, owner, failure) || !u32(identity, 4, partition, failure)) {
+                return false;
+            }
+            if (owner != world_id || partition != index) {
+                failure = {"invalid_content", "FF24 transient file header does not match the World partition"};
+                return false;
+            }
+            output = std::move(zone);
+            return true;
+        }
+
+        /** @brief 读取原探针描述的空间形状与表面共享的线性辐射响应。 */
+        asset::SceneReflectionProbe world_reflection_descriptor(
+            ByteSpan row, std::uint32_t candidate, std::uint16_t descriptor) {
+            const auto number = [&](std::size_t offset) {
+                return std::bit_cast<float>(static_cast<std::uint32_t>(iw_fastfile::data_word(row.subspan(offset, 4))));
+            };
+            const auto vector = [&](auto &destination, std::size_t offset) {
+                for (std::size_t i = 0; i < destination.size(); ++i) {
+                    destination[i] = number(offset + i * 4);
+                }
+            };
+            asset::SceneReflectionProbe result;
+            result.candidate = candidate;
+            result.descriptor = descriptor;
+            result.priority = row[0x22];
+            result.statically_disabled = (row[0x23] & 0xa0u) != 0 || number(0x64) <= 0.f;
+            // 056a1082–056a1282：原始朝向、半轴、衰减分母和视差平面分别写入对应帧记录。
+            vector(result.origin, 0x14);
+            vector(result.center, 0x34);
+            vector(result.half_extent, 0x64);
+            vector(result.negative_fade_width, 0x74);
+            vector(result.positive_fade_width, 0x80);
+            for (std::size_t axis = 0; axis < result.axes.size(); ++axis) {
+                vector(result.axes[axis], 0x40 + 12 * axis);
+            }
+            for (std::size_t plane = 0; plane < result.parallax_planes.size(); ++plane) {
+                vector(result.parallax_planes[plane], 0x8c + 16 * plane);
+            }
+            auto &response = result.response.emplace();
+            response.radiance[0] = number(0xec);
+            vector(response.orientation, 0x24);
+            response.bypass_parallax = (row[0x23] & 1u) != 0;
+            response.directional_edge_fade = (row[0x23] & 8u) != 0;
+            response.limit_to_scene_irradiance = (row[0x23] & 0x10u) == 0;
+            return result;
+        }
+
+        /** @brief 冻结 World 候选引用、真实分区和已经可读取的六级八面体图。 */
+        bool read_world_reflection_probes(const std::shared_ptr<cache::ICache> &cpu_cache,
+            const source::SourceContext &installation,
+            const LoadedSource &root,
+            std::size_t world_header,
+            const asset::AssetRef &world,
+            const catalog::IReferences &references,
+            Dependencies &dependencies,
+            const auto &resolve_zone,
+            const native::CdnStore &cdn,
+            const compression::Oodle &decoder,
+            asset::SourceScene &scene,
+            ContentLease &lease,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr std::size_t probe_stride = 52, descriptor_stride = 244, route_stride = 16;
+            const auto &memory = root.records;
+            ByteSpan header;
+            if (!memory.bytes(world_header, 20440, header, failure)) {
+                return false;
+            }
+            const auto count = [&](std::size_t offset) {
+                return static_cast<std::uint32_t>(iw_fastfile::data_word(header.subspan(offset, 4)));
+            };
+            const bool partitioned = header[0x810] != 0;
+            const auto probe_count = count(0x814), image_count = count(0x818), zone_count = count(5660);
+            const auto candidate_count = count(partitioned ? 0x878 : 0x868);
+            if (!candidate_count) {
+                return true;
+            }
+            if (zone_count > 1536 || (!partitioned && candidate_count > UINT16_MAX + 1u)) {
+                failure = {"invalid_content", "FF24 reflection probe indices exceed their original tables"};
+                return false;
+            }
+            std::size_t probes, candidates, images;
+            const auto candidate_stride = partitioned ? route_stride : descriptor_stride;
+            if (!array(memory, world_header + 0x828, probe_count, probe_stride, probes, failure) ||
+                !array(memory,
+                    world_header + (partitioned ? 0x880 : 0x870),
+                    candidate_count,
+                    candidate_stride,
+                    candidates,
+                    failure) ||
+                !array(memory, world_header + 0x820, image_count, 8, images, failure)) {
+                return false;
+            }
+
+            struct Partition {
+                asset::SceneReflectionProbePartition source;
+                std::size_t descriptors = 0;
+                std::uint32_t count = 0;
+                std::size_t images = 0;
+                std::uint32_t image_count = 0;
+                std::shared_ptr<const LoadedSource> owner;
+                std::shared_ptr<const LoadedSource> resident_owner;
+                std::size_t resident_images = 0;
+            };
+            std::map<std::uint32_t, Partition> partitions;
+            if (!partitioned) {
+                partitions.emplace(0, Partition{{0, world, {}}, candidates, candidate_count, 0, 0, {}});
+            }
+            ReferenceCandidates references_in_world(root, world, references, stop);
+            std::optional<WorldTransientFiles> transient_files;
+            auto image_lease = std::make_shared<ContentLease>();
+            image_lease->streams = lease.streams;
+            asset::SceneReflectionProbes result;
+            std::map<std::pair<std::uint32_t, std::uint16_t>, std::optional<std::uint32_t>> image_indices;
+            std::map<std::string, std::size_t> omitted;
+            std::map<std::string, localization::Text> omitted_details;
+            const auto note_failure = [&](const diagnostics::Failure &problem) {
+                if (!asset::isolatable_content_error(problem.code) && problem.code != "missing_cdn" &&
+                    !problem.code.starts_with("dependency_index_")) {
+                    failure = problem;
+                    return false;
+                }
+                ++omitted[problem.code];
+                omitted_details.try_emplace(problem.code, problem.message);
+                return true;
+            };
+            const auto load_partition = [&](std::uint32_t index, Partition &output, diagnostics::Failure &problem) {
+                ResolvedRecord zone;
+                const auto slot = world_header + 5664 + std::size_t(index) * 8;
+                std::optional<std::size_t> direct;
+                if (!memory.resolve_asset(slot, 51, 376, direct, problem)) {
+                    return false;
+                }
+                if (direct) {
+                    if (!resolve_zone(slot, zone, problem)) {
+                        return false;
+                    }
+                } else {
+                    if (!transient_files) {
+                        WorldTransientFiles files;
+                        if (!read_world_transient_files(references_in_world,
+                                dependencies,
+                                world,
+                                iw_fastfile::data_word(header.first(8)),
+                                files,
+                                problem)) {
+                            return false;
+                        }
+                        transient_files = std::move(files);
+                    }
+                    if (!read_world_transient_zone(
+                            *transient_files, index, count(24), references_in_world, dependencies, zone, problem)) {
+                        return false;
+                    }
+                }
+                const auto &zone_memory = zone.source->records;
+                std::optional<std::size_t> body;
+                if (!zone_memory.resolve(zone.header + 0x88, 32, body, problem)) {
+                    return false;
+                }
+                if (!body) {
+                    problem = {"missing_dependency", "FF24 reflection probe partition has no descriptor header"};
+                    return false;
+                }
+                ByteSpan fields;
+                std::uint16_t descriptor_count;
+                std::uint32_t zone_image_count;
+                std::size_t descriptor_rows, image_rows;
+                if (!zone_memory.bytes(*body, 32, fields, problem) || !u16(fields, 0, descriptor_count, problem) ||
+                    !u32(fields, 4, zone_image_count, problem) ||
+                    !array(zone_memory, *body + 0x10, descriptor_count, descriptor_stride, descriptor_rows, problem) ||
+                    !array(zone_memory, *body + 0x18, zone_image_count, 32, image_rows, problem)) {
+                    return false;
+                }
+                asset::AssetRef resolved;
+                if (zone.reference) {
+                    resolved = *zone.reference;
+                } else if (!scene_dependency(zone_memory, references_in_world, 51, zone.header, resolved, problem)) {
+                    return false;
+                }
+                output = {{index, std::move(resolved), {}},
+                    descriptor_rows,
+                    descriptor_count,
+                    image_rows,
+                    zone_image_count,
+                    std::move(zone.source)};
+                return true;
+            };
+            const auto prepare_partition = [&](std::uint32_t index) {
+                const auto [found, inserted] = partitions.try_emplace(index);
+                if (!inserted) {
+                    return true;
+                }
+                diagnostics::Failure problem;
+                return load_partition(index, found->second, problem) || note_failure(problem);
+            };
+            const auto load_world_image =
+                [&](std::uint16_t index, asset::SceneImageSource &output, diagnostics::Failure &problem) {
+                std::optional<std::size_t> image_header;
+                if (!memory.resolve_asset(images + std::size_t(index) * 8, 21, 64, image_header, problem)) {
+                    return false;
+                }
+                if (!image_header) {
+                    problem = {"missing_dependency", "FF24 reflection probe has no bound World image"};
+                    return false;
+                }
+                native::ImageInput snapshot;
+                asset::ImageReadOptions options;
+                if (!scene_dependency(memory, references_in_world, 21, *image_header, output.source, problem) ||
+                    !native::image_input(memory, *image_header, snapshot, problem) ||
+                    !read_image_data(
+                        snapshot, installation, options, cdn, decoder, *image_lease, output.image, problem, stop)) {
+                    return false;
+                }
+                if (output.image.diagnostic) {
+                    problem = {output.image.diagnostic->code, output.image.diagnostic->message};
+                    return false;
+                }
+                if (!asset::SceneReflectionProbes::valid_octahedron(output)) {
+                    problem = {"unsupported_layout", "FF24 reflection image lacks the verified six-level octahedron"};
+                    return false;
+                }
+                return true;
+            };
+            const auto fetch_probe_stream =
+                [&](std::uint64_t key, std::size_t size, StreamData &output, diagnostics::Failure &problem) {
+                if (!image_lease->streams) {
+                    auto streams = std::make_shared<native::Streams>();
+                    if (!native::Streams::open(installation.dependency_root, *streams, problem, stop)) {
+                        return false;
+                    }
+                    image_lease->streams = std::move(streams);
+                }
+                if (image_lease->streams->read(key, size, decoder, output, problem, stop)) {
+                    return true;
+                }
+                if (problem.code != "missing_stream" && problem.code != "missing_cdn") {
+                    return false;
+                }
+                native::CdnData cached;
+                if (!cdn.read_available_image(*image_lease->streams,
+                        installation.dependency_root,
+                        key,
+                        size,
+                        decoder,
+                        cached,
+                        problem,
+                        stop,
+                        {})) {
+                    return false;
+                }
+                if (cached.lease) {
+                    image_lease->caches.push_back(std::move(cached.lease));
+                }
+                output = std::move(cached.data);
+                return true;
+            };
+            const auto load_resident_images = [&](Partition &part, diagnostics::Failure &problem) {
+                // DataRef 驻留数据位于可复用的逻辑流。停在所属分区发生项，保留其原始 BODY 范围。
+                const auto &ref = part.source.source;
+                Occurrence occurrence_info;
+                std::shared_ptr<const LoadedSource> resident;
+                std::size_t zone_header;
+                std::optional<std::size_t> probe_header;
+                if (!occurrence(ref, occurrence_info, problem) ||
+                    !load_records(
+                        cpu_cache, installation, ref, decoder, resident, problem, stop, occurrence_info.ordinal) ||
+                    !resident->header(ref, zone_header, problem) ||
+                    !resident->records.resolve(zone_header + 0x88, 32, probe_header, problem)) {
+                    return false;
+                }
+                if (!probe_header) {
+                    problem = {"invalid_content", "FF24 resident probe occurrence has no descriptor header"};
+                    return false;
+                }
+                ByteSpan fields;
+                std::uint32_t image_count;
+                if (!resident->records.bytes(*probe_header, 8, fields, problem) ||
+                    !u32(fields, 4, image_count, problem)) {
+                    return false;
+                }
+                if (image_count != part.image_count) {
+                    problem = {"invalid_content", "FF24 resident probe occurrence declares a different image count"};
+                    return false;
+                }
+                if (!array(resident->records, *probe_header + 0x18, image_count, 32, part.resident_images, problem) ||
+                    !source_components(scene, resident->receipt, problem)) {
+                    return false;
+                }
+                image_lease->sources.push_back(resident->receipt.lease);
+                part.resident_owner = std::move(resident);
+                return true;
+            };
+            const auto load_partition_image = [&](std::uint32_t partition,
+                                                  std::uint16_t image,
+                                                  asset::SceneImageSource &output,
+                                                  diagnostics::Failure &problem) {
+                auto &part = partitions.at(partition);
+                if (!part.owner || image >= part.image_count) {
+                    problem = {"missing_dependency", "FF24 partition reflection probe image slot is unavailable"};
+                    return false;
+                }
+                output.source = part.source.source;
+                const auto row_offset = std::size_t(image) * 32;
+                const auto row = part.images + row_offset;
+                ByteSpan fields;
+                std::uint32_t flags;
+                if (!part.owner->records.bytes(row + 12, 4, fields, problem) || !u32(fields, 0, flags, problem)) {
+                    return false;
+                }
+                const bool resident = (flags & 0x80000000u) != 0;
+                if (resident && !part.resident_owner && !load_resident_images(part, problem)) {
+                    return false;
+                }
+                return native::read_partition_reflection_probe(
+                    resident ? part.resident_owner->records : part.owner->records,
+                    resident ? part.resident_images + row_offset : row,
+                    std::format("{}:{}", output.source.native_key.value_or(output.source.asset_id), image),
+                    fetch_probe_stream,
+                    output.image,
+                    problem,
+                    stop);
+            };
+
+            for (std::uint32_t index = 0; index < candidate_count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::uint16_t partition = 0, descriptor = static_cast<std::uint16_t>(index);
+                if (partitioned) {
+                    ByteSpan route, pair;
+                    std::uint16_t pairs;
+                    const auto row = candidates + std::size_t(index) * route_stride;
+                    if (!memory.bytes(row, route_stride, route, failure) || !u16(route, 0, pairs, failure)) {
+                        return false;
+                    }
+                    if (!pairs) {
+                        continue;
+                    }
+                    std::size_t entries;
+                    if (!array(memory, row + 8, pairs, 4, entries, failure) ||
+                        !memory.bytes(entries, 4, pair, failure) || !u16(pair, 0, partition, failure) ||
+                        !u16(pair, 2, descriptor, failure)) {
+                        return false;
+                    }
+                    if (partition >= zone_count) {
+                        ++omitted["invalid_partition"];
+                        continue;
+                    }
+                    if (!prepare_partition(partition)) {
+                        return false;
+                    }
+                }
+                auto &part = partitions.at(partition);
+                if (part.source.source.asset_id.empty() || descriptor >= part.count) {
+                    ++omitted["missing_descriptor"];
+                    continue;
+                }
+                const auto &descriptor_memory = part.owner ? part.owner->records : memory;
+                ByteSpan shape;
+                if (!descriptor_memory.bytes(part.descriptors + std::size_t(descriptor) * descriptor_stride,
+                        descriptor_stride,
+                        shape,
+                        failure)) {
+                    return false;
+                }
+                auto probe = world_reflection_descriptor(shape, index, descriptor);
+                if (!probe.valid()) {
+                    ++omitted["invalid_descriptor"];
+                    continue;
+                }
+                std::uint16_t probe_index;
+                if (!u16(shape, 0x20, probe_index, failure)) {
+                    return false;
+                }
+                if (!probe.statically_disabled && probe_index < probe_count) {
+                    ByteSpan address;
+                    std::uint32_t word;
+                    if (!memory.bytes(probes + std::size_t(probe_index) * probe_stride + 0x30, 4, address, failure) ||
+                        !u32(address, 0, word, failure)) {
+                        return false;
+                    }
+                    const auto image = static_cast<std::uint16_t>(word);
+                    constexpr std::uint32_t world_image_route = 0xfff;
+                    const auto image_partition = partitioned ? word >> 20 : world_image_route;
+                    const bool world_image = image_partition == world_image_route;
+                    if (world_image ? image >= image_count : image_partition >= zone_count) {
+                        ++omitted["invalid_image_slot"];
+                    } else {
+                        if (!world_image && !prepare_partition(image_partition)) {
+                            return false;
+                        }
+                        const auto [found, inserted] = image_indices.try_emplace({image_partition, image});
+                        if (inserted) {
+                            asset::SceneImageSource texture;
+                            diagnostics::Failure problem;
+                            const auto loaded = world_image
+                                ? load_world_image(image, texture, problem)
+                                : load_partition_image(image_partition, image, texture, problem);
+                            if (loaded) {
+                                found->second = static_cast<std::uint32_t>(result.octahedra.size());
+                                result.octahedra.push_back(std::move(texture));
+                            } else if (!note_failure(problem)) {
+                                return false;
+                            }
+                        }
+                        probe.octahedron = found->second;
+                    }
+                } else if (!probe.statically_disabled) {
+                    ++omitted["invalid_probe_index"];
+                }
+                part.source.probes.push_back(std::move(probe));
+            }
+
+            for (auto &[partition, part] : partitions) {
+                if (!part.source.probes.empty()) {
+                    result.partitions.push_back(std::move(part.source));
+                }
+            }
+            for (const auto &[reason, total] : omitted) {
+                localization::Text message = std::format("FF24 reflection probe sources omitted: {}", total);
+                if (const auto detail = omitted_details.find(reason); detail != omitted_details.end()) {
+                    message = message + " (" + detail->second + ")";
+                }
+                scene.scene.diagnostics.push_back({reason, std::move(message)});
+            }
+            if (!result.partitions.empty()) {
+                if (!stream_components(scene, *image_lease, failure)) {
+                    return false;
+                }
+                const auto remember = [&](const asset::AssetRef &source) {
+                    if (source != world && std::ranges::find(scene.dependencies, source) == scene.dependencies.end()) {
+                        scene.dependencies.push_back(source);
+                    }
+                };
+                for (const auto &partition : result.partitions) {
+                    remember(partition.source);
+                }
+                for (const auto &texture : result.octahedra) {
+                    remember(texture.source);
+                }
+                lease.sources.push_back(std::move(image_lease));
+                scene.scene.reflection_probes = std::move(result);
+            }
             return true;
         }
 
@@ -2690,6 +3393,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return true;
         }
 
+        // 036ca42b / 036c95db–962f 发布短曲线，036cd330 / 036cfbc4 / 036c96ae–96de 发布长曲线。
+        constexpr float water_wave_short_end = 5800.0f;
+        constexpr float water_wave_long_end = 65536.0f;
+
         struct NativeWaterOpticalInputs {
             asset::AssetRef collision;
             asset::SceneWaterOptics data;
@@ -2757,10 +3464,41 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     !f32(raw, 44, profile.phase, failure)) {
                     return false;
                 }
+                // 原 PS8 %358–361、%1630–1631：对瓦片第三路采样的红通道直接应用剖面 +72/+76。
+                asset::SceneWaterThinFilm film;
+                film.tile_depth_affine = true;
+                if (!f32(raw, 72, film.scale_bias[0], failure) || !f32(raw, 76, film.scale_bias[1], failure)) {
+                    return false;
+                }
+                if (film.valid()) {
+                    profile.thin_film = std::move(film);
+                }
+
                 asset::SceneWaterSurfaceResponse surface_response;
                 std::uint32_t surface_flags;
                 if (!u32(raw, 0, surface_flags, failure) || !f32(raw, 36, surface_response.reflectance, failure)) {
                     return false;
+                }
+                std::array<float, 4> base_surface_layers;
+                std::array<asset::Vec2, 4> base_surface_alpha_scale_bias;
+                // PS8 %365、%714–715 读取原层，%662–668、%833–840 按层响应纹理 alpha。
+                for (std::size_t band = 0; band < base_surface_layers.size(); ++band) {
+                    const auto offset = 228 + band * 72;
+                    auto &alpha = base_surface_alpha_scale_bias[band];
+                    if (!f32(raw, offset, base_surface_layers[band], failure) ||
+                        !f32(raw, offset + 64, alpha[0], failure) || !f32(raw, offset + 68, alpha[1], failure)) {
+                        return false;
+                    }
+                }
+                if (std::ranges::all_of(base_surface_layers, [](float layer) {
+                        return std::isfinite(layer);
+                    })) {
+                    profile.base_surface_layers = base_surface_layers;
+                    if (std::ranges::all_of(base_surface_alpha_scale_bias, [](const asset::Vec2 &alpha) {
+                            return std::isfinite(alpha[0]) && std::isfinite(alpha[1]);
+                        })) {
+                        profile.base_surface_alpha_scale_bias = base_surface_alpha_scale_bias;
+                    }
                 }
                 // 原 FF24 水面片段 t47 先读 +24 的 RGBA，再从 +44 读体光学输入。
                 // +0 的 bit 5 选择混合原色贴图（原片段 %1573–%1618）。
@@ -2784,6 +3522,102 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (smoothness.valid()) {
                     surface_response.smoothness = smoothness;
+                }
+                // 原 FF24 PS8 从 +648 读取常量泡沫 RGBA，原色图分支在 +668 读取纵坐标。
+                asset::SceneWaterFoamResponse foam;
+                if (!f32(raw, 648, foam.constant_color[0], failure) ||
+                    !f32(raw, 652, foam.constant_color[1], failure) ||
+                    !f32(raw, 656, foam.constant_color[2], failure) ||
+                    !f32(raw, 660, foam.constant_reflectance, failure)) {
+                    return false;
+                }
+                if (surface_response.textured) {
+                    float texture_row;
+                    if (!f32(raw, 668, texture_row, failure)) {
+                        return false;
+                    }
+                    foam.texture_row = texture_row;
+                }
+                // 原 PS8 %1480 与 %1541–1544 从 bit 4 和 +840 读取投影调制分支。
+                asset::SceneWaterProjectedFoam projected;
+                if ((surface_flags & 0x10u) != 0) {
+                    float world_frequency;
+                    if (!f32(raw, 840, world_frequency, failure)) {
+                        return false;
+                    }
+                    projected.world_frequency = world_frequency;
+                }
+                if (projected.valid()) {
+                    foam.projected = projected;
+                }
+                // cs_water_tile_process_verts 从 +624 读取仿射系数，bit 8 以反向遮罩调节累积。
+                asset::SceneWaterVertexFoam vertex_foam;
+                if (!f32(raw, 624, vertex_foam.wave_response_scale_bias[0], failure) ||
+                    !f32(raw, 628, vertex_foam.wave_response_scale_bias[1], failure)) {
+                    return false;
+                }
+                asset::Vec2 crest_widths;
+                float foam_smoothness;
+                if (!f32(raw, 632, crest_widths[0], failure) || !f32(raw, 636, crest_widths[1], failure) ||
+                    !f32(raw, 664, foam_smoothness, failure)) {
+                    return false;
+                }
+                vertex_foam.crest_phase_widths = crest_widths;
+                vertex_foam.surface_smoothness = foam_smoothness;
+                vertex_foam.multiply_inverse_mask = (surface_flags & 0x100u) != 0;
+                if (vertex_foam.valid()) {
+                    foam.vertex = vertex_foam;
+                }
+                // 原 PS8 %395–401、%1171–1183、%1192–1252 和 %1550–1567。
+                asset::SceneWaterLocalFoam local;
+                local.animation_enabled = (surface_flags & 0x4u) != 0;
+                local.detail_coverage_enabled = (surface_flags & 0x40u) != 0;
+                const auto read_pair = [&](std::size_t offset, asset::Vec2 &value) {
+                    return f32(raw, offset, value[0], failure) && f32(raw, offset + 4, value[1], failure);
+                };
+                if (!read_pair(616, local.depth_coverage_scale_bias) ||
+                    !read_pair(640, local.texture_coverage_scale_bias)) {
+                    return false;
+                }
+                if ((surface_flags & 0x8u) != 0) {
+                    float remap_width;
+                    if (!f32(raw, 832, remap_width, failure)) {
+                        return false;
+                    }
+                    local.coverage_remap_width = remap_width;
+                }
+                if (*local.detail_coverage_enabled) {
+                    // 原 PS8 %416、%419、%422 和 %473–474 读取细节幅度、边沿参数和两轴采样倍率。
+                    asset::SceneWaterLocalFoamDetail detail;
+                    if (!f32(raw, 672, detail.coverage_scale, failure) || !read_pair(676, detail.edge_width_power) ||
+                        !read_pair(820, detail.uv_scale)) {
+                        return false;
+                    }
+                    if (detail.valid()) {
+                        local.detail = std::move(detail);
+                    }
+                }
+                if (local.animation_enabled) {
+                    asset::SceneWaterLocalFoamMotion motion;
+                    if (!f32(raw, 736, motion.coordinate_offset_scale, failure) ||
+                        !f32(raw, 740, motion.direction_strength, failure) ||
+                        !f32(raw, 744, motion.mask_direction_frequency[0], failure) ||
+                        !f32(raw, 756, motion.mask_direction_frequency[1], failure) ||
+                        !f32(raw, 764, motion.phase_variation_frequency, failure) ||
+                        !f32(raw, 768, motion.tile_flow_mix, failure) || !f32(raw, 776, motion.phase_speed, failure) ||
+                        !f32(raw, 780, motion.phase_period, failure) || !f32(raw, 784, motion.phase_frequency, failure) ||
+                        !read_pair(800, motion.mask_scale_bias) || !read_pair(812, motion.drive_scale_bias)) {
+                        return false;
+                    }
+                    if (motion.valid()) {
+                        local.motion = std::move(motion);
+                    }
+                }
+                if (local.valid()) {
+                    foam.local = std::move(local);
+                }
+                if (foam.valid()) {
+                    surface_response.foam = std::move(foam);
                 }
                 if (surface_response.valid()) {
                     profile.surface_response = surface_response;
@@ -2811,6 +3645,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         waves.push_back(wave);
                     }
                     if (std::ranges::all_of(waves, &asset::SceneWaterWave::valid)) {
+                        if (!waves.empty()) {
+                            float vertical_depth_scale;
+                            if (!f32(raw, 84, vertical_depth_scale, failure)) {
+                                return false;
+                            }
+                            float amplitude = 0.0f;
+                            for (const auto &wave : waves) {
+                                amplitude += wave.amplitude;
+                            }
+                            // 036c986f 发布阈值。原顶点 %628–667 选择遮罩、垂直水深响应和曲线。
+                            if (std::isfinite(amplitude)) {
+                                const auto end = amplitude > 30.0f ? water_wave_long_end : water_wave_short_end;
+                                const asset::SceneWaterWaveResponse response{
+                                    {end * 0.9f, end}, vertical_depth_scale, (surface_flags & 0x100u) != 0};
+                                if (response.valid()) {
+                                    profile.wave_response = response;
+                                }
+                            }
+                        }
                         profile.waves = std::move(waves);
                     }
                 }
@@ -2858,11 +3711,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             // 036cabb5 / 036cac5a–60 将此原作者值乘 1.0 写到水 PS 的 cb3[386].w。
+            result.texture_extent = height_extent;
             if (std::isfinite(flow_velocity)) {
                 result.flow_velocity_scale = flow_velocity;
                 if (height_extent != 0) {
                     // 036c96e7 / 036c9d66–9dbd 用默认 200 与 0.25 写出 cb5[17].xy 的淡出区间。
-                    result.flow_texture_extent = height_extent;
                     result.moving_normal_distance = asset::Vec2{150.0f, 200.0f};
                 }
             }
@@ -2908,11 +3761,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 !save_optical_failure(optical_failure)) {
                 return false;
             }
-            std::map<std::size_t, std::uint32_t> mask_indices, height_indices, optical_indices, flow_indices;
+            std::map<std::size_t, std::uint32_t> mask_indices, height_indices, optical_indices, flow_indices,
+                depth_indices;
             std::optional<diagnostics::Failure> first_flow_problem;
             std::size_t missing_flow = 0;
+            auto water_streams = std::make_shared<ContentLease>();
             std::vector<asset::SourceReceipt> receipts, optical_receipts;
-            std::optional<std::uint32_t> default_coverage, default_height, default_flow;
+            std::optional<std::uint32_t> default_coverage, default_height, default_flow, default_depth;
             std::array<std::optional<std::uint32_t>, 2> default_optical;
             const auto read_code_image = [&](bool white,
                                              std::vector<asset::SceneWaterImage> &output,
@@ -2953,7 +3808,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             source,
                             failure,
                             stop,
-                            &references)) {
+                            &references,
+                            water_streams.get())) {
                         return false;
                     }
                     asset::SceneWaterImage pixels{*selected, std::move(source.image)};
@@ -2972,7 +3828,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const auto read_tile_image = [&](std::uint16_t provider_index,
                                              std::uint16_t selector,
                                              float layer,
-                                             std::uint32_t format,
+                                             std::optional<std::uint32_t> format,
                                              std::uint32_t mip,
                                              std::vector<asset::SceneWaterImage> &output,
                                              std::map<std::size_t, std::uint32_t> &known_images,
@@ -3013,7 +3869,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (entry == known_images.end()) {
                     asset::ImageReadOptions image_options;
                     image_options.mip = mip;
-                    image_options.native_mips = format == 83;
+                    image_options.native_mips = !format || format == 83;
                     asset::SceneWaterImage input;
                     asset::SourceImage source;
                     if (!scene_dependency(memory, candidates, 21, *image_header, input.source, failure) ||
@@ -3025,7 +3881,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             source,
                             failure,
                             stop,
-                            &references)) {
+                            &references,
+                            water_streams.get())) {
                         return false;
                     }
                     if (source.image.diagnostic) {
@@ -3033,12 +3890,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     const auto &data = source.image;
-                    if (data.dxgi_format != format || data.srgb || data.selected_mip != mip ||
-                        (data.dimension != asset::ImageDimension::d2 &&
-                            data.dimension != asset::ImageDimension::d2_array) ||
-                        (format == 83 && data.dimension != asset::ImageDimension::d2_array) ||
-                        data.native_payload().empty() || (optical && data.mip_count != 3) ||
-                        ((optical || format == 56) && (data.width != height_extent || data.height != height_extent))) {
+                    const bool valid_image = format
+                        ? data.dxgi_format == *format && !data.srgb && data.selected_mip == mip &&
+                            (data.dimension == asset::ImageDimension::d2 ||
+                                data.dimension == asset::ImageDimension::d2_array) &&
+                            (format != 83 || data.dimension == asset::ImageDimension::d2_array) &&
+                            !data.native_payload().empty() && (!optical || data.mip_count == 3) &&
+                            (!(optical || format == 56) ||
+                                (data.width == height_extent && data.height == height_extent))
+                        : asset::SceneWater::valid_depth_image(data);
+                    if (!valid_image) {
                         failure = {"unsupported_layout", "FF24 water texture differs from its verified native layout"};
                         return false;
                     }
@@ -3053,6 +3914,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 image_index_output = entry->second;
+                return true;
+            };
+            const auto read_depth = [&](std::uint16_t provider,
+                                        std::uint16_t selector,
+                                        float layer,
+                                        asset::SceneWaterTileDepth &depth) {
+                depth.code_image = selector == UINT16_MAX;
+                std::uint32_t image_index;
+                bool bound = false;
+                if (!std::isfinite(depth.scale_bias[0]) || !std::isfinite(depth.scale_bias[1])) {
+                    failure = {"invalid_content", "FF24 native water depth has nonfinite decode coefficients"};
+                } else if (depth.code_image) {
+                    bound = read_code_image(false, result.depth_maps, receipts, default_depth, image_index);
+                } else if (selector == 0x4000u) {
+                    failure = {"missing_dependency", "FF24 native tile depth selector has no source texture"};
+                } else {
+                    bound = read_tile_image(provider,
+                        selector,
+                        layer,
+                        std::nullopt,
+                        0,
+                        result.depth_maps,
+                        depth_indices,
+                        image_index);
+                }
+                if (bound) {
+                    depth.layer = depth.code_image ? 0u : static_cast<std::uint32_t>(layer);
+                    depth.image = image_index;
+                    return true;
+                }
+                if (!asset::isolatable_content_error(failure.code) && failure.code != "unsupported_image_format" &&
+                    !failure.code.starts_with("dependency_index_")) {
+                    return false;
+                }
+                depth.diagnostic = asset::DataDiagnostic{std::move(failure.code), std::move(failure.message)};
+                failure = {};
                 return true;
             };
             std::vector<bool> placed(tile_count);
@@ -3170,6 +4067,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     failure = {};
                 }
+                // 036c20a8–036c2100 发布深度图句柄，旧 technique_008 从着色行 +52 取层并直接使用红通道。
+                std::uint16_t depth_selector;
+                float depth_layer;
+                if (!u16(tile, 28, depth_selector, failure) || !f32(shader, 52, depth_layer, failure) ||
+                    !read_depth(provider_index, depth_selector, depth_layer, surface.depth.emplace())) {
+                    return false;
+                }
                 if (optics) {
                     ByteSpan selections;
                     std::uint32_t layers;
@@ -3241,9 +4145,60 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         surface.optical_layers.clear();
                         for (auto &prepared : result.tiles) {
                             prepared.optical_layers.clear();
+                            prepared.wave_fade_distance.reset();
                         }
                         optics.reset();
                         optical_receipts.clear();
+                    }
+                }
+                if (optics && !surface.optical_layers.empty()) {
+                    const bool uses_thin_film = std::ranges::any_of(surface.optical_layers, [&](const auto &layer) {
+                        const auto &film = optics->data.profiles[layer.profile].thin_film;
+                        return film && film->enabled();
+                    });
+                    if (uses_thin_film) {
+                        // 036c2103–036c2160 把 Tile48 +30 发布到 GpuTile148 +112，原 PS8 从 +56 取图层。
+                        std::uint16_t film_selector;
+                        float film_layer;
+                        if (!u16(tile, 30, film_selector, failure) || !f32(shader, 56, film_layer, failure) ||
+                            !read_depth(provider_index, film_selector, film_layer, surface.thin_film_depth.emplace())) {
+                            return false;
+                        }
+                    }
+                    // 036c1ff2–036c204a 从水块 +24 发布首路句柄。顶点 %376–387、%434–448 使用其红通道与仿射系数。
+                    std::uint16_t wave_depth_selector;
+                    float wave_depth_layer;
+                    auto &wave_depth = surface.wave_depth.emplace();
+                    if (!u16(tile, 24, wave_depth_selector, failure) || !f32(shader, 44, wave_depth_layer, failure) ||
+                        !f32(shader, 28, wave_depth.scale_bias[0], failure) ||
+                        !f32(shader, 32, wave_depth.scale_bias[1], failure) ||
+                        !read_depth(provider_index, wave_depth_selector, wave_depth_layer, wave_depth)) {
+                        return false;
+                    }
+                    bool has_waves = false;
+                    const bool wave_inputs_ready = std::ranges::all_of(surface.optical_layers,
+                        [&](const asset::SceneWaterOpticalLayer &layer) {
+                        const auto &mask = optics->data.masks[layer.mask];
+                        const auto constant = mask.constant_red();
+                        if (constant == 0) {
+                            return true;
+                        }
+                        const auto &profile = optics->data.profiles[layer.profile];
+                        if (!profile.waves) {
+                            return false;
+                        }
+                        if (profile.waves->empty() || (constant == 255 && profile.wave_response &&
+                                                        profile.wave_response->multiply_inverse_mask)) {
+                            return true;
+                        }
+                        has_waves = true;
+                        // %540–550 的近顶点网格只接入已有末级 mip 能覆盖的原图。
+                        return profile.wave_response &&
+                            (profile.wave_response->vertical_depth_scale <= 0.0f || wave_depth.image) &&
+                            (constant || (mask.image.width >= 64 && mask.image.selected_mip == 2));
+                    });
+                    if (wave_inputs_ready && has_waves) {
+                        surface.wave_fade_distance = asset::Vec2{water_wave_short_end * 0.9f, water_wave_short_end};
                     }
                 }
                 result.tiles.push_back(std::move(surface));
@@ -3309,32 +4264,52 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                                        std::vector<asset::SceneWaterImage> &textures,
                                                        std::uint32_t &texture,
                                                        std::uint32_t &packed,
-                                                       diagnostics::Failure &problem) {
-                    std::optional<std::size_t> image_header;
-                    if (!memory.resolve_asset(configuration + slot, 21, 64, image_header, problem)) {
-                        return false;
-                    }
-                    if (!image_header) {
-                        problem = {"missing_dependency", "FF24 selected WaterVis has no bound image for this slot"};
-                        return false;
-                    }
+                                                       diagnostics::Failure &problem,
+                                                       std::uint64_t code_image_key = 0) {
                     asset::AssetRef image_ref;
-                    ByteSpan descriptor;
-                    if (!scene_dependency(memory, candidates, 21, *image_header, image_ref, problem) ||
-                        !memory.bytes(*image_header + 0x1c, 4, descriptor, problem) ||
-                        !u32(descriptor, 0, packed, problem)) {
-                        return false;
+                    if (code_image_key) {
+                        const catalog::CatalogEntry *entry;
+                        if (!find_code_post_image(candidates, code_image_key, entry, problem)) {
+                            return false;
+                        }
+                        image_ref = entry->ref;
+                        packed = 0;
+                    } else {
+                        std::optional<std::size_t> image_header;
+                        if (!memory.resolve_asset(configuration + slot, 21, 64, image_header, problem)) {
+                            return false;
+                        }
+                        if (!image_header) {
+                            problem = {"missing_dependency", "FF24 selected WaterVis has no bound image for this slot"};
+                            return false;
+                        }
+                        ByteSpan descriptor;
+                        if (!scene_dependency(memory, candidates, 21, *image_header, image_ref, problem) ||
+                            !memory.bytes(*image_header + 0x1c, 4, descriptor, problem) ||
+                            !u32(descriptor, 0, packed, problem)) {
+                            return false;
+                        }
                     }
                     const bool moving_normal = slot == 0x188;
+                    const bool projected_foam = slot == 0x190;
+                    const bool local_foam = slot == 0x1a0 || slot == 0x1b0;
                     const auto existing = std::ranges::find(textures, image_ref, &asset::SceneWaterImage::source);
                     const auto image_index = static_cast<std::uint32_t>(existing - textures.begin());
                     if (existing == textures.end()) {
                         asset::SourceImage source;
                         asset::ImageReadOptions options;
                         options.mip = 0;
-                        options.native_mips = moving_normal;
-                        if (!image(
-                                cpu_cache, installation, image_ref, options, cdn, source, problem, stop, &references)) {
+                        options.native_mips = moving_normal || projected_foam || local_foam;
+                        if (!image(cpu_cache,
+                                installation,
+                                image_ref,
+                                options,
+                                cdn,
+                                source,
+                                problem,
+                                stop,
+                                &references,
+                                water_streams.get())) {
                             return false;
                         }
                         if (source.image.diagnostic) {
@@ -3345,7 +4320,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         const auto &pixels = binding.image;
                         if (pixels.dimension != asset::ImageDimension::d2 || pixels.selected_mip != 0 ||
                             pixels.native_payload().empty() ||
-                            (moving_normal && !asset::SceneWater::valid_moving_normal(binding))) {
+                            (moving_normal && !asset::SceneWater::valid_moving_normal(binding)) ||
+                            (projected_foam && !asset::SceneWater::valid_projected_foam_mask(binding)) ||
+                            (local_foam && !asset::SceneWater::valid_local_foam_image(binding))) {
                             problem = {"unsupported_layout", "FF24 WaterVis image has an unexpected extent or format"};
                             return false;
                         }
@@ -3380,7 +4357,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     // 036cb38e–0416 用配置的 +0xb8/+0xc4 决定是否提交 +0x188 的法线图和 G/A 编码倍率。
                     const bool moving_normal = configuration_bytes[0xb8] != 0 || configuration_bytes[0xc4] != 0;
                     const bool surface_color = response && response->textured;
-                    if (!surface_color && !moving_normal) {
+                    const bool projected_foam = response && response->foam && response->foam->projected &&
+                        response->foam->projected->world_frequency;
+                    auto *local = response && response->foam && response->foam->local ? &*response->foam->local : nullptr;
+                    auto *local_foam = local && local->motion ? &*local->motion : nullptr;
+                    auto *detail = local && local->detail ? &*local->detail : nullptr;
+                    if (!surface_color && !moving_normal && !projected_foam && !local_foam && !detail) {
                         continue;
                     }
                     asset::AssetRef configuration_ref;
@@ -3403,6 +4385,88 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             response->color_texture = texture;
                         } else if (!save_optical_failure(profile_failure)) {
                             return false;
+                        }
+                    }
+                    if (projected_foam) {
+                        auto &projected = *response->foam->projected;
+                        // 036cb44a 将 WaterVis +0x190 图像提交到原水剖面 GPU 行的 +920。
+                        projected.configuration = configuration_ref;
+                        projected.image_declared = std::ranges::any_of(
+                            configuration_bytes.subspan(0x190, 8), [](std::uint8_t value) { return value != 0; });
+                        std::uint32_t texture, packed;
+                        if (projected.image_declared &&
+                            read_visibility_image(*configuration,
+                                0x190,
+                                optics->data.projected_foam_masks,
+                                texture,
+                                packed,
+                                profile_failure)) {
+                            projected.texture = texture;
+                        } else if (projected.image_declared && !save_optical_failure(profile_failure)) {
+                            return false;
+                        }
+                    }
+                    if (local_foam || detail) {
+                        const auto bind_local_image = [&](std::size_t slot,
+                                                          std::vector<asset::SceneWaterImage> &images,
+                                                          std::uint64_t fallback_key,
+                                                          asset::SceneWaterLocalFoamImage &binding,
+                                                          std::uint32_t &packed) {
+                            binding.declared = std::ranges::any_of(
+                                configuration_bytes.subspan(slot, 8), [](std::uint8_t value) {
+                                    return value != 0;
+                                });
+                            binding.code_image_selected = !binding.declared;
+                            const auto code_image_key = binding.code_image_selected ? fallback_key : 0;
+                            std::uint32_t texture;
+                            if (!read_visibility_image(*configuration,
+                                    slot,
+                                    images,
+                                    texture,
+                                    packed,
+                                    profile_failure,
+                                    code_image_key)) {
+                                return save_optical_failure(profile_failure);
+                            }
+                            binding.texture = texture;
+                            return true;
+                        };
+                        constexpr std::uint64_t black_key = 0x4a882744bc523875ull;
+                        if (local_foam) {
+                            // PS8 %497、%541 从剖面 +920 取局部红遮罩，与浅水投影共用 +0x190。
+                            local_foam->configuration = configuration_ref;
+                            std::uint32_t unused_packed;
+                            if (!bind_local_image(0x190,
+                                    optics->data.projected_foam_masks,
+                                    black_key,
+                                    local_foam->animated_mask,
+                                    unused_packed) ||
+                                !bind_local_image(0x1b0,
+                                    optics->data.local_foam_images,
+                                    black_key,
+                                    local_foam->direction,
+                                    unused_packed)) {
+                                return false;
+                            }
+                        }
+                        if (detail) {
+                            // 036cb4ae–036cb550 读取独立细节图。空槽取 $identitypackednog 并将解码系数写零。
+                            detail->configuration = configuration_ref;
+                            std::uint32_t packed;
+                            constexpr std::uint64_t identity_packed_key = 0x5c2d1c3e952cb190ull;
+                            if (!bind_local_image(0x1a0,
+                                    optics->data.local_foam_images,
+                                    identity_packed_key,
+                                    detail->image,
+                                    packed)) {
+                                return false;
+                            }
+                            if (detail->image.texture) {
+                                constexpr float inverse_byte = 1.0f / 255.0f;
+                                detail->red_scale_bias_slope = {float(packed & 255u) * inverse_byte,
+                                    float((packed >> 8) & 255u) * inverse_byte,
+                                    float((packed >> 16) & 255u) * inverse_byte};
+                            }
                         }
                     }
                     if (moving_normal) {
@@ -3448,6 +4512,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 for (const auto &texture : optics->data.moving_normals) {
                     scene.dependencies.push_back(texture.source);
                 }
+                for (const auto &texture : optics->data.projected_foam_masks) {
+                    scene.dependencies.push_back(texture.source);
+                }
+                for (const auto &texture : optics->data.local_foam_images) {
+                    scene.dependencies.push_back(texture.source);
+                }
                 const auto read_table = [&](std::uint64_t key,
                                             bool (*valid)(const asset::SceneWaterImage &),
                                             std::optional<asset::SceneWaterImage> &table) {
@@ -3468,7 +4538,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             source,
                             table_failure,
                             stop,
-                            &references)) {
+                            &references,
+                            water_streams.get())) {
                         return save_optical_failure(table_failure);
                     }
                     asset::SceneWaterImage texture{selected->ref, std::move(source.image)};
@@ -3491,6 +4562,82 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     !read_table(0x02a3f0a532fde529ull, asset::SceneWater::valid_hg_phase, optics->data.hg_phase)) {
                     return false;
                 }
+                // 原 PS t34.2 使用 CodeImage 34，描述表 12ff8f70 命名为 thinFilmLutTexture。
+                if (std::ranges::any_of(result.tiles, [](const auto &tile) {
+                        return tile.thin_film_depth && tile.thin_film_depth->image;
+                    }) &&
+                    !read_table(0x4d8094f355ea14beull, asset::SceneWater::valid_thin_film_lut, optics->data.thin_film_lut)) {
+                    return false;
+                }
+                // PS t8 的 Source97 从 05729e54 读句柄，036c4fb6 发布 055c2197 注册的原图。
+                if (optics->data.uses_local_foam_phase() &&
+                    !read_table(0x081aa6fb9e87c8a9ull,
+                        asset::SceneWaterOptics::valid_local_foam_phase,
+                        optics->data.local_foam_phase)) {
+                    return false;
+                }
+                // 036c4f79–92 回读 GfxWorld +0x1538 的 Image21，供原 PS t9 使用。
+                auto &base_surface = optics->data.base_surface.emplace();
+                std::optional<std::size_t> base_header;
+                diagnostics::Failure base_problem;
+                const auto save_base_problem = [&] {
+                    base_surface.diagnostic = asset::DataDiagnostic{base_problem.code, base_problem.message};
+                    return save_optical_failure(base_problem);
+                };
+                if (!memory.resolve_asset(world_header + 0x1538, 21, 64, base_header, base_problem)) {
+                    base_surface.declared = true;
+                    if (!save_base_problem()) {
+                        return false;
+                    }
+                } else {
+                    base_surface.declared = base_header.has_value();
+                    base_surface.code_image_selected = !base_surface.declared;
+                    asset::SceneWaterImage texture;
+                    asset::SourceImage source;
+                    asset::ImageReadOptions options;
+                    options.mip = 0;
+                    options.native_mips = false;
+                    bool source_found;
+                    if (base_header) {
+                        source_found = scene_dependency(memory, candidates, 21, *base_header, texture.source, base_problem);
+                    } else {
+                        // 原 PS t9 是 kind 3 Source163。05729e77–05729ebb 对零描述符绑定已注册的 $black。
+                        const catalog::CatalogEntry *selected;
+                        source_found = find_code_post_image(candidates, 0x4a882744bc523875ull, selected, base_problem);
+                        if (source_found) {
+                            texture.source = selected->ref;
+                        }
+                    }
+                    if (source_found && image(cpu_cache,
+                            installation,
+                            texture.source,
+                            options,
+                            cdn,
+                            source,
+                            base_problem,
+                            stop,
+                            &references,
+                            water_streams.get())) {
+                        if (source.image.diagnostic) {
+                            base_problem = {source.image.diagnostic->code, source.image.diagnostic->message};
+                        } else {
+                            texture.image = std::move(source.image);
+                            const bool valid = base_surface.declared ? asset::SceneWaterBaseSurface::valid_image(texture)
+                                                                     : asset::SceneWaterBaseSurface::valid_code_image(texture);
+                            if (valid) {
+                                scene.dependencies.push_back(texture.source);
+                                base_surface.texture = std::move(texture);
+                                optical_receipts.push_back(std::move(source));
+                            } else {
+                                base_problem = {
+                                    "unsupported_image_format", "FF24 water base surface image has an unsupported layout"};
+                            }
+                        }
+                    }
+                    if (!base_surface.texture && !save_base_problem()) {
+                        return false;
+                    }
+                }
                 for (auto &receipt : optical_receipts) {
                     receipts.push_back(std::move(receipt));
                 }
@@ -3499,6 +4646,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 for (const auto &mask : optics->data.masks) {
                     scene.dependencies.push_back(mask.source);
                 }
+                // 036c8d66–95 绑定 waterConstants，036cac7f 将 1.0 写入 [2].w。
+                optics->data.center_half_smoothness_scale = 1.0f;
                 result.optics = std::move(optics->data);
             }
             for (const auto &receipt : receipts) {
@@ -3508,6 +4657,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 lease.sources.push_back(receipt.lease);
                 scene.dependencies.insert(
                     scene.dependencies.end(), receipt.dependencies.begin(), receipt.dependencies.end());
+            }
+            if (water_streams->streams) {
+                if (!stream_components(scene, *water_streams, failure)) {
+                    return false;
+                }
+                lease.sources.push_back(std::move(water_streams));
             }
             scene.dependencies.push_back(result.source);
             for (const auto &mask : result.masks) {
@@ -3519,9 +4674,113 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             for (const auto &flow : result.flow_maps) {
                 scene.dependencies.push_back(flow.source);
             }
+            for (const auto &depth : result.depth_maps) {
+                scene.dependencies.push_back(depth.source);
+            }
             scene.scene.water = std::move(result);
             return true;
         }
+
+        /** @brief 以同一个 World 的分区选择准备水面静态阴影，并保留实际消费的来源。 */
+        bool read_world_water_sun_depth(const LoadedSource &root,
+            std::size_t world_header,
+            const asset::AssetRef &world,
+            const catalog::IReferences &references,
+            const auto &resolve_zone,
+            asset::SourceScene &scene,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            if (!scene.scene.water || !scene.scene.water->optics) {
+                return true;
+            }
+            const auto &memory = root.records;
+            ByteSpan flags;
+            if (!memory.bytes(world_header + 0x4764, 1, flags, failure)) {
+                return false;
+            }
+            std::vector<SunShadowZone> zones;
+            if ((flags[0] & 3u) == 3u) {
+                ByteSpan count_bytes;
+                std::uint32_t count;
+                if (!memory.bytes(world_header + 5660, 4, count_bytes, failure) ||
+                    !u32(count_bytes, 0, count, failure)) {
+                    return false;
+                }
+                if (count > 1536) {
+                    failure = {"invalid_content", "FF24 water sun shadow partition count exceeds the World table"};
+                    return false;
+                }
+                ReferenceCandidates candidates(root, world, references, stop);
+                std::size_t deferred = 0;
+                for (std::uint32_t index = 0; index < count; ++index) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto slot = world_header + 5664 + std::size_t(index) * 8;
+                    ByteSpan token;
+                    std::uint64_t declaration;
+                    if (!memory.bytes(slot, 8, token, failure) || !u64(token, 0, declaration, failure)) {
+                        return false;
+                    }
+                    if (!declaration) {
+                        continue;
+                    }
+                    ResolvedRecord resolved;
+                    std::optional<SunShadowZone> zone;
+                    diagnostics::Failure issue;
+                    const auto read_zone = [&] {
+                        if (!resolve_zone(slot, resolved, issue) ||
+                            !read_sun_shadow_zone(resolved.source->records, resolved.header, zone, issue)) {
+                            return false;
+                        }
+                        if (!zone || zone->roots.empty()) {
+                            return true;
+                        }
+                        if (!zone->unconditionally_active()) {
+                            ++deferred;
+                            return true;
+                        }
+                        asset::AssetRef source;
+                        if (resolved.reference) {
+                            source = *resolved.reference;
+                        } else if (!scene_dependency(resolved.source->records, candidates, 51, resolved.header,
+                                       source, issue)) {
+                            return false;
+                        }
+                        zone->source = std::move(source);
+                        zones.push_back(std::move(*zone));
+                        return true;
+                    };
+                    if (!read_zone()) {
+                        if (!asset::isolatable_content_error(issue.code) && !issue.code.starts_with("dependency_index_")) {
+                            failure = std::move(issue);
+                            return false;
+                        }
+                        scene.scene.diagnostics.push_back({issue.code,
+                            localization::Text(std::format("FF24 water sun shadow partition {}: ", index)) +
+                                issue.message});
+                    }
+                }
+                if (deferred != 0) {
+                    scene.scene.diagnostics.push_back({"semantic_unknown",
+                        std::format("FF24 water sun shadow: {} partitions require a native streaming group state", deferred)});
+                }
+            }
+            auto &shadow = scene.scene.water->optics->static_sun_depth;
+            if (!read_world_sun_depth(memory, world_header, world, zones, shadow, failure, stop)) {
+                return false;
+            }
+            if (shadow) {
+                for (const auto &source : shadow->streaming_sources) {
+                    if (std::ranges::find(scene.dependencies, source) == scene.dependencies.end()) {
+                        scene.dependencies.push_back(source);
+                    }
+                }
+            }
+            return true;
+        }
+
         asset::SceneTransform identity() {
             return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         }
@@ -4731,6 +5990,26 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 result.scene.diagnostics.push_back({failure.code, localization::Text(context) + failure.message});
                 return true;
             };
+            diagnostics::Failure sky_irradiance_failure;
+            if (!read_world_sky_irradiance(cpu_cache,
+                    installation,
+                    *root,
+                    header,
+                    ref,
+                    *references,
+                    cdn,
+                    result,
+                    *lease,
+                    sky_irradiance_failure,
+                    stop)) {
+                if (sky_irradiance_failure.code == "unsupported_image_format") {
+                    result.scene.diagnostics.push_back({sky_irradiance_failure.code,
+                        localization::Text("FF24 World sky irradiance: ") + sky_irradiance_failure.message});
+                } else if (!save_environment_failure(
+                               std::move(sky_irradiance_failure), "FF24 World sky irradiance: ")) {
+                    return false;
+                }
+            }
             diagnostics::Failure cloud_failure;
             if (!read_world_cloud_shape(
                     installation, *root, ref, *references, cdn, decoder, result, *lease, cloud_failure, stop) &&
@@ -4968,6 +6247,30 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const auto resolve_zone = [&](std::size_t slot, ResolvedRecord &zone, diagnostics::Failure &failure) {
                 return reader.resolve(root, slot, 51, 376, zone, failure);
             };
+            diagnostics::Failure reflection_failure;
+            if (!read_world_reflection_probes(cpu_cache,
+                    installation,
+                    *root,
+                    header,
+                    ref,
+                    *references,
+                    dependencies,
+                    resolve_zone,
+                    cdn,
+                    decoder,
+                    result,
+                    *lease,
+                    reflection_failure,
+                    stop) &&
+                !save_environment_failure(std::move(reflection_failure), "FF24 reflection probes: ")) {
+                return false;
+            }
+            diagnostics::Failure water_shadow_failure;
+            if (!read_world_water_sun_depth(*root, header, ref, *references, resolve_zone, result,
+                    water_shadow_failure, stop) &&
+                !save_environment_failure(std::move(water_shadow_failure), "FF24 water sun shadow: ")) {
+                return false;
+            }
             diagnostics::Failure decal_failure;
             if (!read_world_decals(installation,
                     decoder,

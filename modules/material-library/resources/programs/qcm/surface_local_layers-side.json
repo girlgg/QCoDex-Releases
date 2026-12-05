@@ -1,7 +1,7 @@
 {
   "program": "side",
   "manifest": {
-    "source": "surface_local_side_layers.hlsl",
+    "source": "surface_local_side_four_layers.hlsl",
     "shading_model": "surface_lit",
     "ray_surface": true,
     "blend": "opaque",
@@ -359,6 +359,90 @@
         "editable": false
       },
       {
+        "name": "l3_words",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "l3_r86",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "l3_r87",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "l3_r88",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "l3_r89",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "required": true,
+        "editable": false
+      },
+      {
+        "name": "l3_r90",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
+        "name": "l3_r93",
+        "type": "vec4u",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "editable": false,
+        "required": true
+      },
+      {
         "name": "source_sample_policy",
         "type": "u32",
         "default": 0,
@@ -698,6 +782,38 @@
           0,
           0,
           0
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l3_normal",
+        "view": "native",
+        "default": [
+          0,
+          0.5,
+          1,
+          0.5
+        ],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "repeat",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "l3_gate",
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
         ],
         "sampler": {
           "address_u": "repeat",

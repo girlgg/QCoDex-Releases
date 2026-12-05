@@ -6,6 +6,7 @@ struct TerrainRasterAttributes {
     float occlusion;
     float roughness;
     bool lighting_ready;
+    bool receiver_color_ready;
 };
 typedef TerrainRasterAttributes MaterialAttributes;
 
@@ -21,6 +22,10 @@ MaterialSurfaceResponse engine_response(Surface s, MaterialAttributes a) {
     response.occlusion = a.occlusion;
     if (a.lighting_ready) {
         response.diffuse = a.color;
+        if (a.receiver_color_ready) {
+            // 原接收程序 2164243d 将完整地表底色写入目标 1，目标 2.G 为零。
+            response.receiver_source = float4(a.color, 1.0);
+        }
     } else {
         response.model = 1u;
         response.emission = a.color;

@@ -68,8 +68,11 @@ namespace qcodex::render {
         /// @brief x 为云直射倍率，负值沿用准备值。y 为表面图集的线性照度倍率。
         /// @note z/w 分别启用天空间接光及其局部块图集。
         std::array<float, 4> map_environment_gain{-1.f, 1.f, 0.f, 0.f};
-        /// @brief x 为当前地图预览的时间，单位为秒，供原生场景材质消费。
+        /// @brief x 为地图时间，y 为原天气基底积水量，z 为独立材质时间。时间单位为秒。
         std::array<float, 4> map_time{};
+        /// @brief 水面主光的 sin、cos、tan 半径与平滑度倍率。
+        /// @note x 为空帧标记 0，中心半角使用 -1，圆盘使用正的 sin。
+        std::array<float, 4> water_sunlight{};
     };
     /**
      * @brief 当前渲染技术选择，具体 pass 由场景计划构建。
@@ -99,10 +102,10 @@ namespace qcodex::render {
     };
     static_assert(sizeof(SceneVertex) == 184 && offsetof(SceneVertex, normal_transforms) == 136);
     static_assert(sizeof(SceneInstance) == 192 && offsetof(SceneInstance, material_values) == 128);
-    static_assert(sizeof(SceneFrame) == 528 && offsetof(SceneFrame, model_direction) == 400 &&
+    static_assert(sizeof(SceneFrame) == 544 && offsetof(SceneFrame, model_direction) == 400 &&
         offsetof(SceneFrame, frame_sequence) == 448 && offsetof(SceneFrame, map_environment) == 464 &&
         offsetof(SceneFrame, map_weather) == 480 && offsetof(SceneFrame, map_environment_gain) == 496 &&
-        offsetof(SceneFrame, map_time) == 512);
+        offsetof(SceneFrame, map_time) == 512 && offsetof(SceneFrame, water_sunlight) == 528);
     static_assert(sizeof(SceneLight) == 64 && sizeof(SceneDrawUniform) == 16);
     bool scene_vertex_state(GraphicsState &operation_output,
         diagnostics::Failure &operation_failure,

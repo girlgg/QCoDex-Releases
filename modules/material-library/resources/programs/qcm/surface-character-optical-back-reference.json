@@ -13,7 +13,8 @@
     "libs": [
       "qcm_thin_surface",
       "qcm_oit",
-      "qcm_character_optical_lighting"
+      "qcm_character_optical_lighting",
+      "qcm_layered"
     ],
     "accumulation": {
       "group": "ff25.character.file_optical_reference.scalar64.v1",
@@ -356,6 +357,45 @@
         "required": true
       },
       {
+        "name": "direction_map",
+        "label": "Native R84 directional lobe map",
+        "view": "linear",
+        "sampler_share_with": "weight_mask",
+        "default": [0, 0, 0, 0],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "tint_mask",
+        "label": "Native R76 tint mask",
+        "view": "native",
+        "sampler_share_with": "weight_mask",
+        "default": [1, 1, 1, 1],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "emission",
+        "label": "Native R73 emission",
+        "view": "native",
+        "sampler_share_with": "color",
+        "default": [0, 0, 0, 0],
+        "sampler": {
+          "address_u": "repeat",
+          "address_v": "repeat",
+          "address_w": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
         "name": "thin_film",
         "label": "Own native Source36 thin-film table",
         "view": "native",
@@ -498,6 +538,36 @@
         "type": "u32",
         "default": 1,
         "required": true
+      },
+      {
+        "name": "optical_file_forward",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "optical_directional",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "optical_lobe_controls",
+        "type": "vec2f",
+        "default": [0, 0]
+      },
+      {
+        "name": "optical_coat_tint",
+        "type": "vec4f",
+        "default": [0, 0, 0, 0]
+      },
+      {
+        "name": "emissive_bit20_scale",
+        "type": "f32",
+        "default": 1
+      },
+      {
+        "name": "emissive_scale",
+        "type": "f32",
+        "default": 1
       },
       {
         "name": "preview_optical_depth_units_scale",

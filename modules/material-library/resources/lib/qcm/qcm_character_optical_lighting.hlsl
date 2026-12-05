@@ -45,12 +45,68 @@ float4 qcm_character_optical_side(float3 color, uint4 r86, uint4 r87, uint4 r93,
     return float4(side_color + (normalized - side_color) * weight, amount * sampled_amount);
 }
 
+/** @brief 原 R84 的切线方向、R94.x 方向增益与 R9.w 镜面层法线偏置。 */
+struct qcm_CharacterOpticalAxes {
+    float3 coat;
+    float3 base;
+    float anisotropy;
+};
+
+qcm_CharacterOpticalAxes qcm_character_optical_axes(float4 direction, uint packed_gains,
+    float3 normal, float3 raw_normal, float4 raw_tangent, bool front_facing, uint controls, float coat_bias) {
+    // PS62fc %2493–2540, %4388–4436.
+    precise float2 local = direction.rg * 2.0 - float2(asfloat(0x3f7ff972u), 1.0);
+    local = normalize(local);
+    precise float3 tangent = qcm_thin_surface_world_normal_source(float3(local, 0.0),
+        raw_normal, raw_tangent.xyz, raw_tangent.w, front_facing, controls);
+    tangent = normalize(tangent);
+    precise float normal_mix = direction.a * f16tof32(packed_gains >> 16u);
+    qcm_CharacterOpticalAxes axes;
+    axes.coat = normalize((coat_bias + normal_mix) * normal + tangent);
+    axes.base = normalize(tangent + normal * normal_mix);
+    axes.anisotropy = direction.b * f16tof32(packed_gains & 65535u);
+    return axes;
+}
+
+/** @brief PS62fc 定向镜面层对单个工作台入射方向的分布和相关可见性。 */
+float qcm_character_optical_directional_lobe(float roughness, float nh2, float ah2,
+    float nv, float nl, float anisotropy) {
+    precise float r = max(roughness, asfloat(0x3cf5c28fu));
+    precise float square = r * r;
+    precise float fourth = square * square;
+    precise float remaining = max(1.0 - anisotropy, asfloat(0x3c23d70au));
+    precise float aspect = remaining * remaining * fourth;
+    precise float aspect_fourth = aspect * fourth;
+    precise float distribution = aspect * (1.0 - nh2 - ah2) + fourth * ah2 + aspect_fourth * nh2;
+    precise float inverse_fourth = 1.0 - fourth;
+    precise float view = sqrt(nv * nv * inverse_fourth + fourth) * nl;
+    precise float light = sqrt(nl * nl * inverse_fourth + fourth) * nv;
+    precise float denominator = max(distribution * distribution * (2.0 * (light + view)), asfloat(0x00800000u));
+    precise float power_word = float(asint(fourth)) * asfloat(0x3f3fb98cu) + asfloat(0x4d7f13e2u);
+    precise float power = asfloat(int(power_word));
+    // Workbench lights supply sampled directions, with the zero angular extent of each directional sample.
+    precise float angular_normalization = asfloat(2129859010 - asint(power));
+    return remaining * fourth * aspect_fourth / denominator * power * angular_normalization;
+}
+
+/** @brief 色与准备阶段共同使用的额外定向镜面层透过率。 */
+float qcm_character_optical_coat_throughput(float coverage, float roughness, float reflectance_green, float3 color) {
+    precise float shape = reflectance_green * asfloat(0x40968520u) + asfloat(0x3edb1bbdu);
+    precise float weighted = 1.0 - saturate(1.0 - roughness * coverage);
+    precise float value = max(saturate(dot(color,
+        float3(asfloat(0x3e59b3d0u), asfloat(0x3f371759u), asfloat(0x3d93dd98u))) + weighted * shape),
+        asfloat(0x3cf5c28fu));
+    precise float square = value * value;
+    return exp2(square * square * asfloat(0xc0549a80u));
+}
+
 // Finite incoming-direction kernel. Actual WB light sampling/measure replaces
 // native analytic lamp integration; no native cap/width/current row is defaulted.
 // The own true-Sqrt/capped DV and original3.4 Fresnel remain material responses.
 /** @brief 给实际工作台入射方向计算自身前向响应；native 灯宽及场景可见性不由常量补齐。 */
 qcm_ThinLightingResponse qcm_character_optical_front(float3 n, float3 v, float3 l,
-    float roughness, float3 f0, float ao, float view_multiscatter, float2 light_rg, float4 side,
+    float roughness, float3 f0, float ao, float view_multiscatter, float2 light_energy, float4 side,
+    bool power5_fresnel, bool has_directional_distribution, float3 directional_distribution,
     float film_parameter, Texture2D<float4> film_texture, SamplerState film_sampler) {
     qcm_ThinLightingResponse result = (qcm_ThinLightingResponse)0;
     precise float raw_nl = dot(l, n);
@@ -66,10 +122,12 @@ qcm_ThinLightingResponse qcm_character_optical_front(float3 n, float3 v, float3 
     precise float diffuse = qcm_character_optical_diffuse(raw_nl, abs(raw_nv), roughness, vh, nh);
     precise float3 specular_n = normalize(n);
     precise float specular_nh = dot(specular_n, half_vector);
-    precise float distribution = qcm_native_distribution(roughness, specular_nh * specular_nh,
-        nv, abs(raw_nl));
-    precise float3 fresnel = qcm_thin_native_fresnel(vh, f0);
-    precise float3 energy = light_rg.x * f0 + light_rg.y;
+    precise float3 distribution = has_directional_distribution ? directional_distribution
+        : qcm_native_distribution(roughness, specular_nh * specular_nh, nv, abs(raw_nl));
+    precise float input = 1.0 - abs(vh);
+    precise float fraction = power5_fresnel ? qcm_cached_power5(input) : qcm_cached_fresnel3p4(input);
+    precise float3 fresnel = f0 + (1.0 - f0) * fraction;
+    precise float3 energy = light_energy.x * f0 + light_energy.y;
     if (film_parameter > 0.0) {
         // PS22F25 applies separate half-vector and incident-angle lookups.
         precise float3 fresnel_film = film_texture.SampleLevel(film_sampler, float2(film_parameter, abs(vh)), 0.0).rgb;

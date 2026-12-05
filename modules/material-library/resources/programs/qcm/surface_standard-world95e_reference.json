@@ -13,7 +13,14 @@
     "shading_model": "packed_native077",
     "blend": "opaque",
     "ray_surface": true,
+    "map_vertex_sky_irradiance": true,
     "param": [
+      {
+        "name": "source_vertex_sky_irradiance",
+        "type": "u32",
+        "default": 0,
+        "editable": false
+      },
       {
         "name": "surface0_words",
         "type": "vec4u",

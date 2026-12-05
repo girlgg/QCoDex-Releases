@@ -147,10 +147,16 @@ namespace qcodex::desktop {
             return text_error_text;
         }
         QString image_url() const {
+            if (retained_image && !material_document.busy()) {
+                return material_document.image_url();
+            }
             return retained_image && !material_document.image_url().isEmpty() ? material_document.image_url()
                                                                               : displayed_image_url;
         }
         QVariantMap image_info() const {
+            if (retained_image && !material_document.busy()) {
+                return material_document.image_info();
+            }
             return retained_image && !material_document.image_info().isEmpty() ? material_document.image_info()
                                                                                : image_description;
         }

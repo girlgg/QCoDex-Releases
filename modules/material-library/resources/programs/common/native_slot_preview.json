@@ -9,7 +9,7 @@
     "blend": "opaque",
     "source": "native_slot_preview.hlsl",
     "ray_surface": true,
-    "libs": ["cod_nog", "mat_core"],
+    "libs": ["cod_nog", "mat_core", "qcm_layered"],
     "texture": [
       { "name": "color", "base_color": true, "view": "native", "default": [1, 1, 1, 1], "required": true },
       { "name": "normal", "view": "linear", "default": [0, 0.5, 1, 0.5],
@@ -21,6 +21,7 @@
       { "name": "uv_offset", "type": "vec2f", "default": [0, 0], "required": true },
       { "name": "uv_angle", "type": "f32", "default": 0, "required": true },
       { "name": "tint", "type": "vec3f", "default": [1, 1, 1], "required": true },
+      { "name": "nonlinear_tint", "type": "u32", "default": 0 },
       { "name": "reflectance_word", "type": "u32", "default": 0, "required": true },
       { "name": "normal_word", "type": "u32", "default": 0, "required": true },
       { "name": "normal_enabled", "type": "u32", "default": 0, "required": true }

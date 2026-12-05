@@ -1,0 +1,39 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.regional_detail_surface",
+    "version": 1,
+    "name": "Regional detail surface",
+    "description": "Authored detail array, wear and regional masks for static surface previews",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "source": "regional_detail_surface.hlsl",
+    "vertex_entry": "regional_detail_vertex",
+    "libs": ["placed_tangent_basis", "weathering_projection"],
+    "ray_surface": false,
+    "deferred_surface": true,
+    "param": [
+      {"name": "detail_uv_scale", "type": "vec2f", "required": true, "default": [1, 1]},
+      {"name": "detail_controls", "type": "vec3f", "required": true, "default": [1, 1, 0]},
+      {"name": "texture_controls", "type": "vec4f", "required": true, "default": [1, 1, 0, 0]},
+      {"name": "surface_controls", "type": "vec4f", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "regions", "type": "vec4f", "required": true, "default": [0, 0, 0, 0]},
+      {"name": "dust_color", "type": "vec3f", "required": true, "default": [0, 0, 0]},
+      {"name": "slope_dust_color", "type": "vec3f", "required": true, "default": [0, 0, 0]}
+    ],
+    "texture": [
+      {"name": "detail_array", "dimension": "d2_array", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}},
+      {"name": "normal_metalness", "required": true, "view": "native", "default": [0.5, 0.5, 0, 1],
+        "sampler_share_with": "detail_array"},
+      {"name": "color_smoothness", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "detail_array"},
+      {"name": "detail_normals", "required": true, "view": "native", "default": [0.5, 0.5, 0.5, 0.5],
+        "sampler_share_with": "detail_array"},
+      {"name": "surface_noise", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "detail_array"},
+      {"name": "region_mask", "required": true, "view": "native", "default": [0, 0, 0, 0],
+        "sampler_share_with": "detail_array"}
+    ]
+  }
+}

@@ -238,26 +238,37 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
         const bool inline_metadata = kind == 57 && c.alternative(WireLayout::weapon_inline_metadata);
-        const bool compact_metadata = inline_metadata && c.alternative(WireLayout::weapon_compact_metadata);
-        const bool expanded_metadata =
-            inline_metadata && !compact_metadata && c.alternative(WireLayout::weapon_expanded_metadata);
+        const bool weapon_root5776 = inline_metadata && c.alternative(WireLayout::weapon_root5776);
+        const bool compact_metadata =
+            inline_metadata && !weapon_root5776 && c.alternative(WireLayout::weapon_compact_metadata);
+        const bool expanded_metadata = inline_metadata && !weapon_root5776 && !compact_metadata &&
+            c.alternative(WireLayout::weapon_expanded_metadata);
         const bool compact_attachment = kind == 56 && c.alternative(WireLayout::compact_attachment);
-        const bool current_attachment = compact_attachment && c.alternative(WireLayout::attachment_root1776);
-        const bool inline_attachment_scalars =
-            compact_attachment && !current_attachment && c.alternative(WireLayout::attachment_inline_scalars);
+        const bool attachment_root1784 = compact_attachment && c.alternative(WireLayout::attachment_root1784);
+        const bool current_attachment =
+            compact_attachment && !attachment_root1784 && c.alternative(WireLayout::attachment_root1776);
+        const bool inline_attachment_scalars = compact_attachment && !attachment_root1784 && !current_attachment &&
+            c.alternative(WireLayout::attachment_inline_scalars);
         const bool expanded_blueprint = kind == 158 && c.alternative(WireLayout::attachment_blueprint);
         const bool blueprint_arrays = kind == 157 && c.alternative(WireLayout::blueprint_attachment_arrays);
-        const bool current_blueprint = blueprint_arrays && c.alternative(WireLayout::blueprint_root536);
+        const bool blueprint_root560 = blueprint_arrays && c.alternative(WireLayout::blueprint_root560);
+        const bool current_blueprint =
+            blueprint_arrays && !blueprint_root560 && c.alternative(WireLayout::blueprint_root536);
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_2;
-        if (!c.read(kind == 56    ? (compact_attachment ? (current_attachment                 ? 0x6f0
-                                                                  : inline_attachment_scalars ? 0x9f8
-                                                                                              : 0x7f0)
-                                                        : 0x9f0)
-                    : kind == 57  ? (inline_metadata ? (compact_metadata           ? 0x1710
-                                                               : expanded_metadata ? 0x1760
-                                                                                   : 0x1728)
-                                                     : 0x538)
-                    : kind == 157 ? (blueprint_arrays ? (current_blueprint ? 0x218 : 0x210) : 0x200)
+        if (!c.read(kind == 56    ? (attachment_root1784                ? 0x6f8
+                                            : current_attachment        ? 0x6f0
+                                            : inline_attachment_scalars ? 0x9f8
+                                            : compact_attachment        ? 0x7f0
+                                                                        : 0x9f0)
+                    : kind == 57  ? (weapon_root5776            ? 0x1690
+                                            : compact_metadata  ? 0x1710
+                                            : expanded_metadata ? 0x1760
+                                            : inline_metadata   ? 0x1728
+                                                                : 0x538)
+                    : kind == 157 ? (blueprint_root560          ? 0x230
+                                            : current_blueprint ? 0x218
+                                            : blueprint_arrays  ? 0x210
+                                                                : 0x200)
                                   : (expanded_blueprint ? 0x1b8 : 0x1a8),
                 read_2,
                 operation_failure)) {

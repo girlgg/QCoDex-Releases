@@ -3,6 +3,7 @@
 #include "material_program_inputs.hpp"
 #include "material_specialized.hpp"
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <format>
 namespace qcodex::asset_readers::ff24::native {
@@ -558,9 +559,13 @@ namespace qcodex::asset_readers::ff24::native {
         constexpr std::string_view local_worldd2d_vertex =
             "6583b830417daa84";
         constexpr std::string_view local_worldd2d_pre_pixel =
-            "0000000000000000";
+            "051bdf7a48f8285c";
+        constexpr std::string_view local_worldd2d_masked_pre_pixel = "1edd78170fd85aad";
+        constexpr std::string_view local_worldd2d_masked_pre_vertex = "31a21855441aec6f";
         constexpr std::string_view local_world95e_pixel =
-            "0000000000000000";
+            "2dc688766dca36df";
+        constexpr std::string_view local_world5a37_pixel = "5a373f7523845553";
+        constexpr std::string_view local_world5a37_vertex = "3bd9ef64894d92d6";
         /// @brief 2B24 自身固定阈值预通道与颜色通道身份；同 VS 不授予其它 World PS 资格。
         constexpr std::string_view local_world2b24_pixel =
             "0000000000000000";
@@ -580,13 +585,13 @@ namespace qcodex::asset_readers::ff24::native {
         constexpr std::string_view local_world432d_pre_vertex =
             "0000000000000000";
         constexpr std::string_view local_world8fc_pixel =
-            "0000000000000000";
+            "288c5242886d31a5";
         constexpr std::string_view local_world8fc_vertex =
-            "0000000000000000";
+            "3d43543ac673624b";
         constexpr std::string_view local_world8fc_pre_pixel =
-            "0000000000000000";
+            "4562f98a569125bc";
         constexpr std::string_view local_world8fc_pre_vertex =
-            "0000000000000000";
+            "1d92685ee6b322d8";
         /// @brief 7DF5 自身四 stage；完整 VS/pre 相同不合并 colour PS 或来源资格。
         constexpr std::string_view local_world7df5_pixel =
             "60b5d42b488f0a51";
@@ -716,20 +721,20 @@ namespace qcodex::asset_readers::ff24::native {
         constexpr std::string_view local_worldd0c9_pre_vertex =
             "0000000000000000";
         constexpr std::string_view local_worlda02f_pixel =
-            "0000000000000000";
+            "16ae9a47ea252329";
         constexpr std::string_view local_worlda02f_vertex =
-            "0000000000000000";
+            "282e6ddc184d32a8";
         constexpr std::string_view local_worlda02f_pre_vertex =
-            "0000000000000000";
+            "5941533d81442d90";
         /// @brief 81445E 自身三层 World 原程序；共享纯核不合并来源资格。
         constexpr std::string_view local_world81445_pixel =
-            "0000000000000000";
+            "56b736b4a45a2228";
         constexpr std::string_view local_world81445_vertex =
-            "0000000000000000";
+            "660fb447d4877780";
         constexpr std::string_view local_worldb350_pixel =
-            "0000000000000000";
+            "575e98ffd5bb17dd";
         constexpr std::string_view local_worldb350_vertex =
-            "0000000000000000";
+            "49755dd609dc0f30";
         constexpr std::string_view local_world3fd_pixel =
             "36697937772707bc";
         constexpr std::string_view local_world3fd_vertex =
@@ -739,7 +744,7 @@ namespace qcodex::asset_readers::ff24::native {
         constexpr std::string_view local_world95e_pre_pixel =
             "7d42a120b1b2ec75";
         constexpr std::string_view local_world95e_pre_vertex =
-            "0000000000000000";
+            "19d2c010d6db266f";
         constexpr std::string_view worldd734_pixel = "048c54d81bff1359";
         constexpr std::string_view worlda32e_pixel = "2ea8d361ce09f33f";
         /** @brief 核对 A32E 自身原始声明，仅用于报告实际帧输入缺口；不发布可执行程序。 */
@@ -2552,7 +2557,7 @@ namespace qcodex::asset_readers::ff24::native {
             };
             if (!fields.world_reference || fields.world_reference->policy != world_material_reference_policy) {
                 return reject(
-                    "native_world_reference_request: own PS95e needs the explicit World source-local/reference-geometry preview request. Model2, older snapshots, standalone materials and native-field export do not supply it");
+                    "native_world_reference_request: this programme needs the explicit World source-local/reference-geometry preview request. Model2, older snapshots, standalone materials and native-field export do not supply it");
             }
             if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("World95e requires its original30-constant/32-texture record");
@@ -2567,17 +2572,25 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
-            if (packet_bytes != 644 || !colour || !prepass || !stage_matches(*colour, "ps", local_world95e_pixel) ||
-                !stage_matches(*colour, "vs", local_world95e_vertex) ||
+            const bool world5a37 = colour && stage_matches(*colour, "ps", local_world5a37_pixel);
+            const auto colour_pixel = world5a37 ? local_world5a37_pixel : local_world95e_pixel;
+            const auto colour_vertex = world5a37 ? local_world5a37_vertex : local_world95e_vertex;
+            const auto colour_arguments = world5a37 ? 51u : 55u;
+            if (world5a37 && (!base_only || intrinsic_domain)) {
+                return reject("World5A37 currently requires its original single-layer ordinary colour domain");
+            }
+            if (packet_bytes != 644 || !colour || !prepass || !stage_matches(*colour, "ps", colour_pixel) ||
+                !stage_matches(*colour, "vs", colour_vertex) ||
                 !stage_matches(*prepass, "ps", local_world95e_pre_pixel) ||
                 !stage_matches(*prepass, "vs", local_world95e_pre_vertex) || colour->header.size() != 168 ||
                 prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
+                colour->header[106] != 6 || colour->header[107] != colour_arguments || colour->header[108] ||
+                colour->header[109] != 6u + colour_arguments || prepass->header[104] || prepass->header[105] ||
                 prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
+                prepass->header[109] != 10 || colour->table_98.size() != (6u + colour_arguments) * 8u ||
+                prepass->table_98.size() != 80) {
                 return reject(
-                    "World95e needs its complete own colour24/pre0 PS/VS, argument groups and644-byte layout");
+                    "World local response needs its own colour24/pre0 PS/VS, argument groups and 644-byte layout");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
             if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
@@ -2668,7 +2681,8 @@ namespace qcodex::asset_readers::ff24::native {
                 result.emission_words = emission_words;
                 result.intrinsic_emission = emission;
             }
-            if (result.controls[1] != 0u && result.controls[1] != 0x18u) {
+            const bool alternate_mask = world5a37 && result.controls[1] == 4u;
+            if (result.controls[1] != 0u && result.controls[1] != 0x18u && !alternate_mask) {
                 return reject(
                     "World95e ordinary-colour reference only qualifies its independently traced C36.y0/18 prefix; other enabled post-local source branches remain unsupported");
             }
@@ -2680,6 +2694,14 @@ namespace qcodex::asset_readers::ff24::native {
                         "World95e C36.y18 requires its original C64@500 and eagerly sampled R29@604 declaration");
                 }
                 result.alternate_words = extra;
+                result.alternate_preload = image;
+            }
+            if (alternate_mask) {
+                // 5A37 的 %4001 在普通 UV 上读取 R28；%5367 仅在 %184 选择的独立输出支路中消费。
+                std::uint32_t image;
+                if (!native.texture(28, 600, image, issue)) {
+                    return reject("World5A37 C36.y4 requires the original eagerly sampled R28@600 image declaration");
+                }
                 result.alternate_preload = image;
             }
             float value;
@@ -9344,14 +9366,8 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *prepass = native.technique(0);
             if (packet_bytes != 644 || !colour || !prepass || !stage_matches(*colour, "ps", local_worldd2d_pixel) ||
                 !stage_matches(*colour, "vs", local_worldd2d_vertex) ||
-                !stage_matches(*prepass,
-                    "ps",
-                    masked ? "0000000000000000"
-                           : local_worldd2d_pre_pixel) ||
-                !stage_matches(*prepass,
-                    "vs",
-                    masked ? "0000000000000000"
-                           : local_world95e_pre_vertex) ||
+                !stage_matches(*prepass, "ps", masked ? local_worldd2d_masked_pre_pixel : local_worldd2d_pre_pixel) ||
+                !stage_matches(*prepass, "vs", masked ? local_worldd2d_masked_pre_vertex : local_world95e_pre_vertex) ||
                 colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
                 colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
                 colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
@@ -15197,6 +15213,52 @@ namespace qcodex::asset_readers::ff24::native {
         const MaterialSnapshot &fields, NativeWorldD591Inputs &output, diagnostics::Failure &failure) {
         return read_worldd591_inputs(fields, output, failure);
     }
+    void assign_verified_world_programs(MaterialTechset &techset) {
+        MaterialTechnique *colour = nullptr;
+        MaterialTechnique *depth = nullptr;
+        for (auto &technique : techset.techniques) {
+            if (technique && technique->kind == 24) {
+                colour = &*technique;
+            } else if (technique && technique->kind == 0) {
+                depth = &*technique;
+            }
+        }
+        if (!colour || !depth) {
+            return;
+        }
+        const auto matches = [](const MaterialTechnique &technique, std::string_view stage, std::string_view key) {
+            std::uint64_t native_key = 0;
+            const auto end = key.data() + key.size();
+            const auto parsed = std::from_chars(key.data(), end, native_key, 16);
+            return parsed.ec == std::errc{} && parsed.ptr == end && native_key != 0 &&
+                rules::native_stage_key(technique, stage) == native_key;
+        };
+        struct WorldStages {
+            std::string_view colour_vertex, colour_pixel, depth_vertex, depth_pixel;
+        };
+        // 使用原 TechSet 的色程 24 和深度程 0 共同核对。D2D 的两种深度阶段各有独立原始组合。
+        constexpr WorldStages verified[]{
+            {local_world8fc_vertex, local_world8fc_pixel, local_world8fc_pre_vertex, local_world8fc_pre_pixel},
+            {local_world81445_vertex, local_world81445_pixel, local_world8fc_pre_vertex, local_world8fc_pre_pixel},
+            {local_worldb350_vertex, local_worldb350_pixel, local_world8fc_pre_vertex, local_world8fc_pre_pixel},
+            {local_world95e_vertex, local_world95e_pixel, local_world95e_pre_vertex, local_world95e_pre_pixel},
+            {local_world5a37_vertex, local_world5a37_pixel, local_world95e_pre_vertex, local_world95e_pre_pixel},
+            {local_world3fd_vertex, local_world3fd_pixel, local_world95e_pre_vertex, local_world95e_pre_pixel},
+            {local_worldd2d_vertex, local_worldd2d_pixel, local_world95e_pre_vertex, local_worldd2d_pre_pixel},
+            {local_worldd2d_vertex, local_worldd2d_pixel, local_worldd2d_masked_pre_vertex, local_worldd2d_masked_pre_pixel},
+            {local_worlda02f_vertex, local_worlda02f_pixel, local_worlda02f_pre_vertex, local_world8fc_pre_pixel},
+        };
+        for (const auto &program : verified) {
+            if (matches(*colour, "vs", program.colour_vertex) && matches(*colour, "ps", program.colour_pixel) &&
+                matches(*depth, "vs", program.depth_vertex) && matches(*depth, "ps", program.depth_pixel)) {
+                depth->program_vertex = program.depth_vertex;
+                depth->program_pixel = program.depth_pixel;
+                colour->program_vertex = program.colour_vertex;
+                colour->program_pixel = program.colour_pixel;
+                return;
+            }
+        }
+    }
     std::optional<std::string_view> recognized_material_program(const MaterialSnapshot &fields) {
         using namespace rules;
         const Input native(fields);
@@ -15219,6 +15281,7 @@ namespace qcodex::asset_readers::ff24::native {
                  worldd734_pixel,
                  worlda32e_pixel,
                  local_world95e_pixel,
+                 local_world5a37_pixel,
                  local_world2b24_pixel,
                  local_world432d_pixel,
                  local_world8fc_pixel,
@@ -15601,7 +15664,9 @@ namespace qcodex::asset_readers::ff24::native {
             NativeWorldLocalInputs inputs;
             return read_world3fd_inputs(fields, inputs, failure);
         }
-        if (admission.state == "candidate" && configuration && configuration->pixel_shader == local_world95e_pixel) {
+        if (admission.state == "candidate" && configuration &&
+            (configuration->pixel_shader == local_world95e_pixel ||
+                configuration->pixel_shader == local_world5a37_pixel)) {
             NativeWorldLocalInputs inputs;
             diagnostics::Failure failure;
             if (admission.program == "world95e_intrinsic_reference") {
@@ -18468,28 +18533,31 @@ namespace qcodex::asset_readers::ff24::native {
             output = std::move(result);
             return true;
         }
-        if (colour && rules::stage_matches(*colour, "ps", local_world95e_pixel)) {
+        const bool world5a37 = colour && rules::stage_matches(*colour, "ps", local_world5a37_pixel);
+        if (world5a37 || (colour && rules::stage_matches(*colour, "ps", local_world95e_pixel))) {
             NativeWorldLocalInputs inputs;
             diagnostics::Failure declaration;
             MaterialAdmission result;
-            result.rule_id = "ff24.world95e-source-local-reference";
+            result.rule_id =
+                world5a37 ? "ff24.world5a37-source-local-reference" : "ff24.world95e-source-local-reference";
             bool layered = false;
-            const bool intrinsic = read_world95e_intrinsic_inputs(fields, inputs, declaration);
+            const bool intrinsic = !world5a37 && read_world95e_intrinsic_inputs(fields, inputs, declaration);
             if (!intrinsic && !read_world95e_inputs(fields, inputs, declaration)) {
                 NativeWorldLayeredInputs layers;
-                if (read_world95e_layered_inputs(fields, layers, declaration)) {
+                if (!world5a37 && read_world95e_layered_inputs(fields, layers, declaration)) {
                     inputs = std::move(layers.base);
                     layered = true;
                 } else {
                     result.form = MaterialAdmission::Form::issue;
                     result.state = "unsupported";
-                    result.gate = "native_world95e_reference_inputs";
+                    result.gate = world5a37 ? "native_world5a37_reference_inputs" : "native_world95e_reference_inputs";
                     result.detail = localization::render(declaration.message, "en");
                     output = std::move(result);
                     return true;
                 }
             }
-            auto configuration = world_local_configuration(inputs, local_world95e_pixel, 516);
+            auto configuration =
+                world_local_configuration(inputs, world5a37 ? local_world5a37_pixel : local_world95e_pixel, 516);
             result.form = MaterialAdmission::Form::candidate;
             result.state = "candidate";
             result.algorithm = "material.standard";

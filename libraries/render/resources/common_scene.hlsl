@@ -14,6 +14,7 @@ struct FrameUniform {
     float4 map_weather;
     float4 map_environment_gain;
     float4 map_time;
+    float4 water_sunlight;
 };
 struct LightGpu { float4 source; float4 radiance; float4 axis_u; float4 axis_v; };
 struct DrawUniform { uint4 state; };
@@ -140,6 +141,8 @@ struct VertexOutput {
     [[vk::location(14)]] float4 uv_normal2 : TEXCOORD13;
     [[vk::location(15)]] float4 uv_normal3 : TEXCOORD14;
     [[vk::location(17)]] nointerpolation uint baked_sample : TEXCOORD16;
+    // location19–23 保留给光学程序及地图光照的插值量。
+    [[vk::location(24)]] nointerpolation float source_instance_y : TEXCOORD23;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     [[vk::location(19)]] float2 lightmap_uv : TEXCOORD18;
 #endif
@@ -149,7 +152,16 @@ struct VertexOutput {
 #ifdef QCODEX_FLAT_NORMAL_TRANSFORM_SIGNS
     [[vk::location(18)]] nointerpolation float3 normal_transform_signs : TEXCOORD17;
 #endif
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+    [[vk::location(20)]] float4 vertex_irradiance : TEXCOORD19;
+    [[vk::location(21)]] float4 irradiance_highlight : TEXCOORD20;
+#endif
 };
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+bool material_uses_vertex_sky_irradiance();
+void scene_vertex_sky_irradiance(float3 world, float3 normal, uint baked_sample,
+    out float4 irradiance, out float4 highlight);
+#endif
 float4x4 skin_matrix(VertexInput input) {
     uint4 joints0 = input.joints & 65535u;
     uint4 joints1 = input.joints >> 16u;
@@ -175,6 +187,7 @@ VertexOutput engine_vertex_values(VertexInput input) {
     float4 world = mul(mul(frame.model, instance), skinned_position);
     VertexOutput output;
     output.baked_sample = input.baked_sample;
+    output.source_instance_y = input.instance3.y;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     output.lightmap_uv = 0.0;
     if (input.baked_sample == 0x80000000u) {
@@ -202,6 +215,14 @@ VertexOutput engine_vertex_values(VertexInput input) {
     output.object_axis_x = normalize(engine_column4(object_frame, 0).xyz);
     output.object_axis_y = normalize(engine_column4(object_frame, 1).xyz);
     output.object_axis_z = float4(normalize(engine_column4(object_frame, 2).xyz), length(engine_column4(instance, 2).xyz));
+#ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+    output.vertex_irradiance = 0.0;
+    output.irradiance_highlight = 0.0;
+    if (material_uses_vertex_sky_irradiance()) {
+        scene_vertex_sky_irradiance(output.world_position, output.world_normal, input.baked_sample,
+            output.vertex_irradiance, output.irradiance_highlight);
+    }
+#endif
     return output;
 }
 VertexOutput vs_main(VertexInput input) { return engine_vertex_values(input); }
@@ -248,16 +269,20 @@ float4 fs_background(BackgroundOutput input) : SV_Target0 {
 }
 
 // The native sky reference atlas packs the upper hemisphere in rotated L1 coordinates.
-[[vk::binding(10, 0)]] cbuffer SkySampling { float4 sky_sampling; };
+// Typed buffers keep their members scoped when ray coverage includes multiple shader bodies.
+struct SkySamplingParameters {
+    float4 values;
+};
+[[vk::binding(10, 0)]] ConstantBuffer<SkySamplingParameters> sky_sampling;
 [[vk::binding(11, 0)]] Texture2DArray<float4> sky_colors;
 [[vk::binding(12, 0)]] Texture2DArray<float2> sky_motion;
 [[vk::binding(13, 0)]] StructuredBuffer<float4> sky_motion_coefficients;
 [[vk::binding(14, 0)]] Texture2D<float4> sky_blend_color;
 [[vk::binding(15, 0)]] Texture2D<float4> sky_blend_mask;
-[[vk::binding(16, 0)]] cbuffer SkyBlendSampling { float4 sky_blend_sampling; };
+[[vk::binding(16, 0)]] ConstantBuffer<SkySamplingParameters> sky_blend_sampling;
 [[vk::binding(62, 0)]] Texture2D<float2> sky_distortion_vectors;
 [[vk::binding(63, 0)]] Texture2D<float4> sky_distortion_blend;
-[[vk::binding(64, 0)]] cbuffer SkyDistortionSampling { float4 sky_distortion_sampling; };
+[[vk::binding(64, 0)]] ConstantBuffer<SkySamplingParameters> sky_distortion_sampling;
 
 float2 sky_atlas_direction_uv(float3 direction) {
     const float l1 = abs(direction.x) + abs(direction.y) + abs(direction.z);
@@ -265,22 +290,23 @@ float2 sky_atlas_direction_uv(float3 direction) {
 }
 
 float2 sky_atlas_uv(float3 direction) {
-    return sky_atlas_direction_uv(direction) * sky_sampling.xy;
+    return sky_atlas_direction_uv(direction) * sky_sampling.values.xy;
 }
 
 float4 fs_sky_atlas(BackgroundOutput input) : SV_Target0 {
     const float2 uv = sky_atlas_uv(normalize(input.direction));
     const float3 color = environment_background.SampleLevel(environment_sampler, uv, 0.0).rgb;
-    return float4(color * sky_sampling.z, 1.0);
+    return float4(color * sky_sampling.values.z, 1.0);
 }
 
 [[vk::binding(30, 0)]] Texture2D<float4> sky_gradient;
 [[vk::binding(31, 0)]] Texture2D<float4> sky_panorama_mask;
 [[vk::binding(32, 0)]] Texture2D<float> sky_angle_lookup;
-[[vk::binding(33, 0)]] cbuffer SkyPanoramaMapping {
-    float4 sky_panorama_uv;
-    float4 sky_panorama_rotation_blend;
+struct SkyPanoramaMapping {
+    float4 uv;
+    float4 rotation_blend;
 };
+[[vk::binding(33, 0)]] ConstantBuffer<SkyPanoramaMapping> sky_panorama_mapping;
 [[vk::binding(34, 0)]] SamplerState sky_angle_sampler;
 
 float4 fs_sky_panorama(BackgroundOutput input) : SV_Target0 {
@@ -290,13 +316,13 @@ float4 fs_sky_panorama(BackgroundOutput input) : SV_Target0 {
     const float angle_u = frac(direction.y * 0.4990234375 + 0.5009765625);
     const float v = 1.0 - sky_angle_lookup.SampleLevel(sky_angle_sampler, float2(angle_u, 0.5), 0.0);
     float2 gradient_uv = saturate(float2(u, v));
-    float2 panorama_uv = saturate(float2(u, v) * sky_panorama_uv.xy + sky_panorama_uv.zw);
-    gradient_uv.x = (gradient_uv.x + sky_panorama_rotation_blend.x) * sky_panorama_rotation_blend.y;
-    panorama_uv.x = (panorama_uv.x + sky_panorama_rotation_blend.x) * sky_panorama_rotation_blend.y;
+    float2 panorama_uv = saturate(float2(u, v) * sky_panorama_mapping.uv.xy + sky_panorama_mapping.uv.zw);
+    gradient_uv.x = (gradient_uv.x + sky_panorama_mapping.rotation_blend.x) * sky_panorama_mapping.rotation_blend.y;
+    panorama_uv.x = (panorama_uv.x + sky_panorama_mapping.rotation_blend.x) * sky_panorama_mapping.rotation_blend.y;
     const float3 gradient = sky_gradient.SampleLevel(environment_sampler, gradient_uv, 0.0).rgb;
     const float3 panorama = environment_background.SampleLevel(environment_sampler, panorama_uv, 0.0).rgb;
     const float mask = sky_panorama_mask.SampleLevel(environment_sampler, panorama_uv, 0.0).r;
-    const float weight = mask * sky_panorama_rotation_blend.z + sky_panorama_rotation_blend.w;
+    const float weight = mask * sky_panorama_mapping.rotation_blend.z + sky_panorama_mapping.rotation_blend.w;
     return float4(lerp(gradient, panorama, weight), 1.0);
 }
 
@@ -312,9 +338,9 @@ float2 sky_packed_uv(float3 direction, float2 extent, float2 logical_scale) {
 float4 fs_sky_packed_hemispheres(BackgroundOutput input) : SV_Target0 {
     uint width, height;
     environment_background.GetDimensions(width, height);
-    const float2 padded_uv = sky_packed_uv(input.direction, float2(width, height), sky_sampling.xy);
+    const float2 padded_uv = sky_packed_uv(input.direction, float2(width, height), sky_sampling.values.xy);
     const float3 color = environment_background.SampleLevel(environment_sampler, padded_uv, 0.0).rgb;
-    return float4(color * sky_sampling.z, 1.0);
+    return float4(color * sky_sampling.values.z, 1.0);
 }
 
 /** @brief 原普通遮罩天空使用同一投影、独立图像尺寸及绿色阈值。 */
@@ -322,21 +348,21 @@ float4 fs_sky_mask_blend(BackgroundOutput input) : SV_Target0 {
     const float3 direction = input.direction;
     float2 color_uv = sky_atlas_uv(direction);
     float2 mask_uv = sky_atlas_direction_uv(direction);
-    if (sky_blend_sampling.z != 0.0) {
+    if (sky_blend_sampling.values.z != 0.0) {
         uint color_width, color_height, mask_width, mask_height;
         environment_background.GetDimensions(color_width, color_height);
         sky_blend_mask.GetDimensions(mask_width, mask_height);
-        color_uv = sky_packed_uv(direction, float2(color_width, color_height), sky_sampling.xy);
+        color_uv = sky_packed_uv(direction, float2(color_width, color_height), sky_sampling.values.xy);
         mask_uv = sky_packed_uv(direction, float2(mask_width, mask_height), float2(1.0, 1.0));
     }
     const float3 color = environment_background.SampleLevel(environment_sampler, color_uv, 0.0).rgb;
     const float3 next = sky_blend_color.SampleLevel(environment_sampler, color_uv, 0.0).rgb;
     const float mask = sky_blend_mask.SampleLevel(environment_sampler, mask_uv, 0.0).g;
-    const float lower = saturate(mask - sky_blend_sampling.y);
-    const float upper = saturate(mask + sky_blend_sampling.y);
-    const float t = saturate((sky_blend_sampling.x - lower) / (upper - lower));
+    const float lower = saturate(mask - sky_blend_sampling.values.y);
+    const float upper = saturate(mask + sky_blend_sampling.values.y);
+    const float t = saturate((sky_blend_sampling.values.x - lower) / (upper - lower));
     const float blend = t * t * (3.0 - 2.0 * t);
-    return float4(lerp(color, next, blend) * sky_sampling.z, 1.0);
+    return float4(lerp(color, next, blend) * sky_sampling.values.z, 1.0);
 }
 
 /** @brief 原主层先用近似球面坐标重构方向，再从双半球图集采样。 */
@@ -362,7 +388,7 @@ float3 sky_distortion_spherical_direction(float2 uv) {
 
 float3 sky_distortion_color(float2 uv, float2 extent) {
     const float3 direction = sky_distortion_spherical_direction(uv);
-    const float2 padded = sky_packed_uv(direction, extent, sky_sampling.xy) + 0.5 / extent;
+    const float2 padded = sky_packed_uv(direction, extent, sky_sampling.values.xy) + 0.5 / extent;
     return environment_background.SampleLevel(environment_sampler, padded, 0.0).rgb;
 }
 
@@ -377,13 +403,13 @@ float4 fs_sky_distortion(BackgroundOutput input) : SV_Target0 {
     const float2 vector_uv = sky_packed_uv(direction, vector_extent, float2(1.0, 1.0)) + 0.5 / vector_extent;
     const float2 vectors = sky_distortion_vectors.SampleLevel(environment_sampler, vector_uv, 0.0);
     const float mask = sky_distortion_blend.SampleLevel(
-        environment_sampler, vector_uv * sky_distortion_sampling.x, 0.0).r;
-    const float width = sky_distortion_sampling.y;
+        environment_sampler, vector_uv * sky_distortion_sampling.values.x, 0.0).r;
+    const float width = sky_distortion_sampling.values.y;
     const float weight = saturate((1.0 - mask * (1.0 - width)) / width);
-    const float2 shifted = uv + vectors * (sky_distortion_sampling.z * (0.5 * sky_distortion_sampling.w));
+    const float2 shifted = uv + vectors * (sky_distortion_sampling.values.z * (0.5 * sky_distortion_sampling.values.w));
     const float2 extent = float2(color_width, color_height);
     const float3 color = lerp(sky_distortion_color(uv, extent), sky_distortion_color(shifted, extent), weight);
-    return float4(color * sky_sampling.z, 1.0);
+    return float4(color * sky_sampling.values.z, 1.0);
 }
 
 float2 sky_radial_uv(float3 direction) {
@@ -404,13 +430,13 @@ float2 sky_motion_atlas_uv(float2 uv) {
 }
 
 float4 fs_sky_sequence(BackgroundOutput input) : SV_Target0 {
-    const float position = clamp(frame.map_environment.x, 0.0, sky_sampling.w);
+    const float position = clamp(frame.map_environment.x, 0.0, sky_sampling.values.w);
     const uint previous = uint(position);
     const float fraction = position - float(previous);
     const float3 direction = normalize(input.direction);
     if (fraction == 0.0) {
         const float3 color = sky_colors.SampleLevel(environment_sampler, float3(sky_atlas_uv(direction), previous), 0.0).rgb;
-        return float4(color * sky_sampling.z, 1.0);
+        return float4(color * sky_sampling.values.z, 1.0);
     }
     const float2 radial = sky_radial_uv(direction);
     const float4 coefficients = sky_motion_coefficients[previous];
@@ -421,5 +447,5 @@ float4 fs_sky_sequence(BackgroundOutput input) : SV_Target0 {
     const float3 current = sky_colors.SampleLevel(environment_sampler, float3(current_uv, previous), 0.0).rgb;
     const float3 next = sky_colors.SampleLevel(environment_sampler, float3(next_uv, previous + 1), 0.0).rgb;
     const float3 color = lerp(current, next, fraction);
-    return float4(color * sky_sampling.z, 1.0);
+    return float4(color * sky_sampling.values.z, 1.0);
 }

@@ -14,6 +14,7 @@
 #include <qcodex/diagnostics/log.hpp>
 #include <qcodex/instance/single_instance.hpp>
 #include <qcodex/io/path.hpp>
+#include <qcodex/update/portable.hpp>
 #include <qcodex/measurement/measurement.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <Windows.h>
@@ -115,6 +116,9 @@ namespace qcodex::app {
             std::vector<std::string> arguments;
             std::vector<char *> argv;
             std::filesystem::path root;
+            update::Layout portable = update::installed_layout();
+            update::Trial trial;
+            io::FileLock portable_run, portable_data;
             jobs::Configuration job_configuration = jobs::Configuration::automatic();
             std::unique_ptr<instance::SingleInstance> instance;
             measurement::Session measurement;
@@ -130,6 +134,9 @@ namespace qcodex::app {
 
         bool LaunchContext::pre_init(int argc, wchar_t **wide_arguments, diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(App::PreInit);
+            if (!update::enter_product(portable, argc, wide_arguments, trial, portable_run, failure)) {
+                return false;
+            }
             application::NotificationCenter::Initialize();
             this->argc = argc;
             this->arguments.reserve(static_cast<std::size_t>(argc));
@@ -225,6 +232,10 @@ namespace qcodex::app {
             if (!prepare_runtime_root(root, failure)) {
                 return false;
             }
+            if (!portable.root.empty() && !trial.owner && !io::FileLock::acquire(root / L"portable-update.lock",
+                    portable_data, failure, {}, io::LockPolicy::try_once, io::LockMode::shared)) {
+                return false;
+            }
             runtime = create_runtime(root, std::move(configuration), failure);
             return bool(runtime);
         }
@@ -236,7 +247,18 @@ namespace qcodex::app {
             }
             const auto &command = commands.command();
             if (command && command->command == cli::Command::desktop) {
-                return init_frontend(*command, failure);
+                if (!init_frontend(*command, failure)) {
+                    return false;
+                }
+                if (trial.owner) {
+                    if (!frontend) {
+                        failure = {"update_trial", "新版没有建立独立桌面会话"};
+                        return false;
+                    }
+                    return update::finish_trial(portable, trial, portable_run, failure) &&
+                        io::FileLock::acquire(root / L"portable-update.lock", portable_data, failure,
+                            {}, io::LockPolicy::try_once, io::LockMode::shared);
+                }
             }
             return true;
         }
@@ -305,7 +327,7 @@ namespace qcodex::app {
                 materials,
                 {measurement, &renderdoc, QCODEX_VERSION}};
             desktop::SessionOptions options{
-                {ui.offscreen, ui.script, ui.output, ui.width, ui.height, ui.pixel_ratio}, instance.get()};
+                {ui.offscreen, ui.script, ui.output, ui.width, ui.height, ui.pixel_ratio}, instance.get(), root};
             frontend = desktop::Session::create(argc, argv.data(), desktop_services, options, [this] {
                 return request_exit();
             }, failure);

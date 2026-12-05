@@ -3,6 +3,7 @@
 #include <glaze/json/generic.hpp>
 #include <qcodex/localization/message.hpp>
 #include "capture_settings.hpp"
+#include "../rendering/scene_capture.hpp"
 #include <qcodex/io/path.hpp>
 #include <algorithm>
 #include <cmath>
@@ -77,6 +78,18 @@ namespace qcodex::preview::capture_configuration {
         bool map_water_reflection = true;
         bool map_water_hg_phase = true;
         bool map_water_waves = true;
+        bool map_water_height_normals = true;
+        bool map_water_vertex_foam = false;
+        bool map_water_local_foam = true;
+        bool map_water_local_foam_detail = true;
+        bool map_water_thin_film = true;
+        bool map_water_direct_lighting = true;
+        bool map_water_static_sun_shadow = true;
+        bool map_water_moment_sun_shadow = false;
+        std::uint32_t map_water_moment_sun_edge = 512;
+        bool map_water_moment_sun_blend = true;
+        bool map_water_moment_sun_tile_filter = true;
+        std::uint32_t map_water_moment_sun_history_frames = 0;
         bool map_water_moving_normals = true;
         float map_water_wave_time = 0;
         bool map_cloud_shape = true;
@@ -92,6 +105,10 @@ namespace qcodex::preview::capture_configuration {
         bool map_surface_lightmap = true;
         bool map_static_decals = true;
         bool map_surface_weather = true;
+        bool map_surface_puddles = true;
+        bool map_nearest_puddle_projection = true;
+        bool map_nearest_wetness_projection = true;
+        bool map_nearest_rain_projection = true;
         bool map_classified_weather = true;
         bool map_classified_weather_secondary_projection = true;
         bool map_classified_weather_sparse = true;
@@ -273,6 +290,30 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_water_hg_phase,
         "map_water_waves",
         &T::map_water_waves,
+        "map_water_height_normals",
+        &T::map_water_height_normals,
+        "map_water_vertex_foam",
+        &T::map_water_vertex_foam,
+        "map_water_local_foam",
+        &T::map_water_local_foam,
+        "map_water_local_foam_detail",
+        &T::map_water_local_foam_detail,
+        "map_water_thin_film",
+        &T::map_water_thin_film,
+        "map_water_direct_lighting",
+        &T::map_water_direct_lighting,
+        "map_water_static_sun_shadow",
+        &T::map_water_static_sun_shadow,
+        "map_water_moment_sun_shadow",
+        &T::map_water_moment_sun_shadow,
+        "map_water_moment_sun_edge",
+        &T::map_water_moment_sun_edge,
+        "map_water_moment_sun_blend",
+        &T::map_water_moment_sun_blend,
+        "map_water_moment_sun_tile_filter",
+        &T::map_water_moment_sun_tile_filter,
+        "map_water_moment_sun_history_frames",
+        &T::map_water_moment_sun_history_frames,
         "map_water_moving_normals",
         &T::map_water_moving_normals,
         "map_water_wave_time",
@@ -303,6 +344,14 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_static_decals,
         "map_surface_weather",
         &T::map_surface_weather,
+        "map_surface_puddles",
+        &T::map_surface_puddles,
+        "map_nearest_puddle_projection",
+        &T::map_nearest_puddle_projection,
+        "map_nearest_wetness_projection",
+        &T::map_nearest_wetness_projection,
+        "map_nearest_rain_projection",
+        &T::map_nearest_rain_projection,
         "map_classified_weather",
         &T::map_classified_weather,
         "map_classified_weather_secondary_projection",
@@ -570,6 +619,18 @@ namespace qcodex::preview {
             return false;
         }
         out.map_water_waves = doc.map_water_waves;
+        out.map_water_height_normals = doc.map_water_height_normals;
+        out.map_water_vertex_foam = doc.map_water_vertex_foam;
+        out.map_water_local_foam = doc.map_water_local_foam;
+        out.map_water_local_foam_detail = doc.map_water_local_foam_detail;
+        out.map_water_thin_film = doc.map_water_thin_film;
+        out.map_water_direct_lighting = doc.map_water_direct_lighting;
+        out.map_water_static_sun_shadow = doc.map_water_static_sun_shadow;
+        out.map_water_moment_sun_shadow = doc.map_water_moment_sun_shadow;
+        out.map_water_moment_sun_edge = doc.map_water_moment_sun_edge;
+        out.map_water_moment_sun_blend = doc.map_water_moment_sun_blend;
+        out.map_water_moment_sun_tile_filter = doc.map_water_moment_sun_tile_filter;
+        out.map_water_moment_sun_history_frames = doc.map_water_moment_sun_history_frames;
         out.map_water_moving_normals = doc.map_water_moving_normals;
         out.map_water_wave_time = doc.map_water_wave_time;
         out.map_cloud_shape = doc.map_cloud_shape;
@@ -585,6 +646,10 @@ namespace qcodex::preview {
         out.map_surface_lightmap = doc.map_surface_lightmap;
         out.map_static_decals = doc.map_static_decals;
         out.map_surface_weather = doc.map_surface_weather;
+        out.map_surface_puddles = doc.map_surface_puddles;
+        out.map_nearest_puddle_projection = doc.map_nearest_puddle_projection;
+        out.map_nearest_wetness_projection = doc.map_nearest_wetness_projection;
+        out.map_nearest_rain_projection = doc.map_nearest_rain_projection;
         out.map_classified_weather = doc.map_classified_weather;
         out.map_classified_weather_secondary_projection = doc.map_classified_weather_secondary_projection;
         out.map_classified_weather_sparse = doc.map_classified_weather_sparse;
@@ -728,8 +793,8 @@ namespace qcodex::preview {
             raw.sample_depth = input.scene_sample_depth;
             raw.max_bytes = input.max_bytes;
             const auto count = raw.resources.size() + std::size_t(raw.sample_depth);
-            const bool scene_owned = !raw.sample_depth && raw.resources.size() == 1 &&
-                raw.resources.front() == weather_depth_output && !raw.owner_source_asset;
+            const bool scene_owned = !raw.sample_depth && !raw.owner_source_asset &&
+                !raw.resources.empty() && std::ranges::all_of(raw.resources, is_scene_capture_output);
             if (out.view || (raw.owner.empty() && !scene_owned) || raw.owner.size() > 256 || !count || count > 16 ||
                 !raw.max_bytes ||
                 raw.max_bytes > 512ull * 1024 * 1024 ||
@@ -812,6 +877,15 @@ namespace qcodex::preview {
                 "message.capture-settings.capture_exposure_or_radius_is_outside_its_domain"));
             return false;
         }
+        const auto moment_edge = options.map_water_moment_sun_edge;
+        if (options.map_water_moment_sun_history_frames > 4) {
+            operation_failure = invalid("Water sun moment history frames must be between 0 and 4");
+            return false;
+        }
+        if (moment_edge != 128 && moment_edge != 256 && moment_edge != 512 && moment_edge != 1024) {
+            operation_failure = invalid("Water sun moment edge must be 128, 256, 512 or 1024");
+            return false;
+        }
         if (options.map_sky_sample && (!std::isfinite(*options.map_sky_sample) || *options.map_sky_sample < 0)) {
             operation_failure = invalid("Map sky sample must be finite and nonnegative");
             return false;
@@ -883,6 +957,30 @@ namespace qcodex::preview {
             options.map_water_hg_phase,
             "map_water_waves",
             options.map_water_waves,
+            "map_water_height_normals",
+            options.map_water_height_normals,
+            "map_water_vertex_foam",
+            options.map_water_vertex_foam,
+            "map_water_local_foam",
+            options.map_water_local_foam,
+            "map_water_local_foam_detail",
+            options.map_water_local_foam_detail,
+            "map_water_thin_film",
+            options.map_water_thin_film,
+            "map_water_direct_lighting",
+            options.map_water_direct_lighting,
+            "map_water_static_sun_shadow",
+            options.map_water_static_sun_shadow,
+            "map_water_moment_sun_shadow",
+            options.map_water_moment_sun_shadow,
+            "map_water_moment_sun_edge",
+            options.map_water_moment_sun_edge,
+            "map_water_moment_sun_blend",
+            options.map_water_moment_sun_blend,
+            "map_water_moment_sun_tile_filter",
+            options.map_water_moment_sun_tile_filter,
+            "map_water_moment_sun_history_frames",
+            options.map_water_moment_sun_history_frames,
             "map_water_moving_normals",
             options.map_water_moving_normals,
             "map_water_wave_time",
@@ -913,6 +1011,14 @@ namespace qcodex::preview {
             options.map_static_decals,
             "map_surface_weather",
             options.map_surface_weather,
+            "map_surface_puddles",
+            options.map_surface_puddles,
+            "map_nearest_puddle_projection",
+            options.map_nearest_puddle_projection,
+            "map_nearest_wetness_projection",
+            options.map_nearest_wetness_projection,
+            "map_nearest_rain_projection",
+            options.map_nearest_rain_projection,
             "map_classified_weather",
             options.map_classified_weather,
             "map_classified_weather_secondary_projection",

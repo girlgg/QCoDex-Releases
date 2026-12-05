@@ -10,6 +10,8 @@ set_target_properties(qcodex_cmd PROPERTIES OUTPUT_NAME QCoDex-Cmd
 if(MSVC)
     target_link_options(qcodex_gui PRIVATE /ENTRY:wWinMainCRTStartup /STACK:16777216 /DEBUG)
     target_link_options(qcodex_cmd PRIVATE /SUBSYSTEM:CONSOLE /ENTRY:wWinMainCRTStartup /STACK:16777216 /DEBUG)
+    target_sources(qcodex_gui PRIVATE resources/qcodex.manifest)
+    target_sources(qcodex_cmd PRIVATE resources/qcodex.manifest)
 endif()
 
 set_target_properties(qcodex_gui PROPERTIES
@@ -33,6 +35,7 @@ endforeach()
 
 target_include_directories(qcodex_app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(qcodex_app PRIVATE QCoDex::Image)
+target_link_libraries(qcodex_app PUBLIC QCoDex::PortableUpdate)
 target_link_libraries(qcodex_app PUBLIC
     QCoDex::Diagnostics QCoDex::Cli QCoDex::Sources QCoDex::AssetReaders QCoDex::MaterialLibrary QCoDex::Sources QCoDex::Jobs QCoDex::Io
     QCoDex::Database QCoDex::Cache QCoDex::Preview QCoDex::Settings QCoDex::Assets QCoDex::Catalog QCoDex::Export QCoDex::Sequences QCoDex::HttpRequest QCoDex::NameDictionary QCoDex::MaterialPrograms shell32 ole32)
@@ -164,7 +167,7 @@ add_custom_command(TARGET qcodex_gui POST_BUILD
 add_dependencies(qcodex_cmd qcodex_gui)
 
 # The product target always emits both subsystem links.
-add_custom_target(qcodex ALL DEPENDS qcodex_gui qcodex_cmd)
+add_custom_target(qcodex ALL DEPENDS qcodex_gui qcodex_cmd qcodex_updater qcodex_gui_launcher qcodex_cmd_launcher)
 target_link_libraries(qcodex_app PUBLIC QCoDex::MeasurementSession QCoDex::RenderDoc)
 execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
     OUTPUT_VARIABLE qcodex_revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)

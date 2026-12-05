@@ -1,6 +1,7 @@
 MaterialAttributes evaluate_material(Surface surface) {
     const float2 primary_uv = surface.uv_layers[0];
-    const float2 paint_uv = params.secondary_uv == 0u ? primary_uv : surface.uv_layers[1];
+    const float2 paint_uv = (params.secondary_uv == 0u ? primary_uv : surface.uv_layers[1]) -
+        float2(0.0, params.paint_v_shift);
     const float4 paint = sample_color_smoothness(paint_uv);
     float3 color = paint.rgb;
     float smoothness = paint.a;

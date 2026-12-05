@@ -81,10 +81,13 @@ namespace qcodex::asset_readers::ff24::native {
             case 83:
             case 84:
             case 95:
+            case 96:
             case 98:
             case 99:
+            case 10:
             case 28:
             case 29:
+            case 42:
             case 49:
             case 54:
             case 56:
@@ -219,7 +222,11 @@ namespace qcodex::asset_readers::ff24::native {
             if (!u32(input.header, 20, flags, failure)) {
                 return false;
             }
+            // World 块图集的非压缩布局为紧密 R11G11B10_FLOAT。
+            const bool sky_block_atlas =
+                image.dxgi_format == 26 && flags == 0x21003u && image.depth == 16 && image.mip_count == 1;
             const auto pixel_bytes = image.dxgi_format == 11 ? 8u
+                : sky_block_atlas                            ? 4u
                 : image.dxgi_format == 54                    ? 2u
                 : image.dxgi_format == 61                    ? 1u
                                                              : 0u;
@@ -227,7 +234,12 @@ namespace qcodex::asset_readers::ff24::native {
             const bool cloud_noise = image.dxgi_format == 98 && flags == 0x1001u;
             const bool hg_volume = image.dxgi_format == 80 && image.width == 64 && image.height == 64 &&
                 image.depth == 16 && image.mip_count == 1;
-            const bool compressed = cloud_noise || hg_volume;
+            const bool sky_svd_coefficients =
+                image.dxgi_format == 96 && flags == 0x1003u && image.depth == 8 && image.mip_count == 1;
+            // 压缩块图集与有符号系数体均按 Z 切片存储，块图集采用无符号 BC6H 和 16 层深度。
+            const bool sky_compressed_block_atlas =
+                image.dxgi_format == 95 && flags == 0x1003u && image.depth == 16 && image.mip_count == 1;
+            const bool compressed = cloud_noise || hg_volume || sky_svd_coefficients || sky_compressed_block_atlas;
             if ((flags & 0x10003804u) != 0x1000u || (!compressed && (!pixel_bytes || image.mip_count != 1)) ||
                 !image.depth || image.depth > 16384 || image.array_layers != 1 || !input.streams.empty()) {
                 failure = {"semantic_unknown", "FF24 native volume requires a verified resident mip layout"};
@@ -318,10 +330,16 @@ namespace qcodex::asset_readers::ff24::native {
             if (image.dimension == asset::ImageDimension::d3) {
                 return resident_volume(input, options, std::move(image), operation_output, operation_failure, cancel);
             }
+            std::uint32_t flags;
+            if (!u32(h, 20, flags, operation_failure)) {
+                return false;
+            }
             // 原水体遮罩、高度和流向数组均使用 0x2000 布局及各 mip 的独立行。
             const bool water_array = image.dimension == asset::ImageDimension::d2_array && image.array_layers > 0 &&
                 (image.dxgi_format == 56 || image.dxgi_format == 80 || image.dxgi_format == 83);
-            if (image.depth != 1 || (image.array_layers != 1 && !water_array)) {
+            const bool sky_svd_basis = image.dimension == asset::ImageDimension::d2_array && flags == 0x2003u &&
+                image.dxgi_format == 10 && image.array_layers == 6 && image.mip_count == 1;
+            if (image.depth != 1 || (image.array_layers != 1 && !water_array && !sky_svd_basis)) {
                 image.diagnostic = asset::DataDiagnostic{"semantic_unknown",
                     qcodex::localization::message(
                         "message.images.original_iw_ff24_image_reader_supports_only_2d_single_layer_textures")};
@@ -344,20 +362,20 @@ namespace qcodex::asset_readers::ff24::native {
             crypto::Sha256 hash = std::move(read_1);
             std::uint32_t selected = 0;
             std::vector<asset::ImageMip> mips;
-            std::uint32_t flags;
-            if (!u32(h, 20, flags, operation_failure)) {
-                return false;
-            }
             const auto stream_layout = flags & 0x10003800u;
-            // 已核验的原 BC5 驻留流向图，每层为一个连续的 16 B 块。
-            const bool resident_flow_blocks = water_array && image.dxgi_format == 83 && flags == 0x2003u &&
-                image.width == 4 && image.height == 4 && image.mip_count == 1 && size == 16u * image.array_layers;
-            if (water_array && !resident_flow_blocks && (!(flags & 4u) || stream_layout != 0x2000u)) {
+            // World 反射探针块实际引用的 BC6H 八面体图使用单层六级 mip，并保留原数组视图。
+            const bool streamed_probe_image = flags == 0x2004u && image.dxgi_format == 95 && image.array_layers == 1 &&
+                image.width == 256 && image.height == 256 && image.mip_count == 6;
+            // 原 4×4 驻留流向和水深数组均以 16 B 间距存储单块。
+            const bool resident_water_blocks = water_array && (image.dxgi_format == 83 || image.dxgi_format == 80) &&
+                flags == 0x2003u && image.width == 4 && image.height == 4 && image.mip_count == 1 &&
+                size == 16u * image.array_layers;
+            if (water_array && !resident_water_blocks && (!(flags & 4u) || stream_layout != 0x2000u)) {
                 operation_failure = {"semantic_unknown", "FF24 water image array has an unsupported layout"};
                 return false;
             }
             if (flags & 4) {
-                if (stream_layout != 0x800u && !water_array) {
+                if (stream_layout != 0x800u && !water_array && !streamed_probe_image) {
                     image.diagnostic = asset::DataDiagnostic{"semantic_unknown",
                         qcodex::localization::message(
                             "message.images.original_iw_ff24_streamed_image_layout_is_not_recovered")};
@@ -497,8 +515,34 @@ namespace qcodex::asset_readers::ff24::native {
                 }
 
                 selected = options.mip.value_or(0);
-                std::vector<asset::ImageMip> read_5;
-                if (!unpack(input.resident,
+                if (resident_water_blocks && image.dxgi_format == 80) {
+                    // BC4 的 8 B 是实际块，去除每层存储末尾的填充后上传。
+                    Bytes blocks;
+                    blocks.reserve(std::size_t(image.array_layers) * 8);
+                    for (std::size_t layer = 0; layer < image.array_layers; ++layer) {
+                        const auto block = ByteSpan(input.resident).subspan(layer * 16, 8);
+                        blocks.insert(blocks.end(), block.begin(), block.end());
+                    }
+                    mips.push_back({0, image.width, image.height, 1, image.array_layers, std::move(blocks)});
+                } else if (sky_svd_basis) {
+                    // World +0x658 的六层原基底逐层按 16 B 对齐，上传前只保留实际 RGBA16F 纹素。
+                    std::size_t plane_bytes;
+                    if (!extent(image.width, image.height, image.dxgi_format, plane_bytes, operation_failure)) {
+                        return false;
+                    }
+                    const auto plane_stride = (plane_bytes + 15) & ~std::size_t{15};
+                    if (input.resident.size() != plane_stride * image.array_layers) {
+                        operation_failure = {"invalid_content", "FF24 sky SVD basis has a different layer stride"};
+                        return false;
+                    }
+                    Bytes texels;
+                    texels.reserve(plane_bytes * image.array_layers);
+                    for (std::size_t layer = 0; layer < image.array_layers; ++layer) {
+                        const auto plane = ByteSpan(input.resident).subspan(layer * plane_stride, plane_bytes);
+                        texels.insert(texels.end(), plane.begin(), plane.end());
+                    }
+                    mips.push_back({0, image.width, image.height, 1, image.array_layers, std::move(texels)});
+                } else if (!unpack(input.resident,
                         image.width,
                         image.height,
                         1,
@@ -506,12 +550,11 @@ namespace qcodex::asset_readers::ff24::native {
                         image.mip_count,
                         0,
                         image.dxgi_format,
-                        read_5,
+                        mips,
                         operation_failure,
                         cancel)) {
                     return false;
                 }
-                mips = std::move(read_5);
             }
 
             std::erase_if(mips, [&](const auto &mip) {
@@ -566,6 +609,97 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
     } // namespace
+    bool read_partition_reflection_probe(const serialization::Memory &memory,
+        std::size_t row,
+        std::string resident_key,
+        const StreamReader &fetch,
+        asset::ImageData &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        constexpr std::uint32_t payload_bytes = 87360;
+        ByteSpan header, payload;
+        std::uint32_t flags, length;
+        if (!memory.bytes(row, 32, header, failure) || !u32(header, 12, flags, failure) ||
+            !u32(header, 16, length, failure)) {
+            return false;
+        }
+        if (length != payload_bytes) {
+            failure = {
+                "unsupported_layout", "FF24 partition probe does not declare a complete six-mip BC6H octahedron"};
+            return false;
+        }
+        asset::ImageData result;
+        StreamData stream;
+        Bytes resident;
+        if (flags & 0x80000000u) {
+            std::uint32_t resident_length;
+            if (!u32(header, 8, resident_length, failure)) {
+                return false;
+            }
+            if (resident_length != length) {
+                failure = {
+                    "invalid_content", "FF24 resident reflection probe length differs from its source declaration"};
+                return false;
+            }
+            std::optional<std::size_t> at;
+            if (!memory.resolve(row, length, at, failure)) {
+                return false;
+            }
+            if (!at) {
+                failure = {"missing_dependency", "FF24 partition reflection probe has no resident payload"};
+                return false;
+            }
+            resident.resize(length);
+            if (!memory.original_payload(*at, resident, failure)) {
+                return false;
+            }
+            payload = resident;
+            result.logical_key = std::move(resident_key);
+            result.source = "fastfile";
+        } else {
+            std::uint64_t key;
+            if (!u64(header, 8, key, failure)) {
+                return false;
+            }
+            if (!key) {
+                failure = {"missing_stream", "FF24 partition reflection probe has no stream key"};
+                return false;
+            }
+            if (!fetch(key, length, stream, failure)) {
+                return false;
+            }
+            result.logical_key = std::format("{:016x}", key);
+            result.source = std::move(stream.source);
+            payload = stream.bytes;
+        }
+        // 03b10bd0 物化驻留载荷。原分区两种来源的六级 256² BC6H 块均按从大到小存储。
+        result.internal_format = 45;
+        result.dxgi_format = formats[result.internal_format];
+        result.width = 256;
+        result.height = 256;
+        result.mip_count = 6;
+        result.dimension = asset::ImageDimension::d2_array;
+        result.selected_mip = 0;
+        std::vector<asset::ImageMip> mips;
+        if (!unpack(payload,
+                result.width,
+                result.height,
+                1,
+                1,
+                result.mip_count,
+                0,
+                result.dxgi_format,
+                mips,
+                failure,
+                stop) ||
+            !crypto::sha256(std::as_bytes(payload), result.source_sha256, failure, stop)) {
+            return false;
+        }
+        result.set_native_mips(std::move(mips));
+        output = std::move(result);
+        return true;
+    }
+
     bool image_input(const serialization::Memory &memory,
         std::size_t at,
         ImageInput &operation_output,

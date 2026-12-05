@@ -24,7 +24,7 @@ operation = "multiply"
 [data.layer_outputs]
 base_required = true
 tint_mask = true
-smoothness_remap = false
+smoothness_remap = true
 weights = "layers"
 emission = false
 later_emission = []

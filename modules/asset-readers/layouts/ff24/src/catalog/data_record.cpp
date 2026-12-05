@@ -3,10 +3,12 @@
 #include "sound.hpp"
 #include "types.hpp"
 #include "animation_data.hpp"
+#include "../native/images.hpp"
 #include "../native/physics_asset.hpp"
 #include "../native/physics_library.hpp"
 #include "../native/scriptstrings.hpp"
 #include "../native/sndasset.hpp"
+#include "../native/sun_shadow.hpp"
 #include "../native/serialization/rawfile.hpp"
 #include "../native/serialization/source_state.hpp"
 #include <qcodex/asset_readers/iw_fastfile/physics_asset_data.hpp>
@@ -2868,6 +2870,315 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return true;
         }
 
+        /** @brief 描述已核对原图类型的固定原生头，不读取纹理载荷。 */
+        std::string world_image_header_description(native::ByteSpan header) {
+            return std::format(", key={:016x}, flags=0x{:08x}, width={}, height={}, layers={}, format={}, mips={}",
+                data_word(header.first<8>()),
+                data_word(header.subspan(20, 4)),
+                data_word(header.subspan(32, 2)),
+                data_word(header.subspan(34, 2)),
+                data_word(header.subspan(38, 2)),
+                header[42],
+                header[44]);
+        }
+
+        /** @brief 报告原 Scene CB3 使用的天空间接光图像槽及原块图启用值。 */
+        bool world_ct_sky_declarations(const DataAccess &access,
+            std::size_t header,
+            native::ByteSpan wire,
+            asset::RecordData &record,
+            diagnostics::Failure &failure) {
+            constexpr std::uint32_t image_type = 21;
+            // 05721251–05721400 以 World 图像槽写入前向 space2 的 t13–t18。
+            constexpr std::array images{std::pair{0x640u, "CTSkyLightDetailMask"},
+                std::pair{0x648u, "CTSkyLightHeightMap"},
+                std::pair{0x650u, "CTSkyLightSVDCoefficient"},
+                std::pair{0x658u, "CTSkyLightSVDBasis"},
+                std::pair{0x7c8u, "CTSkyLightBlockIndirection"},
+                std::pair{0x7d0u, "CTSkyLightBlockAtlas"}};
+            for (const auto &[slot, name] : images) {
+                const auto token = data_word(wire.subspan(slot, 8));
+                std::optional<std::size_t> image;
+                diagnostics::Failure problem;
+                if (token &&
+                    !access.memory.resolve_asset(header + slot, image_type, types[image_type].size, image, problem)) {
+                    if (problem.code != "invalid_fastfile" && !asset::isolatable_content_error(problem.code)) {
+                        failure = std::move(problem);
+                        return false;
+                    }
+                    record.diagnostics.push_back({problem.code, problem.message});
+                }
+                auto value = std::format("source={}, token=0x{:016x}", name, token);
+                if (image) {
+                    native::ByteSpan fields;
+                    if (!access.bytes(*image, 0, types[image_type].size, fields, failure)) {
+                        return false;
+                    }
+                    value += world_image_header_description(fields);
+                    value += std::format(", depth={}", data_word(fields.subspan(36, 2)));
+                } else {
+                    value += token ? ", unresolved" : ", absent";
+                }
+                record.fields.push_back({slot, 8, "world_ct_sky_image_reference", std::move(value)});
+            }
+            const auto block_enable =
+                std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(0x740, 4))));
+            record.fields.push_back({0x740,
+                4,
+                "world_ct_sky_block_enable",
+                std::format("value={}, source_state={}", block_enable, block_enable > 0.f ? "enabled" : "disabled")});
+            return true;
+        }
+
+        /** @brief 按 World 声明的原顺序读取反射探针块中的图像引用和可用图像头。 */
+        bool world_reflection_probe_images(const DataAccess &access,
+            std::size_t header,
+            native::ByteSpan wire,
+            std::uint32_t count_slot,
+            std::uint32_t table_slot,
+            asset::RecordData &record,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr std::uint32_t image_type = 21, reference_size = 8;
+            const auto count = static_cast<std::uint32_t>(data_word(wire.subspan(count_slot, 4)));
+            const auto token = data_word(wire.subspan(table_slot, reference_size));
+            std::optional<std::size_t> table;
+            if (count && !access.resolve(header, table_slot, std::size_t{count} * reference_size, table, failure)) {
+                return false;
+            }
+            const auto state = table ? "bound" : count || token ? "unresolved" : "absent";
+            record.fields.push_back({table_slot,
+                reference_size,
+                "world_reflection_probe_image_table",
+                std::format("rows={}, token=0x{:016x}, {}", count, token, state)});
+            if (!table) {
+                return true;
+            }
+            native::ByteSpan refs;
+            if (!access.bytes(*table, 0, std::size_t{count} * reference_size, refs, failure)) {
+                return false;
+            }
+            for (std::uint32_t i = 0; i < count; ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto offset = std::size_t{i} * reference_size;
+                const auto image_token = data_word(refs.subspan(offset, reference_size));
+                std::optional<std::size_t> image;
+                diagnostics::Failure image_failure;
+                if (image_token &&
+                    !access.memory.resolve_asset(
+                        *table + offset, image_type, types[image_type].size, image, image_failure)) {
+                    if (image_failure.code != "invalid_fastfile" &&
+                        !asset::isolatable_content_error(image_failure.code)) {
+                        failure = std::move(image_failure);
+                        return false;
+                    }
+                    record.diagnostics.push_back({image_failure.code, image_failure.message});
+                }
+                auto value = std::format("table=0x{:03x}, index={}, token=0x{:016x}", table_slot, i, image_token);
+                if (image) {
+                    native::ByteSpan image_header;
+                    if (!access.bytes(*image, 0, types[image_type].size, image_header, failure)) {
+                        return false;
+                    }
+                    value += world_image_header_description(image_header);
+                } else {
+                    value += image_token ? ", unresolved" : ", absent";
+                }
+                record.fields.push_back(
+                    {table_slot, reference_size, "world_reflection_probe_image_reference", std::move(value)});
+            }
+            return true;
+        }
+
+        /** @brief 核验探针表的计数与指针，并借用同一 World 解析正文中的已绑定区间。 */
+        bool reflection_probe_rows(const DataAccess &access,
+            std::size_t header,
+            std::size_t pointer,
+            std::size_t count,
+            std::size_t stride,
+            std::optional<std::size_t> &table,
+            native::ByteSpan &rows,
+            diagnostics::Failure &failure) {
+            if (!count) {
+                return true;
+            }
+            if (!access.resolve(header, pointer, count * stride, table, failure)) {
+                return false;
+            }
+            if (!table) {
+                failure = {"missing_dependency", "FF24 reflection probe table has no bound source"};
+                return false;
+            }
+            return access.bytes(*table, 0, count * stride, rows, failure);
+        }
+
+        /** @brief 按原候选号报告紧随 World 的探针图像地址、常驻描述以及分区配对。 */
+        bool world_reflection_probe_routes(const DataAccess &access,
+            std::size_t header,
+            native::ByteSpan wire,
+            asset::RecordData &record,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr std::size_t probe_stride = 52, descriptor_stride = 244, route_stride = 16, pair_stride = 4;
+            const auto split_world = wire[0x810] != 0;
+            const auto probe_count = data_word(wire.subspan(0x814, 4));
+            const auto descriptor_count = data_word(wire.subspan(0x868, 4));
+            const auto route_count = data_word(wire.subspan(0x878, 4));
+            record.fields.push_back({0x810,
+                1,
+                "world_reflection_probe_source_mode",
+                std::format("partitioned={}, descriptors={}, candidate_routes={}",
+                    split_world,
+                    descriptor_count,
+                    route_count)});
+            std::optional<std::size_t> probes, descriptors, routes;
+            native::ByteSpan probe_rows, descriptor_rows, route_rows;
+            if (!reflection_probe_rows(access, header, 0x828, probe_count, probe_stride, probes, probe_rows, failure) ||
+                !reflection_probe_rows(access,
+                    header,
+                    0x870,
+                    descriptor_count,
+                    descriptor_stride,
+                    descriptors,
+                    descriptor_rows,
+                    failure) ||
+                !reflection_probe_rows(access, header, 0x880, route_count, route_stride, routes, route_rows, failure)) {
+                return false;
+            }
+            // 056a30da–056a3118 选择原探针 52 B 行，低 16 位用于图像号，分区槽取原字的高 12 位。
+            for (std::uint32_t index = 0; index < probe_count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto row = probe_rows.subspan(std::size_t{index} * probe_stride, probe_stride);
+                const auto address = static_cast<std::uint32_t>(data_word(row.subspan(0x30, 4)));
+                const auto zone = address >> 20;
+                record.fields.push_back({0x828,
+                    static_cast<std::uint32_t>(probe_stride),
+                    "world_reflection_probe_octahedron_address",
+                    std::format("probe={}, image={}, partition={}, address=0x{:08x}, multiplier_row={}",
+                        index,
+                        address & 0xffffu,
+                        split_world && zone != 0xfffu ? std::to_string(zone) : "world",
+                        address,
+                        data_word(row.subspan(0x2c, 2)))});
+            }
+            // 056a1fa1 和 056a10c8 用候选号选常驻 244 B 描述，再从 +0x20 取所属探针。
+            for (std::uint32_t index = 0; index < descriptor_count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto row = descriptor_rows.subspan(std::size_t{index} * descriptor_stride, descriptor_stride);
+                const auto half_extent_x =
+                    std::bit_cast<float>(static_cast<std::uint32_t>(data_word(row.subspan(0x64, 4))));
+                record.fields.push_back({0x870,
+                    static_cast<std::uint32_t>(descriptor_stride),
+                    "world_reflection_probe_descriptor",
+                    std::format("descriptor={}, probe={}, priority={}, flags=0x{:02x}, candidate={}",
+                        index,
+                        data_word(row.subspan(0x20, 2)),
+                        row[0x22],
+                        row[0x23],
+                        (row[0x23] & 0xa0u) == 0 && half_extent_x > 0.f)});
+            }
+            // 056a15de–056a162c 从每个 16 B 候选首个配对取得分区与分区内描述号。
+            for (std::uint32_t index = 0; index < route_count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto offset = std::size_t{index} * route_stride;
+                const auto count = data_word(route_rows.subspan(offset, 2));
+                std::optional<std::size_t> pairs;
+                native::ByteSpan entries;
+                if (!reflection_probe_rows(access, *routes + offset, 8, count, pair_stride, pairs, entries, failure)) {
+                    return false;
+                }
+                auto value = std::format("candidate={}, pairs={}", index, count);
+                if (count) {
+                    value += std::format(", first_partition={}, first_descriptor={}",
+                        data_word(entries.first(2)),
+                        data_word(entries.subspan(2, 2)));
+                }
+                record.fields.push_back({0x880,
+                    static_cast<std::uint32_t>(route_stride),
+                    "world_reflection_probe_candidate_route",
+                    std::move(value)});
+            }
+            return true;
+        }
+
+        /** @brief 核对分区的原探针描述、候选号表和反射图像载荷描述。 */
+        bool zone_reflection_probe_declarations(const DataAccess &access,
+            std::size_t zone,
+            asset::RecordData &record,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::optional<std::size_t> header;
+            if (!access.resolve(zone, 0x88, 32, header, failure)) {
+                return false;
+            }
+            if (!header) {
+                record.fields.push_back({0x88, 8, "zone_reflection_probe_source", "absent"});
+                return true;
+            }
+            native::ByteSpan source;
+            if (!access.bytes(*header, 0, 32, source, failure)) {
+                return false;
+            }
+            const auto count = data_word(source.first(2));
+            const auto image_count = data_word(source.subspan(4, 4));
+            record.fields.push_back({0x88,
+                8,
+                "zone_reflection_probe_source",
+                std::format("descriptors={}, images={}", count, image_count)});
+            std::optional<std::size_t> ids, descriptors, images;
+            native::ByteSpan id_rows, descriptor_rows, image_rows;
+            // 056a3c30–056a3c42 读取 +0x08 的候选号；056a3c7b 和 056a3118 分别消费 +0x10 和 +0x18。
+            if (!reflection_probe_rows(access, *header, 8, count, 2, ids, id_rows, failure) ||
+                !reflection_probe_rows(access, *header, 16, count, 244, descriptors, descriptor_rows, failure) ||
+                !reflection_probe_rows(access, *header, 24, image_count, 32, images, image_rows, failure)) {
+                return false;
+            }
+            for (std::size_t index = 0; index < image_count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto row = image_rows.subspan(index * 32, 32);
+                const auto length = data_word(row.subspan(16, 4));
+                const auto flags = data_word(row.subspan(12, 4));
+                if (flags & 0x80000000u) {
+                    asset::ImageData image;
+                    diagnostics::Failure problem;
+                    if (native::read_partition_reflection_probe(
+                            access.memory, *images + index * 32, {}, {}, image, problem, stop)) {
+                        record.fields.push_back({0x88,
+                            8,
+                            "zone_reflection_probe_image",
+                            std::format("slot={}, resident, bytes={}, sha256={}", index, length, image.source_sha256)});
+                    } else if (asset::isolatable_content_error(problem.code)) {
+                        record.diagnostics.push_back({problem.code, problem.message});
+                    } else {
+                        failure = std::move(problem);
+                        return false;
+                    }
+                } else {
+                    const auto key = data_word(row.subspan(8, 8));
+                    record.fields.push_back({0x88,
+                        8,
+                        "zone_reflection_probe_image",
+                        std::format("slot={}, stream_key=0x{:016x}, bytes={}", index, key, length)});
+                }
+            }
+            return true;
+        }
+
         /** @brief 读取原 World 的内联及按原选择器分行的环境回退探针。 */
         bool world_fallback_probe_declarations(const DataAccess &access,
             std::size_t header,
@@ -3153,6 +3464,252 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return true;
         }
 
+        /** @brief 核验 FF24 World 或分区头声明的阴影字节范围，无需物化载荷。 */
+        bool open_compressed_sun_shadow(const DataAccess &access,
+            std::size_t header,
+            std::size_t slot,
+            std::uint32_t byte_count,
+            decltype(asset::DataEncoding::read_page) &read,
+            diagnostics::Failure &failure) {
+            std::optional<std::size_t> payload;
+            if (!access.resolve(header, slot, byte_count, payload, failure)) {
+                return false;
+            }
+            if (!payload) {
+                failure = {"missing_dependency", "FF24 compressed sun shadow byte stream is absent"};
+                return false;
+            }
+            return access.open_original(*payload, byte_count, read, failure);
+        }
+
+        /** @brief 还原 05f597a0 生成的原地图单位到阴影 UV 和轴向深度的三行仿射变换。 */
+        bool world_compressed_sun_shadow_projection(native::ByteSpan header,
+            std::uint32_t header_offset,
+            asset::RecordData &record,
+            diagnostics::Failure &failure) {
+            std::array<std::array<float, 4>, 3> projection;
+            float span;
+            if (!native::sun_shadow_projection(header, projection, span, failure)) {
+                return false;
+            }
+            const auto &[u, v, depth] = projection;
+            record.fields.push_back({header_offset + 0x34,
+                0x20,
+                "world_compressed_sun_shadow_projection",
+                std::format("u=[{},{},{},{}], v=[{},{},{},{}], depth=[{},{},{},0], span={}",
+                    u[0],
+                    u[1],
+                    u[2],
+                    u[3],
+                    v[0],
+                    v[1],
+                    v[2],
+                    v[3],
+                    depth[0],
+                    depth[1],
+                    depth[2],
+                    span)});
+            return true;
+        }
+
+        /** @brief 依原 cs_update_msm_prepassed 的索引解读静态阴影根表及其可访问的树头。 */
+        bool world_compressed_sun_shadow_forest(const decltype(asset::DataEncoding::read_page) &read,
+            std::uint32_t byte_count,
+            asset::RecordData &record,
+            diagnostics::Failure &failure) {
+            constexpr auto root_offset = 32u;
+            if (byte_count < root_offset) {
+                failure = {"invalid_content", "FF24 compressed sun shadow is shorter than its root table header"};
+                return false;
+            }
+            std::array<std::uint8_t, root_offset> header;
+            if (!read(0, header, failure)) {
+                return false;
+            }
+            const native::ByteSpan wire{header};
+            const auto extent = data_word(wire.subspan(4, 4)) & 0x1fffffffu;
+            const auto inverse_extent = std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(8, 4))));
+            const auto depth_high = std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(20, 4))));
+            const auto inverse_depth_span =
+                std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(24, 4))));
+            const auto grid_bits = data_word(wire.subspan(12, 4));
+            const auto tile_width = 1ull << (grid_bits & 31u);
+            const auto row_stride = 1ull << ((grid_bits >> 16) & 31u);
+            const auto tile_count = (extent + tile_width - 1) / tile_width;
+            const auto lane_stride = 1ull << (data_word(wire.subspan(16, 4)) & 31u);
+            const auto lane_count = std::min(lane_stride, 4ull);
+            const auto available_entries = (byte_count - root_offset) / 4;
+            if (tile_count == 0 || tile_count > row_stride ||
+                row_stride * (tile_count - 1) + tile_count > available_entries / lane_stride) {
+                failure = {"invalid_content", "FF24 compressed sun shadow root table exceeds its original byte range"};
+                return false;
+            }
+            std::size_t empty = 0;
+            std::size_t constants = 0;
+            std::size_t trees = 0;
+            std::array<std::uint8_t, 4096> page;
+            std::uint64_t cached_begin = available_entries;
+            std::uint64_t cached_end = available_entries;
+            for (std::uint64_t y = 0; y < tile_count; ++y) {
+                for (std::uint64_t x = 0; x < tile_count; ++x) {
+                    const auto index = (y * row_stride + x) * lane_stride;
+                    for (std::uint64_t lane = 0; lane < lane_count; ++lane) {
+                        const auto entry = index + lane;
+                        if (entry < cached_begin || entry >= cached_end) {
+                            cached_begin = entry;
+                            const auto count = std::min<std::uint64_t>(page.size() / 4, available_entries - entry);
+                            cached_end = entry + count;
+                            if (!read(root_offset + entry * 4, std::span{page}.first(count * 4), failure)) {
+                                return false;
+                            }
+                        }
+                        const auto word = data_word(native::ByteSpan{page}.subspan((entry - cached_begin) * 4, 4));
+                        if (word & 0x80000000u) {
+                            const auto offset = word & 0x3fffffffu;
+                            if (offset > byte_count || byte_count - offset < root_offset) {
+                                failure = {"invalid_content", "FF24 compressed sun shadow tree points outside its original buffer"};
+                                return false;
+                            }
+                            ++trees;
+                        } else if (word) {
+                            ++constants;
+                        } else {
+                            ++empty;
+                        }
+                    }
+                }
+            }
+            record.fields.push_back({0,
+                root_offset,
+                "world_compressed_sun_shadow_forest",
+                std::format("extent={}, tile_width={}, row_stride={}, lanes={}, empty={}, constants={}, trees={}",
+                    extent,
+                    tile_width,
+                    row_stride,
+                    lane_count,
+                    empty,
+                    constants,
+                    trees)});
+            // 原 cs_update_msm_prepassed %28、%741 分别取归一化采样间距和 World 深度范围。
+            record.fields.push_back(
+                {8, 4, "world_compressed_sun_shadow_moment_texel_size", std::format("inverse_extent={}", inverse_extent)});
+            record.fields.push_back({20,
+                8,
+                "world_compressed_sun_shadow_moment_depth_range",
+                std::format("depth_high={}, inverse_depth_span={}", depth_high, inverse_depth_span)});
+            return true;
+        }
+
+        /** @brief 展示 036fcfe0 发布的分区静态日光阴影来源。 */
+        bool world_zone_compressed_sun_shadow(const DataAccess &access,
+            std::size_t zone,
+            asset::RecordData &record,
+            diagnostics::Failure &failure) {
+            std::optional<native::SunShadowZone> shadow;
+            if (!native::read_sun_shadow_zone(access.memory, zone, shadow, failure)) {
+                return false;
+            }
+            const auto state = !shadow ? "absent" : !shadow->declared_bytes ? "declared_empty" :
+                std::format("present, declared_bytes={}", shadow->declared_bytes);
+            record.fields.push_back({0x98, 8, "zone_compressed_sun_shadow", state});
+            if (shadow) {
+                for (std::size_t row = 0; row < shadow->roots.size(); ++row) {
+                    const auto &root = shadow->roots[row];
+                    record.fields.push_back({static_cast<std::uint32_t>(row * 4),
+                        4,
+                        "zone_compressed_sun_shadow_root",
+                        std::format("root={}, streaming_key={}, candidate_kind={}, tree_offset={}, "
+                                    "tree_bytes={}, extent={}, encoding={}",
+                            root.index,
+                            shadow->streaming_key,
+                            shadow->candidate,
+                            root.offset,
+                            root.size,
+                            root.extent,
+                            root.encoding)});
+                }
+            }
+            return true;
+        }
+
+        /** @brief 核对普通记录的内联分区在原恒启用组语义中能替换的 World 根项。 */
+        bool world_compressed_sun_shadow_streaming(const DataAccess &access,
+            std::size_t world,
+            native::ByteSpan header,
+            const decltype(asset::DataEncoding::read_page) &read,
+            asset::RecordData &record,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            if (!(header[0x4764] & 2u)) {
+                return true;
+            }
+            const auto count = static_cast<std::uint32_t>(data_word(header.subspan(5660, 4)));
+            if (count > 1536) {
+                failure = {"invalid_content", "FF24 sun shadow partition count exceeds the World table"};
+                return false;
+            }
+            std::vector<native::SunShadowZone> zones;
+            std::size_t external = 0, deferred = 0;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::optional<std::size_t> zone;
+                if (!access.memory.resolve_asset(world + 5664 + i * 8, 51, 376, zone, failure)) {
+                    return false;
+                }
+                if (!zone) {
+                    continue;
+                }
+                native::ByteSpan name;
+                if (!access.bytes(*zone, 0, 8, name, failure)) {
+                    return false;
+                }
+                if (data_word(name) >> 63) {
+                    ++external;
+                    continue;
+                }
+                std::optional<native::SunShadowZone> shadow;
+                if (!native::read_sun_shadow_zone(access.memory, *zone, shadow, failure)) {
+                    return false;
+                }
+                if (!shadow || shadow->roots.empty()) {
+                    continue;
+                }
+                if (shadow->unconditionally_active()) {
+                    zones.push_back(std::move(*shadow));
+                } else {
+                    ++deferred;
+                }
+            }
+            std::array<std::uint8_t, 32> buffer;
+            if (!read(0, buffer, failure)) {
+                return false;
+            }
+            const native::ByteSpan wire{buffer};
+            const auto extent = data_word(wire.subspan(4, 4)) & 0x1fffffffu;
+            const auto grid = data_word(wire.subspan(12, 4));
+            const auto tile_width = 1ull << (grid & 31u);
+            const auto row_stride = 1ull << ((grid >> 16) & 31u);
+            const auto height = (extent + tile_width - 1) / tile_width;
+            const auto lanes = std::min(4u, 1u << (data_word(wire.subspan(16, 4)) & 31u));
+            std::vector<native::SunShadowStreamRoot> selected;
+            const auto last_row = static_cast<std::uint32_t>(row_stride * (height - 1) + height);
+            if (!native::select_sun_shadow_stream_roots(zones, last_row, lanes, selected, failure)) {
+                return false;
+            }
+            record.fields.push_back({5660,
+                4,
+                "world_compressed_sun_shadow_streaming",
+                std::format("inline_active_partitions={}, external_partitions={}, conditional_partitions={}, roots={}",
+                    zones.size(),
+                    external,
+                    deferred,
+                    selected.size())});
+            return true;
+        }
+
         /** @brief 依据 FF24 ComMap 原头中的两组灯表和共同 ID 表汇总源布局。 */
         bool common_map_light_declarations(const DataAccess &access,
             std::size_t header,
@@ -3238,6 +3795,39 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     4,
                     "world_projected_weather_depth_count",
                     std::to_string(data_word(native::ByteSpan{wire}.subspan(0x8a8, 4)))});
+                // 0550718d 将 World 的内联头交给 036fbeb0，后者以首字为字节数上传 +0x10 指定的载荷。
+                constexpr auto shadow_header = 0x4710u;
+                constexpr auto shadow_flags = shadow_header + 0x54;
+                // 036fbef0 先检查第 0 位，再检查载荷长度及运行时上传句柄。
+                result.record.fields.push_back({shadow_flags,
+                    1,
+                    "world_compressed_sun_shadow_declared_enabled",
+                    (wire[shadow_flags] & 1u) != 0 ? "true" : "false"});
+                const auto shadow_size =
+                    static_cast<std::uint32_t>(data_word(native::ByteSpan{wire}.subspan(shadow_header, 4)));
+                std::string shadow_state = "declared_empty";
+                if (shadow_size != 0) {
+                    diagnostics::Failure shadow_failure;
+                    decltype(asset::DataEncoding::read_page) read;
+                    const auto bound =
+                        open_compressed_sun_shadow(access, header + shadow_header, 0x10, shadow_size, read, shadow_failure);
+                    shadow_state = bound ? std::format("present, declared_bytes={}", shadow_size) : "unresolved";
+                    if (!bound || !world_compressed_sun_shadow_forest(read, shadow_size, result.record, shadow_failure) ||
+                        !world_compressed_sun_shadow_projection(native::ByteSpan{wire}.subspan(shadow_header, 112),
+                            shadow_header,
+                            result.record,
+                            shadow_failure) ||
+                        !world_compressed_sun_shadow_streaming(
+                            access, header, wire, read, result.record, shadow_failure, stop)) {
+                        if (!asset::isolatable_content_error(shadow_failure.code)) {
+                            failure = std::move(shadow_failure);
+                            return false;
+                        }
+                        result.record.diagnostics.push_back({shadow_failure.code, shadow_failure.message});
+                    }
+                }
+                result.record.fields.push_back(
+                    {shadow_header, 4, "world_compressed_sun_shadow", std::move(shadow_state)});
                 diagnostics::Failure partition_failure;
                 if (!world_partition_declarations(access, header, wire, result.record, partition_failure, stop)) {
                     if (!asset::isolatable_content_error(partition_failure.code)) {
@@ -3254,6 +3844,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     result.record.diagnostics.push_back({water_failure.code, water_failure.message});
                 }
+                if (!world_ct_sky_declarations(access, header, wire, result.record, failure)) {
+                    return false;
+                }
                 diagnostics::Failure probe_failure;
                 if (!world_reflection_probe_declarations(access, header, wire, result.record, probe_failure)) {
                     if (!asset::isolatable_content_error(probe_failure.code)) {
@@ -3261,6 +3854,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     result.record.diagnostics.push_back({probe_failure.code, probe_failure.message});
+                }
+                // 03aedc85 和 03aedda2 沿同一反射探针块读取两组类型 21 引用。
+                constexpr std::array probe_image_tables{std::pair{0x818u, 0x820u}, std::pair{0x858u, 0x860u}};
+                for (const auto &[count_slot, table_slot] : probe_image_tables) {
+                    diagnostics::Failure image_failure;
+                    if (world_reflection_probe_images(
+                            access, header, wire, count_slot, table_slot, result.record, image_failure, stop)) {
+                        continue;
+                    }
+                    if (image_failure.code != "invalid_fastfile" &&
+                        !asset::isolatable_content_error(image_failure.code)) {
+                        failure = std::move(image_failure);
+                        return false;
+                    }
+                    result.record.diagnostics.push_back({image_failure.code, image_failure.message});
+                }
+                diagnostics::Failure route_failure;
+                if (!world_reflection_probe_routes(access, header, wire, result.record, route_failure, stop)) {
+                    if (!asset::isolatable_content_error(route_failure.code)) {
+                        failure = std::move(route_failure);
+                        return false;
+                    }
+                    result.record.diagnostics.push_back({route_failure.code, route_failure.message});
                 }
                 diagnostics::Failure fallback_failure;
                 if (!world_fallback_probe_declarations(access, header, wire, result.record, fallback_failure, stop)) {
@@ -3289,8 +3905,28 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     result.record.diagnostics.push_back({light_failure.code, light_failure.message});
                 }
             } else if (selected.kind == 51) {
+                diagnostics::Failure probe_failure;
+                if (!zone_reflection_probe_declarations(access, header, result.record, probe_failure, stop)) {
+                    if (!asset::isolatable_content_error(probe_failure.code)) {
+                        failure = std::move(probe_failure);
+                        return false;
+                    }
+                    result.record.diagnostics.push_back({probe_failure.code, probe_failure.message});
+                }
                 if (!world_zone_environment_declarations(access, header, result.record, failure)) {
                     return false;
+                }
+                const auto shadow_field_index = result.record.fields.size();
+                diagnostics::Failure shadow_failure;
+                if (!world_zone_compressed_sun_shadow(access, header, result.record, shadow_failure)) {
+                    if (!asset::isolatable_content_error(shadow_failure.code)) {
+                        failure = std::move(shadow_failure);
+                        return false;
+                    }
+                    if (result.record.fields.size() == shadow_field_index) {
+                        result.record.fields.push_back({0x98, 8, "zone_compressed_sun_shadow", "unresolved"});
+                    }
+                    result.record.diagnostics.push_back({shadow_failure.code, shadow_failure.message});
                 }
                 diagnostics::Failure grid_failure;
                 if (!world_zone_neural_light_grid(access, header, result.record, grid_failure, stop)) {

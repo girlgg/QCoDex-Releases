@@ -9,10 +9,17 @@
     "blend": "masked",
     "alpha_cutoff": 0.5,
     "source": "hair_card_color.hlsl",
+    "vertex_entry": "hair_card_vertex",
+    "libs": ["placed_tangent_basis"],
     "param": [
       {"name": "first_color", "type": "vec3f", "default": [0, 0, 0]},
       {"name": "second_color", "type": "vec3f", "default": [0, 0, 0]},
-      {"name": "coverage_multiplier", "type": "f32", "default": 1}
+      {"name": "coverage_multiplier", "type": "f32", "default": 1},
+      {"name": "sky_fade", "type": "f32", "default": 1},
+      {"name": "primary_strand_light", "type": "u32", "default": 0},
+      {"name": "strand_shift", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "third_color", "type": "vec3f", "default": [0, 0, 0]},
+      {"name": "third_color_cutoff", "type": "f32", "default": 2}
     ],
     "texture": [
       {
@@ -21,7 +28,9 @@
         "view": "native",
         "default": [0, 0, 0, 0],
         "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}
-      }
+      },
+      {"name": "strand_direction", "required": false, "view": "native", "default": [0.5, 0.5, 0, 1],
+        "sampler": {"address_u": "repeat", "address_v": "repeat", "address_w": "repeat", "filter": "linear"}}
     ]
   }
 }

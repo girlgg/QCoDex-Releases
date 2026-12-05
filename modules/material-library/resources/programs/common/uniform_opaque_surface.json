@@ -1,0 +1,18 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.uniform_opaque_surface",
+    "version": 1,
+    "name": "Uniform opaque surface",
+    "description": "Opaque surface with authored uniform color, smoothness and geometric normal",
+    "shading_model": "standard",
+    "blend": "opaque",
+    "deferred_surface": true,
+    "source": "uniform_opaque_surface.hlsl",
+    "ray_surface": false,
+    "param": [
+      {"name": "color", "type": "vec3f", "default": [0, 0, 0], "required": true},
+      {"name": "smoothness", "type": "f32", "default": 0.5, "required": true}
+    ]
+  }
+}

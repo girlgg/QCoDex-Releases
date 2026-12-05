@@ -36,7 +36,7 @@ side_film = false
 side_extra = false
 execution_presence = "unconsumed"
 instance_overrides = true
-ready_response = "unconsumed"
+ready_response = true
 weight_input = "authored"
 thresholded_weight_mask = true
 height_multiply = false
@@ -280,6 +280,10 @@ operand = "surface"
 scope = "layers"
 
 [[data.local_operands]]
+operand = "transmission_log"
+scope = "base"
+
+[[data.local_operands]]
 operand = "side_colour"
 scope = "layers"
 
@@ -350,11 +354,22 @@ array_layers = 1
 required = true
 when = {resource=107,word=0,bits_any=0x0007C000}
 
+[[data.local_images]]
+slot = "l0_transmission"
+resource = 77
+layer = 0
+role = "ready"
+view = "native"
+dimension = "d2"
+array_layers = 1
+required = true
+when = {resource=85,word=0,bits_any=0x2000}
+
 [[data.globals]]
 slot = "native_brdf_energy"
 resource = 35
 source_profile = "code_images_35"
-shader_keys = ["1d9a68cfd7b3281a"]
+shader_keys = ["1d9a68cfd7b3281a", "0fd96222d5ee4c6a", "4ec85bf7745a6e89"]
 view = "linear"
 required = true
 
@@ -419,3 +434,7 @@ technique = 0
 [[data.passes.alternatives]]
 ps = "79f37ffbfb6dd46a"
 vs = "7e152978234907db"
+
+[[data.passes.alternatives]]
+ps = "7d64ce998c3d7e6a"
+vs = "715de7d6072a43d2"

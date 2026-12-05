@@ -40,5 +40,12 @@ MaterialAttributes evaluate_material(Surface surface) {
     result.roughness = 1.0 - saturate(4.0 * color.a * detail.r * detail.g);
     result.occlusion = saturate(normal_ao.b);
     result.opacity = 1.0;
+    if (params.metalness_from_alpha != 0u) {
+        // The original deferred pass reads target 2.G as metalness, with dielectric reflectance squared.
+        const float metalness = saturate(normal_ao.a);
+        result.diffuse = color.rgb * (1.0 - metalness);
+        result.f0 = lerp(0.04.xxx, color.rgb, metalness);
+        result.occlusion = 1.0;
+    }
     return result;
 }

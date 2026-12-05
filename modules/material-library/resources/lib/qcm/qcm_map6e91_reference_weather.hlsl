@@ -1,18 +1,3 @@
-float3 qcm_map6e91_surface_weather(float3 colour, float reflectance, float smoothness,
-    float2 authored, uint surface_type, float base_wetness) {
-    float response = authored.y;
-    if (response < 0.0) {
-        const float fallback = surface_type >= 1u && surface_type <= 10u ? 1.0 : 0.0;
-        const float surface_preference = authored.x >= 0.0 ? authored.x : fallback;
-        const float surface_smoothness = lerp(saturate(smoothness), 1.0, surface_preference);
-        const float range = saturate((reflectance - 0.1) * 10.0);
-        const float reflectance_fade = range * range * (3.0 - 2.0 * range);
-        response = saturate((asfloat(0x3f19999au) - surface_smoothness) * asfloat(0x40555555u)) * (1.0 - reflectance_fade);
-    }
-    const float3 wet = saturate(colour * (asfloat(0x3f515c31u) * colour + asfloat(0x3e40efddu)) + asfloat(0x3c887301u));
-    return lerp(colour, wet, base_wetness * response);
-}
-
 /** @brief Source68 雨滴法线的局部预览，使用所选原天气行、源空间坡度和原距离衰减。
  * @note 该分支以原基底湿度计算局部偏移。游戏的积水混合和动态天气遮挡有独立输入。
  */
@@ -120,8 +105,8 @@ void qcm_map6e91_apply_weather(Surface s, inout SurfaceLitAttributes material) {
         // PS6e91 %5082 使用已与 F0 分离的漫反射。只把静态湿度作用到这一分量。
         const float3 diffuse = surface_lit_diffuse(material);
         const uint surface_type = (params.prefix.w >> 12u) & 15u;
-        const float3 wet_diffuse = qcm_map6e91_surface_weather(diffuse, material.reflectance, material.smoothness,
-            weather.xy, surface_type, weather.z);
+        const float3 wet_diffuse = qcm_map_wet_diffuse(diffuse, material.reflectance, material.smoothness,
+            weather.xy, surface_type >= 1u && surface_type <= 10u, weather.z);
         material.diffuse_override = float4(wet_diffuse, 1.0);
         material.normal = qcm_map6e91_surface_rain(s, material.normal, surface_type);
         material.normal = qcm_map6e91_global_wind_normal(s, material.normal, surface_type);

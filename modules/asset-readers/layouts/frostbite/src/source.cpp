@@ -5,6 +5,7 @@
 #include <qcodex/io/error.hpp>
 #include <qcodex/sources/resource_service.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/localization/message.hpp>
 #include <algorithm>
 #include <array>
 
@@ -28,6 +29,7 @@ namespace qcodex::asset_readers::frostbite {
             return {texture_type,
                 std::string(texture_asset_type),
                 std::string(texture_array_asset_type),
+                std::string(reflection_volume_texture_asset_type),
                 atlas_texture_type,
                 std::string(atlas_texture_asset_type),
                 ies_resource_type,
@@ -153,6 +155,14 @@ namespace qcodex::asset_readers::frostbite {
                         "b5d3ac1cade0b933f8e93b03ab3a6347",
                         "TextureArrayAsset",
                         "TextureArrayAsset"},
+                    {std::string(reflection_volume_texture_asset_type),
+                        "e834cfc0ad96fc31d1aacd5e7775ebe4",
+                        {},
+                        "Reflection volume texture"},
+                    {std::string(reflection_volume_data_asset_type),
+                        "d8f5b676ba99d1e84819bef2845be659",
+                        {},
+                        "Reflection volume data"},
                     {newwave_type, "b2c465f6", "NewWave", "NewWave"},
                     {depot_type, "73312045", "ShaderBlockDepot", "ShaderBlockDepot"},
                     {std::string(skeleton_asset_type),
@@ -172,12 +182,59 @@ namespace qcodex::asset_readers::frostbite {
                         "EnlightenDataAsset",
                         "Enlighten data"},
                     {enlighten_database_type, "70c5cb3e", "EnlightenDatabase", "Enlighten database"},
+                    {std::string(render_exported_settings_type),
+                        "276227182767b56f608d1ec3e90a55ca",
+                        {},
+                        "RendExportedSettings"},
                     {std::string(character_asset_type), "ec805a46deac2af46bef54304db880fd", "Character", "Character"},
                     {std::string(equipment_asset_type), "1ca878a81442c94976044edd06b9ed86", "Equipment", "Equipment"},
                     {std::string(vehicle_blueprint_type),
                         "88a0c7301d85d88a8e017d438f60302e",
                         "VehicleBlueprint",
                         "VehicleBlueprint"},
+                    {std::string(vehicle_model_definition_type),
+                        "eb8a8ed2b9016705dd720bed201f5a9a",
+                        {},
+                        "Vehicle model definition"},
+                    {std::string(vehicle_physics_asset_type),
+                        "b76c36a59d5fb15381e91742f577b041",
+                        {},
+                        "Vehicle physics asset"},
+                    {std::string(vehicle_presentation_proxy_type),
+                        "b31f683888229c58c6298d5d1153932b",
+                        {},
+                        "Vehicle presentation proxy"},
+                    {std::string(presentation_expression_type),
+                        "0289d1c78928a45489e2d30978a602a2",
+                        {},
+                        "Presentation expression"},
+                    {std::string(vehicle_motion_machine_type),
+                        "6990d92ba4dba5b01e90ef5b16d591ba",
+                        {},
+                        "Vehicle motion machine"},
+                    {std::string(vehicle_motion_controller_type),
+                        "26438cefe3c938c7df28a8e44be5484a",
+                        {},
+                        "Vehicle simulation controller"},
+                    {std::string(simulation_expression_type),
+                        "e52f2c6968be6a6ba6ab0bcbd19fd6d9",
+                        {},
+                        "Simulation expression"},
+                    {std::string(expression_program_type),
+                        "7dd4cc89",
+                        "SerializedExpressionNodeGraph",
+                        "Expression graph"},
+                    {std::string(shader_parameter_collection_type),
+                        "6a83dc8d6879b5c1ff56e7edc9f1f508",
+                        {},
+                        "Shader parameter collection"},
+                    {std::string(vehicle_model_slot_type),
+                        "bae6994ffb132ece40717bf784ce1f77",
+                        {},
+                        "Vehicle model slot"},
+                    {object_variation_type, "235f2a9c2c2819d359772c072bc47082", {}, "ObjectVariation"},
+                    {mesh_variation_database_type,
+                        "2efc3d4a4a26ebf0dc11859c3bc1f373", {}, "MeshVariationDatabase"},
                     {world_type, "f41c06cbfa33d81c914158775a0185ef", "LevelData", "LevelData"},
                     {prefab_type, "134919fc829d1166507c3345a01b1a05", "ObjectBlueprint", "ObjectBlueprint"},
                     {layer_type, "ad30f93dd314013eddab1a00db057512", "LayerAsset", "LayerAsset"},
@@ -205,7 +262,13 @@ namespace qcodex::asset_readers::frostbite {
                         {DomainClass::wired},
                         "qcodex.preview.input.data"},
                     {"enlighten",
-                        {std::string(enlighten_asset_type), enlighten_database_type},
+                        {std::string(enlighten_asset_type),
+                            enlighten_database_type,
+                            std::string(render_exported_settings_type)},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
+                    {"reflection_volume",
+                        {std::string(reflection_volume_data_asset_type)},
                         {DomainClass::wired},
                         "qcodex.preview.input.data"},
                     {"map",
@@ -225,6 +288,30 @@ namespace qcodex::asset_readers::frostbite {
                         {DomainClass::wired},
                         "qcodex.preview.input.scene",
                         "Authored vehicle body and appearance reference"},
+                    {"vehicle_material_data",
+                        {std::string(shader_parameter_collection_type), std::string(vehicle_model_slot_type)},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
+                    {"vehicle_model_data",
+                        {std::string(vehicle_model_definition_type), std::string(vehicle_physics_asset_type)},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
+                    {"vehicle_presentation_data",
+                        {std::string(vehicle_presentation_proxy_type),
+                            std::string(presentation_expression_type),
+                            std::string(expression_program_type)},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
+                    {"vehicle_simulation_data",
+                        {std::string(vehicle_motion_machine_type),
+                            std::string(vehicle_motion_controller_type),
+                            std::string(simulation_expression_type)},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
+                    {"variation_data",
+                        {object_variation_type, mesh_variation_database_type},
+                        {DomainClass::wired},
+                        "qcodex.preview.input.data"},
                     {"material",
                         {depot_type},
                         {DomainClass::wired},
@@ -343,10 +430,19 @@ namespace qcodex::asset_readers::frostbite {
                 return unsupported(operation_failure);
             }
             bool record_available(const AssetRef &ref) const override {
+                return specialized_record(ref) || rfl2_record_type(ref.type_id);
+            }
+            bool specialized_record(const AssetRef &ref) const {
                 return model_type(ref.type_id) || image_type(ref.type_id) || audio_available(ref) ||
                     scene_available(ref) || ref.type_id == depot_type || ref.type_id == skeleton_asset_type ||
                     ref.type_id == model_bundle_type || ref.type_id == aftermath_asset_type ||
-                    ref.type_id == enlighten_asset_type || ref.type_id == enlighten_database_type;
+                    ref.type_id == enlighten_asset_type || ref.type_id == enlighten_database_type ||
+                    ref.type_id == reflection_volume_data_asset_type || ref.type_id == render_exported_settings_type ||
+                    ref.type_id == shader_parameter_collection_type || ref.type_id == vehicle_model_slot_type ||
+                    ref.type_id == vehicle_model_definition_type || ref.type_id == vehicle_physics_asset_type ||
+                    ref.type_id == vehicle_presentation_proxy_type || ref.type_id == presentation_expression_type ||
+                    ref.type_id == expression_program_type || ref.type_id == vehicle_motion_machine_type ||
+                    ref.type_id == vehicle_motion_controller_type || ref.type_id == simulation_expression_type;
             }
             bool record(const source::SourceContext &context,
                 const AssetRef &ref,
@@ -358,7 +454,7 @@ namespace qcodex::asset_readers::frostbite {
                     return unsupported(operation_failure);
                 }
                 ContentRead read(context, references, stop);
-                return read_record(read, ref, operation_output, operation_failure);
+                return read_record(read, ref, !specialized_record(ref), operation_output, operation_failure);
             }
             bool text(const source::SourceContext &,
                 const AssetRef &,
@@ -528,8 +624,7 @@ namespace qcodex::asset_readers::frostbite {
                     return false;
                 }
                 if (purpose != MaterialPreviewPurpose::material_instance || index >= appearance.materials.size() ||
-                    !source.lease ||
-                    (requested.algorithm != base_color_algorithm && requested.algorithm != pigment_algorithm)) {
+                    !source.lease) {
                     return unsupported(failure);
                 }
                 const auto &data = appearance.materials[index];
@@ -538,16 +633,24 @@ namespace qcodex::asset_readers::frostbite {
                     return unsupported(failure);
                 }
                 const auto &selected = data.adaptation->candidates[data.adaptation->selected];
-                if (selected.source_preparation != MaterialSourcePreparation::ready || !selected.instance) {
+                if (selected.source_preparation != MaterialSourcePreparation::ready || !selected.instance ||
+                    selected.diagnostic) {
                     return unsupported(failure);
                 }
                 const auto &original = *selected.instance;
                 if (requested.algorithm != original.algorithm || requested.program != original.program ||
                     requested.textures != original.textures || requested.params != original.params ||
-                    requested.state != original.state) {
+                    requested.state != original.state || requested.preview_geometry != original.preview_geometry) {
                     return unsupported(failure);
                 }
                 if (!source.lease->verify(failure)) {
+                    return false;
+                }
+                // 徽章由原始软件顶点流的 Color0.B 选择，球体和平面没有该值。
+                if (original.algorithm == character_patch_surface_algorithm) {
+                    failure = {"requires_asset_geometry",
+                        localization::message(
+                            "message.material-primitive.this_material_requires_an_asset_mesh_preview_it_in_a_model_or_map")};
                     return false;
                 }
                 output = {index, original, {}};
@@ -607,6 +710,38 @@ namespace qcodex::asset_readers::frostbite {
                 "builtin.preview.scene",
                 {"builtin.preview.scene", "builtin.preview.data"}},
             {format,
+                "frostbite.preview.vehicle_material_data",
+                "vehicle_material_data",
+                {std::string(shader_parameter_collection_type), std::string(vehicle_model_slot_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.vehicle_model_data",
+                "vehicle_model_data",
+                {std::string(vehicle_model_definition_type), std::string(vehicle_physics_asset_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.vehicle_presentation_data",
+                "vehicle_presentation_data",
+                {std::string(vehicle_presentation_proxy_type),
+                    std::string(presentation_expression_type),
+                    std::string(expression_program_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.vehicle_simulation_data",
+                "vehicle_simulation_data",
+                {std::string(vehicle_motion_machine_type),
+                    std::string(vehicle_motion_controller_type),
+                    std::string(simulation_expression_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
                 "frostbite.preview.skeleton",
                 "skeleton",
                 {std::string(skeleton_asset_type)},
@@ -630,10 +765,27 @@ namespace qcodex::asset_readers::frostbite {
             {format,
                 "frostbite.preview.enlighten",
                 "enlighten",
-                {std::string(enlighten_asset_type), enlighten_database_type},
+                {std::string(enlighten_asset_type),
+                    enlighten_database_type,
+                    std::string(render_exported_settings_type)},
                 {{"qcodex.preview.input.data", 1}},
                 "builtin.preview.data",
                 {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.reflection_volume",
+                "reflection_volume",
+                {std::string(reflection_volume_data_asset_type)},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"}},
+            {format,
+                "frostbite.preview.variation_data",
+                "variation_data",
+                {object_variation_type, mesh_variation_database_type},
+                {{"qcodex.preview.input.data", 1}},
+                "builtin.preview.data",
+                {"builtin.preview.data"},
+                true},
             {format,
                 "frostbite.preview.depot",
                 "material",

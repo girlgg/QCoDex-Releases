@@ -407,6 +407,22 @@ namespace qcodex::asset_readers::ff24 {
                                 part_node.placement = mounts.references[index];
                                 part_node.bone_map = std::move(mounts.bone_maps[index]);
                             }
+                            const auto &base = selected->parts.front();
+                            if (base.slot == WeaponPartSlot::weapon_right && base.asset &&
+                                !details.model_categories.empty() && !details.model_categories.front()) {
+                                asset::SourceModel model;
+                                if (!this->catalog.model(
+                                        installation, *base.asset, model, operation_failure, {}, stop)) {
+                                    return false;
+                                }
+                                if (model.model.meshes.empty() && model.model.material_keys.empty() &&
+                                    std::ranges::all_of(model.model.lods, [](const auto &lod) {
+                                    return lod.surface_count == 0;
+                                })) {
+                                    out.nodes[first_weapon_node].role = GraphRole::skeleton_anchor;
+                                }
+                                out.sources.push_back(std::move(static_cast<asset::SourceReceipt &>(model)));
+                            }
                             out.weapon_skeleton = GraphSkeleton{mounts.skeleton->ordinary_bone_count,
                                 mounts.skeleton->root_count,
                                 std::move(mounts.skeleton->bones),

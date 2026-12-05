@@ -80,6 +80,8 @@ namespace qcodex::preview {
         bool map_cloud_shape = true;
         bool map_static_decals = true;
         bool map_surface_weather = true;
+        /// @brief 在原表面天气开启时应用已准备的区域积水。
+        bool map_surface_puddles = true;
         /// @brief 启用原表面天气时，是否将分类表面层绑定到前向材质。
         bool apply_map_classified_weather = true;
         /// @brief 对已准备的原风输入启用风页及材质风纹。
@@ -143,6 +145,8 @@ namespace qcodex::preview {
         std::optional<SceneOutputPlan> raw_outputs;
         /// @brief 本帧实际生成的地图天气深度图像数组，空键表示该视图没有此输入。
         std::string map_weather_depth_resource;
+        /// @brief 已生成的原水面矩纹理资源键，供场景 raw output 读取。
+        std::string map_water_sun_moments_resource;
         std::vector<MeshSourceBufferObservation> source_buffers;
     };
     /// @note 共享 Model / World 的 Lit、Unlit 和 wire 配方；几何保留来源坐标与准备的显示变换。可选不可变环境输入提供 HDR 图像和 SH，缺省仍使用原有黑色 fallback。

@@ -186,6 +186,7 @@ namespace qcodex::preview {
                 return false;
             }
             result.diagnostic = failure;
+            result.requires_asset_geometry = missing_channels;
             material::InstanceDesc replacement;
             replacement.algorithm = "engine.error";
             replacement.label = data.logical_key;
