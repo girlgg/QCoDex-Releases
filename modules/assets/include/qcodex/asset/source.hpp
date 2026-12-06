@@ -277,6 +277,8 @@ namespace qcodex::asset {
         struct SoundBank {
             std::string sample_type;
             std::map<std::uint64_t, std::vector<std::optional<std::string>>> aliases;
+            std::map<std::uint64_t, std::string> alias_names;
+            std::map<std::string, std::string> sample_names;
         };
         std::optional<SoundBank> sound_bank;
     };

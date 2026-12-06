@@ -801,6 +801,38 @@ namespace qcodex::exporting::detail {
                 }
             }
         }
+        std::map<std::string, std::vector<std::uint32_t>> notifications;
+        for (const auto &event : document.events) {
+            std::string name;
+            if (event.audio && !event.audio->alias.empty()) {
+                auto alias = event.audio->alias;
+                for (auto &byte : alias) if (byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+                name = "AudioOneShot@" + alias;
+            } else if (event.identifier_index < document.identifiers.size() &&
+                document.identifiers[event.identifier_index]) {
+                name = *document.identifiers[event.identifier_index];
+            } else if (event.identifier) {
+                name = *event.identifier;
+            }
+            // A count-domain end marker may sit immediately after the final pose sample.
+            const auto frame = std::round(static_cast<double>(event.frame_absolute));
+            if (!name.empty() && std::isfinite(frame) && frame >= 0 &&
+                frame <= document.numframes && frame <= UINT32_MAX) {
+                notifications[name].push_back(static_cast<std::uint32_t>(frame));
+            }
+        }
+        for (const auto &[name, frames] : notifications) {
+            auto track = node("ntif");
+            Bytes keys;
+            for (auto frame : frames) {
+                number(keys, frame);
+            }
+            if (!track.text("n", name, operation_failure) ||
+                !track.prop("kb", {'i', 0}, frames.size(), keys, operation_failure)) {
+                return false;
+            }
+            anim.children.push_back(std::move(track));
+        }
         if (zero_rot) {
             prepared.warnings.push_back(qcodex::localization::message(
                 "message.cast.zero_rot_curves_participate_only_in_weight_calculation_and_were_not_exported",

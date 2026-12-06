@@ -50,13 +50,15 @@ namespace qcodex::asset_readers::ff25 {
                 1}};
         for (const auto &type : source_types) {
             if (native::native_export_type(type.hash)) {
+                const bool soundbank = type.hash == 0x2d0f979au || type.hash == 0x58a04714u;
                 result.push_back({identity,
-                    std::format("ff25.native.{:08x}", type.hash),
+                    std::format("{}{:08x}", soundbank ? "ff25.soundbank." : "ff25.native.", type.hash),
                     qcodex::localization::message(
                         "message.export-bindings.native_extraction", {std::string(type.name)}),
                     {std::format("native:25:{:08x}", type.hash)},
-                    "builtin.native.original",
-                    {"builtin.native.original"},
+                    soundbank ? "builtin.soundbank.json" : "builtin.native.original",
+                    soundbank ? std::vector<std::string>{"builtin.soundbank.json", "builtin.native.original"}
+                              : std::vector<std::string>{"builtin.native.original"},
                     "qcodex.native",
                     1});
             }

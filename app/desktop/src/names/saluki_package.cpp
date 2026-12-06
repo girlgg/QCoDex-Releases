@@ -17,15 +17,15 @@ namespace qcodex::desktop {
         constexpr quint64 mask = 0x7fffffffffffffff;
         constexpr qint64 size_limit = 512 * 1024 * 1024;
 
-        quint64 name_key(QByteArrayView label, bool bone, bool fastfile, bool legacy = false) {
-            quint64 value = bone || legacy ? 0xcbf29ce484222325 : 0x47f5817a5ef961ba;
-            const bool asset = !bone && !fastfile && !legacy;
+        quint64 name_key(QByteArrayView label, bool bone, bool fastfile, bool legacy = false, bool alias = false) {
+            quint64 value = bone || legacy || alias ? 0xcbf29ce484222325 : 0x47f5817a5ef961ba;
+            const bool asset = !bone && !fastfile && !legacy && !alias;
             bool previous_slash = false;
             for (unsigned char byte : label) {
                 if (byte >= 'A' && byte <= 'Z') {
                     byte += 'a' - 'A';
                 }
-                if (!bone && byte == '\\') {
+                if (!bone && !alias && byte == '\\') {
                     byte = '/';
                 }
                 const bool slash = byte == '/';
@@ -39,7 +39,7 @@ namespace qcodex::desktop {
             return value & mask;
         }
 
-        bool convert_file(const QByteArray &bytes, bool bone, bool fastfile, QFile &csv, quint64 &accepted,
+        bool convert_file(const QByteArray &bytes, bool bone, bool fastfile, bool alias, QFile &csv, quint64 &accepted,
             diagnostics::Failure &failure, std::stop_token stop) {
             if (bytes.size() < 16 || QByteArrayView(bytes).first(4) != "PNDB") {
                 return false;
@@ -82,8 +82,9 @@ namespace qcodex::desktop {
                     continue;
                 }
                 const quint64 original = qFromLittleEndian<quint64>(keys + std::size_t(index) * 8) & mask;
-                const quint64 key = name_key(label, bone, fastfile);
-                if (original != key && (bone || fastfile || original != name_key(label, false, false, true))) {
+                const quint64 key = name_key(label, bone, fastfile, false, alias);
+                if (original != (key & mask) &&
+                    (bone || fastfile || alias || original != name_key(label, false, false, true))) {
                     continue;
                 }
                 buffer += QByteArray::number(key, 16).rightJustified(16, '0');
@@ -109,7 +110,7 @@ namespace qcodex::desktop {
         const auto files = package.entryList({"*.cdb"}, QDir::Files, QDir::Name);
         const QRegularExpression localized_sound(QStringLiteral("^fnv1a_[a-z]+_xsounds\\.cdb$"));
         QCryptographicHash digest(QCryptographicHash::Sha1);
-        digest.addData(QByteArrayView("saluki-qcodex-ff25-v2\0", 22));
+        digest.addData(QByteArrayView("saluki-qcodex-ff25-v3\0", 22));
         quint64 accepted = 0;
         for (const auto *group : {"animpkgs", "bones", "fastfiles", "soundbanks_aliases", "soundbanks",
                  "xanims", "ximages", "xmaterials", "xmodels", "xsounds"}) {
@@ -139,7 +140,8 @@ namespace qcodex::desktop {
                 }
                 const QByteArray bytes = source.readAll();
                 if (source.error() != QFileDevice::NoError ||
-                    !convert_file(bytes, category == "bones", category == "fastfiles", csv, accepted, failure, stop)) {
+                    !convert_file(bytes, category == "bones", category == "fastfiles", category == "soundbanks_aliases",
+                        csv, accepted, failure, stop)) {
                     return invalid_package();
                 }
                 digest.addData(name.toUtf8());

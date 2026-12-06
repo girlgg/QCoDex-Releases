@@ -1363,6 +1363,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             const auto key = ff::zone::decode<std::uint64_t>(wire.subspan(0x18, 8));
+            const ff::LoadedZone *alias_owner;
+            if (!graph.origin(row, alias_owner, failure)) {
+                return false;
+            }
+            std::string alias_name;
+            diagnostics::Failure alias_failure;
+            if (graph.script_string(*alias_owner, key, alias_name, alias_failure, true)) {
+                bank.alias_names.emplace(key, std::move(alias_name));
+            } else if (alias_failure.code != "script_string_missing") {
+                failure = std::move(alias_failure);
+                return false;
+            }
             const auto variants = ff::zone::decode<std::uint16_t>(wire.subspan(0x34, 2));
             std::optional<View> entries;
             if (!access.resolve(row, 0x10, std::size_t(variants) * 48, entries, failure)) {

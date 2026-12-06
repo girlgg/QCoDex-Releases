@@ -14,6 +14,12 @@ namespace qcodex::asset_readers::ff25 {
         names::Key fastfile(std::string_view value) {
             return name_exchange::fastfile_hash(value) & 0x7fffffffffffffff;
         }
+        names::Key sound_alias(std::string_view value) {
+            names::Key key = 0xcbf29ce484222325ull;
+            for (const unsigned char byte : value)
+                key = (key ^ (byte >= 'A' && byte <= 'Z' ? byte + 32 : byte)) * 0x100000001b3ull;
+            return key & 0x7fffffffffffffff;
+        }
     }
     std::vector<names::DictionaryFile> dictionary_files() {
         constexpr std::array groups = {"animpkgs",
@@ -29,14 +35,18 @@ namespace qcodex::asset_readers::ff25 {
         std::vector<names::DictionaryFile> result;
         for (std::string_view group : groups) {
             const bool bones = group == "bones";
+            const bool aliases = group == "soundbanks_aliases";
             result.push_back({"csv/fnv1a_" + std::string(group) + "_v2.csv",
-                bones                      ? "std-fnv1a63-v1"
+                aliases                    ? "std-fnv1a63-sound-alias-v1"
+                    : bones                ? "std-fnv1a63-v1"
                     : group == "fastfiles" ? "iw-fnv1a63-v1"
                                            : "ff25-ordinary-asset63-v2",
-                bones                      ? bone
+                aliases                    ? sound_alias
+                    : bones                ? bone
                     : group == "fastfiles" ? fastfile
                                            : asset,
-                bones                      ? "bone"
+                aliases                    ? "sound-alias"
+                    : bones                ? "bone"
                     : group == "fastfiles" ? "fastfile"
                                            : "asset"});
             if (group == "xsounds") {

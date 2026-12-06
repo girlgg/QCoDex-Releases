@@ -6,6 +6,7 @@
 #include <array>
 #include "record.hpp"
 #include "../formats/ff25.hpp"
+#include "../name_exchange_rules.hpp"
 #include "content_cache.hpp"
 #include "geometry_preview.hpp"
 #include "../native/fastfile/input_stamp.hpp"
@@ -777,6 +778,50 @@ namespace qcodex::asset_readers::ff25 {
                     return false;
                 }
                 auto legacy_value = std::move(legacy_value_input_value);
+                if (legacy_value.sound_bank) {
+                    auto &bank = *legacy_value.sound_bank;
+                    std::vector<names::IDictionary::LookupKey> keys;
+                    std::vector<std::uint64_t> identities;
+                    for (const auto &[key, samples] : bank.aliases)
+                        if (!bank.alias_names.contains(key)) {
+                            keys.push_back({"sound-alias", key & 0x7fffffffffffffff});
+                            identities.push_back(key);
+                        }
+                    const auto alias_count = keys.size();
+                    std::vector<std::string> sample_keys;
+                    std::set<std::string> unique_samples;
+                    for (const auto &[key, samples] : bank.aliases)
+                        for (const auto &sample : samples)
+                            if (sample && unique_samples.insert(*sample).second) {
+                                std::uint64_t value = 0;
+                                std::from_chars(sample->data(), sample->data() + sample->size(), value, 16);
+                                keys.push_back({"asset", value});
+                                sample_keys.push_back(*sample);
+                            }
+                    names::Snapshot snapshot;
+                    if (!dictionary->lookup(keys, snapshot, operation_failure, stop)) return false;
+                    if (snapshot.names.size() != keys.size()) {
+                        operation_failure = {"name_dictionary_failed", "Sound-alias lookup count differs from its request"};
+                        return false;
+                    }
+                    legacy_value.name_dictionary = static_cast<const names::SnapshotState &>(snapshot);
+                    for (std::size_t n = 0; n < alias_count; ++n) {
+                        if (snapshot.ready && !snapshot.error && snapshot.names[n] &&
+                            (snapshot.names[n]->candidates == 1 || snapshot.names[n]->manual)) {
+                            const auto &name = snapshot.names[n]->name;
+                            std::uint64_t identity = 0xcbf29ce484222325ull;
+                            for (const unsigned char byte : name)
+                                identity = (identity ^ (byte >= 'A' && byte <= 'Z' ? byte + 32 : byte)) * 0x100000001b3ull;
+                            if (identity == identities[n]) bank.alias_names.emplace(identity, name);
+                        }
+                    }
+                    for (std::size_t n = 0; n < sample_keys.size(); ++n) {
+                        const auto &name = snapshot.names[alias_count + n];
+                        if (snapshot.ready && !snapshot.error && name && (name->candidates == 1 || name->manual) &&
+                            name_exchange::asset_hash(name->name) == keys[alias_count + n].key)
+                            bank.sample_names.emplace(sample_keys[n], name->name);
+                    }
+                }
                 operation_output = std::move(legacy_value);
                 return true;
             }

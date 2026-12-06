@@ -2969,7 +2969,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             .observe_fields = observed_record_type(target.type)};
         std::optional<ff::PackageRequest> request;
         if ((data_record_resolves_references(target.type) || animation_definition_references(target.type) ||
-                e->kind == 259) &&
+                e->kind == 259 || e->kind == 26 || e->kind == 27) &&
             references) {
             request.emplace(packages, installation, references, stop);
             if (!request->open(ref.source_path, scope, true, graph, operation_failure, {}, target.region)) {
@@ -3086,7 +3086,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (request) {
             out.lease = graph->source_lease();
         }
-        if (e->kind == 27) {
+        if (e->kind == 26 || e->kind == 27) {
             diagnostics::Failure sound_failure;
             if (!project_sound_bank(*graph, header, out, sound_failure, stop)) {
                 if (sound_failure.kind == diagnostics::FailureKind::cancelled) {
@@ -3094,6 +3094,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     return false;
                 }
                 data.diagnostics.push_back({sound_failure.code, sound_failure.message});
+                out.data_failure = std::move(sound_failure);
             }
         }
         if (target.type == 0xe4ea2a5f) {

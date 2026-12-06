@@ -1388,13 +1388,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         return true;
     }
     bool PackageGraph::script_string(
-        const LoadedZone &origin, std::uint64_t identity, std::string &output, diagnostics::Failure &failure) const {
+        const LoadedZone &origin, std::uint64_t identity, std::string &output, diagnostics::Failure &failure,
+        bool sound_alias) const {
         const auto active = request.lock();
         if (!active) {
             failure = {"dependency_index_pending", "Script string resolution requires its active read session"};
             return false;
         }
-        const auto source = source_key(origin.source.path, origin.source.input_sha256, origin.region);
+        const auto source = (sound_alias ? "sound-alias:" : "") +
+            source_key(origin.source.path, origin.source.input_sha256, origin.region);
         auto found = active->script_texts.find(source);
         if (found == active->script_texts.end()) {
             std::vector<strings::Codec> codecs;
@@ -1435,7 +1437,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         continue;
                     }
                     // StoreScriptString 的实际身份来源：XXH3，完整 64 位，seed 0x100000001b3。
-                    const auto key = XXH3_64bits_withSeed(text.data(), text.size(), 0x100000001b3ull);
+                    auto key = XXH3_64bits_withSeed(text.data(), text.size(), 0x100000001b3ull);
+                    if (sound_alias) {
+                        key = 0xcbf29ce484222325ull;
+                        for (auto &byte : text) if (byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+                        for (const unsigned char byte : text) {
+                            const auto lower = byte >= 'A' && byte <= 'Z' ? byte + ('a' - 'A') : byte;
+                            key = (key ^ lower) * 0x100000001b3ull;
+                        }
+                    }
                     const auto [entry, inserted] = texts.try_emplace(key, std::move(text));
                     if (inserted) {
                         cost += entry->second.capacity() + 96;

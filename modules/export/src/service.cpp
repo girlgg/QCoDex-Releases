@@ -649,7 +649,9 @@ namespace qcodex::exporting {
                         row.name,
                         ++sequence,
                         impl->info.total > 1 &&
-                            !(row.selection && row.selection->exporter_id.starts_with("builtin.animation.")),
+                            !(row.selection && (row.selection->exporter_id.starts_with("builtin.animation.") ||
+                                row.selection->exporter_id.starts_with("builtin.audio.") ||
+                                row.selection->exporter_id == "builtin.soundbank.json")),
                         assigned_name,
                         callback_failure)) {
                     return false;
@@ -1281,19 +1283,42 @@ namespace qcodex::exporting {
                 return false;
             }
             const auto &descriptor = (*read_1);
+            const bool saluki_output = descriptor.id == "builtin.soundbank.json" || descriptor.id.starts_with("builtin.audio.");
+            const bool individual_directory = request.individual_directories && !saluki_output;
             ExecuteRequest target_request;
             target_request.output = root;
+            if (descriptor.id == "builtin.soundbank.json") {
+                target_request.output /= "sndbanks/json";
+            } else if (descriptor.id.starts_with("builtin.audio.")) {
+                // Saluki's snd value is relative to sounds and retains the native sample directories.
+                std::string name = value.name;
+                std::ranges::replace(name, '\\', '/');
+                fs::path sample;
+                if (!io::decode_path(name, sample, callback_failure)) return false;
+                if (sample.is_absolute() || sample.has_root_name()) {
+                    callback_failure = invalid("Audio source name must be a relative sample path");
+                    return false;
+                }
+                for (const auto &part : sample) {
+                    if (part == ".." || part == ".") {
+                        callback_failure = invalid("Audio source name contains a traversal component");
+                        return false;
+                    }
+                }
+                target_request.output /= "sounds";
+                target_request.output /= sample.parent_path();
+            }
             target_request.stem = value.output_name;
             target_request.settings = request.settings;
-            target_request.individual_directory = request.individual_directories;
+            target_request.individual_directory = individual_directory;
             OutputTarget selected_target;
             if (!select_target(target_request, descriptor, selected_target, callback_failure)) {
                 return false;
             }
             // 最终改名在编码持有输出锁时决定；预检不把临时可用的后缀冻结成新基名。
             auto stem = value.output_name;
-            auto parent = root;
-            if (request.individual_directories) {
+            auto parent = target_request.output;
+            if (individual_directory) {
                 fs::path directory;
                 if (!io::decode_path(stem, directory, callback_failure)) {
                     return false;
@@ -1321,7 +1346,7 @@ namespace qcodex::exporting {
                 parent,
                 stem,
                 request.settings,
-                request.individual_directories,
+                individual_directory,
                 selected.configuration,
                 progress,
                 index,

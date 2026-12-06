@@ -148,7 +148,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         /** @brief 将已核验的各物理等值候选追加到发布依赖，按完整发生项去重。 */
         void append_equivalent_dependencies(std::vector<asset::AssetRef> &) const;
         /** @brief 按文件字段声明的完整脚本哈希恢复文本；码域候选须通过原生 XXH3 身份核验。 */
-        bool script_string(const LoadedZone &, std::uint64_t, std::string &, diagnostics::Failure &) const;
+        bool script_string(const LoadedZone &, std::uint64_t, std::string &, diagnostics::Failure &,
+            bool sound_alias = false) const;
         /** @brief 读取原生资产槽；材质图像可按原生键从加载链或冻结来源取得完整注册的图像。 */
         bool asset_field(zone::View,
             std::size_t,
