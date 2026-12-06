@@ -396,10 +396,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 qcodex::localization::message("message.material-inputs.material_input_reader_has_not_been_migrated"));
             return false;
         }
+        // The two compass flags encode the four verified roots. The 1256-byte
+        // root adds an image at 0x470 and moves the feature array to 0x4c8.
+        const bool extended_compass = kind == 277 && c.alternative(WireLayout::compass_root1232);
+        const auto compass_size = kind == 277
+            ? (extended_compass ? (c.alternative(WireLayout::compass) ? 1256u : 1232u)
+                                : (c.alternative(WireLayout::compass) ? 1216u : 1176u))
+            : 0u;
         const auto size = kind == 172 && c.alternative(WireLayout::mapinfo_root264) ? 264
             : kind == 172 && c.alternative(WireLayout::mapinfo_root256)            ? 256
-            : kind == 277 && c.alternative(WireLayout::compass_root1232)            ? 1232
-            : kind == 277 && c.alternative(WireLayout::compass)                     ? 1216
+            : kind == 277                                                       ? compass_size
             : kind == 269 && c.alternative(WireLayout::xanimset_parameters)         ? 72
                                                                                     : it->size;
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
@@ -430,7 +436,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 break;
             }
             case 277: {
-                if (v.size == 1216 || v.size == 1232) {
+                if (v.size >= 1216) {
                     for (const auto at : slots277_current) {
                         if (!c.check(operation_failure)) {
                             return false;
@@ -441,12 +447,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         }
                     }
                     // 当前来源保留同一五个非图像洞，并在尾部增加两个图像引用。
-                    if (v.size == 1232) {
+                    if (v.size >= 1232) {
                         for (const auto at : {0x460, 0x468}) {
                             if (!c.asset_pointer(v, at, 14, 0x1e29540, operation_failure)) {
                                 return false;
                             }
                         }
+                    }
+                    if (v.size == 1256 && !c.asset_pointer(v, 0x470, 14, 0x1e29540, operation_failure)) {
+                        return false;
                     }
                 } else {
                     for (const auto at : slots277) {

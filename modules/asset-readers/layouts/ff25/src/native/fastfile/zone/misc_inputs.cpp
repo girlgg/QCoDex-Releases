@@ -293,7 +293,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return false;
         }
         std::pair<View, bool> read_1;
-        if (!c.read(kind == 370 && c.alternative(WireLayout::perk) ? 208 : it->size, read_1, operation_failure)) {
+        const auto size = kind == 370 && c.alternative(WireLayout::perk_root232) ? 232
+            : kind == 370 && c.alternative(WireLayout::perk) ? 208 : it->size;
+        if (!c.read(size, read_1, operation_failure)) {
             return false;
         }
         const auto [v, recurse] = read_1;
@@ -532,7 +534,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                if (v.size == 208) {
+                if (v.size == 232) {
+                    for (const auto at : {40, 48, 56}) {
+                        if (!c.asset_pointer(v, at, 318, 0x1e67cf0, operation_failure)) {
+                            return false;
+                        }
+                    }
+                } else if (v.size == 208) {
                     if (!c.asset_pointer(v, 96, 318, 0x1e67cf0, operation_failure)) {
                         return false;
                     }

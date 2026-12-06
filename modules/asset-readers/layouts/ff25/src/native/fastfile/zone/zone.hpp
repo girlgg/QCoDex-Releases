@@ -120,6 +120,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         techniqueset,
         movie,
         perk,
+        perk_root232,
         weapon_tunables,
         codcaster_data,
         xanimset_parameters,

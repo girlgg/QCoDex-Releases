@@ -21,7 +21,7 @@ namespace qcodex::asset_readers::ff25::native {
         struct Header {
             std::uint64_t key = 0;
             bool container = false;
-            std::size_t seek = 0, audio = 0;
+            std::size_t seek = 0, audio = 0, cached_pcm = 0;
             std::uint32_t trim = 0, channels = 0;
             std::uint8_t b30 = 0, b31 = 0;
             std::uint16_t f34 = 0, f36 = 0;
@@ -62,17 +62,24 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 h.key = key8;
             } else if (key10) {
-                std::uint64_t key18;
-                if (!u64(b, 0x18, key18, operation_failure)) {
+                std::uint32_t inline_size;
+                if (!u32(b, sndasset::inline_size, inline_size, operation_failure)) {
                     return false;
                 }
-                if ((h.b30 & 0x18) || key18) {
+                // +0x1c is a separate cached-PCM byte count. It can be nonzero
+                // for a resident stream without changing the encoded payload.
+                if ((h.b30 & 0x18) || inline_size) {
                     operation_failure = failure("invalid_content",
                         qcodex::localization::message("message.audio.10_stream_reference_is_not_a_verified_load_form"));
                     return false;
                 }
                 h.key = key10;
                 h.container = true;
+                std::uint32_t cached_pcm;
+                if (!u32(b, sndasset::pcm_prefix_size, cached_pcm, operation_failure)) {
+                    return false;
+                }
+                h.cached_pcm = cached_pcm;
             } else {
                 std::uint32_t seek;
                 if (!u32(b, 0x20, seek, operation_failure)) {
@@ -139,7 +146,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const auto count = h.seek / 4;
-            if (std::uint64_t(count) * 960 * h.channels * 2 > 128 * 1024 * 1024) {
+            if (std::uint64_t(count) * 960 * h.channels * 2 > 128 * 1024 * 1024 ||
+                h.cached_pcm > std::uint64_t(count) * 960 * h.channels * 2) {
                 operation_failure = failure("resource_limit",
                     qcodex::localization::message("message.audio.audio_pcm_exceeds_the_original_128_mib_limit"));
                 return false;
@@ -220,7 +228,7 @@ namespace qcodex::asset_readers::ff25::native {
                     qcodex::localization::message("message.audio.container_payload_is_smaller_than_declared"));
                 return false;
             }
-            const auto limit = (std::min)(bytes.size() - declared, std::size_t(256));
+            const auto limit = (std::min)(bytes.size() - declared, h.cached_pcm + 256);
             for (std::size_t at = 0; at <= limit; ++at) {
                 const auto body = bytes.subspan(at);
                 if (body.size() - declared > 15 || std::ranges::any_of(body.subspan(declared), [](auto v) {
@@ -602,7 +610,7 @@ namespace qcodex::asset_readers::ff25::native {
                 } else {
                     if (!read(h.key,
                             declared,
-                            declared + 15 + (h.container ? 256 : 0),
+                            declared + 15 + (h.container ? h.cached_pcm + 256 : 0),
                             h.container,
                             stream,
                             prepared_failure)) {
