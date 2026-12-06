@@ -244,13 +244,16 @@ namespace qcodex::exporting::detail {
     }
     bool select_target(
         const ExecuteRequest &request, const ExporterInfo &info, OutputTarget &output, diagnostics::Failure &failure) {
+        // Original extraction publishes a provider-owned manifest and relative
+        // blocks. Each asset needs its own root, including in flat batch exports.
+        const bool directory_output = request.individual_directory || info.format == "original";
         std::string stem;
         if (!safe_name(request.stem, stem, failure)) {
             return false;
         }
         const auto candidate = [&](const std::string &name, fs::path &path) {
             fs::path relative;
-            if (!io::decode_path(request.individual_directory ? name : name + "." + info.format, relative, failure)) {
+            if (!io::decode_path(directory_output ? name : name + "." + info.format, relative, failure)) {
                 return false;
             }
             path = request.output / relative;
@@ -266,7 +269,7 @@ namespace qcodex::exporting::detail {
                 return false;
             }
             exists = fs::exists(status);
-            if (!exists && info.numbered_lods && !request.individual_directory) {
+            if (!exists && info.numbered_lods && !directory_output) {
                 for (unsigned lod = 0; lod < 32; ++lod) {
                     fs::path relative;
                     if (!io::decode_path(name + "_lod" + std::to_string(lod) + "." + info.format, relative, failure) ||
@@ -315,7 +318,7 @@ namespace qcodex::exporting::detail {
         if (!candidate(target.stem, target.primary)) {
             return false;
         }
-        target.destination = request.individual_directory ? target.primary : request.output;
+        target.destination = directory_output ? target.primary : request.output;
         output = std::move(target);
         return true;
     }
