@@ -82,6 +82,7 @@ qt_add_qml_module(qcodex_desktop
         src/catalog/image_upgrade.cpp
         src/catalog/image_upgrade.hpp
         src/catalog/material_image_upgrade.cpp
+        src/catalog/map_material_mips.cpp
         src/catalog/material_primitive.cpp
         src/catalog/material_preview.cpp
         src/catalog/material_inspector.cpp

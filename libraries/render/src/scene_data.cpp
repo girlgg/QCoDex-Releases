@@ -7,6 +7,10 @@
 #include <cmath>
 
 namespace qcodex::render {
+    // Byte-address readers in ray_deform and path_material share these offsets.
+    static_assert(offsetof(SceneVertex, joints) == 76 && offsetof(SceneVertex, weights0) == 92 &&
+        offsetof(SceneVertex, weights1) == 124);
+
     bool GeometryVertices::read_bytes(std::size_t offset,
         std::span<std::byte> output,
         diagnostics::Failure &operation_failure,
@@ -115,7 +119,7 @@ namespace qcodex::render {
         const auto attribute = [&](std::uint32_t location, std::uint32_t binding, VkFormat format, std::size_t offset) {
             state.attributes.push_back({location, binding, format, static_cast<std::uint32_t>(offset)});
         };
-        attribute(0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SceneVertex, position));
+        attribute(0, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SceneVertex, position));
         attribute(1, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(SceneVertex, normal));
         attribute(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SceneVertex, tangent));
         attribute(3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(SceneVertex, texcoords_01));

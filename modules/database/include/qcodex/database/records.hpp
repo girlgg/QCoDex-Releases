@@ -116,6 +116,8 @@ namespace qcodex::database {
         bool count_only = false;
         /// @brief 按类型聚合完整匹配集，忽略分页位置；与 count_only 一起请求时不读取资产详情。
         bool count_by_type = false;
+        /// @brief 是否加载名称和附加位置；资产行的原生定位与来源绑定始终保留。
+        bool include_details = true;
         /// @brief UTF-8 相对路径范围；prefix 包含末尾分隔符，directory 只匹配直接子文件。
         std::string path_prefix;
         std::optional<std::string> directory;

@@ -25,6 +25,12 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
 
+        /// @brief 后续工作量判定后更新阶段总量，保留已经报告的完成计数。
+        void set_total(std::uint64_t size) {
+            total = size;
+            report(last, {});
+        }
+
     private:
         using Clock = std::chrono::steady_clock;
         void report(std::uint64_t completed, std::string_view current) {

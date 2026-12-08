@@ -31,6 +31,12 @@ namespace qcodex::preview {
             !preview::prepare_pose_skeleton(skeleton, worlds, pose.skeleton, operation_failure, stop)) {
             return false;
         }
+        const auto rotations = palette.rotations();
+        for (std::size_t n = 0; n < pose.joints.size(); ++n) {
+            for (std::size_t component = 0; component < 4; ++component) {
+                pose.joints[n][component * 4 + 3] = rotations[n][component];
+            }
+        }
         operation_output = std::move(pose);
         return true;
     }
@@ -86,12 +92,14 @@ namespace qcodex::preview {
             for (const auto &mesh : model.model.meshes) {
                 if (mesh.skin) {
                     std::vector<asset::Vec3> deformed;
+                    std::vector<asset::Vec4> frames;
                     if (!palette.deform_positions(mesh.positions,
                             *mesh.skin,
                             deformed,
                             *skin_issue,
-                            animation::SkinningMethod::linear,
-                            stop)) {
+                            animation::SkinningMethod::source,
+                            stop,
+                            &frames)) {
                         if (skin_issue->kind == diagnostics::FailureKind::cancelled) {
                             operation_failure = *skin_issue;
                             return false;
@@ -241,61 +249,24 @@ namespace qcodex::preview {
             if (!animation::SkinningPalette::open(bind, evaluated.worlds, palette, operation_failure)) {
                 return false;
             }
-            std::vector<std::array<float, 16>> matrices;
-            if (!palette.matrices(matrices, operation_failure)) {
-                return false;
-            }
             for (const auto &mesh : model.meshes) {
-                if ((stop).stop_requested()) {
-                    operation_failure = diagnostics::cancellation_failure();
+                std::vector<asset::Vec3> deformed;
+                if (mesh.skin &&
+                    !palette.deform_positions(mesh.positions,
+                        *mesh.skin,
+                        deformed,
+                        operation_failure,
+                        animation::SkinningMethod::source,
+                        stop)) {
                     return false;
                 }
-
-                for (std::size_t n = 0; n < mesh.positions.size(); ++n) {
-                    if ((n & 1023) == 0) {
-                        if ((stop).stop_requested()) {
-                            operation_failure = diagnostics::cancellation_failure();
-                            return false;
-                        }
+                const auto &positions = mesh.skin ? deformed : mesh.positions;
+                for (std::size_t n = 0; n < positions.size(); ++n) {
+                    if ((n & 1023) == 0 && stop.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
+                        return false;
                     }
-                    const auto p = mesh.positions[n];
-                    if (!mesh.skin) {
-                        if (!include(p, operation_failure)) {
-                            return false;
-                        }
-
-                        continue;
-                    }
-                    const auto &skin = *mesh.skin;
-                    float sum = 0;
-                    for (auto w : skin.weights[n]) {
-                        sum += w;
-                    }
-                    if (sum <= .000001f) {
-                        if (!include(p, operation_failure)) {
-                            return false;
-                        }
-
-                        continue;
-                    }
-                    render::Matrix blended{};
-                    for (std::size_t j = 0; j < 8; ++j) {
-                        const auto w = skin.weights[n][j];
-                        if (w <= 0) {
-                            continue;
-                        }
-                        const auto &matrix = matrices.at(skin.joints[n][j]);
-                        for (std::size_t a = 0; a < 16; ++a) {
-                            blended[a] += matrix[a] * w;
-                        }
-                    }
-                    asset::Vec3 next;
-                    for (std::size_t a = 0; a < 3; ++a) {
-                        next[a] =
-                            ((blended[a] * p[0] + blended[4 + a] * p[1]) + blended[8 + a] * p[2] + blended[12 + a]) /
-                            sum;
-                    }
-                    if (!include(next, operation_failure)) {
+                    if (!include(positions[n], operation_failure)) {
                         return false;
                     }
                 }

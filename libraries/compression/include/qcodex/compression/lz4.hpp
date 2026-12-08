@@ -16,4 +16,10 @@ namespace qcodex::compression {
         std::vector<std::uint8_t> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel = {});
+
+    /** @brief 解码到调用方提供的完整输出范围，失败或取消时可能已写入部分数据。 */
+    bool decode_lz4(std::span<const std::uint8_t>,
+        std::span<std::uint8_t> output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel = {});
 }

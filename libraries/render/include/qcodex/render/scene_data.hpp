@@ -27,7 +27,10 @@ namespace qcodex::render {
      * @note 与共享场景 HLSL 共用物理布局；关节对保留精确 low/high u16 分量，额外 float4 顶点流从 location 19 起。
      */
     struct SceneVertex {
-        std::array<float, 3> position{}, normal{};
+        std::array<float, 3> position{};
+        /// @brief location 0 的第四分量；负值使用线性蒙皮，[0,1] 使用 DQ / 线性位置及四元数框架混合。
+        float weight_blend = -1;
+        std::array<float, 3> normal{};
         std::array<float, 4> tangent{}, texcoords_01{}, color{};
         std::array<std::uint32_t, 4> joints{};
         std::array<float, 4> weights0{}, texcoords_23{}, weights1{};
@@ -100,7 +103,7 @@ namespace qcodex::render {
     struct SceneDrawUniform {
         std::array<std::uint32_t, 4> state{};
     };
-    static_assert(sizeof(SceneVertex) == 184 && offsetof(SceneVertex, normal_transforms) == 136);
+    static_assert(sizeof(SceneVertex) == 188 && offsetof(SceneVertex, normal_transforms) == 140);
     static_assert(sizeof(SceneInstance) == 192 && offsetof(SceneInstance, material_values) == 128);
     static_assert(sizeof(SceneFrame) == 544 && offsetof(SceneFrame, model_direction) == 400 &&
         offsetof(SceneFrame, frame_sequence) == 448 && offsetof(SceneFrame, map_environment) == 464 &&

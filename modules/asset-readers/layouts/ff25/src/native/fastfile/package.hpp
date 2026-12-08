@@ -88,6 +88,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<EmbeddedRegion> = {},
             PackageReuse * = nullptr,
             std::vector<asset::SourceReceipt> * = nullptr);
+        /** @brief 复用同一物理修订与区域的原生图像有序范围，保留类型完成边界。
+         * @note 图像数据使用已绑定的原生字段。本请求保留范围，调用方仍逐发生项核验原生键。
+         */
+        bool open_image_records(const asset::AssetRef &,
+            std::size_t ordinal,
+            std::optional<EmbeddedRegion>,
+            std::shared_ptr<const PackageGraph> &,
+            diagnostics::Failure &);
         /** @brief 为已准备的不可变原生会话创建本请求专用图；不修改共享缓存中的引用上下文。 */
         bool bind(const PackageGraph &, std::shared_ptr<const PackageGraph> &, diagnostics::Failure &);
         /** @brief 在下一种读取策略开始前释放本请求保留的已读图，继续使用同一冻结目录和可见范围。
@@ -218,7 +226,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     /** @brief 统一来源读取入口；缓存只读会话，带冻结目录的请求独占其按需扩展的引用图。 */
     class PackageLoader final {
     public:
-        explicit PackageLoader(std::shared_ptr<cache::ICache> cache);
+        explicit PackageLoader(std::shared_ptr<cache::ICache> cache, std::filesystem::path request_cache = {});
         /** @brief 借用本读取器的同步构建协调器；用于相同来源的本地化表加载。 */
         ReadBuilds &read_builds() const {
             return builds;
@@ -226,7 +234,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const SourceInputLoader &inputs() const {
             return source_inputs;
         }
-        /** @brief 从已固定输入读取全部来源请求字段；仅实际池依赖走一次合并的有序 fallback。 */
+        /** @brief 从已固定输入读取全部来源请求字段，可复用逐发生项核验的独立字段缓存。 */
         bool open_source_requests(const source::SourceContext &,
             std::shared_ptr<const RangedSource>,
             SourceRequestFields &,
@@ -275,12 +283,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<EmbeddedRegion> region,
             PackageReuse *reuse,
             std::vector<asset::SourceReceipt> *observed,
-            PackageRequest *request) const;
+            PackageRequest *request,
+            bool share_native_preparation = true) const;
 
         mutable ReadBuilds builds;
         SourceInputLoader source_inputs;
         zone::DefaultsLoader defaults;
         std::shared_ptr<cache::ICache> cache;
+        /// @brief 本地可重建的 FF 请求声明目录；空路径表示此读取器未装配磁盘缓存。
+        std::filesystem::path request_cache;
         /// @brief 按完整来源修订复用不可变原生准备，异步结清已退出请求的原生拥有者。
         std::shared_ptr<NativePreparations> preparations;
     };

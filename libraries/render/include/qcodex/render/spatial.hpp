@@ -84,6 +84,8 @@ namespace qcodex::render {
             return positive;
         }
         void visible_ranges(const VisibilityView &, InstanceVisibility &) const;
+        /** @brief 来源坐标中的最近可见实例范围，用于估算资源的屏幕需求。 */
+        std::optional<std::pair<float, std::uint32_t>> closest_visible(const VisibilityView &) const;
 
     private:
         struct Node {

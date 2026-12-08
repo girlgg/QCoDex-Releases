@@ -1172,18 +1172,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         input_failure,
                         this->world_reference ? &*this->world_reference : nullptr);
                     if (prepared && vertex.program == "world_d591_reference") {
+                        asset::MaterialInstancePreparations instances;
                         prepared = native::worldd591_material_instances(this->material_snapshots[*slot.material],
                             mesh,
                             scene,
                             mesh_index,
-                            vertex.instances,
+                            instances,
                             input_failure);
                         if (prepared) {
                             vertex.instance_channels = 2;
+                            vertex.instances =
+                                std::make_shared<const asset::MaterialInstancePreparations>(std::move(instances));
                         }
                     }
                     if (prepared) {
-                        vertex.inputs = std::move(inputs);
+                        vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
                     } else {
                         vertex.diagnostic = asset::DataDiagnostic{input_failure.code, input_failure.message};
                     }

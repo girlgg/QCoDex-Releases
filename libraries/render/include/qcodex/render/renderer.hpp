@@ -17,6 +17,7 @@ namespace qcodex::render {
      * @brief 当前场景的关节矩阵和骨架展示数据。
      */
     struct ScenePose {
+        /// @brief 顶部三行为 W × inverse(B)，末行保存原符号 xyzw 旋转；不是通用齐次矩阵。
         std::vector<Matrix> joints;
         SkeletonDisplay skeleton;
         /// @brief 此帧隐藏的骨骼绘制组，升序且唯一。
@@ -76,6 +77,7 @@ namespace qcodex::render {
     struct RenderScene {
         std::vector<PassResource> resources;
         std::vector<RenderMesh> meshes;
+        /// @brief 与 ScenePose::joints 相同的刚体调色板 ABI；参考姿态为单位矩阵 / 单位旋转。
         std::vector<Matrix> reference_joints;
         SkeletonDisplay skeleton;
         Matrix display_model = identity_matrix;

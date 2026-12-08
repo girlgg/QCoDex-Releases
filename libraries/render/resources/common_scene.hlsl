@@ -19,6 +19,8 @@ struct FrameUniform {
 struct LightGpu { float4 source; float4 radiance; float4 axis_u; float4 axis_v; };
 struct DrawUniform { uint4 state; };
 [[vk::binding(0, 0)]] ConstantBuffer<FrameUniform> frame;
+// Top three rows: affine W * inverse(B); last row: original signed xyzw rotation.
+// Position and direction consumers explicitly use xyz and restore homogeneous w.
 [[vk::binding(1, 0)]] StructuredBuffer<float4x4> joints;
 [[vk::binding(2, 0)]] StructuredBuffer<LightGpu> lights;
 [[vk::binding(3, 0)]] Texture2D<float4> environment_background;
@@ -101,7 +103,8 @@ struct VertexInput {
 #ifdef QCODEX_FRAGMENT_IDENTITY
     uint instance_index : SV_InstanceID;
 #endif
-    [[vk::location(0)]] float3 position : POSITION0;
+    // w < 0: linear; otherwise the provider-prepared weight-blend coefficient.
+    [[vk::location(0)]] float4 position : POSITION0;
     [[vk::location(1)]] float3 normal : NORMAL0;
     [[vk::location(2)]] float4 tangent : TANGENT0;
     [[vk::location(3)]] float4 texcoords_01 : TEXCOORD0;
@@ -177,11 +180,64 @@ float4x4 skin_matrix(VertexInput input) {
     result += joints[joints1.w] * input.weights1.w;
     return result * (1.0 / weight_sum);
 }
+float4 engine_quaternion_product(float4 a, float4 b) {
+    return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz));
+}
+float3 engine_quaternion_rotate(float4 q, float3 p) {
+    return p + 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p);
+}
+// Preserve palette quaternion signs, including exact zero-dot hemisphere ties.
+float4 engine_joint_rotation(float4x4 m) { return m[3]; }
+// Shared by raster, direction overlays and acceleration-structure deformation.
+// Right multiplication by the same unit source frame preserves quaternion dot
+// products: blend bone rotations first, then rotate the prepared source basis.
+void engine_skin_values(VertexInput input, out float3 position, out float3 normal, out float3 tangent) {
+    if (input.position.w < 0.0) {
+        float4x4 skin = skin_matrix(input);
+        position = mul(skin, float4(input.position.xyz, 1.0)).xyz;
+        normal = normalize(mul(skin, float4(input.normal, 0.0)).xyz);
+        tangent = normalize(mul(skin, float4(input.tangent.xyz, 0.0)).xyz);
+        return;
+    }
+    uint indices[8] = { input.joints.x & 65535u, input.joints.y & 65535u,
+        input.joints.z & 65535u, input.joints.w & 65535u,
+        input.joints.x >> 16u, input.joints.y >> 16u, input.joints.z >> 16u, input.joints.w >> 16u };
+    float weights[8] = { input.weights0.x, input.weights0.y, input.weights0.z, input.weights0.w,
+        input.weights1.x, input.weights1.y, input.weights1.z, input.weights1.w };
+    float4 primary = engine_joint_rotation(joints[indices[0]]);
+    float4 real = 0.0, dual = 0.0, alternate = 0.0;
+    float3 linear_position = 0.0;
+    [unroll] for (uint slot = 1u; slot <= 8u; ++slot) {
+        uint i = slot & 7u;
+        if (weights[i] == 0.0) continue;
+        float4x4 bone = joints[indices[i]];
+        float4 q = engine_joint_rotation(bone);
+        float4 d = .5 * engine_quaternion_product(float4(engine_column4(bone, 3).xyz, 0.0), q);
+        float signed_weight = dot(q, primary) < 0.0 ? -weights[i] : weights[i];
+        real += q * signed_weight;
+        dual += d * signed_weight;
+        if (input.position.w != 0.0) {
+            linear_position += weights[i] * mul(bone, float4(input.position.xyz, 1.0)).xyz;
+            alternate += q * (dot(q, alternate) < 0.0 ? -weights[i] : weights[i]);
+        }
+    }
+    float inverse_norm = rsqrt(dot(real, real));
+    real *= inverse_norm; dual *= inverse_norm;
+    position = engine_quaternion_rotate(real, input.position.xyz)
+        + 2.0 * engine_quaternion_product(dual, float4(-real.xyz, real.w)).xyz;
+    float4 rotation = real;
+    if (input.position.w != 0.0) {
+        if (dot(alternate, real) < 0.0) alternate = -alternate;
+        rotation = normalize(real + input.position.w * (alternate - real));
+        position += input.position.w * (linear_position - position);
+    }
+    normal = normalize(engine_quaternion_rotate(rotation, input.normal));
+    tangent = normalize(engine_quaternion_rotate(rotation, input.tangent.xyz));
+}
 VertexOutput engine_vertex_values(VertexInput input) {
-    float4x4 skin = skin_matrix(input);
-    float4 skinned_position = mul(skin, float4(input.position, 1.0));
-    float3 skinned_normal = normalize(mul(skin, float4(input.normal, 0.0)).xyz);
-    float3 skinned_tangent = normalize(mul(skin, float4(input.tangent.xyz, 0.0)).xyz);
+    float3 position, skinned_normal, skinned_tangent;
+    engine_skin_values(input, position, skinned_normal, skinned_tangent);
+    float4 skinned_position = float4(position, 1.0);
     float4x4 instance = engine_columns4(input.instance0, input.instance1, input.instance2, input.instance3);
     float3x3 instance_normal = engine_columns3(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
     float4 world = mul(mul(frame.model, instance), skinned_position);
@@ -210,7 +266,7 @@ VertexOutput engine_vertex_values(VertexInput input) {
 #ifdef QCODEX_FLAT_NORMAL_TRANSFORM_SIGNS
     output.normal_transform_signs = float3(input.uv_normal1.y, input.uv_normal2.y, input.uv_normal3.y);
 #endif
-    output.color = input.color; output.model_position = input.position; output.mesh_normal = input.normal; output.mesh_tangent = input.tangent;
+    output.color = input.color; output.model_position = input.position.xyz; output.mesh_normal = input.normal; output.mesh_tangent = input.tangent;
     float4x4 object_frame = mul(frame.model, instance);
     output.object_axis_x = normalize(engine_column4(object_frame, 0).xyz);
     output.object_axis_y = normalize(engine_column4(object_frame, 1).xyz);

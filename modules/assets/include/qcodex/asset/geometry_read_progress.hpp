@@ -18,6 +18,8 @@ namespace qcodex::asset {
         material_inputs,
         images,
         vertex_inputs,
+        map_environment,
+        map_lighting,
         verification
     };
 

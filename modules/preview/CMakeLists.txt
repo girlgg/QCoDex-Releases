@@ -9,7 +9,7 @@ target_include_directories(qcodex_preview PUBLIC include)
 target_link_libraries(qcodex_preview PUBLIC QCoDex::AssetContracts QCoDex::CompositionContracts QCoDex::PreviewContracts
     PRIVATE QCoDex::SourceContracts QCoDex::TaskContracts QCoDex::Catalog QCoDex::Jobs QCoDex::Io QCoDex::Crypto QCoDex::FileDigests)
 
-target_link_libraries(qcodex_preview PRIVATE QCoDex::Localization QCoDex::Diagnostics QCoDex::Assets)
+target_link_libraries(qcodex_preview PRIVATE QCoDex::Localization QCoDex::Diagnostics QCoDex::Assets QCoDex::Image)
 
 target_sources(qcodex_preview PRIVATE src/rendering/material_preparation.cpp src/rendering/geometry.cpp src/rendering/scene.cpp src/rendering/composition.cpp)
 target_link_libraries(qcodex_preview PUBLIC QCoDex::Materials QCoDex::Sequences)

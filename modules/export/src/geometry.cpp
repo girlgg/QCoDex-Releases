@@ -45,6 +45,18 @@ namespace qcodex::exporting::detail {
         }
         return result;
     }
+    std::optional<asset::DeformationRestriction> skin_export_restriction(const asset::SkinWeights &skin) {
+        if (skin.reference_pose_only) {
+            return skin.reference_pose_only;
+        }
+        if (skin.weight_blend) {
+            return asset::DeformationRestriction{"unsupported_skinning_export",
+                "Per-vertex weight-blend positions and quaternion frames cannot be represented by the current "
+                "model exporters. The official Blender CAST plugin only supports mesh-level linear/quaternion "
+                "skinning (sm); neither preserves this algorithm. Explicit reference-pose export is available."};
+        }
+        return {};
+    }
     bool require_exportable_model(const asset::SourceModel &source, diagnostics::Failure &operation_failure) {
         if (!source.model.validate(operation_failure)) {
             return false;
@@ -56,10 +68,11 @@ namespace qcodex::exporting::detail {
             return false;
         }
         for (const auto &mesh : source.model.meshes) {
-            if (mesh.skin && mesh.skin->reference_pose_only) {
-                operation_failure =
-                    diagnostics::Failure{"reference_pose_only", mesh.skin->reference_pose_only->message};
-                return false;
+            if (mesh.skin) {
+                if (const auto restriction = skin_export_restriction(*mesh.skin)) {
+                    operation_failure = {restriction->reason, restriction->message};
+                    return false;
+                }
             }
         }
         if (!source.appearance || source.appearance->model_slots.size() != source.model.material_keys.size()) {

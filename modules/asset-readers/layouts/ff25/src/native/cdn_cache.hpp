@@ -20,13 +20,34 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         Identity identity;
         std::string url;
     };
+    /** @brief 同一次可用 mip 读取的有序缓存包目录及已打开索引。 */
+    class ReadSession final {
+    public:
+        /// @brief 固定一次可用图像读取的包顺序；成功前保留原状态。
+        bool prepare(const std::filesystem::path &, bool owned, diagnostics::Failure &, std::stop_token);
+        /// @brief 读取结清后核验缓存包成员与已打开索引的来源版本。
+        bool verify(diagnostics::Failure &, std::stop_token) const;
+
+    private:
+        struct Directory;
+        std::shared_ptr<const Directory> directory;
+        friend bool read(const std::filesystem::path &,
+            const Streams &,
+            const Descriptor &,
+            bool owned,
+            std::optional<CdnData> &,
+            diagnostics::Failure &,
+            std::stop_token,
+            const ReadSession *);
+    };
     bool read(const std::filesystem::path &,
         const Streams &,
         const Descriptor &,
         bool owned,
         std::optional<CdnData> &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::stop_token,
+        const ReadSession *session = nullptr);
     /**
      * @brief 合并当前已完成下载，封成新的只读原生包；不修改已有包或其来源租约。
      * @note 同目录使用有限合包窗口及跨进程写锁；全部文件关闭并核验后最后发布索引。

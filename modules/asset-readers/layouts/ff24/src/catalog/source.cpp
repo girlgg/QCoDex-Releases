@@ -858,14 +858,17 @@ namespace qcodex::asset_readers::ff24 {
                                 inputs_failure,
                                 fields.world_reference ? &*fields.world_reference : nullptr);
                             if (inputs && authored.program == "world_d591_reference") {
+                                asset::MaterialInstancePreparations instances;
                                 inputs = native::worldd591_material_instances(
-                                    fields, mesh, scene, mesh_index, vertex.instances, inputs_failure);
+                                    fields, mesh, scene, mesh_index, instances, inputs_failure);
                                 if (inputs) {
                                     vertex.instance_channels = 2;
+                                    vertex.instances = std::make_shared<const asset::MaterialInstancePreparations>(
+                                        std::move(instances));
                                 }
                             }
                             if (inputs) {
-                                vertex.inputs = std::move(inputs_value);
+                                vertex.inputs = material::retain_vertex_inputs(std::move(inputs_value));
                             } else {
                                 const auto &issue = inputs_failure;
                                 if (issue.kind == diagnostics::FailureKind::cancelled ||

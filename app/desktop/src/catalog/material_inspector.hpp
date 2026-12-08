@@ -409,6 +409,11 @@ namespace qcodex::desktop {
         struct PreviewPrepared;
         void publish_preview(int document, std::uint64_t, std::shared_ptr<PreviewPrepared>);
         void try_automatic_images(int document);
+        void schedule_map_mips();
+        void plan_map_mips();
+        void read_map_mips(std::vector<std::uint32_t>);
+        void apply_map_mips(std::uint64_t, ImageUpgradePatch);
+        void cancel_map_mips();
         void start_image_upgrade(int document, bool automatic);
         struct ImageRound;
         void next_image_batch(int, std::uint64_t);
@@ -441,6 +446,20 @@ namespace qcodex::desktop {
         bool load_images_automatically = true;
         std::array<bool, 2> is_upgrading_images{}, image_automatic{};
         std::array<UiText, 2> image_upgrade_status_text;
+        struct MapMipView {
+            render::VisibilityView camera;
+            std::uint32_t pixel_height;
+            bool operator==(const MapMipView &) const = default;
+        };
+        QTimer map_mip_timer;
+        std::shared_ptr<const asset::AppearanceData> map_mip_base;
+        std::optional<MapMipView> map_mip_view, map_mip_planned;
+        std::vector<std::uint32_t> map_mip_levels;
+        std::map<std::uint32_t, std::uint32_t> unavailable_map_mips;
+        std::map<std::uint32_t, std::shared_ptr<const asset::ISourceLease>> map_mip_leases;
+        jobs::TaskHandle map_mip_task;
+        std::uint64_t map_mip_epoch = 0, map_mip_ticket = 0;
+        bool map_mip_busy = false, map_mips_pinned = false;
         std::unique_ptr<GeometryPreview> primitive_geometry;
         jobs::TaskHandle primitive_task;
         std::uint64_t primitive_epoch = 0, primitive_selection = 0;

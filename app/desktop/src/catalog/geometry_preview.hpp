@@ -78,6 +78,8 @@ namespace qcodex::desktop {
             sampled_pose.reset();
             sampled_bounds.reset();
             hidden_composition_meshes.clear();
+            image_appearance.reset();
+            map_image_leases.clear();
             this->value = std::move(value);
             set_material_slot_mask(material_slot);
             if (surface) {
@@ -221,13 +223,23 @@ namespace qcodex::desktop {
             emit materialsChanged();
         }
         void publish_images(std::shared_ptr<const materials::PreparedMaterials> materials,
-            std::shared_ptr<const materials::PreparedImageUploads> images) {
+            std::shared_ptr<const materials::PreparedImageUploads> images,
+            std::shared_ptr<const asset::AppearanceData> streamed_appearance = {},
+            std::vector<std::shared_ptr<const asset::ISourceLease>> streamed_leases = {}) {
             QCODEX_MEASURE_SCOPE(Desktop::PublishImages);
             this->value.materials = std::move(materials);
             this->value.images = std::move(images);
+            image_appearance = std::move(streamed_appearance);
+            if (image_appearance) {
+                map_image_leases = std::move(streamed_leases);
+            }
             ++current_image_revision;
-            describe_materials(this->value.info, *this->value.materials, *this->value.images);
-            material_slot_rows.publish_material_diagnostics(*this->value.materials, *this->value.images);
+            if (image_appearance) {
+                describe_image_uploads(this->value.info, *this->value.images);
+            } else {
+                describe_materials(this->value.info, *this->value.materials, *this->value.images);
+                material_slot_rows.publish_material_diagnostics(*this->value.materials, *this->value.images);
+            }
             emit infoChanged();
             emit imagesChanged();
         }
@@ -267,6 +279,9 @@ namespace qcodex::desktop {
         auto images() const {
             return this->value.images;
         }
+        const auto &streamed_image_appearance() const {
+            return image_appearance;
+        }
         auto scene() const {
             return this->value.scene;
         }
@@ -285,8 +300,11 @@ namespace qcodex::desktop {
         void loadingCancelled();
         void poseChanged();
         void poseBoundsChanged();
+        /// @brief 视口的来源空间相机，供本地图文档估计普通纹理需求。
+        void mapTextureViewChanged(const render::VisibilityView &, std::uint32_t pixel_height);
 
     private:
+        static void describe_image_uploads(QVariantMap &, const materials::PreparedImageUploads &);
         void set_material_slot_mask(std::optional<std::uint32_t>);
         bool set_surface_mask(std::optional<std::uint32_t>);
         /// @brief 材质文档的独占槽位过滤，独立于模型视口的可见、高亮和独显状态。
@@ -295,6 +313,8 @@ namespace qcodex::desktop {
         MaterialSlots material_slot_rows;
         SkeletonModel skeleton;
         PreparedGeometryPreview value;
+        std::shared_ptr<const asset::AppearanceData> image_appearance;
+        std::vector<std::shared_ptr<const asset::ISourceLease>> map_image_leases;
         std::shared_ptr<application::Notification> loading_notification;
         std::uint64_t current_image_revision = 0, presented_revision = 0;
         std::shared_ptr<const PreviewNames> names;

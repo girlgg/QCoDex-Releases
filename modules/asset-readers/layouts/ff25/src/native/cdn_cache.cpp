@@ -815,7 +815,77 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
             }
             return true;
         }
+        struct OpenedIndex {
+            std::shared_ptr<const io::ReadOnlyFile> file;
+            std::shared_ptr<const Index> table;
+        };
+        bool open_index(const std::filesystem::path &path,
+            OpenedIndex &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            io::ReadOnlyFile input;
+            if (!io::ReadOnlyFile::open(path, input, failure)) {
+                cache_context(failure, "open native cache index", path);
+                return false;
+            }
+            auto file = std::make_shared<io::ReadOnlyFile>(std::move(input));
+            std::shared_ptr<const Index> table;
+            if (!index(file, table, failure, stop)) {
+                return false;
+            }
+            output = {std::move(file), std::move(table)};
+            return true;
+        }
     } // namespace
+
+    struct ReadSession::Directory {
+        std::filesystem::path path;
+        bool owned = false;
+        std::vector<std::filesystem::path> paths;
+        std::vector<OpenedIndex> indices;
+    };
+
+    bool ReadSession::prepare(
+        const std::filesystem::path &path, bool owned, diagnostics::Failure &failure, std::stop_token stop) {
+        auto input = std::make_shared<Directory>();
+        input->path = path;
+        input->owned = owned;
+        if (!packages(path, owned, input->paths, failure, stop)) {
+            return false;
+        }
+        input->indices.resize(input->paths.size());
+        for (std::size_t i = 0; i < input->paths.size(); ++i) {
+            // 暂时不可打开的包仍由逐项读取处理，保持游戏及应用缓存原有失败策略。
+            diagnostics::Failure issue;
+            if (!open_index(input->paths[i], input->indices[i], issue, stop) &&
+                (stop.stop_requested() || issue.kind == diagnostics::FailureKind::cancelled)) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+        }
+        directory = std::move(input);
+        return true;
+    }
+
+    bool ReadSession::verify(diagnostics::Failure &failure, std::stop_token stop) const {
+        if (!directory) {
+            return true;
+        }
+        std::vector<std::filesystem::path> paths;
+        if (!packages(directory->path, directory->owned, paths, failure, stop)) {
+            return false;
+        }
+        if (paths != directory->paths) {
+            failure = {"source_changed", "Native image cache package membership changed while reading"};
+            return false;
+        }
+        for (const auto &entry : directory->indices) {
+            if (entry.file && !entry.file->verify(failure)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     bool read(const std::filesystem::path &directory,
         const Streams &streams,
@@ -823,25 +893,28 @@ namespace qcodex::asset_readers::ff25::native::cdn_cache {
         bool owned,
         std::optional<CdnData> &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        const ReadSession *session) {
         std::optional<CdnData> found;
         std::optional<diagnostics::Failure> mismatch;
+        const auto *snapshot = session ? session->directory.get() : nullptr;
         std::vector<std::filesystem::path> paths;
-        if (!packages(directory, owned, paths, operation_failure, stop)) {
+        if (!snapshot && !packages(directory, owned, paths, operation_failure, stop)) {
             return false;
         }
-        for (const auto &path : paths) {
+        const auto &candidates = snapshot ? snapshot->paths : paths;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            const auto &path = candidates[i];
             if (diagnostics::Failure loaded_failure; ![&]() -> bool {
-                io::ReadOnlyFile input;
-                if (!io::ReadOnlyFile::open(path, input, loaded_failure)) {
-                    cache_context(loaded_failure, "open native cache index", path);
-                    return false;
+                OpenedIndex opened;
+                const auto *index_input = snapshot ? &snapshot->indices[i] : &opened;
+                if (!index_input->file) {
+                    if (!open_index(path, opened, loaded_failure, stop)) {
+                        return false;
+                    }
+                    index_input = &opened;
                 }
-                auto file = std::make_shared<io::ReadOnlyFile>(std::move(input));
-                std::shared_ptr<const Index> table;
-                if (!index(file, table, loaded_failure, stop)) {
-                    return false;
-                }
+                const auto &[file, table] = *index_input;
                 auto row = std::ranges::lower_bound(table->rows, d.key, {}, &Row::key);
                 if (row == table->rows.end() || row->key != d.key) {
                     return true;

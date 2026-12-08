@@ -7,7 +7,7 @@
 #include <QtQml/qqmlregistration.h>
 
 namespace qcodex::desktop {
-    // Read-only path adaptation for the shared, in-scene file picker.
+    /** @brief 桌面本地路径与文件 URL 的只读转换及元数据查询。 */
     class LocalFiles : public QObject {
         Q_OBJECT
         QML_NAMED_ELEMENT(LocalFiles)

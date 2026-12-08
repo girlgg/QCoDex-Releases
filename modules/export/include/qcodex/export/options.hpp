@@ -74,7 +74,7 @@ namespace qcodex::exporting {
         TextureFormat texture_format = TextureFormat::png;
         ImageConfiguration image;
         bool allow_missing_textures = false;
-        /// @brief 将只能保持参考姿态的网格作为无蒙皮几何导出，并报告实际限制。
+        /// @brief 将变形受限或目标无法表达算法的网格作为无蒙皮参考几何导出，并报告实际限制。
         bool allow_reference_pose = false;
         /// @brief 模型依赖的完整来源选择；不按名称或候选顺序隐式消歧。
         std::vector<asset::AssetRef> dependency_selections;

@@ -978,7 +978,8 @@ namespace qcodex::database {
                     operation_failure = {"source_changed", "Selected page changed before its details were read"};
                     return false;
                 }
-                if (!read_names(db, result.assets, request.dictionary_source, operation_failure)) {
+                if (request.include_details &&
+                    !read_names(db, result.assets, request.dictionary_source, operation_failure)) {
                     return false;
                 }
             }

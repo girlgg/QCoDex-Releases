@@ -13,8 +13,12 @@
 #include "../images.hpp"
 #include <tuple>
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/crypto/sha256.hpp>
+#include <qcodex/io/atomic_file.hpp>
+#include <qcodex/io/file.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/io/fields.hpp>
+#include <glaze/cbor.hpp>
 #include <format>
 #include <map>
 #include <algorithm>
@@ -25,9 +29,152 @@
 #include <thread>
 #include <unordered_set>
 
+namespace qcodex::asset_readers::ff25::native::fastfile::storage {
+    /// @brief 缓存的单来源独立请求字段；来源租约在每次读取时重新绑定。
+    struct SourceRequestArtifact {
+        std::string revision, observation, reader, adapter;
+        std::vector<zone::SourceRequestField> records;
+    };
+}
+template<> struct glz::meta<qcodex::asset_readers::ff25::native::fastfile::zone::SourceRequestField> {
+    using T = qcodex::asset_readers::ff25::native::fastfile::zone::SourceRequestField;
+    static constexpr auto value =
+        glz::object("ordinal", &T::ordinal, "type", &T::type_hash, "key", &T::key, "names", &T::names);
+};
+template<> struct glz::meta<qcodex::asset_readers::ff25::native::fastfile::storage::SourceRequestArtifact> {
+    using T = qcodex::asset_readers::ff25::native::fastfile::storage::SourceRequestArtifact;
+    static constexpr auto value = glz::object("revision",
+        &T::revision,
+        "observation",
+        &T::observation,
+        "reader",
+        &T::reader,
+        "adapter",
+        &T::adapter,
+        "records",
+        &T::records);
+};
+
 namespace qcodex::asset_readers::ff25::native::fastfile {
 
     namespace {
+        constexpr std::uint64_t source_request_artifact_limit = 4 * 1024 * 1024;
+        constexpr std::size_t sha256_text_bytes = 64;
+
+        bool source_request_type(std::uint32_t type) {
+            return type == 0x29c39002 || type == 0xe4ea2a5f;
+        }
+
+        /** @brief 定位物理包的缓存槽；修订在读取正文前核对，同一槽只保留一个修订。 */
+        std::filesystem::path source_request_artifact_path(
+            const std::filesystem::path &root, const SourceInput &input, std::stop_token stop) {
+            if (root.empty() || !input.receipt.observation_key) {
+                return {};
+            }
+            diagnostics::Failure ignored;
+            std::string path;
+            if (!io::encode_path(io::path_key(input.receipt.path), path, ignored)) {
+                return {};
+            }
+            io::FieldWriter identity;
+            identity.text(path);
+            identity.text(input.receipt.identity.provider_id);
+            identity.text(input.receipt.identity.family_id);
+            identity.text(input.receipt.identity.format_version);
+            identity.flag(input.embedded.has_value());
+            if (input.embedded) {
+                identity.number(input.embedded->ordinal);
+                identity.number(input.embedded->key);
+                identity.number(input.embedded->offset);
+                identity.number(input.embedded->size);
+            }
+            std::string key;
+            if (!crypto::sha256(std::as_bytes(std::span(identity.bytes)), key, ignored, stop)) {
+                return {};
+            }
+            return root / (key + ".cbor");
+        }
+
+        /** @brief 在本次有效 FF/FP 目录核对全部声明槽后才交付缓存值，包括正文 delta 的 metadata 目录。 */
+        bool read_source_request_artifact(const std::filesystem::path &path,
+            const SourceInput &input,
+            std::vector<zone::SourceRequestField> &output,
+            std::stop_token stop) {
+            diagnostics::Failure ignored;
+            std::vector<std::byte> wire;
+            if (!io::load_file(path, wire, ignored, source_request_artifact_limit, stop) ||
+                wire.size() <= sha256_text_bytes) {
+                return false;
+            }
+            const auto body = std::span(wire).subspan(sha256_text_bytes);
+            std::string digest;
+            if (!crypto::sha256(body, digest, ignored, stop) ||
+                digest != std::string_view(reinterpret_cast<const char *>(wire.data()), sha256_text_bytes)) {
+                return false;
+            }
+            constexpr glz::opts cbor{.format = glz::CBOR, .error_on_missing_keys = true};
+            storage::SourceRequestArtifact artifact;
+            const auto error =
+                glz::read<cbor>(artifact, std::string_view(reinterpret_cast<const char *>(body.data()), body.size()));
+            if (error || error.count != body.size()) {
+                return false;
+            }
+            const auto &receipt = input.receipt;
+            if (artifact.revision != receipt.input_sha256 || artifact.observation != receipt.observation_key ||
+                artifact.reader != receipt.reader_revision || artifact.adapter != receipt.adapter_revision) {
+                QCODEX_MEASURE_COUNT(Ff25::SourceRequestArtifactRevisionMismatch, 1);
+                return false;
+            }
+            auto record = artifact.records.begin();
+            for (std::size_t ordinal = 0; ordinal < input.directory.assets.size(); ++ordinal) {
+                const auto &asset = input.directory.assets[ordinal];
+                if (!source_request_type(asset.type_hash)) {
+                    continue;
+                }
+                if (record == artifact.records.end() || record->ordinal != ordinal ||
+                    record->type_hash != asset.type_hash || record->key != asset.key) {
+                    return false;
+                }
+                ++record;
+            }
+            if (record != artifact.records.end()) {
+                return false;
+            }
+            output = std::move(artifact.records);
+            return true;
+        }
+
+        /** @brief 可重建缓存的写入失败不替代真实请求的来源校验结果。 */
+        void write_source_request_artifact(const std::filesystem::path &path,
+            const asset::SourceReceipt &receipt,
+            const std::vector<zone::SourceRequestField> &records,
+            std::stop_token stop) {
+            std::string body;
+            const storage::SourceRequestArtifact artifact{receipt.input_sha256,
+                *receipt.observation_key,
+                receipt.reader_revision,
+                receipt.adapter_revision,
+                records};
+            if (glz::write_cbor(artifact, body) || body.size() > source_request_artifact_limit - sha256_text_bytes) {
+                return;
+            }
+            diagnostics::Failure ignored;
+            std::string wire;
+            if (!crypto::sha256(std::as_bytes(std::span(body)), wire, ignored, stop)) {
+                return;
+            }
+            wire += body;
+            std::error_code error;
+            std::filesystem::create_directories(path.parent_path(), error);
+            if (!error &&
+                io::publish_atomically(
+                    path, std::as_bytes(std::span(wire)), ignored, stop, [&](diagnostics::Failure &failure) {
+                return receipt.lease->verify(failure);
+            })) {
+                QCODEX_MEASURE_COUNT(Ff25::SourceRequestArtifactWritten, 1);
+            }
+        }
+
         /** @brief 拥有型来源名称结果的实际向量与字符串容量，不含已析构的临时原生图。 */
         std::uint64_t source_request_bytes(const std::vector<zone::SourceRequestField> &records) {
             std::uint64_t bytes = records.capacity() * sizeof(zone::SourceRequestField);
@@ -522,15 +669,26 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         /// @brief 本次同步请求保留已读图，避免导入会话后辅助图销毁而重复解析同一来源。
         /// 图只弱引用本请求；请求结束即释放该索引，不延长冻结目录或取消令牌寿命。
         std::map<std::string, std::shared_ptr<const PackageGraph>> sources;
+        /// @brief 图像完成范围独立于同一 FF 当前用于依赖解析的图，只随本次请求持有。
+        std::map<std::string, std::shared_ptr<const PackageGraph>> image_sources;
         std::set<std::string> resolving;
         std::optional<catalog::CatalogStatus> directory_status;
         /// @brief 当前冻结目录和查询范围的拥有型复用身份，不缓存 IReferences 借用。
         std::optional<std::string> reference_revision;
         /// @brief 按完整来源身份固定已核验的原生请求边，不把目录同名集合当作可见集合。
         std::map<std::string, std::shared_ptr<const SourceVisibility>> visibility;
+        /// @brief 复用冻结目录的有序精确查询，包括无候选的键；来路和可见约束仍逐次求值。
+        using CatalogReferenceQueries = std::map<std::pair<std::uint32_t, std::uint64_t>, std::vector<asset::AssetRef>>;
+        std::map<std::filesystem::path, CatalogReferenceQueries> catalog_references;
+        std::size_t catalog_reference_bytes = 0;
+        static constexpr std::size_t catalog_reference_limit = 8 * 1024 * 1024;
+        static constexpr std::size_t catalog_reference_entry_cost = sizeof(asset::AssetRef) + 2048;
+        static constexpr std::size_t catalog_reference_query_cost =
+            sizeof(CatalogReferenceQueries::value_type) + 4 * sizeof(void *);
         /// @brief 本读取会话的脚本文本值索引；不持有原生图或 BODY。
         std::map<std::string, std::map<std::uint64_t, std::string>> script_texts;
         memory::Lease script_text_memory;
+
         /** @brief 比较同一来源范围内两个图像发生项的原生描述、完整流表和常驻像素。
          * @note 只接受没有可选缓冲的文件域。流表完全相同时，随后仍由当前安装解析实际流并核验其租约。
          */
@@ -830,6 +988,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             query.name_key = catalog::NameKeyFilter{"asset", raw_key, 63};
             query.native_key = native_key;
             query.limit = 500;
+            query.references_only = true;
             const auto origin_identity = source_key(origin.source.path, origin.source.input_sha256, origin.region);
             auto visible = visibility.find(origin_identity);
             if (visible == visibility.end()) {
@@ -866,70 +1025,102 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             for (const auto &match : source_scope->declared(type->hash, key)) {
                 declared.emplace(source_scope->directory_paths[match.source], match.ordinal);
             }
-            query.include_summary = false;
-            do {
-                catalog::CatalogPage page;
-                QCODEX_MEASURE_COUNT(Ff25::DependencyCatalogQueries, 1);
-                if (!references->query(page, failure, query)) {
+            const auto consider = [&](const asset::AssetRef &entry) {
+                const auto entry_path = io::path_key(entry.source_path);
+                if ((source_scope->established && !source_scope->permitted_paths.contains(entry_path)) ||
+                    entry.native_key != native_key) {
+                    return true;
+                }
+                catalog_detail::Occurrence candidate;
+                if (!catalog_detail::occurrence(entry, candidate, failure)) {
                     return false;
                 }
-                for (const auto &entry : page.entries) {
-                    const auto entry_path = io::path_key(entry.ref.source_path);
-                    // 用目录原生键定位匹配项，再沿本次已核原路径范围筛选，不为每个键展开全部路径。
-                    if ((source_scope->established && !source_scope->permitted_paths.contains(entry_path)) ||
-                        entry.ref.native_key != native_key) {
-                        continue;
-                    }
-                    // Only a real registered body can satisfy a typed reference. A
-                    // default-clone token and a source filename are not definitions.
-                    catalog_detail::Occurrence candidate;
-                    if (!catalog_detail::occurrence(entry.ref, candidate, failure)) {
+                if (entry_path == origin_path && candidate.region == origin.region) {
+                    return true;
+                }
+                if (source_scope->established) {
+                    const auto identity = std::pair{entry_path, candidate.ordinal};
+                    if (!declared.contains(identity)) {
+                        failure = {"source_changed", "Frozen dependency differs from its native request directory"};
                         return false;
                     }
-                    if (entry_path == origin_path && candidate.region == origin.region) {
-                        continue;
-                    }
-                    if (source_scope->established) {
-                        const auto identity = std::pair{entry_path, candidate.ordinal};
-                        if (!declared.contains(identity)) {
-                            failure = {"source_changed", "Frozen dependency differs from its native request directory"};
-                            return false;
-                        }
-                        indexed.insert(identity);
-                    }
-                    if (selected && *selected != entry.ref && !first_image && !first_material && !compare_values) {
-                        const auto describe = [](const asset::AssetRef &ref) {
-                            return std::format("{} (source={}, path={}, object={}, ordinal={})",
-                                ref.asset_id,
-                                ref.source_id,
-                                io::path_scope(ref.source_path),
-                                ref.object_key.value_or("<none>"),
-                                ref.ordinal);
-                        };
-                        failure = {"ambiguous_dependency",
-                            std::format(
-                                "FastFile type {:08x} key {:016x} has conflicting frozen occurrences: {}; {}. Source policy {} for origin {} does not establish a canonical winner",
-                                type->hash,
-                                key,
-                                describe(*selected),
-                                describe(entry.ref),
-                                source_scope->established ? source_scope->policy : "unavailable",
-                                io::path_scope(origin.source.path))};
+                    indexed.insert(identity);
+                }
+                if (selected && *selected != entry && !first_image && !first_material && !compare_values) {
+                    const auto describe = [](const asset::AssetRef &ref) {
+                        return std::format("{} (source={}, path={}, object={}, ordinal={})",
+                            ref.asset_id,
+                            ref.source_id,
+                            io::path_scope(ref.source_path),
+                            ref.object_key.value_or("<none>"),
+                            ref.ordinal);
+                    };
+                    failure = {"ambiguous_dependency",
+                        std::format(
+                            "FastFile type {:08x} key {:016x} has conflicting frozen occurrences: {}; {}. Source policy {} for origin {} does not establish a canonical winner",
+                            type->hash,
+                            key,
+                            describe(*selected),
+                            describe(entry),
+                            source_scope->established ? source_scope->policy : "unavailable",
+                            io::path_scope(origin.source.path))};
+                    return false;
+                }
+                if (!selected) {
+                    selected = entry;
+                }
+                if (std::ranges::find(candidates, entry) == candidates.end()) {
+                    candidates.push_back(entry);
+                }
+                return true;
+            };
+            auto &directory = catalog_references[io::path_key(query.source_directory)];
+            const auto catalog_key = std::pair{kind, key};
+            if (const auto hit = directory.find(catalog_key); hit != directory.end()) {
+                QCODEX_MEASURE_COUNT(Ff25::DependencyCatalogQueryHits, 1);
+                for (const auto &entry : hit->second) {
+                    if (!consider(entry)) {
                         return false;
-                    }
-                    if (!selected) {
-                        selected = entry.ref;
-                    }
-                    if (std::ranges::find(candidates, entry.ref) == candidates.end()) {
-                        candidates.push_back(entry.ref);
                     }
                 }
-                query.cursor = page.next_cursor;
                 if (cancel.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-            } while (query.cursor);
+            } else {
+                // 固定成本上限只约束复用，不影响当前目录读取与来源选择。
+                std::size_t cost = catalog_reference_query_cost;
+                bool retain = cost <= catalog_reference_limit - catalog_reference_bytes;
+                std::vector<asset::AssetRef> matches;
+                do {
+                    catalog::CatalogPage page;
+                    QCODEX_MEASURE_COUNT(Ff25::DependencyCatalogQueries, 1);
+                    if (!references->query(page, failure, query)) {
+                        return false;
+                    }
+                    for (auto &entry : page.entries) {
+                        if (!consider(entry.ref)) {
+                            return false;
+                        }
+                        if (retain &&
+                            catalog_reference_entry_cost <= catalog_reference_limit - catalog_reference_bytes - cost) {
+                            matches.push_back(std::move(entry.ref));
+                            cost += catalog_reference_entry_cost;
+                        } else {
+                            retain = false;
+                        }
+                    }
+                    query.cursor = std::move(page.next_cursor);
+                    if (cancel.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                } while (query.cursor);
+                if (retain) {
+                    catalog_reference_bytes += cost;
+                    directory.emplace(catalog_key, std::move(matches));
+                }
+            }
             if (source_scope->established && (!first_material || !selected)) {
                 for (const auto &identity : declared) {
                     if (identity.first == origin_path) {
@@ -1278,6 +1469,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         QCODEX_MEASURE_SCOPE(Ff25::ReleaseReadGraphs);
         QCODEX_MEASURE_COUNT(Ff25::ReleasedRequestGraphs, state->sources.size());
         state->sources.clear();
+        state->image_sources.clear();
     }
     bool PackageRequest::stable_dependency_resolution() const noexcept {
         return !state->visibility_upgraded && !state->capture;
@@ -1285,9 +1477,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     PackageRequest::~PackageRequest() {
         QCODEX_MEASURE_SCOPE(Ff25::ReleasePackageRequest);
         state->loader.retire(std::move(state->sources));
+        state->loader.retire(std::move(state->image_sources));
         state.reset();
     }
-    PackageLoader::PackageLoader(std::shared_ptr<cache::ICache> cache) : source_inputs(cache), cache(std::move(cache)) {
+    PackageLoader::PackageLoader(std::shared_ptr<cache::ICache> cache, std::filesystem::path request_cache)
+        : source_inputs(cache), cache(std::move(cache)), request_cache(std::move(request_cache)) {
         if (!this->cache) {
             diagnostics::fatal("Package cache is required");
         }
@@ -1367,6 +1561,60 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             reuse,
             observed,
             this);
+    }
+    bool PackageRequest::open_image_records(const asset::AssetRef &ref,
+        std::size_t ordinal,
+        std::optional<EmbeddedRegion> region,
+        std::shared_ptr<const PackageGraph> &output,
+        diagnostics::Failure &failure) {
+        QCODEX_MEASURE_SCOPE(Ff25::OpenEnvironmentImageRecords);
+        if (state->cancel.stop_requested()) {
+            failure = diagnostics::cancellation_failure();
+            return false;
+        }
+        auto identity = source_key(ref.source_path, ref.source_revision, region);
+        if (stable_dependency_resolution()) {
+            const auto found = state->image_sources.find(identity);
+            if (found != state->image_sources.end()) {
+                if (!found->second->verify(failure)) {
+                    return false;
+                }
+                state->sources.insert_or_assign(identity, found->second);
+                QCODEX_MEASURE_COUNT(Ff25::EnvironmentImagePrefixHits, 1);
+                output = found->second;
+                return true;
+            }
+        }
+        const zone::Scope scope{.mode = zone::Scope::Mode::available,
+            .type_hash = 0xb35135fa,
+            .ordinal = ordinal,
+            .isolate_failures = true};
+        std::shared_ptr<const PackageGraph> graph;
+        if (!state->loader.read(state->game,
+                ref.source_path,
+                scope,
+                true,
+                graph,
+                failure,
+                state->cancel,
+                {},
+                region,
+                nullptr,
+                nullptr,
+                this,
+                false)) {
+            return false;
+        }
+        if (graph->zones().front().source.input_sha256 != ref.source_revision) {
+            failure = {"source_changed", "FF25 companion input changed after the catalog was frozen"};
+            return false;
+        }
+        QCODEX_MEASURE_COUNT(Ff25::EnvironmentImagePrefixReads, 1);
+        if (stable_dependency_resolution()) {
+            state->image_sources.insert_or_assign(std::move(identity), graph);
+        }
+        output = std::move(graph);
+        return true;
     }
     bool PackageRequest::bind(
         const PackageGraph &prepared, std::shared_ptr<const PackageGraph> &output, diagnostics::Failure &failure) {
@@ -2025,6 +2273,30 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!defaults.load(installation, verified_defaults, operation_failure, stop)) {
             return false;
         }
+        const auto artifact = source_request_artifact_path(request_cache, ranged->input, stop);
+        const auto cpu = cache->budget();
+        SourceRequestFields cached;
+        if (!artifact.empty() && read_source_request_artifact(artifact, ranged->input, cached.records, stop)) {
+            const auto retained = source_request_bytes(cached.records);
+            cached.source = ranged->input.receipt;
+            cached.lease = cached.source.lease;
+            if (!cpu->reserve(retained, cached.memory, operation_failure) || !cached.lease->verify(operation_failure)) {
+                return false;
+            }
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            cached.memory.observe(retained, true);
+            cached.memory.retain();
+            QCODEX_MEASURE_COUNT(Ff25::SourceRequestArtifactHit, 1);
+            operation_output = std::move(cached);
+            return true;
+        }
+        if (stop.stop_requested()) {
+            operation_failure = diagnostics::cancellation_failure();
+            return false;
+        }
         std::shared_ptr<const SourceInput> full;
         const SourceInput *input = &ranged->input;
         WireInput wire;
@@ -2047,24 +2319,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             input = full.get();
             wire = WireInput(input->payload.body);
         }
-        if (input->receipt.input_sha256 != ranged->input.receipt.input_sha256 || !input->prepared_directory) {
+        if (input->receipt.input_sha256 != ranged->input.receipt.input_sha256 ||
+            input->receipt.observation_key != ranged->input.receipt.observation_key || !input->prepared_directory) {
             operation_failure = {"source_changed", "Source request input differs from its frozen directory"};
             return false;
         }
         const auto &directory = input->directory;
-        const auto wanted = [](std::uint32_t type) {
-            return type == 0x29c39002 || type == 0xe4ea2a5f;
-        };
         const auto count = std::ranges::count_if(directory.assets, [&](const auto &asset) {
-            return wanted(asset.type_hash);
+            return source_request_type(asset.type_hash);
         });
         std::uint64_t target_bytes = 0;
         for (const auto &asset : directory.assets) {
-            if (wanted(asset.type_hash)) {
+            if (source_request_type(asset.type_hash)) {
                 target_bytes += asset.size;
             }
         }
-        const auto cpu = cache->budget();
         const auto estimate = cpu->policy().batch + input->prepared_directory->bytes +
             std::uint64_t(count) * (sizeof(zone::SourceRequestField) + 128) + target_bytes * 4;
         memory::Lease workspace;
@@ -2114,7 +2383,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         leases->append(input->receipt.lease);
         if (!independent) {
             const auto first = std::ranges::find_if(directory.assets, [&](const auto &asset) {
-                return wanted(asset.type_hash);
+                return source_request_type(asset.type_hash);
             });
             if (first == directory.assets.end()) {
                 operation_failure = {"initialization_defect", "Source request projection lost its declared target"};
@@ -2137,7 +2406,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             result.ordered = true;
             for (const auto &record : graph->zones().front().session->records()) {
-                if (!wanted(record.type_hash)) {
+                if (!source_request_type(record.type_hash)) {
                     continue;
                 }
                 if (record.diagnostic || !record.header) {
@@ -2171,6 +2440,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             operation_failure = {
                 "dependency_visibility_unavailable", "Source request fields do not cover every declared occurrence"};
             return false;
+        }
+        if (independent && !artifact.empty()) {
+            write_source_request_artifact(artifact, result.source, result.records, stop);
         }
         const auto retained = source_request_bytes(result.records);
         if (!cpu->grow(workspace, std::max(workspace.bytes(), retained), operation_failure) ||
@@ -2450,7 +2722,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::optional<EmbeddedRegion> region,
         PackageReuse *reuse,
         std::vector<asset::SourceReceipt> *observed,
-        PackageRequest *request) const {
+        PackageRequest *request,
+        bool share_native_preparation) const {
         QCODEX_MEASURE_SCOPE(Ff25::OpenPackageGraph);
         if (request) {
             request->state->capture = request->state->capture || requested.capture;
@@ -2543,7 +2816,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             operation_output = std::move(reused);
             return true;
         }
-        const bool share_preparation = request && request->state->references && !request->state->capture && !reuse;
+        const bool share_preparation =
+            share_native_preparation && request && request->state->references && !request->state->capture && !reuse;
         std::string preparation_key, preparation_revision;
         if (share_preparation) {
             auto &state = *request->state;

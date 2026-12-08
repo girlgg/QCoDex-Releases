@@ -1325,7 +1325,8 @@ namespace qcodex::asset_readers::ff25::native {
         MaterialError &operation_failure,
         const asset::ImageReadOptions &options,
         bool all_images,
-        const asset::GeometryReadProgressSink &progress) {
+        const asset::GeometryReadProgressSink &progress,
+        std::optional<std::uint32_t> base_material_texture_edge) {
 
         struct Work {
             std::uint32_t material;
@@ -1594,6 +1595,34 @@ namespace qcodex::asset_readers::ff25::native {
             requested_reads.emplace_back(index, read);
         }
         ReadStage image_progress(progress, asset::GeometryReadPhase::images, requested_reads.size());
+        const auto acquire_material_image = [&](std::uint32_t index,
+                                                asset::ImageReadOptions settings,
+                                                MaterialError &failure,
+                                                std::stop_token cancel) {
+            auto &image = this->result.images[index].description;
+            const bool refined = base_material_texture_edge && !settings.mip && !settings.rgba &&
+                image.dimension == asset::ImageDimension::d2 && image.mip_selectable && image.mip_count > 1;
+            auto base_settings = settings;
+            if (refined) {
+                base_settings.native_max_edge = base_material_texture_edge;
+                base_settings.native_mips = true;
+            }
+            if (!acquire_image(index, base_settings, extract, failure, cancel)) {
+                return false;
+            }
+            const auto &issue = this->result.images[index].diagnostic;
+            if (refined && issue && (issue->code == "missing_stream" || issue->code == "missing_cdn")) {
+                return acquire_image(index, settings, extract, failure, cancel);
+            }
+            image.map_mip_streamable = refined && !issue && !image.native_mips().empty();
+            if (image.map_mip_streamable) {
+                QCODEX_MEASURE_COUNT(Ff25::MapBaseMipImages, 1);
+                for (const auto &mip : image.native_mips()) {
+                    QCODEX_MEASURE_COUNT(Ff25::MapBaseMipBytes, mip.bytes.size());
+                }
+            }
+            return true;
+        };
         std::atomic_size_t images_read = 0;
         diagnostics::Failure read_failure;
         if (!read_parallel(requested_reads.size(),
@@ -1602,7 +1631,7 @@ namespace qcodex::asset_readers::ff25::native {
             QCODEX_MEASURE_SCOPE(Ff25::AcquireMaterialImage);
             MaterialError image_failure;
             const auto &[image, settings] = requested_reads[index];
-            if (!acquire_image(image, settings, extract, image_failure, cancel)) {
+            if (!acquire_material_image(image, settings, image_failure, cancel)) {
                 failure = material_failure(image_failure);
                 return false;
             }
@@ -1698,8 +1727,19 @@ namespace qcodex::asset_readers::ff25::native {
             evaluation.inspection.source_selected = selected;
         }
 
+        struct BasicWork {
+            std::uint32_t material;
+            std::optional<std::uint32_t> technique;
+            iw_model::BasicMaterialInput input;
+        };
+        std::vector<BasicWork> basic_work;
+        std::vector<std::uint32_t> requested_basic_reads;
         std::set<std::uint32_t> basic_image_reads;
         for (const auto &[index, evaluation] : evaluations) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
             if (!ordinary_model_materials.contains(index) && !reference_world_materials.contains(index)) {
                 continue;
             }
@@ -1722,24 +1762,57 @@ namespace qcodex::asset_readers::ff25::native {
                 continue;
             }
             asset::DataDiagnostic unavailable;
-            const auto input = basic_slot_input(raw, result.images.size(), unavailable);
+            auto input = basic_slot_input(raw, result.images.size(), unavailable);
             if (!input) {
                 basic_preview_failures.emplace(index, std::move(unavailable));
                 continue;
             }
             for (const auto image : {std::optional{input->color}, input->normal, input->tint_mask}) {
                 if (image && result.images[*image].description.native_payload().empty() &&
-                    basic_image_reads.insert(*image).second &&
-                    !acquire_image(*image, options, extract, operation_failure, stop)) {
-                    return false;
+                    basic_image_reads.insert(*image).second) {
+                    requested_basic_reads.push_back(*image);
                 }
             }
+            basic_work.push_back({index, resolution.technique, std::move(*input)});
+        }
+        if (!requested_basic_reads.empty()) {
+            image_progress.set_total(requested_reads.size() + requested_basic_reads.size());
+            constexpr std::size_t basic_image_workers = 4;
+            if (!read_parallel(requested_basic_reads.size(),
+                    stop,
+                    [&](std::size_t position, std::stop_token cancel, diagnostics::Failure &failure) {
+                QCODEX_MEASURE_SCOPE(Ff25::AcquireBasicMaterialImage);
+                MaterialError image_failure;
+                if (!acquire_material_image(requested_basic_reads[position], options, image_failure, cancel)) {
+                    failure = material_failure(image_failure);
+                    return false;
+                }
+                if (progress) {
+                    images_read.fetch_add(1, std::memory_order_relaxed);
+                }
+                return true;
+            },
+                    [&] {
+                image_progress.update(images_read.load(std::memory_order_relaxed));
+            },
+                    read_failure,
+                    basic_image_workers)) {
+                operation_failure = read_failure;
+                return false;
+            }
+        }
+        for (const auto &[index, technique, input] : basic_work) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
             asset::MaterialResolution native_resolution;
-            native_resolution.technique = resolution.technique;
-            if (auto basic = iw_model::basic_material_preview(*input, source, result.images, native_resolution)) {
+            native_resolution.technique = technique;
+            if (auto basic = iw_model::basic_material_preview(
+                    input, result.materials[index], result.images, native_resolution)) {
                 basic_previews.emplace(index, std::move(*basic));
             } else {
-                const auto &image = result.images[input->color];
+                const auto &image = result.images[input.color];
                 basic_preview_failures.emplace(index,
                     asset::DataDiagnostic{"native_slot_color_unavailable",
                         image.diagnostic ? image.diagnostic->message
@@ -1795,8 +1868,10 @@ namespace qcodex::asset_readers::ff25::native {
 
         return true;
     }
-    bool MaterialReader::prepare_vertices(
-        std::span<const asset::MeshData> meshes, MaterialError &operation_failure, const asset::SceneGeometry *scene) {
+    bool MaterialReader::prepare_vertices(std::span<const asset::MeshData> meshes,
+        const asset::SceneGeometry *scene,
+        bool inspect_candidates,
+        MaterialError &operation_failure) {
         QCODEX_MEASURE_SCOPE(Ff25::PrepareMaterialVertices);
 
         std::vector<std::uint32_t> formats;
@@ -1864,7 +1939,21 @@ namespace qcodex::asset_readers::ff25::native {
             auto &evaluated = (*read_1);
             const auto selected_input =
                 evaluated.resolutions[evaluated.source_selected.value_or(evaluated.selected)].input;
-            for (std::size_t c = 0; c < evaluated.candidates.size(); ++c) {
+            const auto candidate_count = evaluated.candidates.size();
+            std::size_t first_candidate = 0;
+            std::size_t end_candidate = candidate_count;
+            if (!inspect_candidates) {
+                first_candidate = std::min(selected_input.value_or(candidate_count), candidate_count);
+                end_candidate = first_candidate < candidate_count ? first_candidate + 1 : candidate_count;
+                const auto skipped = candidate_count - (end_candidate - first_candidate);
+                if (skipped) {
+                    QCODEX_MEASURE_COUNT(Ff25::MaterialVertexCandidatesSkipped, skipped * selected->second.size());
+                }
+            }
+            if (first_candidate == end_candidate) {
+                continue;
+            }
+            for (std::size_t c = first_candidate; c < end_candidate; ++c) {
                 const auto key = std::pair{*binding.material, c};
                 if (source_checks.contains(key)) {
                     continue;
@@ -1956,7 +2045,7 @@ namespace qcodex::asset_readers::ff25::native {
                     // 已有曲线来源门仅阻断本 mesh 的候选；不把原始网格当作变形后的材质帧。
                     geometry_error = diagnostic(snapshot_failure.code.c_str(), snapshot_failure.message);
                 }
-                for (std::size_t c = 0; c < evaluated.candidates.size(); ++c) {
+                for (std::size_t c = first_candidate; c < end_candidate; ++c) {
                     auto &candidate = evaluated.candidates[c];
                     if ((stop).stop_requested()) {
                         operation_failure = diagnostics::cancellation_failure();
@@ -2046,7 +2135,7 @@ namespace qcodex::asset_readers::ff25::native {
                                 return false;
                             }
                         }
-                        prepared.inputs = std::move(inputs);
+                        prepared.inputs = material::retain_vertex_inputs(std::move(inputs));
                         if (candidate.instance_channels) {
                             if (!instance_sources) {
                                 MaterialInstanceReader reader(meshes, scene, stop);
@@ -2057,18 +2146,16 @@ namespace qcodex::asset_readers::ff25::native {
                                 }
                                 instance_sources.emplace(std::move(reader));
                             }
-                            std::vector<asset::MaterialInstancePreparation> prepared_instances;
                             diagnostics::Failure candidates_field_failure;
                             if (!instance_sources->prepare(raw,
                                     demand.contract(),
                                     static_cast<std::uint32_t>(mesh_index),
                                     candidate.instance_channels,
-                                    prepared_instances,
+                                    prepared.instances,
                                     candidates_field_failure)) {
                                 attempt_material_1_failure = candidates_field_failure;
                                 return false;
                             }
-                            prepared.instances = std::move(prepared_instances);
                         }
                         return true;
                     }()) {
@@ -2080,13 +2167,13 @@ namespace qcodex::asset_readers::ff25::native {
                                 return false;
                             }
                             prepared.inputs.reset();
-                            prepared.instances.clear();
+                            prepared.instances.reset();
                             prepared.diagnostic = diagnostic(e.code.c_str(), e.message);
                         } else if (const auto *input_failure =
                                        std::get_if<MaterialInputError>(&attempt_material_1_failure)) {
                             const auto &e = *input_failure;
                             prepared.inputs.reset();
-                            prepared.instances.clear();
+                            prepared.instances.reset();
                             if (e.operation == "native_frame.da2f_source27_weights") {
                                 // 此必需 float4 producer 失败后只保留程序描述；
                                 // common 层必须在 instantiate 之前看到来源不可用。

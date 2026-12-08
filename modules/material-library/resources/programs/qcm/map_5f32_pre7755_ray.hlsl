@@ -2,12 +2,12 @@
 // Positions are unchanged: the static BLAS and every placement retain source geometry.
 
 fivef32_pre7755_vertex_output fivef32_ray_vertex(uint vertex, uint placement) {
-    uint at = vertex * 184, instance = placement * 192;
+    uint at = vertex * 188, instance = placement * 192;
     fivef32_pre7755_vertex_input input = (fivef32_pre7755_vertex_input)0;
     input.position = asfloat(path_vertices.Load3(at));
-    input.texcoords = asfloat(path_vertices.Load4(at + 40));
-    input.color = asfloat(path_vertices.Load4(at + 56));
-    input.secondary_frame = asfloat(path_vertices.Load4(at + 136));
+    input.texcoords = asfloat(path_vertices.Load4(at + 44));
+    input.color = asfloat(path_vertices.Load4(at + 60));
+    input.secondary_frame = asfloat(path_vertices.Load4(at + 140));
     input.instance0 = asfloat(path_placements.Load4(instance));
     input.instance1 = asfloat(path_placements.Load4(instance + 16));
     input.instance2 = asfloat(path_placements.Load4(instance + 32));

@@ -49,4 +49,12 @@ namespace qcodex::materials {
         PreparedImageUploads &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel = {});
+    /// @brief 仅为变更的原图准备上传，其他不可变图像分配沿用旧资源。
+    bool prepare_image_changes(const PreparedMaterials &,
+        const asset::AppearanceData &,
+        const PreparedImageUploads &previous,
+        std::span<const std::uint32_t> changed,
+        PreparedImageUploads &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel);
 } // namespace qcodex::materials

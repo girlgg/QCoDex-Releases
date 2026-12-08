@@ -24,6 +24,8 @@ namespace qcodex::asset_readers::ff25::native {
         public:
             /** @brief 返回准备成功时的输入租约；未准备时为空，发布结果须保留并核验它。 */
             std::shared_ptr<const asset::ISourceLease> lease() const;
+            /** @brief 发布前复核本次可用图像读取固定的缓存包目录与索引。 */
+            bool verify_cache_packages(diagnostics::Failure &, std::stop_token) const;
 
         private:
             friend class CdnStore;

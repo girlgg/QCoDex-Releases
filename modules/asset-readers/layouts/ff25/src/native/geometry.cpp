@@ -38,7 +38,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         }
         return static_cast<std::uint16_t>(sign | packed);
     }
-    std::pair<asset::Vec3, asset::Vec4> qtangent(std::uint32_t packed) {
+    static std::array<double, 4> quaternion_frame(std::uint32_t packed) {
         const double divisor = 1.4142135;
         const auto a = (double(packed & 1023) / 511.5 - 1) / divisor,
                    b = (double((packed >> 10) & 1023) / 511.5 - 1) / divisor,
@@ -58,7 +58,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         default:
             q = {a, b, c, d};
         }
-        const auto [x, y, z, w] = q;
+        return q;
+    }
+    std::pair<asset::Vec3, asset::Vec4> qtangent(std::uint32_t packed) {
+        const auto [x, y, z, w] = quaternion_frame(packed);
         const std::array<double, 3> t = {1 - 2 * (y * y + z * z), 2 * (x * y + w * z), 2 * (x * z - w * y)},
                                     bt = {2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)};
         return {{float(t[1] * bt[2] - t[2] * bt[1]),
@@ -537,19 +540,9 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 qcodex::localization::message("message.geometry.ff25_factor_frame_reference_only")};
             return true;
         }
-        std::uint32_t weight_bytes = 0;
-        // 0x0443 与 0x0442 的原生权重流均含首影响的混合参数，依赖运行期蒙皮分派。
-        if (flags == 0x442 || flags == 0x443 || flags == 0x462) {
-            std::uint32_t declared;
-            if (!u32(h, 0x34, declared, operation_failure)) {
-                return false;
-            }
-            weight_bytes = declared;
-        }
-        if (weight_bytes) {
+        if ((flags & 0x400) && (flags & (0x100 | 0x200 | 0x800 | 0x1000))) {
             operation_output = asset::DeformationRestriction{"unsupported_deformation",
-                qcodex::localization::message(
-                    "message.geometry.iw_ff25_auxiliary_weight_blend_deformation_is_unproven_retain_the_original_reference_pose")};
+                "Weight-blend with additional native deformation modes has not been verified; reference pose only"};
             return true;
         }
         operation_output = std::optional<asset::DeformationRestriction>{};
@@ -684,7 +677,28 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         if (!skin_deformation_restriction(h, restriction, operation_failure)) {
             return false;
         }
+        // 原生普通消费器 0835D4E0 与 compute key 4a617f67b5e00aaf 已核验：
+        // 主记录 high16 / 65535 是混合系数；次记录 high16 / 65536 才是骨骼权重。
+        // 独立预览明确选择已核验的 weight-blend 策略，不冒充游戏运行期开关状态。
+        const bool weight_blend = (flags & 0x400) && !restriction;
         const bool restricted = restriction.has_value();
+        if (weight_blend) {
+            auto &blend = skin.weight_blend.emplace();
+            blend.blend.reserve(vertices);
+            blend.frames.reserve(vertices);
+            std::uint32_t frame_offset;
+            if (!u32(h, 0x48, frame_offset, operation_failure)) {
+                return false;
+            }
+            for (std::size_t n = 0; n < vertices; ++n) {
+                std::uint32_t packed;
+                if (!u32(buffer, std::size_t(frame_offset) + n * 4, packed, operation_failure)) {
+                    return false;
+                }
+                const auto q = quaternion_frame(packed);
+                blend.frames.push_back({float(q[0]), float(q[1]), float(q[2]), float(q[3])});
+            }
+        }
         auxiliary.emplace();
         std::size_t cursor = 0, vertex = 0;
         for (std::size_t bucket = 0; bucket < 8; ++bucket) {
@@ -709,8 +723,11 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 }
             }
             for (std::size_t n = 0; n < count; ++n) {
-                if (restricted) {
+                if (restricted || weight_blend) {
                     auxiliary->push_back(raw[n][0]);
+                }
+                if (weight_blend) {
+                    skin.weight_blend->blend.push_back(float(raw[n][0]) / 65535.0f);
                 }
                 float explicit_weights = 0;
                 for (std::size_t i = 1; i < influences; ++i) {
@@ -768,8 +785,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return true;
         }
         // 08562E2A 按 bit1 选择刚性组分支。0x0800、0x0801 的 +0x90 组仍为 16 字节。
-        constexpr std::array<std::uint16_t, 15> supported =
-            {0, 1, 8, 0x09, 0x20, 0x21, 0x28, 0x29, 0x40, 0x41, 0x60, 0x61, 0x88, 0x0800, 0x0801};
+        constexpr std::array<std::uint16_t, 15> supported = {
+            0, 1, 8, 0x09, 0x20, 0x21, 0x28, 0x29, 0x40, 0x41, 0x60, 0x61, 0x88, 0x0800, 0x0801};
         if (std::ranges::find(supported, flags) == supported.end() || rows.size() != count * 16 || !vertices) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.geometry.rigid_skin_flags_or_record_count_are_unsupported")};

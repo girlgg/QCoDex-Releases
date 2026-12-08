@@ -447,7 +447,7 @@ namespace qcodex::asset_readers::ff25::native {
                 if (mesh.tangents) {
                     source.properties.push_back({"tangents", *mesh.tangents});
                 }
-                if (mesh.skin && mesh.skin->reference_pose_only && raw.reference_pose_auxiliary) {
+                if (mesh.skin && raw.reference_pose_auxiliary) {
                     source.properties.push_back({"first_record_high_u16", std::move(*raw.reference_pose_auxiliary)});
                 }
                 result.meshes.push_back(std::move(source));

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -71,10 +72,16 @@ namespace qcodex::asset_readers::ff25 {
     /** @brief 同步分派独立读取并在返回前结清全部线程；嵌套读取分摊可用处理器，不逐项排队等待。
      * @param[in] work 接收独立序号、联合取消令牌和该项诊断；不得访问其他项的可变输出。
      * @param[in] pump 在调用线程交付排队的进度，不在工作锁内执行回调。
+     * @param[in] worker_limit 调用方允许的最大并发读取数，至少为 1。
      * @note 一项失败取消兄弟读取，优先报告真实失败；线程边界异常在结清后交回原调用边界。
      */
     template<class Work, class Pump>
-    bool read_parallel(std::size_t count, std::stop_token stop, Work work, Pump pump, diagnostics::Failure &failure) {
+    bool read_parallel(std::size_t count,
+        std::stop_token stop,
+        Work work,
+        Pump pump,
+        diagnostics::Failure &failure,
+        std::size_t worker_limit = (std::numeric_limits<std::size_t>::max)()) {
         if (stop.stop_requested()) {
             failure = diagnostics::cancellation_failure();
             return false;
@@ -89,7 +96,8 @@ namespace qcodex::asset_readers::ff25 {
         }
         const auto capacity = std::max<std::size_t>(1, std::thread::hardware_concurrency());
         const auto width = parallel_read_width;
-        const auto workers_count = std::min(count, std::max<std::size_t>(1, capacity / width));
+        const auto available = std::max<std::size_t>(1, capacity / width);
+        const auto workers_count = std::min({count, std::max<std::size_t>(1, worker_limit), available});
         std::stop_source cancelled;
         std::stop_callback cancel(stop, [&] {
             cancelled.request_stop();

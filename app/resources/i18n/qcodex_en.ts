@@ -6907,6 +6907,14 @@ Commit: %5</translation>
         <source>Native audio locale ID (blank for first bank)</source>
         <translation>Native audio locale ID (blank for first bank)</translation>
     </message>
+    <message id="message.media-previewer.map_material_mips">
+        <source>FF25 map texture mip streaming</source>
+        <translation>FF25 map texture mip streaming</translation>
+    </message>
+    <message id="message.media-previewer.coarse_static_lods">
+        <source>FF25 map base detail (coarsest available static model LOD)</source>
+        <translation>FF25 map base detail (coarsest available static model LOD)</translation>
+    </message>
     <message id="message.media-previewer.scene_mode">
         <source>Native mode ordinal (blank for unconditional layers)</source>
         <translation>Native mode ordinal (blank for unconditional layers)</translation>
@@ -7234,6 +7242,14 @@ Commit: %5</translation>
     <message id="message.cast.animation_has_no_exportable_bone_channels">
         <source>Animation has no exportable bone channels</source>
         <translation>Animation has no exportable bone channels</translation>
+    </message>
+    <message id="message.cast.notification_without_identifier_was_not_exported">
+        <source>Notification at identifier index %1, frame %2 has no source name or hash and was not exported</source>
+        <translation>Notification at identifier index %1, frame %2 has no source name or hash and was not exported</translation>
+    </message>
+    <message id="message.cast.notification_has_an_invalid_frame_coordinate">
+        <source>Notification %1 has an invalid frame coordinate for CAST export</source>
+        <translation>Notification %1 has an invalid frame coordinate for CAST export</translation>
     </message>
     <message id="message.codec.unknown_image_quality">
         <source>Unknown image quality</source>
@@ -29214,6 +29230,14 @@ Usage: QCoDex [ui|providers|probe-source|inspect-source|localize|--help|--versio
     <message id="ui.Loading.preview_vertex_inputs">
         <source>Preparing geometry and material inputs</source>
         <translation>Preparing geometry and material inputs</translation>
+    </message>
+    <message id="ui.Loading.preview_map_environment">
+        <source>Preparing map environment</source>
+        <translation>Preparing map environment</translation>
+    </message>
+    <message id="ui.Loading.preview_map_lighting">
+        <source>Preparing baked lighting and lightmaps</source>
+        <translation>Preparing baked lighting and lightmaps</translation>
     </message>
     <message id="ui.Loading.preview_verify">
         <source>Verifying preview sources</source>

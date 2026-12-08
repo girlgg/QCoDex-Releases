@@ -102,6 +102,16 @@ namespace qcodex::animation {
         return true;
     }
 
+    std::vector<asset::Vec4> SkinningPalette::rotations() const {
+        std::vector<asset::Vec4> out;
+        out.reserve(values.size());
+        for (const auto &value : values) {
+            const auto &q = value.rotation;
+            out.push_back({float(q[0]), float(q[1]), float(q[2]), float(q[3])});
+        }
+        return out;
+    }
+
     bool SkinningPalette::blended_dual(const std::array<std::uint16_t, 8> &joints,
         const std::array<float, 8> &weights,
         SkinningPalette::Rigid &operation_output,
@@ -148,7 +158,8 @@ namespace qcodex::animation {
         std::vector<asset::Vec3> &operation_output,
         diagnostics::Failure &operation_failure,
         SkinningMethod method,
-        std::stop_token stop) const {
+        std::stop_token stop,
+        std::vector<asset::Vec4> *frames) const {
         if (!skin.validate(positions.size(), values.size(), operation_failure)) {
             return false;
         }
@@ -159,6 +170,10 @@ namespace qcodex::animation {
             return false;
         }
         std::vector<asset::Vec3> out;
+        std::vector<asset::Vec4> out_frames;
+        if (frames && skin.weight_blend && method == SkinningMethod::source) {
+            out_frames.reserve(positions.size());
+        }
         out.reserve(positions.size());
         for (std::size_t n = 0; n < positions.size(); ++n) {
             if ((n & 1023) == 0) {
@@ -176,7 +191,10 @@ namespace qcodex::animation {
                 return false;
             }
             V sum{};
-            switch (method) {
+            const auto selected = method == SkinningMethod::source
+                ? (skin.weight_blend ? SkinningMethod::dual_quaternion : SkinningMethod::linear)
+                : method;
+            switch (selected) {
             case SkinningMethod::linear: {
                 for (std::size_t j = 0; j < 8; ++j) {
                     const auto &value = values[skin.joints[n][j]];
@@ -195,6 +213,59 @@ namespace qcodex::animation {
                 sum = rotated(value.rotation, {p[0], p[1], p[2]});
                 for (std::size_t a = 0; a < 3; ++a) {
                     sum[a] += value.translation[a];
+                }
+                if (method == SkinningMethod::source && skin.weight_blend) {
+                    const auto alpha = skin.weight_blend->blend[n];
+                    const auto source_frame = skin.weight_blend->frames[n];
+                    Q frame =
+                        product(value.rotation, {source_frame[0], source_frame[1], source_frame[2], source_frame[3]});
+                    if (alpha != 0) {
+                        V linear{};
+                        Q alternate{};
+                        for (std::size_t slot = 1; slot <= 8; ++slot) {
+                            const auto influence = slot % 8;
+                            const auto weight = double(skin.weights[n][influence]);
+                            if (weight == 0) {
+                                continue;
+                            }
+                            const auto &bone = values[skin.joints[n][influence]];
+                            const auto position = rotated(bone.rotation, {p[0], p[1], p[2]});
+                            for (std::size_t a = 0; a < 3; ++a) {
+                                linear[a] += weight * (position[a] + bone.translation[a]);
+                            }
+                            auto candidate = product(
+                                bone.rotation, {source_frame[0], source_frame[1], source_frame[2], source_frame[3]});
+                            double dot = 0;
+                            for (std::size_t a = 0; a < 4; ++a) {
+                                dot += candidate[a] * alternate[a];
+                            }
+                            for (std::size_t a = 0; a < 4; ++a) {
+                                alternate[a] += candidate[a] * weight * (dot < 0 ? -1 : 1);
+                            }
+                        }
+                        double dot = 0;
+                        for (std::size_t a = 0; a < 4; ++a) {
+                            dot += alternate[a] * frame[a];
+                        }
+                        double norm = 0;
+                        for (std::size_t a = 0; a < 4; ++a) {
+                            frame[a] += alpha * (alternate[a] * (dot < 0 ? -1 : 1) - frame[a]);
+                            norm += frame[a] * frame[a];
+                        }
+                        if (!std::isfinite(norm) || norm <= 1e-24) {
+                            operation_failure = {"invalid_content", "Degenerate weight-blend frame"};
+                            return false;
+                        }
+                        for (auto &component : frame) {
+                            component /= std::sqrt(norm);
+                        }
+                        for (std::size_t a = 0; a < 3; ++a) {
+                            sum[a] += alpha * (linear[a] - sum[a]);
+                        }
+                    }
+                    if (frames) {
+                        out_frames.push_back({float(frame[0]), float(frame[1]), float(frame[2]), float(frame[3])});
+                    }
                 }
                 break;
             }
@@ -215,6 +286,9 @@ namespace qcodex::animation {
             out.push_back(next);
         }
         operation_output = std::move(out);
+        if (frames) {
+            *frames = std::move(out_frames);
+        }
         return true;
     }
 } // namespace qcodex::animation

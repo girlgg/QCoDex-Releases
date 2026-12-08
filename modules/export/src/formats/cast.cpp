@@ -807,6 +807,59 @@ namespace qcodex::exporting::detail {
                 qcodex::localization::message("message.cast.animation_has_no_exportable_bone_channels")};
             return false;
         }
+        // 与官方 v2.01 Blender 插件的 NotificationTrack / importNotificationTrackNode 保持一致：
+        // https://github.com/dtzxporter/cast/releases/tag/v2.01
+        // anim 下的 ntif 使用 n 文本与 kb 无符号整数帧数组；同名事件共用轨道，保留重复触发。
+        std::map<std::string, std::vector<std::uint32_t>> notifications;
+        for (const auto &event : document.events) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            const auto &identifier =
+                event.identifier_index < document.identifiers.size() && document.identifiers[event.identifier_index]
+                ? document.identifiers[event.identifier_index]
+                : event.identifier;
+            if (!identifier || identifier->empty()) {
+                prepared.warnings.push_back(
+                    localization::message("message.cast.notification_without_identifier_was_not_exported",
+                        {event.identifier_index, event.frame_absolute}));
+                continue;
+            }
+            const double frame = std::round(double(event.frame_absolute));
+            if (!std::isfinite(event.frame_absolute) || event.frame_absolute < 0 || frame > UINT32_MAX) {
+                operation_failure = diagnostics::Failure{"invalid_content",
+                    localization::message("message.cast.notification_has_an_invalid_frame_coordinate", {*identifier})};
+                return false;
+            }
+            notifications[*identifier].push_back(static_cast<std::uint32_t>(frame));
+        }
+        for (const auto &[name, frames] : notifications) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            auto notification = node("ntif");
+            if (!notification.text("n", name, operation_failure)) {
+                return false;
+            }
+            const auto maximum = *std::ranges::max_element(frames);
+            const char kind = maximum <= UINT8_MAX ? 'b' : maximum <= UINT16_MAX ? 'h' : 'i';
+            Bytes keys;
+            for (const auto frame : frames) {
+                if (kind == 'b') {
+                    number(keys, static_cast<std::uint8_t>(frame));
+                } else if (kind == 'h') {
+                    number(keys, static_cast<std::uint16_t>(frame));
+                } else {
+                    number(keys, frame);
+                }
+            }
+            if (!notification.prop("kb", {kind, 0}, frames.size(), keys, operation_failure)) {
+                return false;
+            }
+            anim.children.push_back(std::move(notification));
+        }
         root.children.push_back(std::move(anim));
         Bytes bytes;
         if (!root.bytes(bytes, operation_failure, stop)) {

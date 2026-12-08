@@ -18,8 +18,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::stop_token stop);
         /// @brief 按完整流键及声明解压长度读取，先查明确本地来源，再查缓存及CDN 补齐。
         bool read(std::uint64_t key, std::size_t size, StreamData &, diagnostics::Failure &);
-        /// @brief 将实际文件与成员清单租约合入收据；不发布或修改输入。
-        void bind(asset::SourceReceipt &) const;
+        /// @brief 读取结清后核验缓存包目录，并将实际使用的文件及来源租约合入收据。
+        bool bind(asset::SourceReceipt &, diagnostics::Failure &) const;
 
     private:
         const source::SourceContext &installation;

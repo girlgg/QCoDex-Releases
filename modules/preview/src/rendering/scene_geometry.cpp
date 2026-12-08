@@ -878,6 +878,9 @@ namespace qcodex::preview {
                 }
             }, inputs.colors);
             if (source.skin && !source.skin->reference_pose_only) {
+                if (source.skin->weight_blend) {
+                    value.weight_blend = source.skin->weight_blend->blend[i];
+                }
                 for (std::size_t j = 0; j < 4; ++j) {
                     value.joints[j] =
                         std::uint32_t(source.skin->joints[i][j]) | (std::uint32_t(source.skin->joints[i][j + 4]) << 16);
@@ -3082,7 +3085,7 @@ namespace qcodex::preview {
                     }
                     if (requested) {
                         const auto &values =
-                            vertex->instances.at(selected.instance_inputs.at(placement).value()).inputs->values;
+                            vertex->instances->at(selected.instance_inputs.at(placement).value()).inputs->values;
                         for (std::uint32_t i = 0; i < requested; ++i) {
                             instance->material_values[i] = values[i];
                         }

@@ -347,6 +347,45 @@ namespace qcodex::render {
         operation_output = std::move(set);
         return true;
     }
+    std::optional<std::pair<float, std::uint32_t>> InstanceSet::closest_visible(const VisibilityView &view) const {
+        const Frustum frustum(view.source_clip);
+        const bool clip = this->cull && view.cull_frustum;
+        std::optional<std::pair<float, std::uint32_t>> nearest;
+        const auto visit = [&](auto &&self, std::size_t index, bool inside, float lower) -> void {
+            if (nearest && lower >= nearest->first) {
+                return;
+            }
+            const auto &node = nodes[index];
+            const auto classification = inside ? Classification::inside : frustum.classify(node.bounds);
+            if (classification == Classification::outside) {
+                return;
+            }
+            const bool contained = classification == Classification::inside;
+            if (node.children) {
+                auto [first, second] = *node.children;
+                auto first_distance = distance(nodes[first].bounds, view.source_eye, false);
+                auto second_distance = distance(nodes[second].bounds, view.source_eye, false);
+                if (second_distance < first_distance) {
+                    std::swap(first, second);
+                    std::swap(first_distance, second_distance);
+                }
+                self(self, first, contained, first_distance);
+                self(self, second, contained, second_distance);
+                return;
+            }
+            for (auto n = node.range.begin; n < node.range.end; ++n) {
+                const auto d = distance(bounds[n], view.source_eye, false);
+                if ((!nearest || d < nearest->first) &&
+                    (contained || frustum.classify(bounds[n]) != Classification::outside)) {
+                    nearest.emplace(d, n);
+                }
+            }
+        };
+        for (const auto root : roots) {
+            visit(visit, root, !clip, distance(nodes[root].bounds, view.source_eye, false));
+        }
+        return nearest;
+    }
     void InstanceSet::visible_ranges(const VisibilityView &view, InstanceVisibility &out) const {
         const auto count = this->lod ? this->lod->thresholds.size() : 1;
         out.levels.resize(count);

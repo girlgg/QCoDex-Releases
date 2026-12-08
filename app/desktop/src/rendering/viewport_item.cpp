@@ -1777,6 +1777,22 @@ namespace qcodex::desktop {
         configure_camera_scene();
         if (width() > 0 && height() > 0) {
             set_view_projection(camera.view_projection(float(width() / height())));
+            if (isVisible() && source_geometry && source_geometry->scene() && source_geometry->scene()->map_scene) {
+                render::Matrix projection;
+                std::copy_n(matrix.constData(), projection.size(), projection.begin());
+                const auto eye = camera.position();
+                render::VisibilityView view;
+                diagnostics::Failure failure;
+                if (render::visibility_view(projection,
+                        source_geometry->scene()->display_model,
+                        {eye.x(), eye.y(), eye.z()},
+                        view,
+                        failure)) {
+                    const auto pixel_ratio = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+                    emit source_geometry->mapTextureViewChanged(
+                        view, static_cast<std::uint32_t>(std::max(1.0, height() * pixel_ratio)));
+                }
+            }
         }
     }
     void ViewportItem::start_camera_timer() {

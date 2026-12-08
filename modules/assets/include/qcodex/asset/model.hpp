@@ -128,12 +128,20 @@ namespace qcodex::asset {
         localization::Text message;
     };
     /**
-     * @brief 每顶点最多八个骨骼索引 / 权重及可选变形限制。
+     * @brief 双四元数位置与线性位置、四元数框架累加之间的逐顶点混合。
+     * @note blend 为 [0,1]，0 选择 DQ；frames 为来源空间的 xyzw 单位旋转。
+     * 影响次序保持原样，次影响先累加、主影响最后累加；框架累加使用运行中的半球。
      */
+    struct WeightBlend {
+        std::vector<float> blend;
+        std::vector<Vec4> frames;
+    };
+    /** @brief 每顶点最多八个有序骨骼影响、可选混合算法及独立的未支持变形限制。 */
     struct SkinWeights {
         std::vector<std::array<std::uint16_t, 8>> joints;
         std::vector<std::array<float, 8>> weights;
         std::optional<DeformationRestriction> reference_pose_only;
+        std::optional<WeightBlend> weight_blend;
         bool validate(std::size_t vertices, std::size_t bones, diagnostics::Failure &operation_failure) const {
             if (!vertices || !bones || bones > 65536 || joints.size() != vertices || weights.size() != vertices) {
                 operation_failure = diagnostics::Failure{"invalid_content",
@@ -155,6 +163,24 @@ namespace qcodex::asset {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message("message.model.skin_weights_do_not_sum_to_one")};
                     return false;
+                }
+            }
+            if (weight_blend) {
+                if (weight_blend->blend.size() != vertices || weight_blend->frames.size() != vertices) {
+                    operation_failure = {"invalid_content", "Weight-blend channels do not cover all vertices"};
+                    return false;
+                }
+                for (std::size_t n = 0; n < vertices; ++n) {
+                    const auto blend = weight_blend->blend[n];
+                    double norm = 0;
+                    for (const auto component : weight_blend->frames[n]) {
+                        norm += double(component) * component;
+                    }
+                    if (!std::isfinite(blend) || blend < 0 || blend > 1 || !std::isfinite(norm) ||
+                        std::abs(norm - 1) > 1e-5) {
+                        operation_failure = {"invalid_content", "Invalid weight-blend coefficient or source frame"};
+                        return false;
+                    }
                 }
             }
             return true;

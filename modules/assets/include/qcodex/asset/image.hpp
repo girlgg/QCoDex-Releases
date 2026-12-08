@@ -2,6 +2,7 @@
 #include <qcodex/asset/stream_progress.hpp>
 #include <qcodex/asset/diagnostic.hpp>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -57,33 +58,38 @@ namespace qcodex::asset {
          * @return 借用有效至本对象的存储修改或销毁；跨请求须持有本对象的不可变所有权。
          */
         const std::vector<std::uint8_t> &native_payload() const {
-            if (const auto *selected = std::get_if<std::vector<std::uint8_t>>(&native_storage)) {
+            static const std::vector<std::uint8_t> empty;
+            if (!native_storage) {
+                return empty;
+            }
+            if (const auto *selected = std::get_if<std::vector<std::uint8_t>>(native_storage.get())) {
                 return *selected;
             }
-            const auto &mips = std::get<std::vector<ImageMip>>(native_storage);
-            static const std::vector<std::uint8_t> empty;
+            const auto &mips = std::get<std::vector<ImageMip>>(*native_storage);
             return mips.empty() ? empty : mips.front().bytes;
         }
         /// @brief 借用从 selected_mip 开始的连续后缀；仅持有选中载荷时返回空集合。
         const std::vector<ImageMip> &native_mips() const {
-            const auto *mips = std::get_if<std::vector<ImageMip>>(&native_storage);
+            const auto *mips = native_storage ? std::get_if<std::vector<ImageMip>>(native_storage.get()) : nullptr;
             static const std::vector<ImageMip> empty;
             return mips ? *mips : empty;
         }
         /// @brief 转移仅选中 mip 的所有权，并释放此前原生存储。
         void set_native_payload(std::vector<std::uint8_t> bytes) {
-            native_storage = std::move(bytes);
+            native_storage = std::make_shared<NativeStorage>(std::move(bytes));
         }
         /// @brief 转移整个后缀的所有权，首项同时是选中载荷，无第二份字节副本。
         void set_native_mips(std::vector<ImageMip> mips) {
-            native_storage = std::move(mips);
+            native_storage = std::make_shared<NativeStorage>(std::move(mips));
         }
         /// @brief 构造读取结果时顺序追加原生 mip；调用方负责连续布局，切换存储时释放单 mip。
         void append_native_mip(ImageMip mip) {
-            if (!std::holds_alternative<std::vector<ImageMip>>(native_storage)) {
-                native_storage = std::vector<ImageMip>{};
+            if (!native_storage || !std::holds_alternative<std::vector<ImageMip>>(*native_storage)) {
+                native_storage = std::make_shared<NativeStorage>(std::vector<ImageMip>{});
+            } else if (native_storage.use_count() != 1) {
+                native_storage = std::make_shared<NativeStorage>(*native_storage);
             }
-            std::get<std::vector<ImageMip>>(native_storage).push_back(std::move(mip));
+            std::get<std::vector<ImageMip>>(*native_storage).push_back(std::move(mip));
         }
         std::uint32_t pixel_width = 0, pixel_height = 0;
         /// @brief 可选的有损 RGBA8 显示副本，不代表原始位深或数值；导出和数据纹理上传读取原生载荷。
@@ -91,9 +97,12 @@ namespace qcodex::asset {
         std::optional<std::string> name;
         std::optional<DataDiagnostic> diagnostic;
         bool native_preview_omitted = false;
+        /// @brief 本次实时地图预览允许按画面更新此普通二维纹理。
+        bool map_mip_streamable = false;
 
     private:
-        /// @brief 单 mip 或连续后缀二选一拥有原生字节；私有表示不改变文件序列化布局。
-        std::variant<std::vector<std::uint8_t>, std::vector<ImageMip>> native_storage;
+        using NativeStorage = std::variant<std::vector<std::uint8_t>, std::vector<ImageMip>>;
+        /// @brief 快照间共享原生字节；替换载荷或追加 mip 时先取得自己的存储。
+        std::shared_ptr<NativeStorage> native_storage;
     };
 }

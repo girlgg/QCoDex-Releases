@@ -3589,6 +3589,10 @@ namespace qcodex::asset {
         bool all_images = false;
         bool discover_references = false;
         bool inspect_materials = false;
+        /// @brief FF25 地图基础预览只准备普通静模最粗可读档，保留原生 LOD 档号和阈值。
+        bool coarse_static_lods = false;
+        /// @brief FF25 地图普通二维材质纹理的首开长边上限；从选中 mip 保留至最粗级。
+        std::optional<std::uint32_t> base_material_texture_edge;
         /// @brief 可选的本次预览读取进度；不参与来源选择或缓存身份。
         GeometryReadProgressSink read_progress;
         /// @brief 原生模式声明的零基序号；空值请求无模式条件的场景内容。

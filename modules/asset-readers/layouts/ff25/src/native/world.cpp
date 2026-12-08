@@ -10,6 +10,7 @@
 #include "world_clutter.hpp"
 #include "read_progress.hpp"
 #include <format>
+#include <set>
 #include <type_traits>
 
 namespace qcodex::asset_readers::ff25::native {
@@ -783,7 +784,8 @@ namespace qcodex::asset_readers::ff25::native {
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root,
         const WorldZoneReader &external,
-        const asset::GeometryReadProgressSink &progress) {
+        const asset::GeometryReadProgressSink &progress,
+        bool coarse_static_lods) {
         using namespace geometry;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -936,6 +938,14 @@ namespace qcodex::asset_readers::ff25::native {
             coverage->units.push_back(
                 {*root, "static_placements", "geometry", {}, {}, {}, {}, {}, asset::DataDiagnostic{e.code, e.message}});
         }
+        std::set<View> deformed_sources;
+        if (coarse_static_lods) {
+            for (const auto &placement : instances) {
+                if (placement.procedural || placement.spline) {
+                    deformed_sources.insert(placement.model);
+                }
+            }
+        }
         std::map<View, std::optional<std::uint32_t>> resources;
         ReadStage static_models(progress, asset::GeometryReadPhase::static_models);
         for (const auto &placement : instances) {
@@ -968,16 +978,24 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 asset::SceneModel model;
                 model.reference_vertical_fov_radians = static_model_reference_fov();
+                model.lods.resize(distances.size());
+                const bool coarse = coarse_static_lods && !deformed_sources.contains(placement.model);
                 std::optional<std::uint32_t> base;
                 bool any = false;
-                for (std::size_t level = 0; level < distances.size(); ++level) {
+                for (std::size_t attempt = 0; attempt < distances.size(); ++attempt) {
                     if ((stop).stop_requested()) {
                         attempt_3_failure = diagnostics::cancellation_failure();
                         return false;
                     }
 
-                    asset::SceneModelLod lod;
+                    const auto level = coarse ? distances.size() - 1 - attempt : attempt;
+                    auto &lod = model.lods[level];
                     lod.max_distance = distances[level];
+                    if (coarse && any) {
+                        QCODEX_MEASURE_COUNT(Ff25::WorldStaticLodsDeferred, 1);
+                        continue;
+                    }
+                    QCODEX_MEASURE_COUNT(Ff25::WorldStaticLodsRequested, 1);
                     diagnostics::Failure attempt_2_failure;
                     const bool attempt_2 = [&]() -> bool {
                         asset::ModelGeometry decoded;
@@ -1011,6 +1029,17 @@ namespace qcodex::asset_readers::ff25::native {
                             }
                             decoded = std::move(read_1);
                         }
+                        if (coarse && decoded.meshes.empty()) {
+                            const auto issue = std::ranges::find_if(candidate.units, [](const auto &unit) {
+                                return unit.capability == "geometry" && unit.diagnostic.has_value();
+                            });
+                            if (issue != candidate.units.end()) {
+                                attempt_2_failure = {issue->diagnostic->code, issue->diagnostic->message};
+                            } else {
+                                attempt_2_failure = {"input_missing", "FF25 static model LOD has no drawable geometry"};
+                            }
+                            return false;
+                        }
                         if (!base) {
                             if (scene.material_keys.size() > UINT32_MAX) {
                                 attempt_2_failure = diagnostics::Failure{"invalid_content",
@@ -1023,7 +1052,7 @@ namespace qcodex::asset_readers::ff25::native {
                             diagnostics::Failure attempt_1_failure;
                             const bool attempt_1 = [&]() -> bool {
                                 if (appearance) {
-                                    if (!appearance->model(placement.model, decoded, attempt_1_failure, true, *base)) {
+                                    if (!appearance->model(placement.model, decoded, attempt_1_failure, !coarse, *base)) {
                                         return false;
                                     }
                                 }
@@ -1111,7 +1140,6 @@ namespace qcodex::asset_readers::ff25::native {
                             qcodex::localization::message("message.world.static_model_lod_unavailable",
                                 {std::format("{:016x}", model_key), level, e.message})});
                     }
-                    model.lods.push_back(std::move(lod));
                 }
                 std::optional<std::uint32_t> index;
                 if (any) {
@@ -1395,10 +1423,22 @@ namespace qcodex::asset_readers::ff25::native {
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *ref,
         const WorldZoneReader &external,
-        const asset::GeometryReadProgressSink &progress) {
+        const asset::GeometryReadProgressSink &progress,
+        bool coarse_static_lods) {
         asset::SceneGeometry read_1;
         if (!read_world_impl(
-                graph, root, stream, &appearance, read_1, operation_failure, stop, coverage, ref, external, progress)) {
+                graph,
+                root,
+                stream,
+                &appearance,
+                read_1,
+                operation_failure,
+                stop,
+                coverage,
+                ref,
+                external,
+                progress,
+                coarse_static_lods)) {
             return false;
         }
         operation_output = std::move(read_1);
@@ -1415,7 +1455,7 @@ namespace qcodex::asset_readers::ff25::native {
         const WorldZoneReader &external) {
         asset::SceneGeometry read_1;
         if (!read_world_impl(
-                graph, root, stream, nullptr, read_1, operation_failure, stop, coverage, ref, external, {})) {
+                graph, root, stream, nullptr, read_1, operation_failure, stop, coverage, ref, external, {}, false)) {
             return false;
         }
         operation_output = std::move(read_1);

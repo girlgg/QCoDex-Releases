@@ -5,9 +5,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <variant>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace qcodex::material {
@@ -55,6 +57,21 @@ namespace qcodex::material {
             return true;
         }
     };
+    /// @brief 使用网格原始位置、主 UV 和默认白色的不可变顶点输入。
+    inline std::shared_ptr<const VertexMaterialInputs> default_vertex_inputs() {
+        static const auto inputs = std::make_shared<const VertexMaterialInputs>();
+        return inputs;
+    }
+    /// @brief 发布已准备的不可变输入；相同的默认输入共用一个拥有者。
+    inline std::shared_ptr<const VertexMaterialInputs> retain_vertex_inputs(VertexMaterialInputs inputs) {
+        const auto *color = std::get_if<std::array<float, 4>>(&inputs.colors);
+        if (color && *color == std::array<float, 4>{1, 1, 1, 1} && inputs.texcoords.empty() &&
+            inputs.normal_transforms.empty() && inputs.material_values.empty() && !inputs.positions &&
+            inputs.source_buffer.empty()) {
+            return default_vertex_inputs();
+        }
+        return std::make_shared<const VertexMaterialInputs>(std::move(inputs));
+    }
     /**
      * @brief 提供方准备的实例材质通道，按 program 声明的通道数核验。
      */

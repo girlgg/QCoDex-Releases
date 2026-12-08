@@ -5,6 +5,7 @@
 #include <qcodex/assets/image.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
+#include <set>
 
 namespace qcodex::materials {
     namespace {
@@ -167,17 +168,15 @@ namespace qcodex::materials {
         }
         return nullptr;
     }
-    bool prepare_images(const PreparedMaterials &model,
+    static bool prepare_uploads(const PreparedMaterials &model,
+        const asset::AppearanceData &appearance,
         std::string prefix,
+        PreparedImageUploads result,
+        const std::set<std::uint32_t> *changed,
         PreparedImageUploads &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel) {
-        PreparedImageUploads result;
-        if (!model.appearance) {
-            operation_output = std::move(result);
-            return true;
-        }
-        const auto &images = model.appearance->images;
+        const auto &images = appearance.images;
         std::map<std::pair<std::uint32_t, bool>, std::optional<ResidentTexture>> uploaded;
         std::map<std::pair<std::uint32_t, bool>, asset::DataDiagnostic> upload_failures;
         for (const auto &mesh : model.meshes) {
@@ -190,6 +189,9 @@ namespace qcodex::materials {
                     }
 
                     const auto index = input->texture->value;
+                    if (changed && !changed->contains(index)) {
+                        continue;
+                    }
                     if (result.sources.contains({index, input->view})) {
                         continue;
                     }
@@ -270,5 +272,47 @@ namespace qcodex::materials {
 
         operation_output = std::move(result);
         return true;
+    }
+
+    bool prepare_images(const PreparedMaterials &model,
+        std::string prefix,
+        PreparedImageUploads &output,
+        diagnostics::Failure &failure,
+        std::stop_token cancel) {
+        if (!model.appearance) {
+            output = {};
+            return true;
+        }
+        return prepare_uploads(model, *model.appearance, std::move(prefix), {}, nullptr, output, failure, cancel);
+    }
+
+    bool prepare_image_changes(const PreparedMaterials &model,
+        const asset::AppearanceData &appearance,
+        const PreparedImageUploads &previous,
+        std::span<const std::uint32_t> changed,
+        PreparedImageUploads &output,
+        diagnostics::Failure &failure,
+        std::stop_token cancel) {
+        const std::set<std::uint32_t> indices(changed.begin(), changed.end());
+        auto result = previous;
+        std::set<std::string> retired;
+        std::erase_if(result.textures, [&](const auto &entry) {
+            if (!indices.contains(entry.first.first)) {
+                return false;
+            }
+            retired.insert(entry.second.resource);
+            return true;
+        });
+        std::erase_if(result.resources, [&](const auto &entry) {
+            return retired.contains(entry.id);
+        });
+        std::erase_if(result.sources, [&](const auto &entry) {
+            return indices.contains(entry.first.first);
+        });
+        std::erase_if(result.diagnostics, [&](const auto &entry) {
+            return indices.contains(entry.image);
+        });
+        return prepare_uploads(
+            model, appearance, "map-mips", std::move(result), &indices, output, failure, cancel);
     }
 } // namespace qcodex::materials

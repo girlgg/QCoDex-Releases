@@ -91,6 +91,9 @@ namespace qcodex::catalog {
         bool count_only = false;
         /// @brief 返回名称及来源约束下的类型匹配数，独立于 type_ids 和分页窗口。
         bool include_matching_types = false;
+        /// @brief 仅填充条目的完整 AssetRef；筛选及游标与普通查询一致，匹配数由分页推导。
+        /// @note count_only 仍返回精确匹配数。
+        bool references_only = false;
     };
 
     /**

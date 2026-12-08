@@ -330,7 +330,7 @@ namespace qcodex::asset_readers::ff25::native {
                                     return false;
                                 }
                             }
-                            vertex.inputs = std::move(inputs);
+                            vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
                             if (instance_channels) {
                                 if (!instances) {
                                     MaterialInstanceReader reader(meshes, scene, stop);
@@ -341,18 +341,16 @@ namespace qcodex::asset_readers::ff25::native {
                                     }
                                     instances.emplace(std::move(reader));
                                 }
-                                std::vector<asset::MaterialInstancePreparation> prepared_instances;
                                 diagnostics::Failure prepared_instances_failure;
                                 if (!instances->prepare(raw,
                                         demand.contract(),
                                         vertex.mesh_index,
                                         instance_channels,
-                                        prepared_instances,
+                                        vertex.instances,
                                         prepared_instances_failure)) {
                                     attempt_material_1_failure = prepared_instances_failure;
                                     return false;
                                 }
-                                vertex.instances = std::move(prepared_instances);
                             }
                             return true;
                         }()) {
@@ -364,13 +362,13 @@ namespace qcodex::asset_readers::ff25::native {
                                     return false;
                                 }
                                 vertex.inputs.reset();
-                                vertex.instances.clear();
+                                vertex.instances.reset();
                                 vertex.diagnostic = asset::DataDiagnostic{e.code, e.message};
                             } else if (const auto *input_failure =
                                            std::get_if<MaterialInputError>(&attempt_material_1_failure)) {
                                 const auto &e = *input_failure;
                                 vertex.inputs.reset();
-                                vertex.instances.clear();
+                                vertex.instances.reset();
                                 vertex.diagnostic =
                                     asset::DataDiagnostic{"semantic_unknown", e.operation + ": " + e.detail};
                             } else {

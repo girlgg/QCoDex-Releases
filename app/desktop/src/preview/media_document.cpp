@@ -1131,6 +1131,12 @@ namespace qcodex::desktop {
         if (images_allowed) {
             request.configuration.values["mip"] = nullptr;
         }
+        if (scene) {
+            auto &map_mips = request.configuration.values["map_material_mips"];
+            if (map_mips.is_null()) {
+                map_mips = true;
+            }
+        }
 
         PreviewLoad submitted_load;
         if (diagnostics::Failure read_1_input_failure;

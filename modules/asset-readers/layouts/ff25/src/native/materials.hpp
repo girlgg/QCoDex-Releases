@@ -84,18 +84,23 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &operation_failure,
             const asset::ImageReadOptions &options = {},
             bool all_images = false,
-            const asset::GeometryReadProgressSink &progress = {});
+            const asset::GeometryReadProgressSink &progress = {},
+            std::optional<std::uint32_t> base_material_texture_edge = {});
         bool acquire_source_images(
             const asset::ImageReadOptions &, const StreamReader &, MaterialError &operation_failure);
         asset::AppearanceData take_native() {
             return std::move(this->result);
         }
         bool prepare_preview_geometry(const asset::ModelGeometry *, MaterialError &operation_failure);
-        bool prepare_vertices(const asset::ModelGeometry &model, MaterialError &operation_failure) {
-            return prepare_vertices(model.meshes, operation_failure, nullptr);
+        /// @brief 准备模型的选中顶点与实例输入；显式检查时准备全部候选。
+        bool prepare_vertices(
+            const asset::ModelGeometry &model, bool inspect_candidates, MaterialError &operation_failure) {
+            return prepare_vertices(model.meshes, nullptr, inspect_candidates, operation_failure);
         }
-        bool prepare_vertices(const asset::SceneGeometry &scene, MaterialError &operation_failure) {
-            return prepare_vertices(scene.meshes, operation_failure, &scene);
+        /// @brief 使用场景放置准备选中输入；显式检查时准备全部候选。
+        bool prepare_vertices(
+            const asset::SceneGeometry &scene, bool inspect_candidates, MaterialError &operation_failure) {
+            return prepare_vertices(scene.meshes, &scene, inspect_candidates, operation_failure);
         }
 
     private:
@@ -137,8 +142,10 @@ namespace qcodex::asset_readers::ff25::native {
             diagnostics::Failure &operation_failure);
         bool fetch_shaders(std::optional<material_evidence::Techset> &, diagnostics::Failure &operation_failure);
         bool evaluate(std::uint32_t, MaterialProgramEvaluation *&operation_output, MaterialError &operation_failure);
-        bool prepare_vertices(
-            std::span<const asset::MeshData>, MaterialError &operation_failure, const asset::SceneGeometry *);
+        bool prepare_vertices(std::span<const asset::MeshData>,
+            const asset::SceneGeometry *,
+            bool inspect_candidates,
+            MaterialError &operation_failure);
         const fastfile::PackageGraph &graph;
         std::stop_token stop;
         const qcodex::material::IProgramInputsResolver &programs;

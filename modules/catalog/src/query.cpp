@@ -95,6 +95,7 @@ namespace qcodex::catalog {
         std::uint64_t dictionary_generation = 0;
         bool dictionary_ready = false;
         std::uint64_t display_revision = 0;
+        const std::string catalog_identity;
         std::uint64_t query_generation = 0;
         mutable std::map<std::string, database::Id> source_files;
         mutable bool sources_mapped = false;
@@ -136,10 +137,12 @@ namespace qcodex::catalog {
             bool dictionary_ready,
             std::shared_ptr<CatalogState> st,
             std::stop_token token,
-            std::uint64_t generation)
+            std::uint64_t generation,
+            std::string catalog_identity)
             : view(std::move(v)), sources(s), context(std::move(c)), version(std::move(ver)), dictionary(d),
               state(std::move(st)), stop(token), dictionary_generation(dictionary_generation),
-              dictionary_ready(dictionary_ready), query_generation(generation) {
+              dictionary_ready(dictionary_ready), catalog_identity(std::move(catalog_identity)),
+              query_generation(generation) {
             const std::lock_guard lock(state->mutex);
             display_names = state->display_names;
             display_revision = state->display_revision;
@@ -232,6 +235,10 @@ namespace qcodex::catalog {
             return false;
         }
         auto version = std::move(version_input_value);
+        std::string catalog_identity;
+        if (!detail::catalog_id(version, catalog_identity, operation_failure)) {
+            return false;
+        }
         std::uint64_t dictionary_source;
         if (!names.selected_source_id(view, dictionary_source, operation_failure)) {
             return false;
@@ -271,7 +278,8 @@ namespace qcodex::catalog {
             snapshot.ready,
             state,
             stop,
-            generation)));
+            generation,
+            std::move(catalog_identity))));
         return true;
     }
     bool ReadSession::query(catalog::CatalogPage &operation_output,
@@ -286,9 +294,7 @@ namespace qcodex::catalog {
         catalog::CatalogPage result;
         result.page_size = request.limit;
         result.status.generation = session.query_generation;
-        if (!detail::catalog_id(session.version, result.status.catalog_id, operation_failure)) {
-            return false;
-        }
+        result.status.catalog_id = session.catalog_identity;
         if (request.include_summary) {
             if (!session.status) {
                 CatalogStatus status;
@@ -309,11 +315,13 @@ namespace qcodex::catalog {
             }
         }
         result.status.generation = session.query_generation;
-        names::Snapshot dictionary;
-        if (!session.view.lookup(session.dictionary, {"asset", {}}, dictionary, operation_failure)) {
-            return false;
+        if (!request.references_only) {
+            names::Snapshot dictionary;
+            if (!session.view.lookup(session.dictionary, {"asset", {}}, dictionary, operation_failure)) {
+                return false;
+            }
+            result.name_dictionary = static_cast<const names::SnapshotState &>(dictionary);
         }
-        result.name_dictionary = static_cast<const names::SnapshotState &>(dictionary);
         database::AssetQuery query;
         query.version = session.version.id;
         query.dictionary_source = session.dictionary;
@@ -484,11 +492,20 @@ namespace qcodex::catalog {
             }
             query.excluded_relative_paths.push_back(std::move(relative));
         }
-        std::string sig_input_value;
-        if (!signature(request, sig_input_value, operation_failure)) {
+        std::string sig;
+        const auto ensure_signature = [&] {
+            if (sig.empty()) {
+                if (!signature(request, sig, operation_failure)) {
+                    return false;
+                }
+                sig += ":" + std::to_string(session.display_revision);
+            }
+            return true;
+        };
+        const bool cache_count = !request.references_only || request.count_only;
+        if ((cache_count || request.cursor) && !ensure_signature()) {
             return false;
         }
-        auto sig = std::move(sig_input_value) + ":" + std::to_string(session.display_revision);
         if (request.cursor) {
             std::vector<std::uint8_t> bytes;
             if (!io::decode_field_token(*request.cursor, bytes, operation_failure)) {
@@ -534,10 +551,9 @@ namespace qcodex::catalog {
         }
         if (!request.source_id.empty() && query.position) {
             database::File file;
-            std::string catalog, source;
+            std::string source;
             if (!session.view.file(query.position->file, file, operation_failure) ||
-                !detail::catalog_id(session.version, catalog, operation_failure) ||
-                !detail::digest({catalog, file.relative_path}, source, operation_failure)) {
+                !detail::digest({session.catalog_identity, file.relative_path}, source, operation_failure)) {
                 return false;
             }
             if (file.version != session.version.id || source != request.source_id) {
@@ -548,14 +564,12 @@ namespace qcodex::catalog {
         } else if (!request.source_id.empty()) {
             if (!session.sources_mapped) {
                 std::vector<database::File> files;
-                std::string catalog;
-                if (!session.view.files(session.version.id, files, operation_failure) ||
-                    !detail::catalog_id(session.version, catalog, operation_failure)) {
+                if (!session.view.files(session.version.id, files, operation_failure)) {
                     return false;
                 }
                 for (const auto &file : files) {
                     std::string id;
-                    if (!detail::digest({catalog, file.relative_path}, id, operation_failure)) {
+                    if (!detail::digest({session.catalog_identity, file.relative_path}, id, operation_failure)) {
                         return false;
                     }
                     session.source_files.emplace(std::move(id), file.id);
@@ -617,18 +631,20 @@ namespace qcodex::catalog {
             }
         }
         database::AssetPage page;
-        const auto count_key = std::to_string(session.query_generation) + ":" + sig + ":" + query.path_prefix;
-        {
+        std::string count_key;
+        if (cache_count) {
+            count_key = std::to_string(session.query_generation) + ":" + sig + ":" + query.path_prefix;
             const std::lock_guard lock(session.state->mutex);
             if (const auto found = session.state->query_counts.find(count_key);
                 found != session.state->query_counts.end()) {
                 session.summaries[sig] = found->second;
             }
         }
-        const auto summary = session.summaries.find(sig);
-        query.summarize =
-            !matching_count && (query.expression.empty() || request.count_only) && summary == session.summaries.end();
+        const auto summary = cache_count ? session.summaries.find(sig) : session.summaries.end();
+        query.summarize = cache_count && !matching_count && (query.expression.empty() || request.count_only) &&
+            summary == session.summaries.end();
         query.count_only = request.count_only;
+        query.include_details = !request.references_only;
         if (request.count_only && summary != session.summaries.end()) {
             result.matched = summary->second;
             result.query_ms =
@@ -643,7 +659,7 @@ namespace qcodex::catalog {
             page.matched = *matching_count;
             page.matched_exact = true;
         }
-        if (page.matched_exact) {
+        if (page.matched_exact && cache_count) {
             session.summaries.emplace(sig, page.matched);
             const std::lock_guard lock(session.state->mutex);
             if (session.state->query_counts.size() >= 128) {
@@ -706,16 +722,26 @@ namespace qcodex::catalog {
         }
         for (const auto &stored : page.assets) {
             catalog::CatalogEntry value_input_value;
-            if (!detail::entry(stored, session.sources, session.context, value_input_value, operation_failure)) {
+            if (!detail::entry(stored,
+                    session.sources,
+                    session.context,
+                    value_input_value,
+                    operation_failure,
+                    request.references_only)) {
                 return false;
             }
             auto value = std::move(value_input_value);
-            session.name(value);
+            if (!request.references_only) {
+                session.name(value);
+            }
             result.entries.push_back(std::move(value));
         }
         const bool next_page = page.matched_exact ? query.offset + result.entries.size() < result.matched
             : query.reverse                       ? true
                                                   : page.has_more;
+        if (((!page.assets.empty() && next_page) || query.offset) && !ensure_signature()) {
+            return false;
+        }
         if (!page.assets.empty() && next_page) {
             result.next_cursor = cursor(session.query_generation,
                 session.version.id,
@@ -749,11 +775,7 @@ namespace qcodex::catalog {
             return false;
         }
         const std::map<database::Id, std::uint64_t> objects(counts.begin(), counts.end());
-        std::string catalog_input_value;
-        if (!detail::catalog_id(impl->version, catalog_input_value, operation_failure)) {
-            return false;
-        }
-        auto catalog = std::move(catalog_input_value);
+        const auto &catalog = impl->catalog_identity;
         for (const auto &file : files) {
             std::string id_input_value;
             if (!detail::digest({catalog, file.relative_path}, id_input_value, operation_failure)) {

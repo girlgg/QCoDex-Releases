@@ -13149,7 +13149,7 @@ namespace qcodex::asset_readers::frostbite {
         asset::MaterialVertexPreparation vertex;
         vertex.mesh_index = mesh_index;
         vertex.algorithm = algorithm;
-        vertex.inputs.emplace();
+        vertex.inputs = material::default_vertex_inputs();
         vertex.selected = true;
         appearance.model_slots.push_back({mesh.material_slot, index, {}, {std::move(vertex)}});
         return true;
@@ -13356,7 +13356,7 @@ namespace qcodex::asset_readers::frostbite {
         const auto &instance = *appearance.materials.at(prepared.index).adaptation->candidates.front().instance;
         const auto phase_applied = track_phase && instance.params.contains("paint_v_shift");
         vertex.algorithm = instance.algorithm;
-        auto &inputs = vertex.inputs.emplace();
+        material::VertexMaterialInputs inputs;
         std::size_t unavailable_detail_triangles = 0;
         if (prepared.software_primary_uv && (!section.software_uv_routes || section.software_uv_routes->front() != 0)) {
             return unavailable_content(failure, "Frostbite material has an unverified original software UV0 binding");
@@ -13733,6 +13733,7 @@ namespace qcodex::asset_readers::frostbite {
             bound_material = static_cast<std::uint32_t>(appearance.materials.size());
             appearance.materials.push_back(std::move(partial));
         }
+        vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
         appearance.model_slots.push_back({mesh.material_slot, bound_material, {}, {std::move(vertex)}});
         if (phase_applied) {
             track_phase->applied = true;

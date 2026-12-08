@@ -60,6 +60,10 @@ template<> struct glz::meta<qcodex::asset::SceneReadOptions> {
     using T = qcodex::asset::SceneReadOptions;
     static constexpr auto value = glz::object("inspect_materials",
         &T::inspect_materials,
+        "coarse_static_lods",
+        &T::coarse_static_lods,
+        "base_material_texture_edge",
+        &T::base_material_texture_edge,
         "materials",
         &T::materials,
         "shaders",

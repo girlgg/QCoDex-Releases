@@ -35,12 +35,14 @@ DisplayOutput display_direction(DisplayInstance input, uint index, bool tangent)
     VertexInput vertex = (VertexInput)0;
     vertex.joints = sample.joints0 | (sample.joints1 << 16u);
     vertex.weights0 = sample.weights0; vertex.weights1 = sample.weights1;
-    float4x4 skin = skin_matrix(vertex);
+    vertex.position = sample.position; vertex.normal = sample.normal.xyz; vertex.tangent = sample.tangent;
+    float3 deformed_position, skinned_normal, skinned_tangent;
+    engine_skin_values(vertex, deformed_position, skinned_normal, skinned_tangent);
     float4x4 instance = engine_columns4(input.instance0, input.instance1, input.instance2, input.instance3);
     float3x3 normal_matrix = engine_columns3(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
-    float3 world_position = mul(mul(mul(frame.model, instance), skin), float4(sample.position.xyz, 1)).xyz;
-    float3 normal = display_unit(mul(frame.model, float4(mul(normal_matrix, mul(skin, float4(sample.normal.xyz, 0)).xyz), 0)).xyz);
-    float3 direction = tangent ? display_unit(mul(mul(mul(frame.model, instance), skin), float4(sample.tangent.xyz, 0)).xyz) : normal;
+    float3 world_position = mul(mul(frame.model, instance), float4(deformed_position, 1)).xyz;
+    float3 normal = display_unit(mul(frame.model, float4(mul(normal_matrix, skinned_normal), 0)).xyz);
+    float3 direction = tangent ? display_unit(mul(mul(frame.model, instance), float4(skinned_tangent, 0)).xyz) : normal;
     if (dot(direction, direction) <= 1e-20) return output;
     const float length = .035;
     float3 start = world_position + normal * .0007, tip = start + direction * length;

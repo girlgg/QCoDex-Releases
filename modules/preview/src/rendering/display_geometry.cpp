@@ -290,7 +290,7 @@ namespace qcodex::preview {
                 }
                 const auto flags = mesh.direction_flags[index];
                 DirectionSample sample;
-                sample.position = {v.position[0], v.position[1], v.position[2], 1};
+                sample.position = {v.position[0], v.position[1], v.position[2], v.weight_blend};
                 sample.normal = {v.normal[0], v.normal[1], v.normal[2], 0};
                 sample.tangent = v.tangent;
                 sample.weights0 = v.weights0;

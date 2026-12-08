@@ -889,7 +889,7 @@ namespace qcodex::materials {
             return false;
         }
 
-        if (!append("scene-vertex-184/instance-192/vulkan1.3/sm6.6", operation_failure)) {
+        if (!append("scene-vertex-188/instance-192/signed-rigid-palette/vulkan1.3/sm6.6", operation_failure)) {
             return false;
         }
 

@@ -42,6 +42,10 @@ namespace qcodex::desktop {
                 return status("preview.read.images", "ui.Loading.preview_images", "images");
             case vertex_inputs:
                 return status("preview.read.vertex_inputs", "ui.Loading.preview_vertex_inputs");
+            case map_environment:
+                return status("preview.read.map_environment", "ui.Loading.preview_map_environment");
+            case map_lighting:
+                return status("preview.read.map_lighting", "ui.Loading.preview_map_lighting");
             case verification:
                 return status("preview.read.verify", "ui.Loading.preview_verify");
             }

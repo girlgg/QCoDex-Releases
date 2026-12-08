@@ -34,11 +34,20 @@ namespace qcodex::desktop {
         std::size_t total,
         Progress progress,
         Completion completion,
-        const std::set<std::uint32_t> &skip) {
+        const std::set<std::uint32_t> &skip,
+        std::vector<preview::MaterialMipTarget> targets) {
         if (!source || !appearance) {
             throw std::invalid_argument("Image upgrade requires a retained source document");
         }
-        const auto candidates = preview::material_image_candidates(*appearance, skip, concurrency);
+        std::vector<std::uint32_t> candidates;
+        if (targets.empty()) {
+            candidates = preview::material_image_candidates(*appearance, skip, concurrency);
+        } else {
+            targets.resize(std::min(targets.size(), concurrency));
+            for (const auto &target : targets) {
+                candidates.push_back(target.index);
+            }
+        }
         if (candidates.empty()) {
             return 0;
         }
@@ -52,18 +61,25 @@ namespace qcodex::desktop {
             concurrency,
             skip,
             [observation, appearance, candidates, settled](std::size_t position, const asset::StreamProgress &value) {
-            observe_stream(observation,
-                settled + position,
-                appearance->images[candidates[position]].description.logical_key,
-                value);
+            if (observation) {
+                observe_stream(observation,
+                    settled + position,
+                    appearance->images[candidates[position]].description.logical_key,
+                    value);
+            }
         },
             [observation, settled, total](std::size_t completed, std::size_t) {
-            observation->UpdateProgress({"read", {}, "items", settled + completed, total});
-        }});
-        observe_job(observation, task.view());
+            if (observation) {
+                observation->UpdateProgress({"read", {}, "items", settled + completed, total});
+            }
+        },
+            std::move(targets)});
+        if (observation) {
+            observe_job(observation, task.view());
+        }
         const auto id = task.id();
         auto batch = std::make_shared<Batch>(id, task, nullptr, progress, observation);
-        if (progress) {
+        if (progress && observation) {
             batch->updates =
                 std::make_unique<NotificationUpdates>(this, [weak = std::weak_ptr(batch), progress](const auto &) {
                 if (const auto batch = weak.lock()) {
@@ -80,8 +96,10 @@ namespace qcodex::desktop {
             this,
             [this, batch, source, appearance, candidates, settled, completion = std::move(completion)](
                 tasks::Result<preview::MaterialImagePatch> result) mutable {
-            for (std::size_t index = 0; index < candidates.size(); ++index) {
-                batch->observation->ResourceFinished(settled + index);
+            if (batch->observation) {
+                for (std::size_t index = 0; index < candidates.size(); ++index) {
+                    batch->observation->ResourceFinished(settled + index);
+                }
             }
             std::erase(batches, batch);
             ImageUpgradePatch patch{source, appearance};
@@ -94,7 +112,7 @@ namespace qcodex::desktop {
                 patch.failure = asset::DataDiagnostic{result.error().code, result.error().message};
             }
             batch->updates.reset();
-            if (batch->progress) {
+            if (batch->progress && batch->observation) {
                 const auto value = batch->observation->Snapshot().progress;
                 batch->progress(value.completed, value.total.value_or(0));
             }

@@ -36,7 +36,8 @@ namespace qcodex::desktop {
             std::size_t total,
             Progress,
             Completion,
-            const std::set<std::uint32_t> &skip = {});
+            const std::set<std::uint32_t> &skip = {},
+            std::vector<preview::MaterialMipTarget> targets = {});
         void cancel(std::uint64_t);
         void set_concurrency(std::uint32_t);
 

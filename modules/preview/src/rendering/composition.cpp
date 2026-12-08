@@ -32,6 +32,7 @@ namespace qcodex::preview {
                     this->transform.rotation, {vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]});
                 std::copy(tangent.begin(), tangent.end(), vertex.tangent.begin());
                 if (this->rigid) {
+                    vertex.weight_blend = -1;
                     vertex.joints = {this->root.value_or(0), 0, 0, 0};
                     vertex.weights0 = this->root ? asset::Vec4{1, 0, 0, 0} : asset::Vec4{};
                     vertex.weights1 = {};

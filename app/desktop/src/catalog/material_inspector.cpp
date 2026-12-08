@@ -186,6 +186,17 @@ namespace qcodex::desktop {
         parameter_update.setInterval(100);
         parameter_update.setSingleShot(true);
         connect(&parameter_update, &QTimer::timeout, this, &MaterialInspector::flushParameters);
+        map_mip_timer.setInterval(250);
+        map_mip_timer.setSingleShot(true);
+        connect(&map_mip_timer, &QTimer::timeout, this, &MaterialInspector::plan_map_mips);
+        connect(&geometry_host, &GeometryPreview::mapTextureViewChanged, this,
+            [this](const render::VisibilityView &view, std::uint32_t height) {
+            const MapMipView current{view, height};
+            if (map_mip_view != current) {
+                map_mip_view = current;
+                schedule_map_mips();
+            }
+        });
         connect(&geometry_host, &GeometryPreview::materialPresented, this, [this] {
             image_batch_presented(0);
         });
@@ -210,6 +221,7 @@ namespace qcodex::desktop {
     }
     MaterialInspector::~MaterialInspector() {
         parameter_update.stop();
+        cancel_map_mips();
         names.shutdown();
         for (const auto &task : this->tasks) {
             task.cancel();
@@ -225,6 +237,10 @@ namespace qcodex::desktop {
             this->geometry.source == value.receipt() && this->geometry.composition_source == value.composition_source();
         if (!same) {
             cancel_images(0);
+            map_mips_pinned = false;
+            map_mip_base.reset();
+            map_mip_view.reset();
+            map_mip_leases.clear();
             ++preview_epochs[0];
             preview_tasks[0].cancel();
             is_preparing_preview[0] = false;
@@ -241,7 +257,12 @@ namespace qcodex::desktop {
         this->geometry.composition_parts = value.composition_parts();
         this->geometry.composition_materials = value.composition_materials();
         this->geometry.source = value.receipt();
-        this->geometry.appearance = value.materials() ? value.materials()->appearance : nullptr;
+        this->geometry.appearance = value.streamed_image_appearance()
+            ? value.streamed_image_appearance()
+            : value.materials() ? value.materials()->appearance : nullptr;
+        if (value.streamed_image_appearance()) {
+            this->geometry.base_images = value.images();
+        }
         this->geometry.prepared = value.materials();
         this->geometry.preview_enabled = static_cast<bool>(value.images());
         this->geometry.name = value.info().value("name").toString();

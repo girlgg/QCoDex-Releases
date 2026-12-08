@@ -104,7 +104,10 @@ namespace qcodex::asset_readers::ff25::native {
         output = std::move(found.data);
         return true;
     }
-    void ImageStreams::bind(asset::SourceReceipt &source) const {
+    bool ImageStreams::bind(asset::SourceReceipt &source, diagnostics::Failure &failure) const {
+        if (!catalog_session.verify_cache_packages(failure, stop)) {
+            return false;
+        }
         struct Inputs final : asset::ISourceLease {
             std::shared_ptr<const asset::ISourceLease> source, catalog;
             bool verify(diagnostics::Failure &failure) const override {
@@ -123,7 +126,7 @@ namespace qcodex::asset_readers::ff25::native {
             inputs.insert(inputs.end(), local.begin(), local.end());
         }
         if (inputs.empty()) {
-            return;
+            return true;
         }
         for (const auto &file : inputs) {
             source.components.push_back(
@@ -131,6 +134,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         source.lease =
             fastfile::source_lease(std::move(inputs), streams ? streams->bind_lease(source.lease) : source.lease);
+        return true;
     }
     namespace {
         bool read_image_snapshot(
@@ -264,11 +268,14 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         decoded.name = image.description.name;
+        decoded.map_mip_streamable = image.description.map_mip_streamable;
         asset::SourceMaterialImage result;
         static_cast<asset::SourceReceipt &>(result) = source;
         result.image_index = index;
-        result.image = {std::move(decoded), image.payload, {}};
-        image_streams.bind(result);
+        result.image = {std::move(decoded), image.payload, {}, image.source_asset_id};
+        if (!image_streams.bind(result, operation_failure)) {
+            return false;
+        }
         if (!source.lease->verify(operation_failure)) {
             return false;
         }

@@ -344,9 +344,10 @@ namespace qcodex::materials {
                     return false;
                 }
                 if (execution.material_instance_channels) {
+                    const auto source_instances = vertex.instance_preparations();
                     std::map<std::uint32_t, std::uint32_t> published;
-                    for (std::size_t index = 0; index < vertex.instances.size(); ++index) {
-                        const auto &value = vertex.instances[index];
+                    for (std::size_t index = 0; index < source_instances.size(); ++index) {
+                        const auto &value = source_instances[index];
                         if (value.source == asset::MaterialInstanceSource::scene_model && value.placement &&
                             !published.emplace(*value.placement, static_cast<std::uint32_t>(index)).second) {
                             preparation_failure = invalid(qcodex::localization::message(
@@ -363,9 +364,9 @@ namespace qcodex::materials {
                         const auto &placement = prepared.placements[index];
                         std::uint32_t source_index = 0;
                         if (placement.source == GeometryPlacement::Source::preview) {
-                            if (vertex.instances.size() != 1 ||
-                                vertex.instances[0].source != asset::MaterialInstanceSource::preview_identity ||
-                                vertex.instances[0].placement) {
+                            if (source_instances.size() != 1 ||
+                                source_instances[0].source != asset::MaterialInstanceSource::preview_identity ||
+                                source_instances[0].placement) {
                                 preparation_failure = diagnostics::Failure{"required_input_missing",
                                     qcodex::localization::message(
                                         "message.source-materials.standalone_model_requires_its_explicit_preview_instance_inputs")};
@@ -374,7 +375,7 @@ namespace qcodex::materials {
                         } else if (placement.source == GeometryPlacement::Source::scene_model) {
                             const auto found = published.find(placement.index);
                             if (found == published.end()) {
-                                for (const auto &value : vertex.instances) {
+                                for (const auto &value : source_instances) {
                                     if (value.source == asset::MaterialInstanceSource::unavailable &&
                                         !value.placement && value.diagnostic) {
                                         preparation_failure =
@@ -394,7 +395,7 @@ namespace qcodex::materials {
                                     "message.source-materials.selected_material_declares_no_ordinary_scene_instance_producer")};
                             return false;
                         }
-                        const auto &instance = vertex.instances[source_index];
+                        const auto &instance = source_instances[source_index];
                         if (instance.diagnostic) {
                             preparation_failure =
                                 diagnostics::Failure{instance.diagnostic->code, instance.diagnostic->message};

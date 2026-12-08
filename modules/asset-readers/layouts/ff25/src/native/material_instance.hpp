@@ -19,7 +19,7 @@ namespace qcodex::asset_readers::ff25::native {
             const materials::Declaration &contract,
             std::uint32_t mesh_index,
             std::uint32_t requested,
-            std::vector<asset::MaterialInstancePreparation> &operation_output,
+            std::shared_ptr<const asset::MaterialInstancePreparations> &operation_output,
             diagnostics::Failure &operation_failure);
 
     private:
@@ -41,5 +41,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<std::vector<std::uint32_t>> models_by_mesh, placements_by_model;
         std::map<std::uint32_t, MeshSource> mesh_sources;
         std::map<std::uint32_t, PlacementSource> placement_sources;
+        /// @brief 在网格的实际模型键和 LOD 通过核验后，按模型及其原生键共享放置输入。
+        std::map<std::pair<std::uint32_t, std::uint64_t>, std::shared_ptr<const asset::MaterialInstancePreparations>>
+            prepared_placements;
     };
 } // namespace qcodex::asset_readers::ff25::native

@@ -15,7 +15,8 @@ namespace qcodex::asset_readers::ff25::native {
         asset::GeometryCoverage *coverage = nullptr,
         const asset::AssetRef *root = nullptr,
         const WorldZoneReader &external = {},
-        const asset::GeometryReadProgressSink &progress = {});
+        const asset::GeometryReadProgressSink &progress = {},
+        bool coarse_static_lods = false);
     bool read_world_data(const fastfile::PackageGraph &,
         fastfile::zone::View,
         const ModelStreamReader &,

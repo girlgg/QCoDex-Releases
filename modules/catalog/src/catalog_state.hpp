@@ -79,7 +79,8 @@ namespace qcodex::catalog {
             const assets::SourceService &,
             const source::SourceContext &,
             catalog::CatalogEntry &operation_output,
-            diagnostics::Failure &operation_failure);
+            diagnostics::Failure &operation_failure,
+            bool references_only = false);
         bool status(database::ReadSession &,
             const database::Version &,
             const source::SourceContext &,

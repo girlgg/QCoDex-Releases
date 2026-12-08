@@ -70,7 +70,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 .ordinal = static_cast<std::size_t>(occurrence_value.ordinal),
                 .isolate_failures = true,
                 .observe_fields = true};
-            if (!request.open(ref.source_path, scope, true, graph, failure, {}, occurrence_value.region)) {
+            const bool opened = type == 0xb35135fa
+                ? request.open_image_records(ref, scope.ordinal, occurrence_value.region, graph, failure)
+                : request.open(ref.source_path, scope, true, graph, failure, {}, occurrence_value.region);
+            if (!opened) {
                 return false;
             }
             const auto &source = graph->zones().front();
@@ -7273,7 +7276,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                             if (model_options->images) {
                                 qcodex::asset_readers::ff25::native::MaterialError validation_failure;
-                                if (!reader.prepare_vertices(data, validation_failure)) {
+                                if (!reader.prepare_vertices(
+                                        data, model_options->inspect_materials, validation_failure)) {
                                     attempt_4_failure =
                                         qcodex::asset_readers::ff25::native::material_failure(validation_failure);
                                     return false;
@@ -7339,7 +7343,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                         full->lease = ff::source_lease(std::move(files),
                             streams ? streams->bind_lease(graph->source_lease()) : graph->source_lease());
-                        image_streams.bind(*full);
+                        if (!image_streams.bind(*full, operation_failure)) {
+                            return false;
+                        }
                         if (!native::name_labels(*full, dictionary, operation_failure, stop)) {
                             return false;
                         }
@@ -7403,7 +7409,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                     diagnostics::Failure &operation_failure) -> bool {
                             return transients->read(zone, operation_output, operation_failure);
                         },
-                                progress)) {
+                                progress,
+                                options.coarse_static_lods)) {
                             return false;
                         }
                         result->scene = std::move(read_1);
@@ -7426,11 +7433,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
                             if (options.images) {
                                 qcodex::asset_readers::ff25::native::MaterialError validation_failure;
-                                if (!reader.acquire_images(image_extract,
-                                        validation_failure,
-                                        options.image_options,
-                                        options.all_images,
-                                        progress)) {
+                            if (!reader.acquire_images(image_extract,
+                                    validation_failure,
+                                    options.image_options,
+                                    options.all_images,
+                                    progress,
+                                    options.base_material_texture_edge)) {
                                     attempt_1_failure =
                                         qcodex::asset_readers::ff25::native::material_failure(validation_failure);
                                     return false;
@@ -7447,7 +7455,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                             if (options.images) {
                                 qcodex::asset_readers::ff25::native::MaterialError validation_failure;
-                                if (!reader.prepare_vertices(result->scene, validation_failure)) {
+                                if (!reader.prepare_vertices(
+                                        result->scene, options.inspect_materials, validation_failure)) {
                                     attempt_1_failure =
                                         qcodex::asset_readers::ff25::native::material_failure(validation_failure);
                                     return false;
@@ -7473,7 +7482,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                     }
                 }
-                if (references && !result->scene.meshes.empty()) {
+                const bool prepare_environment = references && !result->scene.meshes.empty();
+                if (prepare_environment) {
+                    QCODEX_MEASURE_SCOPE(Ff25::PrepareMapEnvironment);
+                    if (progress) {
+                        progress({asset::GeometryReadPhase::map_environment});
+                    }
                     const auto retain = [&](const asset::AssetRef &dependency) {
                         if (std::ranges::find(result->dependencies, dependency) == result->dependencies.end()) {
                             result->dependencies.push_back(dependency);
@@ -7498,7 +7512,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 }
                             }
                         }
-                        world_companion_leases.push_back(companion.source_lease());
+                        auto lease = companion.source_lease();
+                        if (std::ranges::find(world_companion_leases, lease) == world_companion_leases.end()) {
+                            world_companion_leases.push_back(std::move(lease));
+                        }
                         return true;
                     };
                     // 同图碰撞记录在相同冻结目录中按原生 TechSet 键读取。
@@ -7623,6 +7640,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                         }
                     }
+                    water_sources.code_images = {};
+                    water_sources.profile_images.clear();
                     std::optional<WorldGlobalWind> wind;
                     diagnostics::Failure wind_failure;
                     if (!read_world_global_wind(companion_request,
@@ -7657,6 +7676,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                         }
                         result->scene.global_wind = std::move(wind->value);
+                        wind.reset();
                     }
                     std::shared_ptr<const ff::PackageGraph> light_graph;
                     ff::zone::View common_map;
@@ -8255,6 +8275,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                         result->scene.reflection_probes = std::move(probes);
                     }
+                    // 已交付场景数据与租约。后续烘焙光和光照图只借用 World 与原分区输入。
+                    companion_request.release_read_graphs();
+                }
+                if (prepare_environment) {
+                    QCODEX_MEASURE_SCOPE(Ff25::PrepareMapBakedLighting);
+                    if (progress) {
+                        progress({asset::GeometryReadPhase::map_lighting});
+                    }
                     diagnostics::Failure baked_failure;
                     if (!read_world_baked_lighting(
                             *graph, *record.header, *references, *transients, *result, baked_failure, stop)) {
@@ -8306,7 +8334,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         result->lease = ff::source_lease(
             std::move(files), streams ? streams->bind_lease(std::move(input_lease)) : std::move(input_lease));
-        image_streams.bind(*result);
+        if (!image_streams.bind(*result, operation_failure)) {
+            return false;
+        }
         if (transients) {
             transients->bind(*result);
         }

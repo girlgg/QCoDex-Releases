@@ -6911,6 +6911,14 @@ commit: %5</translation>
         <source>Native audio locale ID (blank for first bank)</source>
         <translation>原生音频语种编号（空为第一库）</translation>
     </message>
+    <message id="message.media-previewer.map_material_mips">
+        <source>FF25 map texture mip streaming</source>
+        <translation>FF25 地图贴图 mip 流式加载</translation>
+    </message>
+    <message id="message.media-previewer.coarse_static_lods">
+        <source>FF25 map base detail (coarsest available static model LOD)</source>
+        <translation>FF25 地图基础精度（静态模型使用可用最粗 LOD）</translation>
+    </message>
     <message id="message.media-previewer.scene_mode">
         <source>Native mode ordinal (blank for unconditional layers)</source>
         <translation>原生模式序号（空为无条件图层）</translation>
@@ -7238,6 +7246,14 @@ commit: %5</translation>
     <message id="message.cast.animation_has_no_exportable_bone_channels">
         <source>Animation has no exportable bone channels</source>
         <translation>动画没有可写出的骨骼通道</translation>
+    </message>
+    <message id="message.cast.notification_without_identifier_was_not_exported">
+        <source>Notification at identifier index %1, frame %2 has no source name or hash and was not exported</source>
+        <translation>标识索引 %1、帧 %2 的通知缺少来源名称或哈希，未写出</translation>
+    </message>
+    <message id="message.cast.notification_has_an_invalid_frame_coordinate">
+        <source>Notification %1 has an invalid frame coordinate for CAST export</source>
+        <translation>通知 %1 的帧坐标无法用于 CAST 导出</translation>
     </message>
     <message id="message.codec.unknown_image_quality">
         <source>Unknown image quality</source>
@@ -29214,6 +29230,14 @@ Usage: QCoDex [ui|providers|probe-source|inspect-source|localize|--help|--versio
     <message id="ui.Loading.preview_vertex_inputs">
         <source>Preparing geometry and material inputs</source>
         <translation>准备几何与材质输入</translation>
+    </message>
+    <message id="ui.Loading.preview_map_environment">
+        <source>Preparing map environment</source>
+        <translation>准备地图环境</translation>
+    </message>
+    <message id="ui.Loading.preview_map_lighting">
+        <source>Preparing baked lighting and lightmaps</source>
+        <translation>准备烘焙光照与光照图</translation>
     </message>
     <message id="ui.Loading.preview_verify">
         <source>Verifying preview sources</source>

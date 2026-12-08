@@ -87,9 +87,10 @@ namespace qcodex::exporting::detail {
                     return false;
                 }
                 for (auto &mesh : source.model.meshes) {
-                    if (mesh.skin && mesh.skin->reference_pose_only) {
+                    const auto restriction = mesh.skin ? skin_export_restriction(*mesh.skin) : std::nullopt;
+                    if (restriction) {
                         auto warning = localization::message(
-                            "message.model.exported_mesh_as_reference_pose", {mesh.skin->reference_pose_only->message});
+                            "message.model.exported_mesh_as_reference_pose", {restriction->message});
                         if (std::ranges::find(result.warnings, warning) == result.warnings.end()) {
                             result.warnings.push_back(std::move(warning));
                         }

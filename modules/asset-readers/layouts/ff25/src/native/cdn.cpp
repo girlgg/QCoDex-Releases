@@ -187,12 +187,46 @@ namespace qcodex::asset_readers::ff25::native {
             }
         };
     }
+    namespace {
+        struct CachePackageReads {
+            std::once_flag once;
+            cdn_cache::ReadSession session;
+            diagnostics::Failure prepare_failure;
+            bool ready = false;
+
+            bool read(const std::filesystem::path &directory,
+                const Streams &streams,
+                const cdn_cache::Descriptor &object,
+                bool owned,
+                std::optional<CdnData> &output,
+                diagnostics::Failure &failure,
+                std::stop_token stop) {
+                std::call_once(once, [&] {
+                    ready = session.prepare(directory, owned, prepare_failure, stop);
+                });
+                if (!ready) {
+                    failure = prepare_failure;
+                    return false;
+                }
+                return cdn_cache::read(directory, streams, object, owned, output, failure, stop, &session);
+            }
+        };
+        struct AvailableCachePackages {
+            CachePackageReads game, owned;
+        };
+    } // namespace
     struct CdnStore::View {
         std::shared_ptr<const Index> index;
         std::shared_ptr<const CdnInputs> inputs;
+        std::shared_ptr<AvailableCachePackages> cache_packages = std::make_shared<AvailableCachePackages>();
     };
     std::shared_ptr<const asset::ISourceLease> CdnStore::ReadSession::lease() const {
         return view ? view->inputs : nullptr;
+    }
+    bool CdnStore::ReadSession::verify_cache_packages(diagnostics::Failure &failure, std::stop_token stop) const {
+        return !view ||
+            (view->cache_packages->game.session.verify(failure, stop) &&
+                view->cache_packages->owned.session.verify(failure, stop));
     }
     CdnStore::CdnStore(std::filesystem::path cache, std::shared_ptr<memory::Budget> cpu)
         : cache(std::move(cache)), cpu(std::move(cpu)), reclaim(this->cpu->reclaimer([this] {
@@ -545,19 +579,13 @@ namespace qcodex::asset_readers::ff25::native {
             std::format("{:016x}", key),
             description.identity.provider_id,
             entry.size};
-        std::string id;
-        if (const auto error = glz::write<serialization::JsonWriteOptions{}>(identity, id)) {
-            operation_failure = invalid(glz::format_error(error, id));
-            return false;
-        }
-        std::string tag;
-        if (!crypto::sha256(std::as_bytes(std::span(id)), tag, operation_failure, cancel)) {
-            return false;
-        }
         const auto directory = this->cache / description.identity.format_version;
         const auto url = object_url(key, entry.size, entry.flags);
         const auto paired = directory / L"xpak_cache";
         const cdn_cache::Descriptor descriptor{key, entry.size, expected, entry.flags, identity, url};
+        auto *available = lookup == Lookup::available_image && session && session->view
+            ? session->view->cache_packages.get()
+            : nullptr;
         const auto finish =
             [&](CdnData data, CdnData &operation_output, diagnostics::Failure &operation_failure) -> bool {
             for (const auto &file : entry.files) {
@@ -591,8 +619,10 @@ namespace qcodex::asset_readers::ff25::native {
                                    diagnostics::Failure &operation_failure) -> bool {
             std::optional<qcodex::asset_readers::ff25::native::CdnData> read_value;
             diagnostics::Failure read_failure;
-            const bool read = cdn_cache::read(
-                root.parent_path() / L"xpak_cache", streams, descriptor, false, read_value, read_failure, cancel);
+            const auto game_cache = root.parent_path() / L"xpak_cache";
+            const bool read = available
+                ? available->game.read(game_cache, streams, descriptor, false, read_value, read_failure, cancel)
+                : cdn_cache::read(game_cache, streams, descriptor, false, read_value, read_failure, cancel);
             if (read) {
                 operation_output = std::move(read_value);
                 return true;
@@ -612,7 +642,9 @@ namespace qcodex::asset_readers::ff25::native {
                                diagnostics::Failure &operation_failure) -> bool {
             std::optional<qcodex::asset_readers::ff25::native::CdnData> read_value;
             diagnostics::Failure read_failure;
-            const bool read = cdn_cache::read(paired, streams, descriptor, true, read_value, read_failure, cancel);
+            const bool read = available
+                ? available->owned.read(paired, streams, descriptor, true, read_value, read_failure, cancel)
+                : cdn_cache::read(paired, streams, descriptor, true, read_value, read_failure, cancel);
             if (read) {
                 operation_output = std::move(read_value);
                 return true;
@@ -651,6 +683,15 @@ namespace qcodex::asset_readers::ff25::native {
         }
         if (lookup == Lookup::available_image) {
             operation_failure = {"missing_stream", "Image stream is absent from available local data and caches"};
+            return false;
+        }
+        std::string id;
+        if (const auto error = glz::write<serialization::JsonWriteOptions{}>(identity, id)) {
+            operation_failure = invalid(glz::format_error(error, id));
+            return false;
+        }
+        std::string tag;
+        if (!crypto::sha256(std::as_bytes(std::span(id)), tag, operation_failure, cancel)) {
             return false;
         }
         std::string gate_root;

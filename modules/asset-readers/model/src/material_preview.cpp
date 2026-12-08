@@ -102,7 +102,7 @@ namespace qcodex::asset_readers::model {
         vertex.mesh_index = mesh_index;
         vertex.algorithm = instance.algorithm;
         vertex.program = instance.program;
-        vertex.inputs.emplace();
+        vertex.inputs = material::default_vertex_inputs();
         vertex.selected = true;
         return vertex;
     }

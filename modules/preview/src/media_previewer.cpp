@@ -155,13 +155,16 @@ namespace qcodex::preview {
                 motion_vector(angular->second, sample.angular_velocity) &&
                 motion_vector(linear->second, sample.linear_velocity) && motion_vector(forward->second, sample.forward);
         }
+        bool is_ff25_source(const source::FormatIdentity &identity) {
+            return identity.provider_id == "native" && identity.family_id == "fastfile" &&
+                identity.format_version == "25";
+        }
     } // namespace
 
     void image_display_policy(asset::ImageReadOptions &options, const source::FormatIdentity &identity) {
         options.middle_slice = true;
         options.layer = 0;
-        options.triangle_filter =
-            identity.provider_id == "native" && identity.family_id == "fastfile" && identity.format_version == "25";
+        options.triangle_filter = is_ff25_source(identity);
     }
     bool MediaPreviewer::read_source(const catalog::Service &catalog_service,
         const source::SourceContext &installation,
@@ -234,8 +237,9 @@ namespace qcodex::preview {
             options.materials = true;
             options.inspect_materials = request.inspect_materials;
             options.image_options.max_edge = request.max_edge;
-            options.image_options.rgba = true;
-            options.image_options.tone_map = true;
+            // FF25 视口与检查器消费原生载荷。原生材质仍自行声明 CPU 数据表的精确读取。
+            options.image_options.rgba = !is_ff25_source(ref.identity);
+            options.image_options.tone_map = options.image_options.rgba;
             image_display_policy(options.image_options, ref.identity);
             options.image_options.native_mips = request.max_edge == 0;
             options.shaders = true;
@@ -245,6 +249,13 @@ namespace qcodex::preview {
             asset::SceneReadOptions configured;
             if (!scene_options(configured, operation_failure, std::move(options))) {
                 return false;
+            }
+            const auto &map_mips = configuration.values.at("map_material_mips");
+            if (is_ff25_source(ref.identity) && !configured.image_options.mip && map_mips.is_boolean() &&
+                map_mips.get_boolean()) {
+                constexpr std::uint32_t base_edge = 256;
+                configured.base_material_texture_edge =
+                    std::min(configured.image_options.native_max_edge.value_or(base_edge), base_edge);
             }
             const auto &context = configuration.values.at("vehicle_context");
             if (!context.is_null()) {
@@ -461,6 +472,21 @@ namespace qcodex::preview {
                 true});
         }
         if (this->kind == Kind::scene) {
+            result.fields.push_back({"map_material_mips",
+                qcodex::localization::message("message.media-previewer.map_material_mips"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::boolean,
+                0,
+                0,
+                nullptr,
+                true});
+            result.fields.push_back({"coarse_static_lods",
+                qcodex::localization::message("message.media-previewer.coarse_static_lods"),
+                qcodex::localization::message("message.media-previewer.read"),
+                ParameterType::boolean,
+                0,
+                0,
+                false});
             result.fields.push_back({"mode",
                 qcodex::localization::message("message.media-previewer.scene_mode"),
                 qcodex::localization::message("message.media-previewer.read"),
@@ -656,6 +682,7 @@ namespace qcodex::preview {
             return false;
         }
 
+        options.coarse_static_lods = this->configuration.values.at("coarse_static_lods").get<bool>();
         const auto &mode = this->configuration.values.at("mode");
         if (!mode.is_null()) {
             options.mode_ordinal = mode.as<std::uint32_t>();

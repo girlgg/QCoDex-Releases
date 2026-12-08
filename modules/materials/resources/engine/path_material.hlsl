@@ -1,9 +1,9 @@
 VertexInput path_vertex(uint vertex,uint placement){
-    uint at=vertex*184,instance=placement*192;VertexInput v=(VertexInput)0;
-    v.position=asfloat(path_vertices.Load3(at));v.normal=asfloat(path_vertices.Load3(at+12));v.tangent=asfloat(path_vertices.Load4(at+24));
-    v.texcoords_01=asfloat(path_vertices.Load4(at+40));v.color=asfloat(path_vertices.Load4(at+56));v.joints=path_vertices.Load4(at+72);
-    v.weights0=asfloat(path_vertices.Load4(at+88));v.texcoords_23=asfloat(path_vertices.Load4(at+104));v.weights1=asfloat(path_vertices.Load4(at+120));
-    v.uv_normal1=asfloat(path_vertices.Load4(at+136));v.uv_normal2=asfloat(path_vertices.Load4(at+152));v.uv_normal3=asfloat(path_vertices.Load4(at+168));
+    uint at=vertex*188,instance=placement*192;VertexInput v=(VertexInput)0;
+    v.position=asfloat(path_vertices.Load4(at));v.normal=asfloat(path_vertices.Load3(at+16));v.tangent=asfloat(path_vertices.Load4(at+28));
+    v.texcoords_01=asfloat(path_vertices.Load4(at+44));v.color=asfloat(path_vertices.Load4(at+60));v.joints=path_vertices.Load4(at+76);
+    v.weights0=asfloat(path_vertices.Load4(at+92));v.texcoords_23=asfloat(path_vertices.Load4(at+108));v.weights1=asfloat(path_vertices.Load4(at+124));
+    v.uv_normal1=asfloat(path_vertices.Load4(at+140));v.uv_normal2=asfloat(path_vertices.Load4(at+156));v.uv_normal3=asfloat(path_vertices.Load4(at+172));
     v.instance0=asfloat(path_placements.Load4(instance));v.instance1=asfloat(path_placements.Load4(instance+16));
     v.instance2=asfloat(path_placements.Load4(instance+32));v.instance3=asfloat(path_placements.Load4(instance+48));
     v.normal0=asfloat(path_placements.Load4(instance+64));v.normal1=asfloat(path_placements.Load4(instance+80));v.normal2=asfloat(path_placements.Load4(instance+96));return v;

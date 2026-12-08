@@ -105,6 +105,7 @@ namespace qcodex::cli::catalog_output {
         const std::vector<std::array<std::uint16_t, 8>> *joints;
         std::vector<std::array<double, 8>> weights;
         std::optional<Restriction> reference_pose_only;
+        const asset::WeightBlend *weight_blend = nullptr;
     };
     struct Mesh {
         std::uint32_t surface_index = 0, material_slot = 0;
@@ -478,6 +479,7 @@ namespace qcodex::cli {
                 payload_record(value.payload)};
             if (value.skin) {
                 Skin skin{&value.skin->joints, numbers(value.skin->weights), {}};
+                skin.weight_blend = value.skin->weight_blend ? &*value.skin->weight_blend : nullptr;
                 if (value.skin->reference_pose_only) {
                     const auto &reason = *value.skin->reference_pose_only;
                     skin.reference_pose_only = Restriction{
@@ -612,7 +614,7 @@ namespace qcodex::cli {
                     }
                     record.diagnostic = diagnostic(candidate.diagnostic);
                     record.instance_channels = candidate.instance_channels;
-                    for (const auto &instance : candidate.instances) {
+                    for (const auto &instance : candidate.instance_preparations()) {
                         InstancePreparation prepared;
                         prepared.source = instance.source == asset::MaterialInstanceSource::preview_identity
                             ? "preview_identity"

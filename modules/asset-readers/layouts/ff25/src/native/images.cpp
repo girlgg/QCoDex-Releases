@@ -233,11 +233,13 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = std::move(out);
             return true;
         }
-        bool unpack(ByteSpan bytes,
+        bool unpack(Bytes bytes,
             const StreamMip &row,
             std::uint32_t first,
             std::uint32_t format,
             bool cube,
+            std::uint32_t retain_begin,
+            std::uint32_t retain_end,
             std::vector<asset::ImageMip> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel) {
@@ -246,6 +248,7 @@ namespace qcodex::asset_readers::ff25::native {
                     invalid(qcodex::localization::message("message.images.cube_native_stream_size_or_format_differs"));
                 return false;
             }
+            const auto input_size = bytes.size();
             std::size_t offset = 0;
             std::vector<asset::ImageMip> mips;
             for (std::uint32_t local = 0; local < row.added; ++local) {
@@ -282,34 +285,32 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!add(offset, size, end, operation_failure)) {
                     return false;
                 }
-                if (end > bytes.size()) {
+                if (end > input_size) {
                     operation_failure =
                         invalid(qcodex::localization::message("message.images.image_mip_stream_is_truncated"));
                     return false;
                 }
-                std::size_t read_3;
-                if (!multiply(row_bytes, rows, read_3, operation_failure)) {
-                    return false;
-                }
-                std::size_t read_4;
-                if (!multiply(read_3, cube ? 6 : 1, read_4, operation_failure)) {
-                    return false;
-                }
-                mip.bytes.reserve(read_4);
-                if (cube) {
-                    mip.bytes.assign(bytes.begin() + offset, bytes.begin() + end);
-                } else {
-                    for (std::size_t y = 0; y < rows; ++y) {
-                        if ((cancel).stop_requested()) {
-                            operation_failure = diagnostics::cancellation_failure();
-                            return false;
+                if (mip.level >= retain_begin && mip.level < retain_end) {
+                    if (pitch == row_bytes) {
+                        if (row.added == 1 && end == input_size) {
+                            mip.bytes = std::move(bytes);
+                        } else {
+                            mip.bytes.assign(bytes.begin() + offset, bytes.begin() + end);
                         }
-
-                        const auto at = offset + y * pitch;
-                        mip.bytes.insert(mip.bytes.end(), bytes.begin() + at, bytes.begin() + at + row_bytes);
+                    } else {
+                        // 行对齐已通过 pitch × rows 核验；紧凑布局的行字节数不会更大。
+                        mip.bytes.reserve(row_bytes * rows);
+                        for (std::size_t y = 0; y < rows; ++y) {
+                            if (cancel.stop_requested()) {
+                                operation_failure = diagnostics::cancellation_failure();
+                                return false;
+                            }
+                            const auto at = offset + y * pitch;
+                            mip.bytes.insert(mip.bytes.end(), bytes.begin() + at, bytes.begin() + at + row_bytes);
+                        }
                     }
+                    mips.push_back(std::move(mip));
                 }
-                mips.push_back(std::move(mip));
                 if (!cube && local + 1 < row.added) {
                     std::size_t next;
                     if (!aligned(end, 512, next, operation_failure)) {
@@ -320,7 +321,7 @@ namespace qcodex::asset_readers::ff25::native {
                     offset = end;
                 }
             }
-            if (offset != bytes.size()) {
+            if (offset != input_size) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.image_stream_has_unconsumed_bytes"));
                 return false;
@@ -442,11 +443,13 @@ namespace qcodex::asset_readers::ff25::native {
                 }
 
                 std::vector<asset::ImageMip> mips;
-                if (!unpack(data.bytes,
+                if (!unpack(std::move(data.bytes),
                         *it,
                         out.mip_count - it->mips,
                         out.dxgi_format,
                         cube,
+                        0,
+                        out.mip_count,
                         mips,
                         operation_failure,
                         cancel)) {
@@ -923,11 +926,13 @@ namespace qcodex::asset_readers::ff25::native {
                         out.depth,
                         out.array_layers,
                         std::move(data.bytes)});
-                } else if (!unpack(data.bytes,
+                } else if (!unpack(std::move(data.bytes),
                                row,
                                out.mip_count - row.mips,
                                out.dxgi_format,
                                false,
+                               chosen,
+                               collect_mips ? out.mip_count : chosen + 1,
                                mips,
                                operation_failure,
                                cancel)) {

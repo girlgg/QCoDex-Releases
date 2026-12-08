@@ -282,7 +282,7 @@ namespace qcodex::preview {
         float display_units_per_meter() const {
             return source_units_per_meter * std::hypot(display_model[0], display_model[1], display_model[2]);
         }
-        /// @note 绑定 / 参考姿态变形矩阵；后续动画姿态消费者提供 current-world × inverse-reference 值。
+        /// @note Render 刚体调色板：顶部三行为 current-world × inverse-reference，末行为原符号 xyzw 旋转。
         std::vector<render::Matrix> reference_joints;
         SkeletonDisplay skeleton;
         std::shared_ptr<const CollisionDisplay> collision;

@@ -27,6 +27,8 @@ profile 与 exporter / options 互斥，也不能与便捷格式参数混用。`
 
 动画 CAST 可无绑定；FBX / glTF 需通过 `bind_model` 提供完整模型引用，取自单模型 `export list` 的 `sample`。缺骨、稳定标识歧义或模型仅支持参考姿态时拒绝绑定动画导出。绑定帧与预览共用有效姿态求值，导出仍独立重读原始来源，不消费预览快照。
 
+CAST 动画同时写出源通知轨道，遵循 [官方 v2.01 Blender 插件](https://github.com/dtzxporter/cast/releases/tag/v2.01)的 `NotificationTrack`：同名通知合并为一个 `ntif` 节点，`n` 保存名称，`kb` 保存无符号整数帧数组，并保留同帧重复事件。名称优先使用来源已解析文本，否则保留原始标识哈希；两者均缺失时记录未导出的通知索引和帧。源 `frame_absolute` 取最近整数帧，不偏移到 Blender 的起始帧；导入插件负责起始帧偏移。此路径只保存通知，不解释游戏控制事件或转换声音别名约定。
+
 ## 文件布局
 
 - 输出根直接保存资产及依赖，并保留跨进程互斥文件 `.qcodex-export.lock`；计划和报告留在数据根 `staging/export-plans/`。
@@ -79,3 +81,5 @@ FF24 `builtin.animation.original` 和 `builtin.model.original` 分别提取原�
 FF25 由 `zones[].source_scriptstrings` 关联各来源的表索引。表索引中的 `ranges` 对应已有 `blocks/zone_*` 原始文件范围。地图字段按各字段的实际合同保留 u32、独立读取的伴随 u32、各自位置及完整身份。FF25 的完整脚本身份按提供方原码域核验，FF24 的局部序号在 FF25 中没有查表含义。
 
 两个格式都保留有效解压正文坐标、表范围 SHA-256 和完整的来源观察。明确可直接追溯到基准压缩块时，索引列出物理组件及块区间。存在正文 FP 差分时会给出物理映射缺口。NULL 槽、可解码空字符串、无表、超界、未选定或不支持的编码以及不可读项分别保留状态，明文只作为派生值。
+
+weight-blend 原生预览能力与目标格式的蒙皮表达能力分别核验。官方 Blender CAST v2.01 仅消费网格级 `sm=linear` 或 `sm=quaternion`，没有逐顶点混合系数和对应帧算法；系数为 1 也不代表普通线性方向等价。当前 CAST / FBX / glTF 模型导出对这类算法报告 `unsupported_skinning_export`，不写自定义 CAST 字段冒充兼容。显式设置 `allow_reference_pose=true` 时仅将受限网格导出为静态参考几何并保留警告。来源动画和通知导出仍按各自能力处理。

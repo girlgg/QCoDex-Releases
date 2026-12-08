@@ -174,6 +174,16 @@ namespace qcodex::asset_readers::ff25::native {
         private:
             std::shared_ptr<const asset::ISourceLease> membership, parent;
         };
+        bool has_container(ByteSpan input) {
+            return input.size() >= 2 && input[0] == 0x1d && input[1] == 0xf0;
+        }
+        bool validate_raw_size(std::size_t size, std::size_t expected, diagnostics::Failure &failure) {
+            if (size != expected) {
+                failure = invalid(qcodex::localization::message("message.streams.raw_stream_length_differs"));
+                return false;
+            }
+            return true;
+        }
         bool decode(ByteSpan input,
             std::uint64_t key,
             std::size_t expected,
@@ -187,10 +197,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
 
-            if (input.size() < 2 || input[0] != 0x1d || input[1] != 0xf0) {
-                if (input.size() != expected) {
-                    operation_failure =
-                        invalid(qcodex::localization::message("message.streams.raw_stream_length_differs"));
+            if (!has_container(input)) {
+                if (!validate_raw_size(input.size(), expected, operation_failure)) {
                     return false;
                 }
                 operation_output = Bytes(input.begin(), input.end());
@@ -291,26 +299,27 @@ namespace qcodex::asset_readers::ff25::native {
                     if (!slice(input, at, packed, data, operation_failure)) {
                         return false;
                     }
-                    Bytes decoded;
+                    const auto destination = std::span(out).subspan(target, size);
                     switch (d[0]) {
                     case 0: {
-                        decoded.assign(data.begin(), data.end());
+                        if (data.size() != destination.size()) {
+                            operation_failure = invalid(
+                                qcodex::localization::message("message.streams.xsub_decoded_block_length_differs"));
+                            return false;
+                        }
+                        std::ranges::copy(data, destination.begin());
                         break;
                     }
                     case 3: {
-                        std::vector<std::uint8_t> read_8;
-                        if (!compression::decode_lz4(data, size, read_8, operation_failure, cancel)) {
+                        if (!compression::decode_lz4(data, destination, operation_failure, cancel)) {
                             return false;
                         }
-                        decoded = std::move(read_8);
                         break;
                     }
                     case 6: {
-                        std::vector<std::uint8_t> read_10;
-                        if (!oodle.decompress(data, size, read_10, operation_failure, cancel)) {
+                        if (!oodle.decompress(data, destination, operation_failure, cancel)) {
                             return false;
                         }
-                        decoded = std::move(read_10);
                         break;
                     }
                     default: {
@@ -319,12 +328,6 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     }
-                    if (decoded.size() != size) {
-                        operation_failure =
-                            invalid(qcodex::localization::message("message.streams.xsub_decoded_block_length_differs"));
-                        return false;
-                    }
-                    std::copy(decoded.begin(), decoded.end(), out.begin() + target);
                     end = (std::max)(end, payload_end);
                 }
                 std::size_t read_11;
@@ -565,9 +568,19 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!read_bytes(*p.file, at, static_cast<std::size_t>(length), encoded, operation_failure, cancel)) {
                     return false;
                 }
-                std::vector<std::uint8_t> bytes;
-                if (!decode(encoded, key, expected, *this->oodle, bytes, operation_failure, cancel)) {
+                if (cancel.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
                     return false;
+                }
+                std::vector<std::uint8_t> bytes;
+                if (has_container(encoded)) {
+                    if (!decode(encoded, key, expected, *this->oodle, bytes, operation_failure, cancel)) {
+                        return false;
+                    }
+                } else if (!validate_raw_size(encoded.size(), expected, operation_failure)) {
+                    return false;
+                } else {
+                    bytes = std::move(encoded);
                 }
                 if (found && found->bytes != bytes) {
                     operation_failure = diagnostics::Failure{"ambiguous_stream",

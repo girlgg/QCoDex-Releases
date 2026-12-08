@@ -200,7 +200,8 @@ namespace qcodex::catalog::detail {
         const assets::SourceService &sources,
         const source::SourceContext &context,
         catalog::CatalogEntry &operation_output,
-        diagnostics::Failure &operation_failure) {
+        diagnostics::Failure &operation_failure,
+        bool references_only) {
         if (stored.locator.size() < 32) {
             operation_failure = diagnostics::Failure{"invalid_locator", "Truncated asset locator"};
             return false;
@@ -223,7 +224,6 @@ namespace qcodex::catalog::detail {
         ref.source_path = stored.source_path;
         ref.source_revision = binding.revision;
         ref.object_key = binding.object_key;
-        result.name_input_sha256 = binding.object_revision;
         bool verified;
         if (!fields.flag(verified, operation_failure)) {
             return false;
@@ -231,31 +231,6 @@ namespace qcodex::catalog::detail {
         bool text;
         if (!fields.flag(text, operation_failure)) {
             return false;
-        }
-        result.text_available = text;
-        result.type_name = stored.type_name;
-        for (const auto &location : stored.locations) {
-            result.locations.push_back({location.path,
-                location.offset,
-                location.stored_size,
-                location.logical_offset,
-                location.logical_size,
-                hex(location.content_token),
-                hex(location.metadata),
-                location.native_key,
-                location.type_id});
-        }
-        result.unit_ordinal = stored.unit_ordinal;
-        for (const auto &location : stored.unit_locations) {
-            result.unit_locations.push_back({location.path,
-                location.offset,
-                location.stored_size,
-                location.logical_offset,
-                location.logical_size,
-                hex(location.content_token),
-                hex(location.metadata),
-                location.native_key,
-                location.type_id});
         }
         bool has_key;
         if (!fields.flag(has_key, operation_failure)) {
@@ -283,11 +258,13 @@ namespace qcodex::catalog::detail {
                     key &= (std::uint64_t{1} << bits) - 1;
                 }
             }
-            result.normalized_name_key = asset::NormalizedNameKey{stored.key_domain.value_or(""),
-                std::format("{:016x}", key),
-                static_cast<std::uint16_t>(bits),
-                solvable,
-                stored.name_key};
+            if (!references_only) {
+                result.normalized_name_key = asset::NormalizedNameKey{stored.key_domain.value_or(""),
+                    std::format("{:016x}", key),
+                    static_cast<std::uint16_t>(bits),
+                    solvable,
+                    stored.name_key};
+            }
         }
         std::vector<std::uint8_t> payload_bytes;
         if (!fields.blob(payload_bytes, operation_failure)) {
@@ -300,6 +277,37 @@ namespace qcodex::catalog::detail {
 
         if (!source_generation(ref.source_revision, ref.source_generation, operation_failure)) {
             return false;
+        }
+        if (references_only) {
+            operation_output = std::move(result);
+            return true;
+        }
+
+        result.name_input_sha256 = binding.object_revision;
+        result.text_available = text;
+        result.type_name = stored.type_name;
+        for (const auto &location : stored.locations) {
+            result.locations.push_back({location.path,
+                location.offset,
+                location.stored_size,
+                location.logical_offset,
+                location.logical_size,
+                hex(location.content_token),
+                hex(location.metadata),
+                location.native_key,
+                location.type_id});
+        }
+        result.unit_ordinal = stored.unit_ordinal;
+        for (const auto &location : stored.unit_locations) {
+            result.unit_locations.push_back({location.path,
+                location.offset,
+                location.stored_size,
+                location.logical_offset,
+                location.logical_size,
+                hex(location.content_token),
+                hex(location.metadata),
+                location.native_key,
+                location.type_id});
         }
         std::string filename;
         if (!io::encode_path(ref.source_path.filename(), filename, operation_failure)) {

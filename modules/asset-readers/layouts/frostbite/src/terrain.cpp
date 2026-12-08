@@ -6684,7 +6684,7 @@ namespace qcodex::asset_readers::frostbite {
             asset::MaterialVertexPreparation vertex;
             vertex.mesh_index = static_cast<std::uint32_t>(scene.meshes.size());
             vertex.algorithm = hole ? holes_algorithm : color_map_algorithm;
-            vertex.inputs.emplace();
+            material::VertexMaterialInputs inputs;
             if (composed_static) {
                 vertex.algorithm = composed_atlas_algorithm;
             } else if (displaced) {
@@ -6692,10 +6692,11 @@ namespace qcodex::asset_readers::frostbite {
                 if (raster && raster->normal_texels) {
                     vertex.algorithm = ordinary_raster_algorithm;
                 }
-                auto &source = vertex.inputs->source_buffer;
+                auto &source = inputs.source_buffer;
                 source.resize(displacement.size_bytes());
                 std::memcpy(source.data(), displacement.data(), source.size());
             }
+            vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
             vertex.selected = true;
             binding.vertex_candidates.push_back(std::move(vertex));
             mesh.material_slot = binding.slot;

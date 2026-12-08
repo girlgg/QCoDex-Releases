@@ -5,6 +5,8 @@
 #include <qcodex/material/geometry.hpp>
 #include <qcodex/material/instance.hpp>
 #include <qcodex/material/support.hpp>
+#include <memory>
+#include <span>
 
 namespace qcodex::asset {
     /**
@@ -87,6 +89,7 @@ namespace qcodex::asset {
         std::optional<material::InstanceMaterialInputs> inputs;
         std::optional<DataDiagnostic> diagnostic;
     };
+    using MaterialInstancePreparations = std::vector<MaterialInstancePreparation>;
     /** @brief 与选定不透明表面共用几何的原生相机深度准备。 */
     struct CameraDepthPrepass {
         material::CameraDepthBias bias;
@@ -98,13 +101,21 @@ namespace qcodex::asset {
     struct MaterialVertexPreparation {
         std::uint32_t mesh_index = 0;
         std::string rule_id, algorithm, program, variant;
-        std::optional<material::VertexMaterialInputs> inputs;
+        /// @brief 不可变输入；外观快照或候选拷贝只复制所有权。
+        std::shared_ptr<const material::VertexMaterialInputs> inputs;
         std::optional<DataDiagnostic> diagnostic;
         std::uint32_t instance_channels = 0;
-        std::vector<MaterialInstancePreparation> instances;
+        /// @brief 本候选的原生放置输入，来源等价的网格可共享同一组。
+        std::shared_ptr<const MaterialInstancePreparations> instances;
         bool selected = false;
         /// @brief 提供方已核验相机深度 technique 与表面使用同一组位置及实例变换。
         std::optional<CameraDepthPrepass> camera_depth_prepass;
+
+        /// @brief 借用有序实例输入，视图有效至实例输入所有权释放。
+        std::span<const MaterialInstancePreparation> instance_preparations() const {
+            return instances ? std::span<const MaterialInstancePreparation>(*instances)
+                             : std::span<const MaterialInstancePreparation>{};
+        }
     };
     /// @brief 实际选中的原生材质查表行。资产 ID 来自本次场景来源收据。
     struct MaterialBindingSource {

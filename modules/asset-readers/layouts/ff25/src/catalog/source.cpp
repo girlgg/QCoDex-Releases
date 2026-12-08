@@ -124,8 +124,8 @@ namespace qcodex::asset_readers::ff25 {
                 std::shared_ptr<const names::IDictionary> dictionary,
                 bool containers_only)
                 : containers_only(containers_only), programs(std::move(programs)), dictionary(std::move(dictionary)),
-                  memory(memory), packages(memory), content(std::move(memory)),
-                  cdn(std::move(cache), this->memory->budget()) {
+                  memory(memory), packages(memory, cache.parent_path() / "source-requests-v1"),
+                  content(std::move(memory)), cdn(std::move(cache), this->memory->budget()) {
                 if (!this->programs || !this->dictionary) {
                     throw std::invalid_argument("Material program and name resolvers are required");
                 }
@@ -979,7 +979,9 @@ namespace qcodex::asset_readers::ff25 {
                 result.asset = ref;
                 result.image = std::move(decoded);
                 result.lease = graph->source_lease();
-                image_streams.bind(result);
+                if (!image_streams.bind(result, operation_failure)) {
+                    return false;
+                }
                 if (!result.lease->verify(operation_failure)) {
                     return false;
                 }
@@ -1849,7 +1851,8 @@ namespace qcodex::asset_readers::ff25 {
                     }
                     if (options.images) {
                         if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                            !reader.prepare_vertices(result.model, operation_checked_failure)) {
+                            !reader.prepare_vertices(
+                                result.model, options.inspect_materials, operation_checked_failure)) {
                             operation_failure =
                                 qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
                             return false;
@@ -1889,7 +1892,9 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 result.lease = ff::source_lease(
                     std::move(files), streams ? streams->bind_lease(graph->source_lease()) : graph->source_lease());
-                image_streams.bind(result);
+                if (!image_streams.bind(result, operation_failure)) {
+                    return false;
+                }
                 if (!result.lease->verify(operation_failure)) {
                     return false;
                 }
@@ -2106,7 +2111,7 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 if (options.images) {
                     if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                        !reader.prepare_vertices(result.scene, operation_checked_failure)) {
+                        !reader.prepare_vertices(result.scene, options.inspect_materials, operation_checked_failure)) {
                         operation_failure =
                             qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
                         return false;
@@ -2144,7 +2149,9 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 result.lease = ff::source_lease(
                     std::move(files), streams ? streams->bind_lease(graph->source_lease()) : graph->source_lease());
-                image_streams.bind(result);
+                if (!image_streams.bind(result, operation_failure)) {
+                    return false;
+                }
                 transients.bind(result);
                 if (!result.lease->verify(operation_failure)) {
                     return false;
@@ -2358,7 +2365,9 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 result.lease = ff::source_lease(
                     std::move(files), streams ? streams->bind_lease(graph->source_lease()) : graph->source_lease());
-                image_streams.bind(result);
+                if (!image_streams.bind(result, operation_failure)) {
+                    return false;
+                }
                 if (!result.lease->verify(operation_failure)) {
                     return false;
                 }

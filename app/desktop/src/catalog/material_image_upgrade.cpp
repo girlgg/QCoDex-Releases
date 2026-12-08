@@ -52,6 +52,9 @@ namespace qcodex::desktop {
         }
     }
     void MaterialInspector::cancel_images(int document) {
+        if (document == 0) {
+            cancel_map_mips();
+        }
         if (const auto round = image_rounds[document]) {
             round->cancelled = true;
             round->observation->SetCancellationRequested();
@@ -89,6 +92,10 @@ namespace qcodex::desktop {
         emit imagesChanged();
     }
     void MaterialInspector::upgradeImages() {
+        if (this->document == 0 && map_mip_base) {
+            map_mips_pinned = true;
+            cancel_map_mips();
+        }
         start_image_upgrade(this->document, false);
     }
     void MaterialInspector::cancelGeometryImageUpgrade() {
@@ -101,6 +108,12 @@ namespace qcodex::desktop {
         auto &doc = document == 0 ? geometry : this->material;
         doc.image_automatic_eligible = eligible;
         doc.image_auto_attempted = false;
+        if (document == 0 && eligible && doc.appearance && geometry_host.scene() && geometry_host.scene()->map_scene &&
+            std::ranges::any_of(doc.appearance->images, [](const auto &image) {
+                return image.description.map_mip_streamable;
+            })) {
+            map_mip_base = doc.appearance;
+        }
         try_automatic_images(document);
     }
     void MaterialInspector::set_automatic_images(bool enabled) {
@@ -108,6 +121,7 @@ namespace qcodex::desktop {
             return;
         }
         load_images_automatically = enabled;
+        cancel_map_mips();
         for (int document = 0; document < 2; ++document) {
             auto &doc = document == 0 ? geometry : this->material;
             doc.image_auto_attempted = false;
@@ -118,6 +132,7 @@ namespace qcodex::desktop {
                 try_automatic_images(document);
             }
         }
+        schedule_map_mips();
         emit automaticImagesChanged();
         emit imagesChanged();
     }
@@ -125,6 +140,10 @@ namespace qcodex::desktop {
         image_loader->set_concurrency(count);
     }
     void MaterialInspector::try_automatic_images(int document) {
+        if (document == 0 && map_mip_base) {
+            schedule_map_mips();
+            return;
+        }
         auto &doc = document == 0 ? geometry : this->material;
         const bool presented = document == 0 ? geometry_host.material_presented()
                                              : is_primitive_available && primitive_geometry->material_presented();

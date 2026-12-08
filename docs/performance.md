@@ -80,6 +80,18 @@ Render 的 GPU timestamp 按整帧与 pass 录制整体采样，不逐计划 pas
 
 组装预览的 `Ff25::PrepareCdnCatalogSession` / `BuildCdnCatalogIndex` / `FindCdnCatalogObject` 区分目录观察、实际建索引和固定会话内查找；`ReadImageStream` 包围取流，`AcquireMaterialImage` 包围单图像准备，`ReadCharacterBody` / `ReadCharacterHead` / `ReadWeaponPart` 包围独立部件。`ParallelReadWorker` 继承父读取的 task 关联；统计当前任务的所有读取线程，不能继续只按父线程过滤。并发区间分别报告累计工作量、时间区间并集及实际重叠峰值，不能把线程累计耗时当作端到端墙钟。终点仍以同一通知身份的新文档窗口换帧为准，后续高清补载单列。
 
+FF25 精确依赖查询在冻结目录中只取得完整资产引用。常规分页跳过浏览器详情及预先精确计数，来源选择、原生发生项与租约核验仍归 `Ff25::ResolvePackageDependency`。
+
+同次 FF25 读取按目录路径、原生类型及完整键复用有序精确查询结果，包含完整查询得到的空结果，命中计入 `Ff25::DependencyCatalogQueryHits`。每次引用仍使用当前来路选择来源并核验实际发生项和租约。目录读取会话复用已计算的目录 ID；单页内部引用查询在无需匹配数缓存或分页游标时跳过查询签名。
+
+FF25 可用 mip 读取按当前请求复用有序缓存包目录和打开的索引。来源发布前复核使用过的缓存目录和索引文件，实际命中的数据与回执仍随来源租约核验。基础回退贴图在材质程序输入核验后按图像发生项去重，最多四路读取，`Ff25::AcquireBasicMaterialImage` 记录各项经过时间。并发读取的区间累计值与贴图阶段的墙钟时间分别统计。
+
+FF25 请求声明缓存位于数据根的 `cache/native/ff25/source-requests-v1`。缓存记录经单个有效 FF/FP 来源核验的 gamemodeinit 和 streaminginfo 字段，命中复核本次来源修订、观察和原生目录发生项。有序来源回退仍实时读取。`Ff25::SourceRequestArtifactHit` 统计已核验命中，`Ff25::SourceRequestArtifactRevisionMismatch` 统计修订拒收，`Ff25::SourceRequestArtifactWritten` 统计原子发布。依赖目录完成并核验租约后，Tracy 的 `Ff25::VisibilitySources` 消息记录候选数及其有序身份摘要，可用来比较新进程冷暖两次的实际候选来源。
+
+`Ff25::MaterialVertexCandidatesSkipped` 累计普通模型与场景预览省略的网格／材质候选组合。普通预览只为选中程序生成顶点与实例输入，显式材质检查保留完整候选准备。同一计数不代表跳过的字节或实际峰值收益。
+
+模型和场景外观快照共享不可变的已准备顶点输入与实例输入。FF25 在分别核验网格实际 LOD 和原生模型键后，共用同一模型的已准备放置记录；`Ff25::MaterialInstancePreparationRowsStored` 和 `Ff25::MaterialInstancePreparationRowsReused` 分别统计新建和重复引用的记录数。
+
 ## 离屏采样
 
 ```powershell

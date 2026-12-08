@@ -5,7 +5,9 @@
 #include <set>
 #include "zone/zone.hpp"
 #include "../../catalog/occurrence.hpp"
+#include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/io/fields.hpp>
 #include <qcodex/io/path.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <algorithm>
@@ -16,6 +18,30 @@
 namespace qcodex::asset_readers::ff25::native::fastfile {
     namespace {
         constexpr std::array<std::string_view, 4> first_prefixes = {"ww", "jp", "sa", ""};
+        /** @brief 追踪已核验候选的原顺序、路径及来源修订；仅记录摘要。 */
+        void trace_visible_sources(std::span<const std::shared_ptr<const RangedSource>> sources) {
+            if (!measurement::detail::recording.load(std::memory_order_relaxed)) {
+                return;
+            }
+            io::FieldWriter identity;
+            identity.number(sources.size());
+            diagnostics::Failure ignored;
+            for (const auto &entry : sources) {
+                const auto &receipt = entry->input.receipt;
+                std::string path;
+                if (!io::encode_path(io::path_key(receipt.path), path, ignored)) {
+                    return;
+                }
+                identity.text(path);
+                identity.text(receipt.input_sha256);
+                identity.optional(receipt.observation_key);
+            }
+            std::string digest;
+            if (crypto::sha256(std::as_bytes(std::span(identity.bytes)), digest, ignored)) {
+                const auto message = std::format("Ff25::VisibilitySources count={} digest={}", sources.size(), digest);
+                TracyMessage(message.data(), message.size());
+            }
+        }
         // SP 8B03A80→B7A92F0、MP 87E41A0→B067F40：独立核验24项×40B原表+8，越界回eng。
         constexpr std::array<std::string_view, 24> second_prefixes = {"eng",
             "ens",
@@ -798,6 +824,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!inputs->verify(failure)) {
             return false;
         }
+        trace_visible_sources(candidates.inputs);
         // QCoDex普通standalone SP读取实际没有外部argv加载列表或游戏PSO预备文件枚举。
         // 13BAC00/13BBE80只重用已登记zone名；13C02C0的声明来自上方streaminginfo闭包。
         // 该策略是本产品请求事实与CPU规则的重建，不声称观察了任意游戏会话的配置/队列。

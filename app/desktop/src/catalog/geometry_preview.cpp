@@ -150,6 +150,11 @@ namespace qcodex::desktop {
                 return false;
             }
         }
+        for (const auto &lease : map_image_leases) {
+            if (!lease->verify(operation_failure)) {
+                return false;
+            }
+        }
         return true;
     }
 
@@ -180,6 +185,19 @@ namespace qcodex::desktop {
                 }
                 for (const auto &clip : playback->clips) {
                     if (!clip.source->lease->verify(failure)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+        }
+        if (!map_image_leases.empty()) {
+            result.verify = [previous = std::move(result.verify), leases = map_image_leases](diagnostics::Failure &failure) {
+                if (previous && !previous(failure)) {
+                    return false;
+                }
+                for (const auto &lease : leases) {
+                    if (!lease->verify(failure)) {
                         return false;
                     }
                 }
@@ -293,6 +311,28 @@ namespace qcodex::desktop {
             {}};
         return true;
     }
+    void GeometryPreview::describe_image_uploads(QVariantMap &info, const materials::PreparedImageUploads &uploads) {
+        QVariantMap levels;
+        for (const auto &[key, source] : uploads.sources) {
+            if (source.selected_mip && uploads.textures.contains(key)) {
+                const auto mip = QString::number(*source.selected_mip);
+                levels.insert(mip, levels.value(mip).toUInt() + 1);
+            }
+        }
+        std::size_t bytes = 0, levels_total = 0;
+        for (const auto &resource : uploads.resources) {
+            if (const auto *image = std::get_if<render::PassImage>(&resource.value())) {
+                levels_total += image->description.mip_levels;
+                for (const auto &upload : image->uploads) {
+                    bytes += upload.data.size();
+                }
+            }
+        }
+        info["materialImageUploads"] = qulonglong(uploads.resources.size());
+        info["materialImageUploadBytes"] = qulonglong(bytes);
+        info["materialImageUploadMipLevels"] = qulonglong(levels_total);
+        info["materialImageSourceMips"] = std::move(levels);
+    }
     void GeometryPreview::describe_materials(QVariantMap &info,
         const materials::PreparedMaterials &prepared_materials,
         const materials::PreparedImageUploads &uploads) {
@@ -360,7 +400,7 @@ namespace qcodex::desktop {
         info[QStringLiteral("materialMeshCount")] = qulonglong(visible);
         info[QStringLiteral("materialFailures")] = qulonglong(failures);
         info[QStringLiteral("materialFirstError")] = first_error;
-        info[QStringLiteral("materialImageUploads")] = qulonglong(uploads.resources.size());
+        describe_image_uploads(info, uploads);
         QVariantList image_errors;
         for (const auto &d : uploads.diagnostics) {
             image_errors.push_back(QVariantMap{{QStringLiteral("image"), d.image},

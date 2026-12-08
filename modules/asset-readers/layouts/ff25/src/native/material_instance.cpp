@@ -6,6 +6,7 @@
 #include "geometry.hpp"
 #include "fastfile/source_input.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/measurement/scope.hpp>
 #include <format>
 namespace qcodex::asset_readers::ff25::native {
     namespace {
@@ -13,10 +14,13 @@ namespace qcodex::asset_readers::ff25::native {
             return diagnostics::Failure{"invalid_content", message};
         }
 
-        asset::MaterialInstancePreparation failed(const char *code, localization::Text message) {
+        std::shared_ptr<const asset::MaterialInstancePreparations> failed(
+            const char *code, localization::Text message) {
             asset::MaterialInstancePreparation out;
             out.diagnostic = asset::DataDiagnostic{code, message};
-            return out;
+            asset::MaterialInstancePreparations rows;
+            rows.push_back(std::move(out));
+            return std::make_shared<const asset::MaterialInstancePreparations>(std::move(rows));
         }
     } // namespace
 
@@ -192,7 +196,7 @@ namespace qcodex::asset_readers::ff25::native {
         const materials::Declaration &contract,
         std::uint32_t mesh_index,
         std::uint32_t requested,
-        std::vector<asset::MaterialInstancePreparation> &operation_output,
+        std::shared_ptr<const asset::MaterialInstancePreparations> &operation_output,
         diagnostics::Failure &operation_failure) {
 
         const auto d = fastfile::source_description();
@@ -200,13 +204,13 @@ namespace qcodex::asset_readers::ff25::native {
         const auto &id = source.identity;
         if (id.provider != d.identity.provider_id || id.family != d.identity.family_id ||
             id.format_version != d.identity.format_version || source.adapter_revision != d.adapter_revision) {
-            operation_output = std::vector<asset::MaterialInstancePreparation>{failed("unsupported_game",
-                qcodex::localization::message("message.material-instance.instance_source_identity_unsupported"))};
+            operation_output = failed("unsupported_game",
+                qcodex::localization::message("message.material-instance.instance_source_identity_unsupported"));
             return true;
         }
 
         if (!requested) {
-            operation_output = std::vector<asset::MaterialInstancePreparation>{};
+            operation_output.reset();
             return true;
         }
         std::string read_10;
@@ -215,36 +219,52 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         if (std::move(read_10) != "authored_pose_basis") {
-            operation_output = std::vector<asset::MaterialInstancePreparation>{failed("semantic_unknown",
+            operation_output = failed("semantic_unknown",
                 qcodex::localization::message(
-                    "message.material-instance.selected_programme_declares_no_matching_instance_producer"))};
+                    "message.material-instance.selected_programme_declares_no_matching_instance_producer"));
             return true;
         }
         if (requested != 4) {
-            operation_output = std::vector<asset::MaterialInstancePreparation>{failed("config_invalid",
+            operation_output = failed("config_invalid",
                 qcodex::localization::message(
-                    "message.material-instance.native_orientation_producer_output_shape_differs"))};
+                    "message.material-instance.native_orientation_producer_output_shape_differs"));
             return true;
         }
         if (mesh_index >= this->meshes.size()) {
-            operation_output = std::vector<asset::MaterialInstancePreparation>{failed("invalid_content",
-                qcodex::localization::message("message.material-instance.instance_mesh_is_outside_document"))};
+            operation_output = failed("invalid_content",
+                qcodex::localization::message("message.material-instance.instance_mesh_is_outside_document"));
             return true;
         }
         if (!this->scene) {
-            asset::MaterialInstancePreparation out;
-            out.source = asset::MaterialInstanceSource::preview_identity;
-            out.inputs = material::InstanceMaterialInputs{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {1, 0, 0, 0}}};
-            if (!out.inputs->validate(requested, operation_failure)) {
+            static const auto identity = [] {
+                asset::MaterialInstancePreparation value;
+                value.source = asset::MaterialInstanceSource::preview_identity;
+                value.inputs =
+                    material::InstanceMaterialInputs{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {1, 0, 0, 0}}};
+                asset::MaterialInstancePreparations rows;
+                rows.push_back(std::move(value));
+                return std::make_shared<const asset::MaterialInstancePreparations>(std::move(rows));
+            }();
+            if (!identity->front().inputs->validate(requested, operation_failure)) {
                 return false;
             }
 
-            operation_output = std::vector<asset::MaterialInstancePreparation>{std::move(out)};
+            operation_output = identity;
             return true;
         }
-        std::vector<asset::MaterialInstancePreparation> out;
-        for (const auto model_index : models_by_mesh[mesh_index]) {
+        asset::MaterialInstancePreparations out;
+        std::optional<std::pair<std::uint32_t, std::uint64_t>> shared_key;
+        const auto &mesh_models = models_by_mesh[mesh_index];
+        for (const auto model_index : mesh_models) {
+            if (stop.stop_requested()) {
+                operation_failure = diagnostics::cancellation_failure();
+                return false;
+            }
             const auto &model = this->scene->models[model_index];
+            const auto &placements = placements_by_model[model_index];
+            if (placements.empty()) {
+                continue;
+            }
             std::optional<std::uint32_t> owned_lod;
             std::size_t owners = 0;
             for (std::size_t level = 0; level < model.lods.size(); ++level) {
@@ -253,7 +273,17 @@ namespace qcodex::asset_readers::ff25::native {
                     owned_lod = static_cast<std::uint32_t>(level);
                 }
             }
-            for (const auto index : placements_by_model[model_index]) {
+            const auto *mesh = owners == 1 ? &mesh_source(mesh_index) : nullptr;
+            if (mesh_models.size() == 1 && mesh && !mesh->diagnostic && mesh->lod == *owned_lod) {
+                shared_key = std::pair{model_index, mesh->model_key};
+                if (const auto found = prepared_placements.find(*shared_key); found != prepared_placements.end()) {
+                    QCODEX_MEASURE_COUNT(Ff25::MaterialInstancePreparationRowsReused, found->second->size());
+                    operation_output = found->second;
+                    return true;
+                }
+            }
+            out.reserve(out.size() + placements.size());
+            for (const auto index : placements) {
                 if ((this->stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
                     return false;
@@ -262,19 +292,18 @@ namespace qcodex::asset_readers::ff25::native {
                 asset::MaterialInstancePreparation result;
                 result.source = asset::MaterialInstanceSource::scene_model;
                 result.placement = index;
-                if (owners != 1) {
+                if (!mesh) {
                     result.diagnostic = asset::DataDiagnostic{"invalid_content",
                         qcodex::localization::message(
                             "message.material-instance.selected_mesh_has_no_unique_placement_model_lod_owner")};
                 } else {
-                    const auto &mesh = mesh_source(mesh_index);
-                    if (mesh.diagnostic) {
-                        result.diagnostic = mesh.diagnostic;
+                    if (mesh->diagnostic) {
+                        result.diagnostic = mesh->diagnostic;
                     } else {
                         const auto &placement = placement_source(index);
                         if (placement.diagnostic) {
                             result.diagnostic = placement.diagnostic;
-                        } else if (mesh.model_key != placement.model_key || mesh.lod != *owned_lod) {
+                        } else if (mesh->model_key != placement.model_key || mesh->lod != *owned_lod) {
                             result.diagnostic = asset::DataDiagnostic{"invalid_content",
                                 qcodex::localization::message(
                                     "message.material-instance.placement_source_model_or_lod_differs")};
@@ -287,11 +316,17 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         if (out.empty()) {
-            out.push_back(failed("semantic_unknown",
+            operation_output = failed("semantic_unknown",
                 qcodex::localization::message(
-                    "message.material-instance.declared_native_orientation_has_no_matching_source_producer")));
+                    "message.material-instance.declared_native_orientation_has_no_matching_source_producer"));
+            return true;
         }
-        operation_output = std::move(out);
+        auto prepared = std::make_shared<const asset::MaterialInstancePreparations>(std::move(out));
+        QCODEX_MEASURE_COUNT(Ff25::MaterialInstancePreparationRowsStored, prepared->size());
+        if (shared_key) {
+            prepared_placements.emplace(*shared_key, prepared);
+        }
+        operation_output = std::move(prepared);
         return true;
     }
 } // namespace qcodex::asset_readers::ff25::native

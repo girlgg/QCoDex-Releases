@@ -108,7 +108,20 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.attachment_frames);
     }
     QCP_FIELDS(asset::DeformationRestriction, v.reason, v.message)
-    QCP_FIELDS(asset::SkinWeights, v.joints, v.weights, v.reference_pose_only)
+    QCP_FIELDS(asset::WeightBlend, v.blend, v.frames)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::SkinWeights>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.joints, v.weights, v.reference_pose_only)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 155) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.weight_blend);
+    }
     QCP_FIELDS(asset::MeshData,
         v.surface_index,
         v.material_slot,
