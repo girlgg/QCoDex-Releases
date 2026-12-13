@@ -457,6 +457,45 @@ namespace qcodex::names {
         result.status = std::move(status);
         return result;
     }
+    Addition DictionaryService::add_candidates(
+        const Identity &expected, std::span<const Candidate> candidates, std::stop_token stop) const {
+        Addition report;
+        diagnostics::Failure failure;
+        std::vector<Candidate> checked;
+        for (const auto &item : candidates) {
+            if (stop.stop_requested()) {
+                report.failure = diagnostics::Failure{"cancelled", "Name addition cancelled"};
+                return report;
+            }
+            const auto rule = std::ranges::find(files, item.domain, &DictionaryFile::domain);
+            bool valid = false;
+            if (!detail::valid_name(item.name, valid, failure)) {
+                report.failure = failure;
+                return report;
+            }
+            if (!valid || item.name.empty() || item.name.find('\0') != std::string::npos ||
+                item.asset_id.size() != 64 || (item.domain != "asset" && item.domain != "native:24:asset") ||
+                rule == files.end() || !rule->hash_name || item.key > INT64_MAX ||
+                rule->hash_name(item.name) != item.key) {
+                ++report.rejected;
+                continue;
+            }
+            checked.push_back(item);
+        }
+        if (checked.empty()) {
+            return report;
+        }
+        if (!publish_with_source(expected.source_id, [&] {
+            return database.dictionary().add_candidates(expected, checked, report, failure, stop);
+        }, failure, stop)) {
+            report.failure = failure;
+            return report;
+        }
+        if (report.added) {
+            changes.Broadcast();
+        }
+        return report;
+    }
     ImportReport DictionaryService::import_directory(const std::filesystem::path &directory,
         std::string_view revision,
         std::stop_token stop,
@@ -562,7 +601,8 @@ namespace qcodex::names {
                 }
             }
             if (inputs.empty()) {
-                prepare_failure = diagnostics::Failure{"name_dictionary_failed", "No configured CSV or CDB in this directory"};
+                prepare_failure =
+                    diagnostics::Failure{"name_dictionary_failed", "No configured CSV or CDB in this directory"};
                 return false;
             }
             settlement = merge(source, std::move(inputs), std::string(revision), std::move(unknown), stop, progress);
@@ -720,12 +760,12 @@ namespace qcodex::names {
                                failure,
                                stop,
                                [&](std::vector<std::string> row, diagnostics::Failure &failure) {
-                                   if (row.size() != 2) {
-                                       ++skipped;
-                                       return true;
-                                   }
-                                   return accept_name(row[1], failure);
-                               })) {
+                    if (row.size() != 2) {
+                        ++skipped;
+                        return true;
+                    }
+                    return accept_name(row[1], failure);
+                })) {
                     return false;
                 }
                 for (const auto *binding : bindings) {

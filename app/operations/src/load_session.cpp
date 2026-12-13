@@ -714,12 +714,22 @@ namespace qcodex::application {
     LoadSession::LoadSession(const catalog::Service &service, jobs::Executor &jobs, const CatalogLoading &loading)
         : impl(std::make_shared<Impl>(service, jobs, loading)) {}
     LoadSession::~LoadSession() {
+        request_shutdown();
+        impl->task_scope.shutdown();
+    }
+    void LoadSession::request_shutdown() {
         {
             const std::lock_guard lock(impl->mutex);
+            if (impl->closing) {
+                return;
+            }
             impl->closing = true;
         }
         cancel();
-        impl->task_scope.shutdown();
+        impl->task_scope.request_shutdown();
+    }
+    bool LoadSession::idle() const {
+        return impl->task_scope.idle();
     }
     void LoadSession::activate(std::optional<source::SourceContext> installation,
         bool directory_ready,

@@ -103,6 +103,8 @@ namespace qcodex::exporting {
         std::uint64_t count = 0;
         std::vector<ExporterInfo> exporters;
         std::string sample_name;
+        /// @brief 首个样本在完整导出范围内的命名序号，从 1 开始。
+        std::uint64_t sample_sequence = 1;
     };
     /// @brief 按导出命名顺序抽取的模型引用和目录名称，供窗口读取 LOD 和预览文件名。
     struct ModelOutputSample {

@@ -325,7 +325,7 @@ namespace qcodex::asset_readers::frostbite {
                 return FormatAdapter{}.accepts(path, output, failure, stop);
             }
             bool discover(const source::SourceContext &context,
-                std::vector<SourceCandidate> &output,
+                SourceCandidates &output,
                 diagnostics::Failure &failure,
                 std::stop_token stop) const override {
                 std::vector<std::filesystem::directory_entry> entries;
@@ -349,7 +349,7 @@ namespace qcodex::asset_readers::frostbite {
                         result.push_back(std::move(candidate));
                     }
                 }
-                output = std::move(result);
+                output = {std::move(result), {}};
                 return true;
             }
             bool observe(const source::SourceContext &context,

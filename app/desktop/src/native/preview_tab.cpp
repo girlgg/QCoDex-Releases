@@ -297,6 +297,10 @@ namespace qcodex::desktop {
             return;
         }
         closed = true;
+        if (texture_pane) {
+            texture_pane->cancel_upgrade();
+        }
+        cancel_material_images();
         session.close();
         events.Disconnect();
         geometry.cancel();
@@ -314,7 +318,8 @@ namespace qcodex::desktop {
     }
 
     bool PreviewTab::preparing() const {
-        return !snapshot || geometry.valid() || (texture_pane && session.status() == preview::Status::loading);
+        return !snapshot || geometry.valid() || image_update.valid() || view.has_pending_images() ||
+            (texture_pane && (snapshot->read_generation != session.generation() || texture_pane->preparing()));
     }
 
     bool PreviewTab::has_texture() const {
@@ -432,8 +437,9 @@ namespace qcodex::desktop {
         return feedback;
     }
 
-    void PreviewTab::poll() {
+    void PreviewTab::poll(const preview::Service &previews, bool automatic_images) {
         if (session.generation() != load_generation) {
+            cancel_material_images();
             failure = {};
             material_update.cancel();
             material_update = {};
@@ -561,8 +567,13 @@ namespace qcodex::desktop {
         if (media) {
             media->poll();
         }
+        const bool upgrade = automatic_images && source_installation && reference && snapshot &&
+            snapshot->read_generation == session.generation() && failure.code.empty() &&
+            (session.status() == preview::Status::ready || session.status() == preview::Status::partial);
         if (texture_pane) {
-            texture_pane->poll();
+            texture_pane->poll(previews, upgrade ? source_installation.get() : nullptr);
+        } else {
+            poll_material_images(previews, upgrade);
         }
         if (pose_task.valid() && pose_task.ready()) {
             auto result = pose_task.get();
@@ -577,6 +588,54 @@ namespace qcodex::desktop {
         }
         if (pose_dirty && !pose_task.valid()) {
             evaluate_pose();
+        }
+    }
+
+    void PreviewTab::cancel_material_images() {
+        image_update.cancel();
+        image_update = {};
+        if (staged_images) {
+            view.stage_images({});
+            staged_images.reset();
+        }
+        images_attempted = false;
+    }
+
+    void PreviewTab::poll_material_images(const preview::Service &previews, bool enabled) {
+        if (staged_images && !view.has_pending_images()) {
+            if (view.error().code.empty()) {
+                prepared = std::move(staged_images);
+            }
+            staged_images.reset();
+        }
+        if (!enabled || !prepared || prepared->snapshot != snapshot || material_update.valid() || geometry.valid()) {
+            cancel_material_images();
+            return;
+        }
+        if (image_update.valid()) {
+            if (!image_update.ready()) {
+                return;
+            }
+            auto result = image_update.get();
+            image_update = {};
+            if (!result) {
+                material_failure = result.error();
+                return;
+            }
+            auto next = std::move(result).value();
+            if (next->snapshot == snapshot && next->verify_sources(material_failure)) {
+                staged_images = std::move(next);
+                view.stage_images(staged_images);
+            }
+            return;
+        }
+        if (images_attempted || view.load_stage() != SceneView::LoadStage::ready) {
+            return;
+        }
+        images_attempted = true;
+        image_update = previews.start_material_image_upgrade(*source_installation, *reference, prepared);
+        if (image_update.valid()) {
+            jobs.manage(image_update.view());
         }
     }
 
@@ -663,6 +722,7 @@ namespace qcodex::desktop {
             if (auto edit = material_details->draw(
                     inspector, language, model_slot, can_edit, material_update.valid(), material_failure);
                 edit && *edit != material_draft) {
+                cancel_material_images();
                 material_draft = std::move(*edit);
                 material_failure = {};
                 material_update.cancel();

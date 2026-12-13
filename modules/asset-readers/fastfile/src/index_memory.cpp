@@ -93,7 +93,11 @@ namespace qcodex::asset_readers::iw_fastfile {
                     }
                     if (tag == 0x7337dacf && length >= 8) {
                         std::uint64_t target_metadata;
-                        if (!word(*patch, at + 8, 8, target_metadata, failure, stop) || target_metadata > limit) {
+                        if (!word(*patch, at + 8, 8, target_metadata, failure, stop)) {
+                            return false;
+                        }
+                        if (target_metadata > limit) {
+                            failure = {"resource_limit", "FastFile target metadata budget exceeds the format range"};
                             return false;
                         }
                         budget += target_metadata * 6;

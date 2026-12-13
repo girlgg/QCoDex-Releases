@@ -86,6 +86,15 @@ rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array",
 
 [root."347"]
 record = "Omnvar"
+build = { changelist = 29648188, record = "OmnvarCod25" }
+
+# cod25 29648188: 0x3875040
+[struct.OmnvarCod25]
+size = 16
+child_stream = 15
+read_order = []
+[struct.OmnvarCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
 
 [struct.Omnvar]
 size = 48
@@ -105,6 +114,15 @@ asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset",
 
 [root."355"]
 record = "OmnvarList"
+build = { changelist = 29648188, record = "OmnvarListCod25" }
+
+# cod25 29648188: 0x3875220
+[struct.OmnvarListCod25]
+size = 16
+child_stream = 15
+read_order = []
+[struct.OmnvarListCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
 
 [struct.OmnvarList]
 size = 24
@@ -172,6 +190,24 @@ names = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", r
 
 [root."393"]
 record = "SndBreathSettings"
+build = { changelist = 29648188, record = "SndBreathSettingsCod25" }
+
+# cod25 29648188: 0x3890530
+[struct.BreathRowCod25]
+size = 32
+read_order = ["parameters"]
+[struct.BreathRowCod25.fields]
+parameters = { at = 8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+
+[struct.SndBreathSettingsCod25]
+size = 56
+child_stream = 15
+read_order = ["rows", "body_20"]
+[struct.SndBreathSettingsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3890530, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "BreathRowCod25" }
+body_20 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
 
 [struct.SndBreathSettings]
 size = 64
@@ -214,10 +250,21 @@ asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset"
 
 [root."370"]
 record = "Perk"
+build = { changelist = 29648188, record = "PerkCod25" }
 alternatives = [
   { wire = "perk_root232", record = "Perk232" },
   { wire = "perk", record = "PerkExpanded" },
 ]
+
+# cod25 29648188: 0x387c1f0
+[struct.PerkCod25]
+size = 96
+child_stream = 15
+read_order = ["body_08", "asset_40"]
+[struct.PerkCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x38852f0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x3863a80 }
 
 [struct.Perk]
 size = 104

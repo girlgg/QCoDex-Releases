@@ -60,6 +60,9 @@ namespace qcodex::asset_readers::ff25 {
 
     /// @brief 模型根引用的计数、子体形状和来源选择，槽的位置由 XModel 记录定义。
     struct ModelPayloadLayout {
+        /// @brief 来源构建号精确命中时使用的定长子记录，优先于候选布局。
+        const native::FeatureRecord *build_element = nullptr;
+        std::uint32_t changelist = 0;
         const native::FeatureRecord *element = nullptr;
         std::optional<std::pair<native::fastfile::zone::WireLayout, const native::FeatureRecord *>> alternate;
         std::size_t count_offset = 0, count_width = 0, fixed_count = 0, stride = 0;
@@ -84,6 +87,9 @@ namespace qcodex::asset_readers::ff25 {
 
     /// @brief FF25 不含子读取的固定根，备选尺寸由原有 WireLayout 证据选择。
     struct ScalarRootLayout {
+        /// @brief 有效构建精确匹配时使用的根字节数。
+        std::uint32_t changelist = 0;
+        std::size_t build_size = 0;
         std::size_t size = 0, alternate_size = 0, expanded_size = 0;
     };
 
@@ -103,12 +109,24 @@ namespace qcodex::asset_readers::ff25 {
 
     /// @brief 原生声音头及声音存储和编码选择值。
     struct SoundLayout {
+        /// @brief 同一声音根按来源构建解释的存储位；内联取值用于音频准备和原始字段投影。
+        struct Storage {
+            std::uint8_t mask = 0, inline_value = 0;
+
+            bool inline_bytes(std::uint8_t flags) const {
+                return (flags & mask) == inline_value;
+            }
+        };
         iw_fastfile::RecordLayout root;
-        std::uint8_t storage_mask = 0, inline_storage = 0, codec_mask = 0, opus_codec = 0;
+        Storage default_storage;
+        std::map<std::uint32_t, Storage> storage_builds;
+        std::uint8_t codec_mask = 0, opus_codec = 0;
         std::uint32_t backing_inline_mask = 0;
 
-        bool inline_bytes(std::uint8_t flags) const {
-            return (flags & storage_mask) == inline_storage;
+        /// @brief 选有效目录元数据对应的存储位；未登记构建沿用默认声明。
+        const Storage &storage(std::uint32_t changelist) const {
+            const auto found = storage_builds.find(changelist);
+            return found != storage_builds.end() ? found->second : default_storage;
         }
     };
 
@@ -132,8 +150,24 @@ namespace qcodex::asset_readers::ff25 {
         SoundLayout sound;
         ImageLayout image;
         AnimationLayout animation;
+        AnimationLayout cod25_animation;
+        std::uint32_t cod25_animation_changelist = 0;
+
+        /// @brief 依据所属 FF 的有效构建号选择动画根及其读取顺序。
+        const AnimationLayout &animation_for(std::uint32_t changelist) const {
+            return cod25_animation_changelist && changelist == cod25_animation_changelist ? cod25_animation : animation;
+        }
+
         native::MaterialLayouts material;
         TechsetLayouts techset;
+        TechsetLayouts cod25_techset;
+        std::uint32_t cod25_techset_changelist = 0;
+
+        /// @brief 按着色器所属 FF 的有效构建选择程序记录布局。
+        const TechsetLayouts &techset_for(std::uint32_t changelist) const {
+            return cod25_techset_changelist && changelist == cod25_techset_changelist ? cod25_techset : techset;
+        }
+
         iw_fastfile::PhysicsEventLayouts physics_events;
         iw_fastfile::PhysicsDebugLayouts physics_debug;
         iw_fastfile::PhysicsAssetLayouts physics_asset;

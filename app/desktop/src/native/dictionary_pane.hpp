@@ -4,12 +4,19 @@
 #include <qcodex/application/notification.hpp>
 #include <qcodex/jobs/executor.hpp>
 #include <array>
+#include <qcodex/application/recovery.hpp>
 
 namespace qcodex::desktop {
     /** @brief 词库面板持有分页游标，后台操作经应用层读取并发布词库。 */
     class DictionaryPane final {
     public:
-        DictionaryPane(const names::DictionaryService &, jobs::Executor &, std::string language);
+        DictionaryPane(const names::DictionaryService &,
+            jobs::Executor &,
+            std::string language,
+            const catalog::Service &,
+            std::shared_ptr<render::DeviceCache>,
+            std::filesystem::path,
+            std::function<const source::SourceContext *()>);
         void draw();
         void poll();
         void set_language(std::string value) {
@@ -23,6 +30,20 @@ namespace qcodex::desktop {
         void draw_sources();
         void draw_sync_review();
         void draw_entries();
+        void draw_recovery();
+        jobs::Executor &executor;
+        const catalog::Service &catalog;
+        std::shared_ptr<render::DeviceCache> programs;
+        std::function<const source::SourceContext *()> installation;
+        std::shared_ptr<recovery::Progress> progress;
+        jobs::Task<application::RecoveryReport> recovery_task;
+        application::NotificationTask recovery_notice;
+        std::optional<application::RecoveryReport> recovered;
+        bool gpu = true;
+        int workers = 4, strategy = 1;
+        std::array<char, 96> type_filter{};
+        std::array<char, 33> suffix{};
+        std::filesystem::path cache_root;
         void draw_rows();
         void draw_name(const names::Row &);
         std::string text(std::string_view) const;

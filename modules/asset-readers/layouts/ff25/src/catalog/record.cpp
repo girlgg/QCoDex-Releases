@@ -114,7 +114,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 layouts.feature_failure.code.empty() && root != layouts.features.roots.end() &&
                 root->second.bounded_prefix) {
                 feature = root->second.fallback;
-                configured = {entry.kind, feature->wire.size, feature->wire.words};
                 layout = &configured;
             }
             if (!layout) {
@@ -124,6 +123,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             BoundedAsset bounded;
             if (!bounded_asset(installation, ref, packages.inputs(), bounded, failure, stop, include_body)) {
                 return false;
+            }
+            if (feature) {
+                feature = &layouts.features.roots.at(entry.kind).for_build(bounded.source_changelist);
+                configured = {entry.kind, feature->wire.size, feature->wire.words};
             }
             const auto key = ff::zone::asset_identity_offset(entry.kind, layout->length, &layouts);
             if (!key || bounded.bytes().size() < layout->length || *key > layout->length ||
@@ -343,12 +346,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             iw_fastfile::locate_fields(fields, asset::DataPosition{std::nullopt, bounded.range.offset, true});
             if (entry.kind == 186) {
                 const auto &sound = packages.model_configuration(installation)->sound;
+                const auto &storage = sound.storage(bounded.source_changelist);
                 const auto &record_layout = sound.root;
                 const auto slot_name = "inline_token_or_resident_key";
                 auto &slot = iw_fastfile::native_slot(fields, record_layout.at(slot_name));
                 const auto flags_at = record_layout.at("source_flags");
                 const auto count_at = record_layout.count_at(slot_name);
-                const auto inline_branch = sound.inline_bytes(header[flags_at]);
+                const auto inline_branch = storage.inline_bytes(header[flags_at]);
                 const auto token = iw_fastfile::data_word(slot.encoding->bytes);
                 const auto size = iw_fastfile::data_word(header.subspan(count_at, 4));
                 const auto tail_size = bytes.size() - header.size();
@@ -358,7 +362,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         .count = size,
                         .stride = 1,
                         .condition = std::format(
-                            "(u8(+0x{:x}) & 0x{:x}) == 0x{:x}", flags_at, sound.storage_mask, sound.inline_storage)};
+                            "(u8(+0x{:x}) & 0x{:x}) == 0x{:x}", flags_at, storage.mask, storage.inline_value)};
                     if (!token) {
                         slot.value = std::monostate{};
                         slot.state = asset::DataFieldState::empty_reference;

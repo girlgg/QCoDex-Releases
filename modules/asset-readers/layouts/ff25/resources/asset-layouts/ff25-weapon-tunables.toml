@@ -121,6 +121,48 @@ asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asse
 asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
 asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
 
+# cod25 29648188: 0x38b6c50, four inline groups of 38 script rows.
+[struct.WeaponTunablesCod25]
+size = 24168
+child_stream = 15
+read_order = ["header_array", "index_table", "asset_2f58", "asset_2f60", "curve_blocks", "array_1970", "array_19b0", "array_19f8", "array_1a38", "array_1a80", "array_1ac0", "array_1b08", "array_1b48", "fixed_tuning", "tunings", "companion_1b98", "companion_2058", "companion_2518", "companion_29d8", "asset_3158", "asset_3160", "asset_3168", "asset_3170", "asset_31c8", "asset_31d0", "asset_3260", "asset_3268", "tail_curves", "asset_55a0", "asset_55a8", "asset_55b0", "asset_55b8"]
+[struct.WeaponTunablesCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+header_array = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponTunableHeaderArray", alignment = 1, gated = false, rva = 0x38b6c50 }
+count_5d2c = { at = 0x5d2c, width = 4, encoding = "u32 LE" }
+index_table = { at = 0x2f68, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b6c50, alignment = 1, gated = true, count = "count_5d2c", count_width = 4, stride = 2, deferred_count = true }
+asset_2f58 = { at = 0x2f58, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_2f60 = { at = 0x2f60, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+curve_blocks = { at = 0xc58, encoding = "inline array", action = "inline_array", record = "WeaponTuningCurveBlock176", fixed_count = 19, owner_asset_slots = true, rva = 0x3844ea0 }
+array_1970 = { at = 0x1970, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_19b0 = { at = 0x19b0, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_19f8 = { at = 0x19f8, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_1a38 = { at = 0x1a38, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_1a80 = { at = 0x1a80, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_1ac0 = { at = 0x1ac0, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_1b08 = { at = 0x1b08, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+array_1b48 = { at = 0x1b48, encoding = "embedded record", action = "embedded", record = "WeaponTuningArrayGroup", rva = 0x38b6c50 }
+fixed_tuning = { at = 0x1b88, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "WeaponTuningRow304", alignment = 1, gated = true, rva = 0x38b6c50 }
+count_5dd4 = { at = 0x5dd4, width = 4, encoding = "i32 LE" }
+tunings = { at = 0x1b90, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b6c50, alignment = 1, gated = true, count = "count_5dd4", count_width = 4, element = "WeaponTuningRow304Slot", signed_count = true, deferred_count = true, sign_extend_count = true }
+companion_1b98 = { at = 0x1b98, encoding = "inline array", action = "inline_array", record = "WeaponTuningCompanionRow", fixed_count = 38, rva = 0x3ad4fe0 }
+companion_2058 = { at = 0x2058, encoding = "inline array", action = "inline_array", record = "WeaponTuningCompanionRow", fixed_count = 38, rva = 0x3ad4fe0 }
+companion_2518 = { at = 0x2518, encoding = "inline array", action = "inline_array", record = "WeaponTuningCompanionRow", fixed_count = 38, rva = 0x3ad4fe0 }
+companion_29d8 = { at = 0x29d8, encoding = "inline array", action = "inline_array", record = "WeaponTuningCompanionRow", fixed_count = 38, rva = 0x3ad4fe0 }
+asset_3158 = { at = 0x3158, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_3160 = { at = 0x3160, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_3168 = { at = 0x3168, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_3170 = { at = 0x3170, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_31c8 = { at = 0x31c8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+asset_31d0 = { at = 0x31d0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+asset_3260 = { at = 0x3260, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+asset_3268 = { at = 0x3268, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+tail_curves = { at = 0x53c8, encoding = "embedded record", action = "embedded", record = "WeaponTuningTailCurves", rva = 0x38b48f0 }
+asset_55a0 = { at = 0x55a0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_55a8 = { at = 0x55a8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_55b0 = { at = 0x55b0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+asset_55b8 = { at = 0x55b8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x3844ea0 }
+
 [struct.WeaponTunables]
 size = 19368
 child_stream = 15
@@ -327,5 +369,6 @@ asset_4ae8 = { at = 0x4ae8, width = 8, encoding = "FastFile token", action = "as
 asset_4af0 = { at = 0x4af0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
 
 [root."340"]
+build = { changelist = 29648188, record = "WeaponTunablesCod25" }
 record = "WeaponTunables"
 alternatives = [{ wire = "weapon_tunables_root21864", record = "WeaponTunablesCurrent" }, { wire = "weapon_tunables_root20384", record = "WeaponTunablesExpanded" }, { wire = "weapon_tunables", also = ["weapon_compact_tunables"], record = "WeaponTunablesCompact" }, { wire = "weapon_tunables", record = "WeaponTunablesAlternate" }]

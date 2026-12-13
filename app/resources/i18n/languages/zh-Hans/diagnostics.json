@@ -683,6 +683,8 @@
   "message.patch.metadata_exceeds_original_2_gib_host_policy": "元数据超过 2 GiB 宿主限制",
   "message.patch.metadata_footer_magic_is_not_tafa": "元数据尾部 magic 不是 TAFA",
   "message.patch.metadata_magic_is_neither_tafa_nor_taff": "元数据 magic 既不是 TAFA 也不是 TAFF",
+  "message.patch.missing_base_metadata_requires_patch": "FastFile 缺少基础目录元数据，需要配对补丁",
+  "message.patch.missing_base_metadata_requires_target_delta": "缺少基础目录元数据时，配对补丁必须提供目标目录元数据及增量",
   "message.patch.rva_0x_offset_0x": "%1 [RVA=0x%2, 偏移=0x%3]",
   "message.path.a_file_path_cannot_contain_nul": "文件路径不能包含 NUL",
   "message.path.path_encoding": "路径编码",

@@ -849,7 +849,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool bytes(View,
             ByteSpan &operation_output,
             diagnostics::Failure &operation_failure,
-            const ModelLayouts **layout = nullptr) const;
+            const ModelLayouts **layout = nullptr,
+            std::uint32_t *changelist = nullptr) const;
         template<class T>
         /**
          * @brief 从已核验 View 的字节范围读取一个显式 T 字段。

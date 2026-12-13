@@ -784,7 +784,7 @@ ORDER BY f.relative_path
         return write.commit(operation_failure);
     }
     struct FileIndexImport::Impl {
-        storage::Lease lease;
+        std::shared_ptr<State> owner;
         storage::ConnectionOwner connection;
         storage::Transaction transaction;
         storage::Query asset_insert, name_insert, unit_insert, type_insert, location_insert, codec_insert,
@@ -795,6 +795,33 @@ ORDER BY f.relative_path
         std::uint64_t count = 0, bytes = 0;
         std::vector<std::string> types;
         bool published = false, sealed = false, cache_growth_refused = false;
+        bool small_image = false, has_locations = false, has_names = false;
+
+        /// @brief 仅在上一来源提交后重用连接和插入语句。清表和新数据同属下一次独占暂存事务。
+        bool restart(diagnostics::Failure &failure, std::stop_token stop) {
+            connection->set_stop_token(stop);
+            if (!transaction.begin(*connection, false, failure) ||
+                !connection->execute("DELETE FROM temp.incoming_assets;DELETE FROM temp.incoming_units;"
+                                     "DELETE FROM temp.incoming_objects;DELETE FROM temp.incoming_types;"
+                                     "DELETE FROM temp.incoming_locations;DELETE FROM temp.incoming_codecs;"
+                                     "DELETE FROM temp.incoming_names",
+                    failure)) {
+                return false;
+            }
+            codecs.clear();
+            last_unit.reset();
+            revision.clear();
+            count = 0;
+            bytes = 0;
+            types.clear();
+            published = false;
+            sealed = false;
+            cache_growth_refused = false;
+            small_image = false;
+            has_locations = false;
+            has_names = false;
+            return true;
+        }
     };
     FileIndexImport::FileIndexImport() = default;
     FileIndexImport::~FileIndexImport() = default;
@@ -809,16 +836,33 @@ ORDER BY f.relative_path
     std::uint64_t FileIndexImport::bytes() const {
         return impl ? impl->bytes : 0;
     }
+    bool FileIndexImport::reusable() const {
+        return impl && impl->published && impl->small_image;
+    }
     const std::vector<std::string> &FileIndexImport::types() const {
         return impl->types;
     }
     bool Database::prepare_file_index(
-        FileIndexImport &output, diagnostics::Failure &failure, std::stop_token stop) const {
+        FileIndexImport &staging, diagnostics::Failure &failure, std::stop_token stop) const {
+        if (staging.reusable() && staging.impl->owner == state) {
+            if (!staging.impl->restart(failure, stop)) {
+                staging.impl.reset();
+                return false;
+            }
+            return true;
+        }
         auto prepared = std::make_unique<FileIndexImport::Impl>();
-        if (!prepared->lease.acquire(state, failure, stop)) {
+        // 暂存只使用 TEMP。独立的空 main 避免每份准备区都打开业务库、读取 schema 并持有 WAL 句柄。
+        prepared->owner = state;
+        if (!storage::open_connection(":memory:",
+                true,
+                state->memory,
+                state->memory->policy().connection,
+                prepared->connection,
+                failure,
+                stop)) {
             return false;
         }
-        prepared->connection = std::move(prepared->lease.db);
         auto &db = *prepared->connection;
         const auto quota = prepared->connection.get_deleter().charge->pages.bytes();
         const auto main_kib = std::max<std::uint64_t>(1, state->memory->policy().observer / 1024);
@@ -850,7 +894,7 @@ ORDER BY f.relative_path
             !prepared->object_insert.prepare(db, "INSERT INTO temp.incoming_objects VALUES(?,?,?,?,?,?,?)", failure)) {
             return false;
         }
-        output.impl = std::move(prepared);
+        staging.impl = std::move(prepared);
         return true;
     }
     bool FileIndexImport::source(const IndexBinding &binding, diagnostics::Failure &failure) {
@@ -921,6 +965,7 @@ ORDER BY f.relative_path
             return false;
         }
         impl->bytes += location_bytes(locations);
+        impl->has_locations |= !locations.empty();
         storage::Query update;
         const auto key = binding.object_key.value_or("");
         return update.prepare(
@@ -996,6 +1041,8 @@ ORDER BY f.relative_path
                     64 + name.language.size() + name.name.size() + name.origin.size() + name.import_key.size();
             }
             impl->bytes += location_bytes(asset.locations);
+            impl->has_locations |= !asset.locations.empty();
+            impl->has_names |= !asset.names.empty();
             ++impl->count;
             if (std::ranges::find(impl->types, asset.type_id) == impl->types.end()) {
                 impl->types.push_back(asset.type_id);
@@ -1159,7 +1206,7 @@ ORDER BY f.relative_path
         }
         std::uint64_t bytes = 0;
         for (auto *file : files) {
-            if (!file || !file->assets.impl || file->assets.impl->lease.state != impl->lease.state ||
+            if (!file || !file->assets.impl || file->assets.impl->owner != impl->lease.state ||
                 file->assets.impl->published) {
                 failure = {"invalid_index_preparation", "File preparation does not belong to this database"};
                 return false;
@@ -1182,6 +1229,7 @@ ORDER BY f.relative_path
         std::uint64_t image_bytes = 0;
         for (auto *file : files) {
             auto &stage = *file->assets.impl;
+            stage.connection->set_stop_token(stop);
             if (!stage.sealed) {
                 if (!stage.transaction.commit(failure)) {
                     return false;
@@ -1193,7 +1241,10 @@ ORDER BY f.relative_path
                 !sqlite::read_scalar(*stage.connection, "PRAGMA temp.page_size", size, failure)) {
                 return false;
             }
-            image_bytes = std::max(image_bytes, std::uint64_t(count) * size);
+            const auto stage_bytes = std::uint64_t(count) * size;
+            // 清空行不会缩小 SQLite 页像。淘汰大页像，避免后续微小来源重复序列化空闲页。
+            stage.small_image = stage_bytes <= policy.batch / 4;
+            image_bytes = std::max(image_bytes, stage_bytes);
         }
         if (!charge.budget->grow(impl->image_charge, image_bytes, failure)) {
             reclaim_idle_memory();
@@ -1254,6 +1305,10 @@ ORDER BY f.relative_path
         std::vector<Id> indexed_files(files.size());
         bool changed = false;
         for (std::size_t n = 0; n < files.size(); ++n) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
             auto &stage = *files[n]->assets.impl;
             {
                 QCODEX_MEASURE_SCOPE(Database::CopyIndexInput);
@@ -1354,7 +1409,8 @@ ORDER BY f.relative_path
         }
         auto &db = *impl->connection;
         // 同一发布连接复用固定形状的 TEMP 表和视图；每个来源只替换镜像并清空本地行映射。
-        if (!db.execute(
+        if (prepared.expected &&
+            !db.execute(
                 "DELETE FROM temp.incoming_names;INSERT INTO temp.incoming_names SELECT * FROM prepared.incoming_names",
                 operation_failure)) {
             return false;
@@ -1610,7 +1666,7 @@ ORDER BY f.relative_path
                 return false;
             }
 
-            file_id = std::move(id);
+            file_id = id;
             return true;
         };
         // 当前结构的普通重建只保留身份仍吻合的人工名称，不保存旧结构或未绑定历史。
@@ -1628,67 +1684,70 @@ ORDER BY f.relative_path
         if (!put_file(file, id_input_value, operation_failure)) {
             return false;
         }
-        auto id = std::move(id_input_value);
-        storage::Query retired;
-        if (!db.execute(
-                "CREATE TEMP TABLE IF NOT EXISTS retired_ranges(id INTEGER PRIMARY KEY);DELETE FROM retired_ranges",
-                operation_failure) ||
-            !retired.prepare(db,
-                "INSERT OR IGNORE INTO retired_ranges SELECT l.range_id FROM index_units u JOIN assets a ON a.unit_id=u.id JOIN asset_locations l ON l.asset_id=a.id WHERE u.file_id=?1 UNION SELECT l.range_id FROM index_units u JOIN unit_locations l ON l.unit_id=u.id WHERE u.file_id=?1",
-                operation_failure) ||
-            !retired.bind(1, id, operation_failure) || retired.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        storage::Query clear;
-        if (!clear.prepare(db,
-                "DELETE FROM index_units WHERE file_id=? AND source_key NOT IN (SELECT source_key FROM temp.incoming_units)",
-                operation_failure)) {
-            return false;
-        }
-        if (!clear.bind(1, id, operation_failure)) {
-            return false;
-        }
+        const auto id = id_input_value;
+        // 新来源已在写事务内核验不存在，无需准备删除旧资产、依赖和范围的语句。
+        if (prepared.expected) {
+            storage::Query retired;
+            if (!db.execute(
+                    "CREATE TEMP TABLE IF NOT EXISTS retired_ranges(id INTEGER PRIMARY KEY);DELETE FROM retired_ranges",
+                    operation_failure) ||
+                !retired.prepare(db,
+                    "INSERT OR IGNORE INTO retired_ranges SELECT l.range_id FROM index_units u JOIN assets a ON a.unit_id=u.id JOIN asset_locations l ON l.asset_id=a.id WHERE u.file_id=?1 UNION SELECT l.range_id FROM index_units u JOIN unit_locations l ON l.unit_id=u.id WHERE u.file_id=?1",
+                    operation_failure) ||
+                !retired.bind(1, id, operation_failure) || retired.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
+            storage::Query clear;
+            if (!clear.prepare(db,
+                    "DELETE FROM index_units WHERE file_id=? AND source_key NOT IN (SELECT source_key FROM temp.incoming_units)",
+                    operation_failure)) {
+                return false;
+            }
+            if (!clear.bind(1, id, operation_failure)) {
+                return false;
+            }
 
-        if (clear.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        storage::Query obsolete;
-        if (!obsolete.prepare(db,
-                "DELETE FROM assets AS a WHERE a.unit_id IN(SELECT id FROM index_units WHERE file_id=?1) AND NOT EXISTS(SELECT 1 FROM incoming_assets i JOIN index_units u ON u.source_key=i.source_key AND u.file_id=?1 WHERE u.id=a.unit_id AND i.ordinal=a.ordinal AND i.type_id=a.type_id AND i.native_key IS a.native_key)",
-                operation_failure) ||
-            !obsolete.bind(1, id, operation_failure) || obsolete.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        const auto file_id = std::to_string(id);
-        if (!db.execute(
-                ("DELETE FROM asset_locations WHERE asset_id IN(SELECT a.id FROM assets a JOIN index_units u ON u.id=a.unit_id WHERE u.file_id=" +
-                    file_id +
-                    ");"
-                    "DELETE FROM unit_locations WHERE unit_id IN(SELECT id FROM index_units WHERE file_id=" +
-                    file_id +
-                    ");"
-                    "DELETE FROM unit_type_counts WHERE unit_id IN(SELECT id FROM index_units WHERE file_id=" +
-                    file_id +
-                    ");"
-                    "DELETE FROM asset_names WHERE asset_id IN(SELECT a.id FROM assets a JOIN index_units u ON u.id=a.unit_id WHERE u.file_id=" +
-                    file_id +
-                    ");"
-                    "DELETE FROM source_objects WHERE file_id=" +
-                    file_id + ";")
-                    .c_str(),
-                operation_failure)) {
-            return false;
-        }
-        storage::Query drop;
-        if (!drop.prepare(db, "DELETE FROM file_dependencies WHERE file_id=?", operation_failure)) {
-            return false;
-        }
-        if (!drop.bind(1, id, operation_failure)) {
-            return false;
-        }
+            if (clear.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
+            storage::Query obsolete;
+            if (!obsolete.prepare(db,
+                    "DELETE FROM assets AS a WHERE a.unit_id IN(SELECT id FROM index_units WHERE file_id=?1) AND NOT EXISTS(SELECT 1 FROM incoming_assets i JOIN index_units u ON u.source_key=i.source_key AND u.file_id=?1 WHERE u.id=a.unit_id AND i.ordinal=a.ordinal AND i.type_id=a.type_id AND i.native_key IS a.native_key)",
+                    operation_failure) ||
+                !obsolete.bind(1, id, operation_failure) || obsolete.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
+            const auto file_id = std::to_string(id);
+            if (!db.execute(
+                    ("DELETE FROM asset_locations WHERE asset_id IN(SELECT a.id FROM assets a JOIN index_units u ON u.id=a.unit_id WHERE u.file_id=" +
+                        file_id +
+                        ");"
+                        "DELETE FROM unit_locations WHERE unit_id IN(SELECT id FROM index_units WHERE file_id=" +
+                        file_id +
+                        ");"
+                        "DELETE FROM unit_type_counts WHERE unit_id IN(SELECT id FROM index_units WHERE file_id=" +
+                        file_id +
+                        ");"
+                        "DELETE FROM asset_names WHERE asset_id IN(SELECT a.id FROM assets a JOIN index_units u ON u.id=a.unit_id WHERE u.file_id=" +
+                        file_id +
+                        ");"
+                        "DELETE FROM source_objects WHERE file_id=" +
+                        file_id + ";")
+                        .c_str(),
+                    operation_failure)) {
+                return false;
+            }
+            storage::Query drop;
+            if (!drop.prepare(db, "DELETE FROM file_dependencies WHERE file_id=?", operation_failure)) {
+                return false;
+            }
+            if (!drop.bind(1, id, operation_failure)) {
+                return false;
+            }
 
-        if (drop.step(operation_failure) == sqlite::Step::failed) {
-            return false;
+            if (drop.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
         }
         if (!db.execute(
                 "INSERT INTO asset_types SELECT * FROM temp.incoming_types WHERE 1 ON CONFLICT(type_id) DO UPDATE SET display_name=excluded.display_name",
@@ -1739,60 +1798,71 @@ ORDER BY f.relative_path
                 return false;
             }
         }
-        storage::Query asset_ids;
-        if (!db.execute(
-                "CREATE TEMP TABLE IF NOT EXISTS staged_asset_ids(ordinal INTEGER PRIMARY KEY,id INTEGER NOT NULL);DELETE FROM staged_asset_ids",
-                operation_failure) ||
-            !asset_ids.prepare(db,
-                "INSERT INTO staged_asset_ids SELECT a.ordinal,a.id FROM temp.staged_unit_ids u JOIN assets a ON a.unit_id=u.id",
-                operation_failure) ||
-            asset_ids.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        storage::Query names;
-        if (!names.prepare(db,
-                "INSERT INTO asset_names SELECT a.id,n.language,n.name,n.origin,n.import_key FROM temp.incoming_names n JOIN temp.staged_asset_ids a ON a.ordinal=n.ordinal",
-                operation_failure) ||
-            names.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        storage::Query depend;
-        if (!depend.prepare(db, "INSERT OR IGNORE INTO file_dependencies VALUES(?,?,?)", operation_failure)) {
-            return false;
-        }
-        for (std::size_t dependency_index = 0; dependency_index < prepared.dependencies.size(); ++dependency_index) {
-            const auto &dependency = prepared.dependencies[dependency_index];
-            database::Id dep_input_value;
-            if (!put_file(dependency, dep_input_value, operation_failure)) {
+        const auto &stage = *prepared.assets.impl;
+        if (prepared.expected || stage.has_names || stage.has_locations) {
+            storage::Query asset_ids;
+            if (!db.execute(
+                    "CREATE TEMP TABLE IF NOT EXISTS staged_asset_ids(ordinal INTEGER PRIMARY KEY,id INTEGER NOT NULL);DELETE FROM staged_asset_ids",
+                    operation_failure) ||
+                !asset_ids.prepare(db,
+                    "INSERT INTO staged_asset_ids SELECT a.ordinal,a.id FROM temp.staged_unit_ids u JOIN assets a ON a.unit_id=u.id",
+                    operation_failure) ||
+                asset_ids.step(operation_failure) == sqlite::Step::failed) {
                 return false;
             }
-            auto dep = std::move(dep_input_value);
-            if (dep == id) {
-                continue;
-            }
-            if (!depend.bind(1, id, operation_failure)) {
+        }
+        if (prepared.expected || stage.has_names) {
+            storage::Query names;
+            const auto insert_names = prepared.expected
+                ? "INSERT INTO asset_names SELECT a.id,n.language,n.name,n.origin,n.import_key FROM temp.incoming_names n JOIN temp.staged_asset_ids a ON a.ordinal=n.ordinal"
+                : "INSERT INTO asset_names SELECT a.id,n.language,n.name,n.origin,n.import_key FROM prepared.incoming_names n JOIN temp.staged_asset_ids a ON a.ordinal=n.ordinal";
+            if (!names.prepare(db, insert_names, operation_failure) ||
+                names.step(operation_failure) == sqlite::Step::failed) {
                 return false;
             }
+        }
+        if (!prepared.dependencies.empty()) {
+            storage::Query depend;
+            if (!depend.prepare(db, "INSERT OR IGNORE INTO file_dependencies VALUES(?,?,?)", operation_failure)) {
+                return false;
+            }
+            for (std::size_t dependency_index = 0; dependency_index < prepared.dependencies.size();
+                ++dependency_index) {
+                const auto &dependency = prepared.dependencies[dependency_index];
+                database::Id dep_input_value;
+                if (!put_file(dependency, dep_input_value, operation_failure)) {
+                    return false;
+                }
+                auto dep = std::move(dep_input_value);
+                if (dep == id) {
+                    continue;
+                }
+                if (!depend.bind(1, id, operation_failure)) {
+                    return false;
+                }
 
-            if (!depend.bind(2, dep, operation_failure) ||
-                !depend.bind(3, prepared.dependency_slots.at(dependency_index), operation_failure)) {
-                return false;
-            }
+                if (!depend.bind(2, dep, operation_failure) ||
+                    !depend.bind(3, prepared.dependency_slots.at(dependency_index), operation_failure)) {
+                    return false;
+                }
 
-            diagnostics::Failure query_value_failure;
-            if (depend.step(query_value_failure) == sqlite::Step::failed) {
-                operation_failure = query_value_failure;
-                return false;
-            }
-            if (!depend.reset(operation_failure)) {
-                return false;
+                diagnostics::Failure query_value_failure;
+                if (depend.step(query_value_failure) == sqlite::Step::failed) {
+                    operation_failure = query_value_failure;
+                    return false;
+                }
+                if (!depend.reset(operation_failure)) {
+                    return false;
+                }
             }
         }
-        storage::Query derivations;
-        if (!derivations.prepare(db, "DELETE FROM file_name_indices WHERE file_id=?", operation_failure) ||
-            !derivations.bind(1, id, operation_failure) ||
-            derivations.step(operation_failure) == sqlite::Step::failed) {
-            return false;
+        if (prepared.expected) {
+            storage::Query derivations;
+            if (!derivations.prepare(db, "DELETE FROM file_name_indices WHERE file_id=?", operation_failure) ||
+                !derivations.bind(1, id, operation_failure) ||
+                derivations.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
         }
         if (prepared.file_name_reader_revision) {
             storage::Query names_ready;
@@ -1805,35 +1875,40 @@ ORDER BY f.relative_path
             }
         }
         // 实际多来源/分片关系使用正常关系表；物理范围不在每个成员定位中重复编码。
-        storage::Query locations;
-        if (!locations.prepare(db,
-                "INSERT OR IGNORE INTO source_ranges(file_id,offset,stored_size,logical_offset,logical_size,content_token,metadata,native_key,type_id) SELECT CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END,l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id FROM temp.incoming_locations l LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot",
-                operation_failure) ||
-            !locations.bind(1, id, operation_failure) || locations.step(operation_failure) == sqlite::Step::failed) {
-            return false;
+        if (stage.has_locations) {
+            storage::Query locations;
+            if (!locations.prepare(db,
+                    "INSERT OR IGNORE INTO source_ranges(file_id,offset,stored_size,logical_offset,logical_size,content_token,metadata,native_key,type_id) SELECT CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END,l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id FROM temp.incoming_locations l LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot",
+                    operation_failure) ||
+                !locations.bind(1, id, operation_failure) ||
+                locations.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
+            storage::Query members;
+            if (!members.prepare(db,
+                    "INSERT OR IGNORE INTO asset_locations SELECT a.id,r.id FROM temp.incoming_locations l JOIN temp.staged_asset_ids a ON a.ordinal=l.ordinal LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot JOIN source_ranges r ON r.file_id=CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END AND (r.offset,r.stored_size,r.logical_offset,r.logical_size,r.content_token,r.metadata,r.native_key,r.type_id)=(l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id)",
+                    operation_failure) ||
+                !members.bind(1, id, operation_failure) || members.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
+            storage::Query unit_locations;
+            if (!unit_locations.prepare(db,
+                    "INSERT OR IGNORE INTO unit_locations SELECT u.id,r.id FROM temp.incoming_locations l JOIN temp.staged_unit_ids u ON u.source_key=l.source_key LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot JOIN source_ranges r ON r.file_id=CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END AND (r.offset,r.stored_size,r.logical_offset,r.logical_size,r.content_token,r.metadata,r.native_key,r.type_id)=(l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id) WHERE l.ordinal IS NULL",
+                    operation_failure) ||
+                !unit_locations.bind(1, id, operation_failure) ||
+                unit_locations.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
         }
-        storage::Query members;
-        if (!members.prepare(db,
-                "INSERT OR IGNORE INTO asset_locations SELECT a.id,r.id FROM temp.incoming_locations l JOIN temp.staged_asset_ids a ON a.ordinal=l.ordinal LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot JOIN source_ranges r ON r.file_id=CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END AND (r.offset,r.stored_size,r.logical_offset,r.logical_size,r.content_token,r.metadata,r.native_key,r.type_id)=(l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id)",
-                operation_failure) ||
-            !members.bind(1, id, operation_failure) || members.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        storage::Query unit_locations;
-        if (!unit_locations.prepare(db,
-                "INSERT OR IGNORE INTO unit_locations SELECT u.id,r.id FROM temp.incoming_locations l JOIN temp.staged_unit_ids u ON u.source_key=l.source_key LEFT JOIN file_dependencies d ON d.file_id=?1 AND d.input_slot=l.input_slot JOIN source_ranges r ON r.file_id=CASE WHEN l.input_slot=0 THEN ?1 ELSE d.dependency_file_id END AND (r.offset,r.stored_size,r.logical_offset,r.logical_size,r.content_token,r.metadata,r.native_key,r.type_id)=(l.offset,l.stored_size,l.logical_offset,l.logical_size,l.content_token,l.metadata,l.native_key,l.type_id) WHERE l.ordinal IS NULL",
-                operation_failure) ||
-            !unit_locations.bind(1, id, operation_failure) ||
-            unit_locations.step(operation_failure) == sqlite::Step::failed) {
-            return false;
-        }
-        // 只清理本次替换涉及输入的无引用范围，保留其他来源仍使用的证据。
-        storage::Query unused;
-        if (!unused.prepare(db,
-                "DELETE FROM source_ranges AS r WHERE id IN (SELECT id FROM retired_ranges) AND NOT EXISTS(SELECT 1 FROM asset_locations l WHERE l.range_id=r.id) AND NOT EXISTS(SELECT 1 FROM unit_locations l WHERE l.range_id=r.id)",
-                operation_failure) ||
-            unused.step(operation_failure) == sqlite::Step::failed) {
-            return false;
+        if (prepared.expected) {
+            // 只清理本次替换涉及输入的无引用范围，保留其他来源仍使用的证据。
+            storage::Query unused;
+            if (!unused.prepare(db,
+                    "DELETE FROM source_ranges AS r WHERE id IN (SELECT id FROM retired_ranges) AND NOT EXISTS(SELECT 1 FROM asset_locations l WHERE l.range_id=r.id) AND NOT EXISTS(SELECT 1 FROM unit_locations l WHERE l.range_id=r.id)",
+                    operation_failure) ||
+                unused.step(operation_failure) == sqlite::Step::failed) {
+                return false;
+            }
         }
         published_file = id;
         return true;

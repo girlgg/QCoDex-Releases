@@ -199,7 +199,7 @@ namespace qcodex::asset_readers::ff24 {
                 return result;
             }
             bool discover(const source::SourceContext &installation,
-                std::vector<asset::SourceCandidate> &operation_output,
+                asset::SourceCandidates &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token cancel) const override {
                 if (!formats::validate_source_context(installation, operation_failure)) {
@@ -216,7 +216,7 @@ namespace qcodex::asset_readers::ff24 {
                     if (!observe(installation, installation.input, selected, operation_failure, cancel)) {
                         return false;
                     }
-                    operation_output = std::move(std::vector<asset::SourceCandidate>{std::move(selected)});
+                    operation_output = {{std::move(selected)}, {}};
                     return true;
                 }
                 std::vector<std::filesystem::directory_entry> entries;
@@ -249,7 +249,7 @@ namespace qcodex::asset_readers::ff24 {
                     const auto x = lower(a.display_name), y = lower(b.display_name);
                     return x == y ? a.display_name < b.display_name : x < y;
                 });
-                operation_output = std::move(result);
+                operation_output = {std::move(result), {}};
                 return true;
             }
             bool observe(const source::SourceContext &installation,

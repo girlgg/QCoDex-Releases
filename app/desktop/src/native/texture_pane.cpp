@@ -131,11 +131,17 @@ namespace qcodex::desktop {
         : desktop(desktop), context(std::move(context)), jobs(executor, jobs::Lane::cpu), session(std::move(session)) {}
 
     TexturePane::~TexturePane() {
+        cancel_upgrade();
         display_pixels.cancel();
     }
 
     void TexturePane::set_source(
         std::shared_ptr<const asset::SourceImage> image, const preview::Configuration &config) {
+        if (generation != session.generation()) {
+            cancel_upgrade();
+            attempted = false;
+            generation = session.generation();
+        }
         configuration = config;
         requested_mip.reset();
         request_failure = {};
@@ -173,7 +179,74 @@ namespace qcodex::desktop {
         });
     }
 
-    void TexturePane::poll() {
+    bool TexturePane::preparing() const {
+        return upgrade.id() || upgrading_display || display_pixels.valid() || candidate.texture;
+    }
+
+    void TexturePane::cancel_upgrade() {
+        if (upgrade.id()) {
+            upgrade.close();
+            upgrade = {};
+        }
+        if (upgrading_display) {
+            display_pixels.cancel();
+            display_pixels = {};
+            candidate = {};
+            last_read = source = shown.source;
+            upgrading_display = false;
+        }
+    }
+
+    void TexturePane::poll_upgrade(const preview::Service &previews, const source::SourceContext &installation) {
+        if (upgrade.id()) {
+            if (upgrade.status() == preview::Status::loading) {
+                return;
+            }
+            auto ready = upgrade.snapshot();
+            auto error = upgrade.error();
+            upgrade.close();
+            upgrade = {};
+            if (!ready) {
+                if (error) {
+                    request_failure = std::move(*error);
+                }
+                return;
+            }
+            const auto *image = std::get_if<std::shared_ptr<const asset::SourceImage>>(&ready->source);
+            if (!image || !*image || (*image)->asset != source->asset || (*image)->image.selected_mip != 0 ||
+                !preview::verify_source(ready->source, request_failure)) {
+                return;
+            }
+            set_source(*image, configuration);
+            upgrading_display = display_pixels.valid();
+            return;
+        }
+        if (attempted || !source || source != shown.source || !source->image.mip_selectable ||
+            !source->image.automatic_mip_upgrade || !source->image.selected_mip.value_or(0) ||
+            !configuration.values.at("mip").is_null()) {
+            return;
+        }
+        const auto base = session.snapshot();
+        if (!base || base->read_generation != generation) {
+            return;
+        }
+        attempted = true;
+        auto request = base->request;
+        request.configuration.values["mip"] = 0;
+        if (previews.open(installation, std::move(request), upgrade, request_failure)) {
+            jobs.manage(upgrade.task().view());
+        }
+    }
+
+    void TexturePane::poll(const preview::Service &previews, const source::SourceContext *installation) {
+        if (!installation || session.generation() != generation) {
+            cancel_upgrade();
+            attempted = false;
+        }
+        present_candidate();
+        if (installation && session.generation() == generation) {
+            poll_upgrade(previews, *installation);
+        }
         if (requested_mip && session.status() != preview::Status::loading) {
             requested_mip.reset();
         }
@@ -183,6 +256,7 @@ namespace qcodex::desktop {
         auto result = display_pixels.get();
         display_pixels = {};
         if (!result) {
+            cancel_upgrade();
             display_failure = result.error();
             return;
         }
@@ -193,6 +267,7 @@ namespace qcodex::desktop {
                     context, VkExtent2D{image.pixel_width, image.pixel_height}, result.value()),
                 channel_mask};
         } catch (const vulkan::Error &error) {
+            cancel_upgrade();
             display_failure = vulkan::failure(error);
         }
     }
@@ -202,6 +277,7 @@ namespace qcodex::desktop {
         next.values["mip"] = level;
         request_failure = {};
         if (session.update(std::move(next), request_failure)) {
+            cancel_upgrade();
             requested_mip = level;
         }
     }
@@ -217,6 +293,12 @@ namespace qcodex::desktop {
         if (!candidate.texture || !candidate.texture->ready()) {
             return;
         }
+        if (generation != session.generation() || !preview::verify_source(candidate.source, display_failure)) {
+            candidate = {};
+            cancel_upgrade();
+            return;
+        }
+        upgrading_display = false;
         if (shown.source && zoom == Zoom::manual) {
             const auto before = shown.texture->size();
             const auto after = candidate.texture->size();
@@ -288,7 +370,7 @@ namespace qcodex::desktop {
             }
             const auto label = std::format("Mip {}{}",
                 requested_mip.value_or(image.selected_mip.value_or(0)),
-                session.status() == preview::Status::loading ? "…" : "");
+                session.status() == preview::Status::loading || upgrade.id() ? "…" : "");
             ImGui::SetNextItemWidth(combo_width);
             if (ImGui::BeginCombo("##texture-mip", label.c_str())) {
                 for (std::uint32_t level = 0; level < image.mip_count; ++level) {
@@ -428,7 +510,6 @@ namespace qcodex::desktop {
     }
 
     void TexturePane::draw(std::string_view language, const diagnostics::Failure &source_failure) {
-        present_candidate();
         const auto available = ImGui::GetContentRegionAvail();
         const float density = ImGui::GetWindowViewport()->DpiScale;
         const float side_width = 274.0F * density;

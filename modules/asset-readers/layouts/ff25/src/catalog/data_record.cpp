@@ -1303,7 +1303,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 failure = layouts.animation_failure;
                 return false;
             }
-            const auto &layout = layouts.animation;
+            const auto &layout = layouts.animation_for(owner->session->wire_body().source_changelist);
             ff::ByteSpan root;
             if (!reader.bytes(header, 0, layout.root.size, root, failure) ||
                 !animation_data(EventAccess{{graph}, references, result}, header, root, layout, *data, failure, stop)) {
@@ -1920,10 +1920,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         const auto regular_slot = static_cast<std::uint32_t>(layout->wire.at("environment_count"));
         const auto alternate_slot = static_cast<std::uint32_t>(layout->wire.at("alternate_environment_count"));
         const auto selector_slot = static_cast<std::uint32_t>(layout->wire.at("alternate_selector_limit"));
-        const auto regular = std::uint32_t(ff::zone::decode<std::uint16_t>(header.subspan(regular_slot, 2)));
+        const auto regular = native::collision_environment_count(*layout, header);
+        const auto regular_width = static_cast<std::uint32_t>(environment.count_terms.front().width);
         const auto alternate = std::uint32_t(header[alternate_slot]);
         const auto count = regular + alternate;
-        record.fields.push_back({regular_slot, 2, "collision_environment_row_count", std::to_string(regular)});
+        record.fields.push_back(
+            {regular_slot, regular_width, "collision_environment_row_count", std::to_string(regular)});
         record.fields.push_back(
             {alternate_slot, 1, "collision_environment_alternate_row_count", std::to_string(alternate)});
         // MP 087f60f7 / SP 08668e17 将此原字段作为运行时备用状态索引的上界。

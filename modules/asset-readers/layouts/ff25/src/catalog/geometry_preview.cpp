@@ -1207,8 +1207,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto collision_limit = int(collision_fields[collision_layout->wire.at("alternate_selector_limit")]);
             // MP 08270b85 / SP 080f0337 原覆盖值默认为 -1，上界 3。值需同时小于两份源计数。
             const auto selected_count = std::min({3, std::max(1, world_limit) - 1, collision_limit - 1});
-            const auto ordinary_rows = ff::zone::decode<std::uint16_t>(
-                collision_fields.subspan(collision_layout->wire.at("environment_count"), sizeof(std::uint16_t)));
+            const auto ordinary_rows = native::collision_environment_count(*collision_layout, collision_fields);
             if (selected_count <= 0 || !ordinary_rows) {
                 return true;
             }
@@ -1284,8 +1283,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 failure = {"unsupported_layout", "FF25 directional light namespace has an unverified source layout"};
                 return false;
             }
-            const auto regular = ff::zone::decode<std::uint16_t>(
-                collision_fields.subspan(collision_layout->wire.at("environment_count"), sizeof(std::uint16_t)));
+            const auto regular = native::collision_environment_count(*collision_layout, collision_fields);
             if (!regular) {
                 return true;
             }
@@ -1778,11 +1776,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!entities) {
                 return true;
             }
-            const auto *entity_profile = graph.model_layouts(*entities, failure);
+            std::uint32_t entity_build;
+            const auto *entity_profile = graph.model_layouts(*entities, failure, &entity_build);
             if (!entity_profile) {
                 return false;
             }
-            const auto *entity_layout = entity_profile->features.map_entities_for_extent(entities->size);
+            const auto *entity_layout = entity_profile->features.root_for_source(37, entities->size, entity_build);
             if (!entity_layout) {
                 return true;
             }
@@ -4660,11 +4659,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!layout) {
                 return true;
             }
-            const auto *entity_profile = collision_graph->model_layouts(*entities, failure);
+            std::uint32_t entity_build;
+            const auto *entity_profile = collision_graph->model_layouts(*entities, failure, &entity_build);
             if (!entity_profile) {
                 return false;
             }
-            const auto *entity_layout = entity_profile->features.map_entities_for_extent(entities->size);
+            const auto *entity_layout = entity_profile->features.root_for_source(37, entities->size, entity_build);
             if (!entity_layout) {
                 return true;
             }

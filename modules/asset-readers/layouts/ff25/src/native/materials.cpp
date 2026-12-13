@@ -1631,7 +1631,9 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     for (const auto &[index, options] : requested) {
-                        auto &merged = reads[index];
+                        auto &merged =
+                            reads.try_emplace(index, asset::ImageReadOptions{.native_mips = false}).first->second;
+                        merged.native_mips = merged.native_mips || options.native_mips;
                         if (options.mip) {
                             merged.mip = options.mip;
                         }
@@ -1674,18 +1676,23 @@ namespace qcodex::asset_readers::ff25::native {
         material_inputs.update(this->result.materials.size());
         if (all_images) {
             for (std::uint32_t index = 0; index < this->result.images.size(); ++index) {
-                reads.try_emplace(index);
+                reads.try_emplace(index, asset::ImageReadOptions{.native_mips = false});
             }
         }
         std::vector<std::pair<std::uint32_t, asset::ImageReadOptions>> requested_reads;
         for (auto &[index, read] : reads) {
             const bool data_pixels = read.rgba;
             // A native table/curve requirement keeps its exact mip ahead of display preferences.
-            if (!read.mip) {
+            if (read.mip) {
+                read.native_mips = true;
+            } else {
                 read.mip = options.mip;
                 read.max_edge = options.max_edge;
                 read.native_max_edge = options.native_max_edge;
-                read.native_mips = options.native_mips;
+                if (!read.native_mips) {
+                    read.prefer_independent_part = options.prefer_independent_part;
+                    read.native_mips = options.native_mips;
+                }
             }
             read.rgba = read.rgba || options.rgba;
             read.tone_map = !data_pixels && options.tone_map;
@@ -2342,6 +2349,11 @@ namespace qcodex::asset_readers::ff25::native {
                     operation_failure = MaterialError(e);
                     return false;
                 }
+                record.description.automatic_mip_upgrade = options.prefer_independent_part && !options.mip &&
+                    record.description.dimension == asset::ImageDimension::d2 &&
+                    (!options.native_max_edge ||
+                        (std::max)(record.description.width, record.description.height) <= *options.native_max_edge) &&
+                    (e.code == "missing_stream" || e.code == "missing_cdn");
                 record.diagnostic = diagnostic(e.code.c_str(), e.message);
             } else {
                 operation_failure = attempt_material_1_failure;

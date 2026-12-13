@@ -25,6 +25,8 @@ namespace qcodex::asset_readers::ff25::native {
 
     /// @brief 材质的两个物理头及其共用的已核验本地记录。
     struct MaterialLayouts {
+        /// @brief 已从加载函数核验常规根的来源构建，不再尝试紧凑根。
+        std::uint32_t root_changelist = 0;
         MaterialLayout root, compact, binding, image, value, state;
         std::uint64_t decal_discriminator = 0;
         std::uint32_t state_stream = 0;

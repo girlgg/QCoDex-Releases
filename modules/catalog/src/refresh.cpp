@@ -350,6 +350,7 @@ namespace qcodex::catalog {
         /// @brief 目录事务已一起提交完整文件名称的来源，不重复进行名称读取。
         std::set<std::filesystem::path> fused_names;
         std::vector<assets::DiscoveryFailure> discovery_failures;
+        std::set<std::filesystem::path> unavailable_files;
         RefreshPlan plan;
         /// @brief 规划后冻结的来源目标及已结算身份；依赖重读不重复增加主进度。
         std::set<JobKey> progress_targets, settled_targets;
@@ -432,6 +433,25 @@ namespace qcodex::catalog {
             return true;
         }
 
+        void report_discovery_failure(const source::SourceContext &owner,
+            const std::filesystem::path &file,
+            const diagnostics::Failure &failure) {
+            const auto &path = file.empty() ? owner.asset_root : file;
+            if (!file.empty()) {
+                unavailable_files.insert(io::path_key(file));
+            }
+            QCODEX_LOG_ERROR("Catalog.Discovery",
+                failure,
+                "source={} provider={} family={} format_version={} stage=discovery",
+                diagnostics::path_text(path),
+                owner.identity.provider_id,
+                owner.identity.family_id,
+                owner.identity.format_version);
+            ++report.failed;
+            report.failures.push_back({path, failure});
+            progress({"failed", localization::render(failure.message), 0, std::nullopt});
+        }
+
         bool discover(diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(Catalog::DiscoverFiles);
             stage("discover", {}, 0, {}, 1);
@@ -453,16 +473,7 @@ namespace qcodex::catalog {
                     candidates = std::move(discovered_input_value.candidates);
                     discovery_failures = std::move(discovered_input_value.failures);
                     for (const auto &unavailable: discovery_failures) {
-                        QCODEX_LOG_ERROR("Catalog.Discovery",
-                            unavailable.failure,
-                            "source={} provider={} family={} format_version={}",
-                            diagnostics::path_text(unavailable.source.asset_root),
-                            unavailable.source.identity.provider_id,
-                            unavailable.source.identity.family_id,
-                            unavailable.source.identity.format_version);
-                        ++report.failed;
-                        report.failures.push_back({unavailable.source.asset_root, unavailable.failure});
-                        progress({"failed", localization::render(unavailable.failure.message), 0, std::nullopt});
+                        report_discovery_failure(unavailable.source, unavailable.file, unavailable.failure);
                     }
                     if (!discovered_input_value.completed_sources && !discovery_failures.empty()) {
                         report.failure = discovery_failures.front().failure;
@@ -470,15 +481,24 @@ namespace qcodex::catalog {
                 }
             } else {
                 for (const auto &path: selected) {
-                    asset::SourceCandidate candidate_input_value;
-                    if (!source_service.observe(context, path, candidate_input_value, failure, stop)) {
-                        return false;
+                    asset::SourceCandidate candidate;
+                    diagnostics::Failure file_failure;
+                    if (!source_service.observe(context, path, candidate, file_failure, stop)) {
+                        if (stop.stop_requested() || file_failure.kind == diagnostics::FailureKind::cancelled) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        if (selected.size() == 1) {
+                            failure = std::move(file_failure);
+                            return false;
+                        }
+                        report_discovery_failure(context, path, file_failure);
+                        continue;
                     }
-                    auto candidate = std::move(candidate_input_value);
                     candidates.push_back(std::move(candidate));
                 }
             }
-            report.discovered = candidates.size();
+            report.discovered = candidates.size() + unavailable_files.size();
             for (const auto &candidate: candidates) {
                 candidate_charges.emplace(io::path_key(candidate.path), candidate.index_memory_bytes);
             }
@@ -514,11 +534,12 @@ namespace qcodex::catalog {
             return true;
         }
 
-        /// @brief 发现失败的成员不参与删除、重索引及依赖变更，保留其最后成功内容供重试。
+        /// @brief 保留发现失败的文件或成员最后一次成功提交的目录，供后续刷新重试。
         bool discovery_unavailable(const std::filesystem::path &path) const {
-            return std::ranges::any_of(discovery_failures, [&](const auto &item) {
-                return inside(path, item.source.asset_root);
-            });
+            return (!unavailable_files.empty() && unavailable_files.contains(io::path_key(path))) ||
+                std::ranges::any_of(discovery_failures, [&](const auto &item) {
+                    return item.file.empty() && inside(path, item.source.asset_root);
+                });
         }
 
         bool detect_changes(diagnostics::Failure &failure) {
@@ -1078,6 +1099,10 @@ namespace qcodex::catalog {
             std::span<const std::shared_ptr<PreparedSource>> batch, std::vector<PublicationInput> &ready) {
             ready.reserve(batch.size());
             for (const auto &work: batch) {
+                if (stop.stop_requested()) {
+                    report.cancelled = true;
+                    return;
+                }
                 report.parser_work_ms += work->parser_ms;
                 report.transport_work_ms += work->source.timings.transport_ms;
                 report.input_hash_work_ms += work->source.timings.input_hash_ms;
@@ -1127,6 +1152,9 @@ namespace qcodex::catalog {
             std::vector<PublicationInput *> verified;
             std::vector<database::PreparedFileIndex *> files;
             for (auto &input: ready) {
+                if (cancel.stop_requested()) {
+                    return 0;
+                }
                 diagnostics::Failure failure;
                 if (verify(input, failure)) {
                     verified.push_back(&input);
@@ -1159,6 +1187,9 @@ namespace qcodex::catalog {
             std::size_t commits = 0;
             // 本批已回滚。复核各来源 lease 后独立重试，保存仍可提交的来源。
             for (std::size_t n = 0; n < files.size(); ++n) {
+                if (cancel.stop_requested()) {
+                    break;
+                }
                 auto &input = *verified[n];
                 failure = {};
                 if (verify(input, failure) &&
@@ -1192,8 +1223,8 @@ namespace qcodex::catalog {
                 auto status = std::move(status_input_value);
                 report.status = std::move(status);
             }
-            report.status.full_scan =
-                request.sources.scope == SourceScope::all && !report.cancelled && discovery_failures.empty();
+            report.status.full_scan = request.sources.scope == SourceScope::all && !report.cancelled &&
+                std::ranges::none_of(discovery_failures, [](const auto &item) { return item.file.empty(); });
             report.status.complete = report.status.full_scan && !report.failed;
             report.status.source_errors = report.failed;
             report.status.freshness = report.cancelled || report.failed ? "unverified" : "current";
@@ -1287,7 +1318,15 @@ namespace qcodex::catalog {
         std::uint64_t publication_bytes = 0;
         std::uint64_t publication_charge = 0;
         std::uint64_t writing_charge = 0;
-        bool writing = false;
+        // 小来源的载荷远小于连接、语句和文件句柄的成本。读、待写和在写共享名额。
+        constexpr std::size_t source_limit = 192;
+        constexpr std::size_t max_batch_files = 96;
+        std::size_t batch_files = max_batch_files;
+        std::size_t writing = 0;
+        std::vector<database::FileIndexImport> idle_staging;
+        const auto occupied = [&] {
+            return active_preparations + publications.size() + writing;
+        };
         auto publication_started = Clock::now();
         asset::NameIndexReport name_report;
 
@@ -1309,7 +1348,7 @@ namespace qcodex::catalog {
                 std::vector<std::shared_ptr<PreparedSource>> batch;
                 std::uint64_t bytes = 0;
                 std::uint64_t charge = 0;
-                while (!publications.empty()) {
+                while (!publications.empty() && batch.size() < batch_files) {
                     const auto &source = publications.front();
                     const auto staged = source->prepared.assets.bytes();
                     if (!batch.empty() && bytes + staged > policy.publication) {
@@ -1333,7 +1372,7 @@ namespace qcodex::catalog {
                     double elapsed_ms = 0;
                 };
                 auto result = std::make_shared<BatchResult>();
-                writing = true;
+                writing = batch.size();
                 writing_charge = charge;
                 work.prepare = [this, inputs, result](std::stop_token cancel) {
                     const auto writing_started = Clock::now();
@@ -1345,6 +1384,13 @@ namespace qcodex::catalog {
                                     const std::optional<diagnostics::Failure> &error, bool) {
                     report.publish_ms += result->elapsed_ms;
                     report.commits += result->commits;
+                    // 以约 300 ms 为下一批目标。单来源不可拆分，避免一次慢提交导致批量长期过小。
+                    if (result->commits && result->elapsed_ms > 0) {
+                        const auto estimate = 300.0 * inputs->size() / result->elapsed_ms;
+                        batch_files = static_cast<std::size_t>(std::clamp(estimate,
+                            double(std::max<std::size_t>(1, batch_files / 2)),
+                            double(std::min(max_batch_files, batch_files * 2))));
+                    }
                     if (memory && result->commits) {
                         std::set<std::filesystem::path> changed_roots;
                         for (const auto &input : *inputs) {
@@ -1370,11 +1416,14 @@ namespace qcodex::catalog {
                     }
                     inputs->clear();
                     for (const auto &source : batch) {
+                        if (!stop.stop_requested() && source->prepared.assets.reusable()) {
+                            idle_staging.push_back(std::move(source->prepared.assets));
+                        }
                         source->release_inputs();
                     }
                     reserved -= writing_charge;
                     writing_charge = 0;
-                    writing = false;
+                    writing = 0;
                 };
                 return true;
             }
@@ -1388,6 +1437,10 @@ namespace qcodex::catalog {
                 return true;
             }
             const auto prepare_started = Clock::now();
+            if (!idle_staging.empty()) {
+                source.prepared.assets = std::move(idle_staging.back());
+                idle_staging.pop_back();
+            }
             const bool prepared = database.prepare_file_index(source.prepared.assets, failure, stop);
             bool buffered = prepared && cpu->reserve(policy.batch, source.batch_quota, failure);
             if (prepared && !buffered) {
@@ -1423,7 +1476,7 @@ namespace qcodex::catalog {
                 return PreparationNext::done;
             }
             if (!publications.empty() &&
-                (!report.commits || publication_bytes >= policy.publication ||
+                (!report.commits || publications.size() >= batch_files || publication_bytes >= policy.publication ||
                     Clock::now() - publication_started >= std::chrono::milliseconds(100))) {
                 if (queue_publication(work)) {
                     return PreparationNext::ready;
@@ -1436,7 +1489,8 @@ namespace qcodex::catalog {
 
             auto batch = std::make_shared<std::vector<std::shared_ptr<PreparedSource>>>();
             while (batch->empty()) {
-                while (batch->size() < read_batch_files && !report.cancelled && !stop.stop_requested()) {
+                while (batch->size() < read_batch_files && occupied() < source_limit && !report.cancelled &&
+                    !stop.stop_requested()) {
                     if (!deferred) {
                         const auto key = plan.next();
                         if (!key) {
@@ -1565,6 +1619,7 @@ namespace qcodex::catalog {
                                              : run_directly(failure);
         };
         const bool prepared = index_sources();
+        idle_staging.clear();
         if (!prepared) {
             report.index_ms = std::chrono::duration<double, std::milli>(Clock::now() - indexing_started).count();
             finish_names_report();

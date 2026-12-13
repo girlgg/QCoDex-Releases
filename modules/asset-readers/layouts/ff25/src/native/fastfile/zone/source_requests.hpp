@@ -9,9 +9,11 @@
 namespace qcodex::asset_readers::ff25::native {
     /// @brief 使用物化视图的拥有来源校验其绑定布局。
     template<class Reader>
-    const FeatureLayouts *source_feature_layouts(
-        const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
-        const auto *profile = graph.model_layouts(view, failure);
+    const FeatureLayouts *source_feature_layouts(const Reader &graph,
+        fastfile::zone::View view,
+        diagnostics::Failure &failure,
+        std::uint32_t *changelist = nullptr) {
+        const auto *profile = graph.model_layouts(view, failure, changelist);
         if (!profile) {
             return nullptr;
         }
@@ -25,11 +27,12 @@ namespace qcodex::asset_readers::ff25::native {
     template<class Reader>
     const FeatureRecord *streaming_header_layout(
         const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
-        const auto *layouts = source_feature_layouts(graph, view, failure);
+        std::uint32_t changelist;
+        const auto *layouts = source_feature_layouts(graph, view, failure, &changelist);
         if (!layouts) {
             return nullptr;
         }
-        const auto *root = layouts->root_for_extent(76, view.size);
+        const auto *root = layouts->root_for_source(76, view.size, changelist);
         if (!root) {
             failure = {"invalid_streaminginfo", "StreamingInfo header differs from its source layout"};
         }
@@ -39,9 +42,10 @@ namespace qcodex::asset_readers::ff25::native {
     template<class Reader>
     const FeatureRecord *streaming_metadata_layout(
         const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
-        const auto *layouts = source_feature_layouts(graph, view, failure);
+        std::uint32_t changelist;
+        const auto *layouts = source_feature_layouts(graph, view, failure, &changelist);
         return layouts ? fastfile::zone::streaming_directory_layout(
-                             *layouts->roots.at(76).fallback->child("directory"), view.size, failure)
+                             *layouts->roots.at(76).for_build(changelist).child("directory"), view.size, failure)
                        : nullptr;
     }
 

@@ -116,7 +116,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
 
         bool shader_group(Context &c, View parent, std::size_t slot, diagnostics::Failure &failure) {
-            const auto &layouts = c.input.model_layouts->techset;
+            const auto &layouts = c.input.model_layouts->techset_for(c.input.source_changelist);
             const auto &group = layouts.compute_group;
             const auto &variant = layouts.compute_variant;
             return fixed(c,
@@ -212,7 +212,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
 
         bool shader_library(Context &c, View root, diagnostics::Failure &failure) {
-            const auto &layouts = c.input.model_layouts->techset;
+            const auto &layouts = c.input.model_layouts->techset_for(c.input.source_changelist);
             const auto &layout = layouts.library;
             const auto &candidate = layouts.library_candidate;
             const auto read_candidate = [&](Context &ctx, View row, std::size_t at, diagnostics::Failure &issue) {
@@ -327,7 +327,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             layouts = &profile.material;
-            material_root = ctx.alternative(WireLayout::material_root112) ? &layouts->compact : &layouts->root;
+            const bool compact = ctx.input.source_changelist != layouts->root_changelist &&
+                ctx.alternative(WireLayout::material_root112);
+            material_root = compact ? &layouts->compact : &layouts->root;
             configured_root = material_root;
         } else if (kind == 11 || kind == 12) {
             const auto &profile = *ctx.input.model_layouts;
@@ -335,7 +337,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 operation_failure = profile.techset_failure;
                 return false;
             }
-            configured_root = kind == 11 ? &profile.techset.compute : &profile.techset.library;
+            const auto &techset = profile.techset_for(ctx.input.source_changelist);
+            configured_root = kind == 11 ? &techset.compute : &techset.library;
         }
         std::pair<View, bool> read_1;
         if (!ctx.read(configured_root->size, read_1, operation_failure)) {

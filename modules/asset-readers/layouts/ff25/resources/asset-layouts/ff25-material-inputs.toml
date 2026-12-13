@@ -25,7 +25,121 @@ body_d8 = { at = 0xd8, encoding = "embedded record", action = "tagged_data", rec
 
 [root."277"]
 record = "CompassData"
+build = { changelist = 29648188, record = "CompassDataCod25" }
 alternatives = [{ wire = "compass_root1232", record = "CompassDataExpanded" }, { wire = "compass", record = "CompassDataCurrent" }]
+
+# cod25 29648188: 0x3843320
+[struct.CompassDataCod25]
+size = 968
+child_stream = 15
+read_order = ["asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_70", "asset_78", "asset_80", "asset_88", "asset_90", "asset_98", "asset_a0", "asset_a8", "asset_b0", "asset_b8", "asset_c0", "asset_c8", "asset_d0", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "asset_110", "asset_118", "asset_120", "asset_128", "asset_130", "asset_138", "asset_140", "asset_148", "asset_150", "asset_158", "asset_160", "asset_168", "asset_180", "asset_198", "asset_1a0", "asset_1b0", "asset_1b8", "asset_1c0", "asset_1c8", "asset_1d0", "asset_1d8", "asset_1e0", "asset_1e8", "asset_1f0", "asset_1f8", "asset_200", "asset_208", "asset_210", "asset_218", "asset_220", "asset_228", "asset_230", "asset_238", "asset_240", "asset_248", "asset_250", "asset_258", "asset_260", "asset_268", "asset_270", "asset_278", "asset_280", "asset_288", "asset_290", "asset_298", "asset_2a0", "asset_2a8", "asset_2b0", "asset_2b8", "asset_2c0", "asset_2c8", "asset_2d0", "asset_2d8", "asset_2e0", "asset_2e8", "asset_2f0", "asset_2f8", "asset_300", "asset_308", "asset_310", "asset_318", "asset_320", "asset_328", "asset_330", "asset_338", "asset_340", "asset_348", "asset_350", "asset_358", "asset_360", "asset_368", "body_3a8"]
+[struct.CompassDataCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_118 = { at = 0x118, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_128 = { at = 0x128, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_130 = { at = 0x130, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_180 = { at = 0x180, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_1a0 = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1c0 = { at = 0x1c0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1c8 = { at = 0x1c8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1d0 = { at = 0x1d0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1d8 = { at = 0x1d8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1f0 = { at = 0x1f0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_1f8 = { at = 0x1f8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_200 = { at = 0x200, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_210 = { at = 0x210, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_228 = { at = 0x228, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_230 = { at = 0x230, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_238 = { at = 0x238, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_248 = { at = 0x248, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_268 = { at = 0x268, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_270 = { at = 0x270, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_278 = { at = 0x278, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_288 = { at = 0x288, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_298 = { at = 0x298, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2a0 = { at = 0x2a0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2a8 = { at = 0x2a8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2b0 = { at = 0x2b0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2d8 = { at = 0x2d8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852f00 }
+asset_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_318 = { at = 0x318, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_350 = { at = 0x350, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+body_3a8 = { at = 0x3a8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x38852f0 }
 
 [struct.CompassData]
 size = 1176
@@ -480,7 +594,29 @@ entries = { at = 0x10, width = 8, encoding = "FastFile token", action = "array",
 
 [root."172"]
 record = "MapInfo"
+build = { changelist = 29648188, record = "MapInfoCod25" }
 alternatives = [{ wire = "mapinfo_root264", record = "MapInfo264" }, { wire = "mapinfo_root256", record = "MapInfo256" }]
+
+# cod25 29648188: 0x386a630
+[struct.MapInfoCod25]
+size = 232
+child_stream = 15
+read_order = ["text_08", "text_10", "text_18", "text_20", "text_28", "text_30", "asset_38", "text_40", "text_48", "table", "tables", "body_c8"]
+[struct.MapInfoCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_10 = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_20 = { at = 0x20, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_28 = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_30 = { at = 0x30, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x386a630 }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x386a630 }
+table = { at = 0xa0, encoding = "embedded record", action = "embedded", record = "MapInfoTable", rva = 0x386a630 }
+count_b8 = { at = 0xb8, width = 8, encoding = "u64 LE" }
+tables = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a630, alignment = 1, gated = false, count = "count_b8", count_width = 8, element = "MapInfoTable" }
+body_c8 = { at = 0xc8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x386a630 }
 
 [struct.MapInfo]
 size = 240

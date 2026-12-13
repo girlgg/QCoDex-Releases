@@ -683,6 +683,8 @@
   "message.patch.metadata_exceeds_original_2_gib_host_policy": "Metadata exceeds 2 GiB host policy",
   "message.patch.metadata_footer_magic_is_not_tafa": "Metadata footer magic is not TAFA",
   "message.patch.metadata_magic_is_neither_tafa_nor_taff": "Metadata magic is neither TAFA nor TAFF",
+  "message.patch.missing_base_metadata_requires_patch": "FastFile has no base directory metadata and requires a paired patch",
+  "message.patch.missing_base_metadata_requires_target_delta": "Paired patch must supply a directory metadata target and delta when the base is absent",
   "message.patch.rva_0x_offset_0x": "%1 [RVA=0x%2, offset=0x%3]",
   "message.path.a_file_path_cannot_contain_nul": "A file path cannot contain NUL",
   "message.path.path_encoding": "Path encoding",

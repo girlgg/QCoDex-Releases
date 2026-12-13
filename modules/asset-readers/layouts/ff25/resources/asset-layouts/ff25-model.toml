@@ -21,7 +21,7 @@ skeleton = { at = 0x60, width = 8, encoding = "skeletal record token", hexadecim
 physics = { at = 0x68, width = 8, encoding = "record token", hexadecimal = true }
 scriptable = { at = 0x70, width = 8, encoding = "scriptable token", hexadecimal = true, kind = 73, rva = 0x1de91d0 }
 character_collision_bounds = { at = 0x78, width = 8, encoding = "charcollbounds token", hexadecimal = true, kind = 255, rva = 0x1dfad20 }
-packed_80 = { at = 0x80, width = 8, encoding = "record token", hexadecimal = true, gated = true, rva = 0x1f27260, fixed_count = 1, element = "XModelPacked", alternate = { wire = "model_packed48", record = "XModelPackedCompact" } }
+packed_80 = { at = 0x80, width = 8, encoding = "record token", hexadecimal = true, gated = true, rva = 0x1f27260, fixed_count = 1, element = "XModelPacked", build = { changelist = 29648188, record = "XModelPackedCod25" }, alternate = { wire = "model_packed48", record = "XModelPackedCompact" } }
 materials = { at = 0x88, width = 8, encoding = "material[] token", hexadecimal = true, count = "material_surface_count", gated = true, rva = 0x1f27260, element = "XModelMaterialSlot" }
 lods = { at = 0x90, width = 8, encoding = "LOD[72 B] token", hexadecimal = true, count = "lod_count" }
 array_98 = { at = 0x98, width = 8, encoding = "array token", hexadecimal = true, count = "material_surface_count", gated = true, rva = 0x1f27260, stride = 4 }

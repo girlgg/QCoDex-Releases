@@ -304,7 +304,8 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             operation_output = std::move(out);
             return true;
         }
-        auto base = (std::max)(walk.end, region.end);
+        // 两个可选区均为空时，流头仍占用已声明的字节，不能计入尾部骨骼哈希。
+        auto base = (std::max)({walk.end, region.end, static_cast<std::size_t>(layout.header.size)});
         const auto alignment = layout.bone_hash_alignment;
         base += (alignment - base % alignment) % alignment;
         const auto count = (*event > base ? *event - base : 0) / 8;

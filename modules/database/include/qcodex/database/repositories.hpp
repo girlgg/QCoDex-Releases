@@ -126,6 +126,12 @@ namespace qcodex::database {
      */
     class DictionaryRepository final {
     public:
+        /// @brief 在同一写事务内复核目录定位并合并本地发现。
+        bool add_candidates(const names::Identity &,
+            std::span<const names::Candidate>,
+            names::Addition &,
+            diagnostics::Failure &,
+            std::stop_token) const;
         bool sources(std::vector<DictionarySource> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token = {}) const;

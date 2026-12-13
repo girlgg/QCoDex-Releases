@@ -110,6 +110,7 @@ namespace qcodex::application {
         options.image_options.rgba = options.image_options.tone_map = true;
         preview::image_display_policy(options.image_options, installation.identity);
         options.image_options.native_mips = request.max_edge == 0;
+        options.image_options.prefer_independent_part = true;
         asset::ModelReadOptions configured;
         if (!factory.model_options(configured, operation_failure, std::move(options))) {
             return false;

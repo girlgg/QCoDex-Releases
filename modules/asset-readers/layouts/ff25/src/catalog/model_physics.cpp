@@ -207,9 +207,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             const auto &ragdoll_layout = profile.physics_asset.ragdoll;
-            const auto *record = target->size == ragdoll_layout.extended.size ? &ragdoll_layout.extended
-                : target->size == ragdoll_layout.compact_bound_size           ? &ragdoll_layout.root
-                                                                              : nullptr;
+            const auto *record = target->size == ragdoll_layout.cod25.size ? &ragdoll_layout.cod25
+                : target->size == ragdoll_layout.extended.size             ? &ragdoll_layout.extended
+                : target->size == ragdoll_layout.compact_bound_size        ? &ragdoll_layout.root
+                                                                           : nullptr;
             if (!relation || !record) {
                 failure = {"unbound_collision_source", "Ragdoll source or its collision slots are unverified"};
                 return false;

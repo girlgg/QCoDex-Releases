@@ -454,6 +454,7 @@ namespace qcodex::exporting {
                 group.binding = *found;
                 group.sample = value.ref;
                 group.sample_name = value.name;
+                group.sample_sequence = result.total;
                 for (const auto &id : found->exporters) {
                     const ExporterInfo *read_1;
                     if (!find_exporter(exporter_list, id, read_1, callback_failure)) {

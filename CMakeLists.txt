@@ -37,6 +37,7 @@ add_subdirectory(modules/export)
 add_subdirectory(modules/settings)
 add_subdirectory(modules/sequences)
 add_subdirectory(modules/name-dictionary)
+add_subdirectory(modules/name-recovery)
 add_subdirectory(modules/material-library)
 add_subdirectory(modules/asset-readers)
 

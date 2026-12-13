@@ -253,6 +253,7 @@ namespace qcodex::asset_readers::ff25::native {
         303,
         304,
         305,
+        307,
         309,
         312,
         314,
@@ -287,6 +288,7 @@ namespace qcodex::asset_readers::ff25::native {
         359,
         360,
         361,
+        362,
         364,
         366,
         368,
@@ -323,7 +325,8 @@ namespace qcodex::asset_readers::ff25::native {
         419,
         421,
         422,
-        423};
+        423,
+        424};
 
     enum class FeatureAction : std::uint8_t {
         asset,
@@ -472,6 +475,8 @@ namespace qcodex::asset_readers::ff25::native {
         /// @brief 有序选择同一引用的来源体，按声明保留来源探测相对于绑定的时机。
         struct WireReference {
             struct Choice {
+                /// @brief 非零时按引用所属来源的构建号选择，互斥于 wire 探测。
+                std::uint32_t changelist = 0;
                 std::vector<fastfile::zone::WireLayout> wires;
                 const FeatureRecord *record = nullptr;
                 std::optional<std::uint32_t> root_kind;
@@ -481,6 +486,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::vector<Choice> choices;
             /// @brief 无前置分支命中时，内联引用按来源选版，复用引用按其核验范围。
             std::optional<std::pair<fastfile::zone::WireLayout, const FeatureRecord *>> bound_variant;
+            /// @brief 此构建未登记本标签，仍按该字段的未知标签规则校验。
+            std::uint32_t absent_changelist = 0;
             std::uint32_t rva = 0, probe_slot_rva = 0;
             bool gated = true, select_after_binding = false, extent_before_reference = true;
         };
@@ -559,6 +566,8 @@ namespace qcodex::asset_readers::ff25::native {
         struct Alternative {
             std::vector<fastfile::zone::WireLayout> wires;
             const FeatureRecord *record;
+            /// @brief 非零时只匹配所属 FF 的有效构建号，不参与候选布局重试。
+            std::uint32_t changelist = 0;
         };
         /// @brief 两份同尺寸记录在共同前导读完后，以已验证名称池载荷判定布局。
         struct PoolChoice {
@@ -583,6 +592,16 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<PoolChoice> pool_choice;
         std::optional<SlotChoice> slot_choice;
         bool bounded_prefix = false;
+
+        /// @brief 对仅按构建分支的根返回来源记录，其他构建沿用默认根。
+        const FeatureRecord &for_build(std::uint32_t changelist) const {
+            for (const auto &variant : alternatives) {
+                if (variant.changelist && variant.changelist == changelist) {
+                    return *variant.record;
+                }
+            }
+            return *fallback;
+        }
     };
 
     /// @brief 配装读取的数组坐标来自已核验的原生数组及其子行。
@@ -683,8 +702,16 @@ namespace qcodex::asset_readers::ff25::native {
         bool operator==(const SplineRecipe &) const = default;
     };
 
+    /// @brief 地图请求的名称扩展掩码与实体、AI 子集原生请求标志。
+    struct MapSourceFlags {
+        std::uint64_t plain_mask = 0, techsets_mask = 0, entities = 0, ai = 0;
+    };
+
     /// @brief 根与子体的稳定存储。引用在同一次来源布局快照中有效。
     struct FeatureLayouts {
+        /// @brief 来源目录限定候选，cod25 还需核对地图有效元数据的构建号。
+        MapSourceFlags default_sources, cod25_sources;
+        std::uint32_t cod25_source_changelist = 0;
         std::map<std::string, FeatureRecord, std::less<>> records;
         std::map<std::uint32_t, FeatureRoot> roots;
         std::map<std::size_t, WeaponProjection> weapons;
@@ -698,8 +725,8 @@ namespace qcodex::asset_readers::ff25::native {
         /// @brief 从本次来源的已物化根宽度取得对应声明，未登记的宽度返回空。
         const FeatureRecord *root_for_extent(
             std::uint32_t kind, std::size_t size, bool selected_body_variant = false) const;
-        /// @brief 从 MapEnts 的物化范围取得其水体和风场声明。
-        const FeatureRecord *map_entities_for_extent(std::size_t size) const;
+        /// @brief 按来源构建和物化宽度选择根，显式构建匹配时不回退到等宽旧记录。
+        const FeatureRecord *root_for_source(std::uint32_t kind, std::size_t size, std::uint32_t changelist) const;
         /// @brief 借用支持水体场景的原网格声明。
         const FeatureField *water_scene_grid(std::size_t root_size) const;
     };

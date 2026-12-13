@@ -71,6 +71,7 @@ FF24／FF25 的 `catalog/animation_data.hpp` 分别拥有 XAnim 原始字段和�
 | `modules/composition/` | 角色、武器、组装图和离线序列能力合同；`model.hpp` 的 `ModelDocument.parts` 保存每个原始部件的绑定基准、映射与已核验的放置关系，`graph.hpp` 保留来源引用及关系图；`configuration.hpp` 与 `src/configuration*.cpp` 拥有用户配置、按原生根骨骼标识挂载及 `.qcmodels` 编码；`definitions.hpp` 声明串行来源读取合同，`IndexService` 准备名称与定义并批量发布通用关系；格式读取器拥有原生准备和输入核验 | `qcodex/composition/` → `QCoDex::CompositionContracts`；配置实现与 `index.hpp` → `QCoDex::Composition` |
 | `modules/animation/` | 稳定标识 / 明确范围绑定、轨道采样、原生顺序混合后的有效姿态、层级变换与 CPU 线性 / 双四元数蒙皮 | `qcodex/animation/` → `QCoDex::Animation` |
 | `modules/sequences/` | 动画工程值及挂载图校验；`editing.hpp` 拥有对象 / 片段 / 挂载 / 权重编辑，`timeline.hpp` 管理工程时间及可选相机轨道采样；`EditSession` 统一校验提交、ID 高水位、值比较保存基线和有界撤销重做；`scene.hpp` 拥有确定性组装、不可变 Playback 与单实例同步 EvaluationWorkspace；私有 `document_codec` 拥有 Glaze 协议，`library.cpp` 拥有文件锁及原子发布 | `qcodex/sequence/` → `QCoDex::SequenceContracts`；`qcodex/sequences/` → `QCoDex::Sequences` |
+| `modules/name-recovery/` | 依据提供方的普通资产键函数建立词段与目标，计算命中；可变 GPU 缓冲仅随当前搜索计划存活 | `qcodex/recovery/search.hpp` → `QCoDex::NameRecovery`。应用在 `app/operations/src/names/recovery.cpp` 组织目录读取、分组调度、进度缓存和核验发布，添加入口归 DictionaryService，候选归属及其索引归 DictionaryRepository |
 | `modules/name-dictionary/` | 名称证据与词库合同，CSV、下载、哈希规则和词库业务准备；持久化使用 DictionaryRepository | `qcodex/names/dictionary.hpp`、`evidence.hpp`、`exchange.hpp` → `QCoDex::NameContracts`；`service.hpp` / `DictionaryService` → `QCoDex::NameDictionary`（Database 为私有实现依赖） |
 | `modules/preview/` | `lighting.hpp` / `PreviewLighting` 保存普通照明值、七套默认预设、启用容量校验和共享 Render 打包；预览绑定与来源、文档、会话、媒体与窗口预览协调、共享来源到几何转换、逐帧求值和无窗口捕获 | `lighting.hpp` → `QCoDex::PreviewLighting`；`qcodex/preview/` 的 `binding.hpp`、`factory.hpp`、`origin.hpp`、`session.hpp`、`windows.hpp`、`names.hpp` → `QCoDex::PreviewContracts`；`audio.hpp` 的音频文档准备 / 播放会话、`service.hpp`、`rendering.hpp`、`geometry_description.hpp`、`material_preparation.hpp`、`headless_submission.hpp`、`capture.hpp`、`offline_render.hpp` 等 → `QCoDex::Preview` |
 | `modules/export/` | Service 确认参数、检查绑定并冻结 ReadSession 计划；Execution 组织有界读取 / 编码 Jobs 与报告；格式拥有同步来源准备和编码；Transaction 统一命名冲突、依赖收据、暂存与发布 | `qcodex/export/contracts.hpp`、`options.hpp`、`exporter.hpp`、`generic_data.hpp` → `QCoDex::ExportContracts`；`service.hpp` → `QCoDex::Export` |
@@ -80,7 +81,9 @@ FF24／FF25 的 `catalog/animation_data.hpp` 分别拥有 XAnim 原始字段和�
 
 导出器在 `modules/export/src/formats/` 自行登记稳定 ID、名称、扩展名、输入合同及创建函数，并持有实际编码。按资产领域复用的来源准备和参数组合留在 `model` / `animation` / `material` 等实现及 `src/options/`，注册表不保存当前导出数据。`Options` 只承载所属导出器的不可变强类型值，不列举全部格式的 variant。`Service` 负责元数据冻结、批量游标、名称和报告；原始来源的 `Exporter::execute` 独立重读并编码 / 事务发布；`FrameData` 的重载消费实际完成的 `RenderedFrame`，经同一 Registry 的 PNG 工厂编码 / 发布，不构造原始资产。`invoke` 经显式 GUI / 工作分发器请求对应 Desktop 参数页，再复用 `execute`。Desktop 的导出交互位于 `native/export_pane.*`，字段和校验由导出器声明。
 
-独立模型导出窗口在 Desktop 的 `native/model_export_form.cpp` 保存按格式的草稿，并通过 Catalog 从冻结来源读取供预览的 LOD。预览复用 Export 的主文件命名，确认后仍由 Export 读取完整原始输入并发布文件。
+Desktop 通过 `session.cpp` 装配资产导出和离线渲染两个独立工具窗口。共用格式按钮、输出目录和文件名编辑栏由 `native/export_form.hpp` 声明，实现在 `export_pane.cpp`。资产导出按绑定和格式保留编辑草稿，按检查返回的组首项序号预览批量命名。`render_pane.cpp` 在确认时冻结视图，帧名使用 ApplicationOperations 的 `render_frame_stem` 展开。
+
+模型导出在 Desktop 的 `native/model_export_form.cpp` 保存按格式的草稿，并通过 Catalog 从冻结来源读取供预览的 LOD。预览复用 Export 的主文件命名，确认后仍由 Export 读取完整原始输入并发布文件。
 
 glTF 的节点、蒙皮、材质、动画和缓冲区记录由其格式实现维护，并直接使用 Glaze 编码；只有属性语义名称使用动态映射。原始材质 JSON 的槽、图像和私有载荷同样按已知记录编码。通用结构化导出输入持有完整 JSON 文本，writer 先验证语法，再用 Glaze 调整空白，不创建兼容 DOM。 事务以普通产物收据复核字节数和摘要，再直接合写格式头部与清单；元数据由编码器生成完整 JSON，事务不解释其字段。`results.hpp` 拥有原始图像和渲染图像的强类型发布明细，`Exported` 用拥有的类型擦除值保存格式结果；前端按已选择格式消费，格式扩展不增加中央结果 union。
 
@@ -96,7 +99,7 @@ Preview 的具体 MediaPreviewer / WindowPreviewer 在装配时登记参数核�
 
 Preview 的几何/材质覆盖描述使用 `GeometryDescription` 普通值，来源准备、捕获、离线渲染与呈现共用这一份描述。捕获配置按已知信封直接读取，参数组件才保留动态数值类型；原始已验证文本独立保留。捕获报告、性能采样/资源切换事件与原始输出清单使用所属普通记录编码，分位数直接用于业务判定，不从报告 JSON 中读回。
 
-音频资产组合 `audio::Pcm16` 和来源、包 / 裁剪信息及诊断；序列化保留原字段次序与名称。Preview 的 `AudioDocument::prepare` 在后台来源加载中准备峰值索引，`AudioSession` 管理播放、暂停、停止、定位和设备输出状态。别名共享指针保留来源及既有内存计账，不复制 PCM。Desktop 只适配 Qt 属性、时间轴 / 选区和实际宽度的列采样；导出选择、参数、进度和报告共用 ExportController，导出始终独立重读原始来源。
+音频资产组合 `audio::Pcm16` 和来源、包 / 裁剪信息及诊断；序列化保留原字段次序与名称。Preview 的 `AudioDocument::prepare` 在后台来源加载中准备峰值索引，`AudioSession` 管理播放、暂停、停止、定位和设备输出状态。别名共享指针保留来源及既有内存计账，不复制 PCM。Desktop 适配时间轴 / 选区和实际宽度的列采样；导出选择、参数、进度和报告共用 ExportPane，导出始终独立重读原始来源。
 
 `sources` 定位来源，`assets` 统一分派，`asset-readers` 解释私有格式，`catalog` 组织索引业务和核验；`database` 的 VersionRepository 管根路径、成功文件记录与依赖，AssetRepository 管资产及同库名称关联，DictionaryRepository 管词库来源/候选/人工选择、当前输入清单与连接局部有界暂存，ReferenceRepository 管引用图。业务实现不创建连接、拼 SQL 或管理索引。Preview 的 `image_loading.hpp` 拥有材质图像候选、mip 优先级、窗口和根/子任务，Catalog 只负责按引用读取原始图像及来源核验。Desktop 的 MaterialInspector 拥有整轮补图的唯一通知、固定候选总量及最终发布状态；ImageUpgradeLoader 只更新借用通知，不按窗口新建或结算通知。未指定 mip 的读取选择可用本地数据和缓存，指定 mip 按需回退 CDN，公共请求不携带联网授权。`asset-readers/layouts/ff24/`、`ff25/`、`frostbite/` 保存实际格式实现，不以固定游戏版本另建业务模块。目录内现存读取、组装和导出适配暂时整体保留。Frostbite 的 `directory` 提供 TOC 目录和共用 CAS 块读取，`content` 持有一次请求的冻结发生项、实际物理输入与来源收据，`ebx` 核验 RIFF、EFIX、EBXX 和受支持的原始字段。`rfl2` 读取同一租约下安装的共享描述，`rfl2_record` 按实际类型和对象布局生成已有原始资产字段合同。模型、贴图、场景、NewWave 和编译材质读取各自解释本格式声明，并输出现有 Preview 合同。Catalog 与 AssetRepository 提供安装内的完整原生键查询。
 
@@ -194,7 +197,7 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 
 ## 主要依赖与下一阶段边界
 
-规划中的 [LUI 阅读器](lui-preview-design.md#模块归属)首期由 FF24 读取器解释原生输入，C++ 核心负责控件和动画，Preview 管理文档会话。具体接口与目标随实际调用方接入后再登记到业务模块表。
+规划中的 [LUI 阅读器](lui-preview-design.md#模块归属)先在现有资产浏览器中增加 UI 分类，复用 Catalog 查询与 FF24 原始资产查看。后续由 C++ 核心负责控件和动画，Preview 管理文档会话。具体接口与目标随实际调用方接入后再登记到业务模块表。
 
 `app` 显式创建具体实现并注入依赖；HTTP 使用由 runtime 初始化并关闭的进程内 `HttpModule::Get()`，业务只提交请求，不传递网络 Service 或 Executor；CLI 和桌面消费共享操作及业务服务。通用业务消费领域合同，格式读取器解释自己的私有数据；前端不解释原生布局。合同之间保留原有依赖：资产依赖来源、材质和名称，组装依赖资产，序列依赖资产和组装，预览依赖资产和序列。接口 target 不反向链接其实现。CatalogContracts 拥有目录查询、分页、刷新和 IReferences；Assets 的提供方签名仅前置声明该查询能力，不依赖 Catalog 实现。Database 的 `records.hpp` 保存普通记录，`repositories.hpp` 集中四组业务访问合同，`database.hpp` 保存 Database / ReadSession，`temporary_set.hpp` 保存 Export 使用的文件去重集合。`src/schema.cpp` 集中当前结构的创建与核验，`connections.cpp` 拥有独占租借和写入串行化，连接额度及空闲池规模由统一 CPU 策略导出；归还时释放可回收页并缩减预留，峰值连接及压力回收在池锁外关闭。业务、观察、发布、词库和临时连接都带原生寿命租约，SQLite 仅保留通用 keep_alive 能力。ReadSession 通过只读事务和共享不可变名称缓存固定目录与名称视图；名称发布在活跃快照存在时写时复制，分页与单条定位使用相同名称选择，读取器按需链接 CatalogContracts。DatabaseContracts 的 maintenance.hpp 拥有数据库压缩与 WAL/checkpoint 结果，Catalog 的维护入口直接转交这些事实。
 

@@ -239,6 +239,13 @@ namespace qcodex::asset_readers::ff25 {
                     }
                     payload.alternate.emplace(*wire, element);
                 }
+                if (const auto *build = member(*declaration, "build")) {
+                    payload.build_element = record(member(*build, "record"));
+                    if (!payload.element || !payload.fixed_count || !payload.build_element ||
+                        !integer(*build, "changelist", payload.changelist) || !payload.changelist) {
+                        return invalid(name, "invalid model child build layout", failure);
+                    }
+                }
             }
             const auto *materials = output.model_payloads.at("materials").element;
             const auto *slot = materials ? materials->child("material") : nullptr;
@@ -595,17 +602,35 @@ namespace qcodex::asset_readers::ff25 {
             constexpr auto filename = "ff25-sndasset.toml";
             constexpr auto code = "invalid_ff25_sound_layout";
             const auto *structures = member(document, "struct");
+            const auto parse_storage = [](const Value &value, SoundLayout::Storage &storage) {
+                return integer(value, "storage_mask", storage.mask) && storage.mask &&
+                    integer(value, "inline_storage", storage.inline_value) && storage.inline_value &&
+                    (storage.inline_value & storage.mask) == storage.inline_value;
+            };
             unsigned version;
             if (!structures || !integer(document, "schema_version", version) || version != 1 ||
-                !integer(document, "storage_mask", output.storage_mask) || !output.storage_mask ||
-                !integer(document, "inline_storage", output.inline_storage) || !output.inline_storage ||
-                (output.inline_storage & output.storage_mask) != output.inline_storage ||
+                !parse_storage(document, output.default_storage) ||
                 !integer(document, "backing_inline_mask", output.backing_inline_mask) || !output.backing_inline_mask ||
                 !integer(document, "codec_mask", output.codec_mask) || !output.codec_mask ||
                 !integer(document, "opus_codec", output.opus_codec) ||
                 (output.opus_codec & output.codec_mask) != output.opus_codec) {
                 failure = {code, "Invalid FF25 sound schema or storage and codec selectors"};
                 return false;
+            }
+            if (const auto *builds = member(document, "storage_builds")) {
+                if (!builds->is_array()) {
+                    failure = {code, "FF25 sound storage builds must be an array"};
+                    return false;
+                }
+                for (const auto &build : builds->get_array()) {
+                    std::uint32_t changelist;
+                    SoundLayout::Storage storage;
+                    if (!integer(build, "changelist", changelist) || !changelist || !parse_storage(build, storage) ||
+                        !output.storage_builds.emplace(changelist, storage).second) {
+                        failure = {code, "Invalid or duplicate FF25 sound storage build"};
+                        return false;
+                    }
+                }
             }
             const iw_fastfile::RecordLayoutReader records{*structures, filename, code};
             constexpr std::string_view children[] = {"external_key_or_dataref_owner", "inline_token_or_resident_key"};
@@ -660,6 +685,18 @@ namespace qcodex::asset_readers::ff25 {
                 output.resident_stream >= 16) {
                 failure = {code, "Invalid FF25 image schema, flag or stream"};
                 return false;
+            }
+            if (const auto *tight = member(document, "tight_rows")) {
+                if (!integer(*tight, "changelist", output.tight_changelist) || !output.tight_changelist ||
+                    !integer(*tight, "mask", output.tight_mask) || !integer(*tight, "value", output.tight_value) ||
+                    (output.tight_value & ~output.tight_mask) ||
+                    (output.tight_value & wire.streamed_mask) != wire.streamed_mask ||
+                    (output.tight_mask & wire.dimension_mask) != wire.dimension_mask ||
+                    !integer(*tight, "mip_alignment", output.tight_mip_alignment) ||
+                    !std::has_single_bit(output.tight_mip_alignment) || output.tight_mip_alignment > 4096) {
+                    failure = {code, "Invalid FF25 image tight row layout"};
+                    return false;
+                }
             }
             const auto read_packing = [&](std::string_view family, ImageStreamPacking &out) {
                 const auto *format = member(*packing, family);
@@ -757,6 +794,13 @@ namespace qcodex::asset_readers::ff25 {
                     !optional_integer(*definition, "expanded_size", layout.expanded_size)) {
                     failure = {code, std::format("Invalid fixed root extent for FF25 kind {}", kind)};
                     return false;
+                }
+                if (const auto *build = member(*definition, "build")) {
+                    if (!integer(*build, "changelist", layout.changelist) || !layout.changelist ||
+                        !integer(*build, "size", layout.build_size) || !layout.build_size) {
+                        failure = {code, std::format("Invalid fixed root build for FF25 kind {}", kind)};
+                        return false;
+                    }
                 }
                 output.scalar_roots.emplace(kind, layout);
             }
@@ -884,7 +928,8 @@ namespace qcodex::asset_readers::ff25 {
             reader.record("QuantizedTranslation16", false, {}, {{"values", 6}}, layout.translation16, failure);
     }
 
-    static bool parse_animation(const Value &document, AnimationLayout &output, diagnostics::Failure &failure) {
+    static bool parse_animation(
+        const Value &document, std::string_view root_name, AnimationLayout &output, diagnostics::Failure &failure) {
         constexpr auto filename = "ff25-xanim.toml";
         constexpr auto code = "invalid_ff25_xanim_layout";
         const auto *structures = member(document, "struct");
@@ -908,18 +953,20 @@ namespace qcodex::asset_readers::ff25 {
         for (const auto count : animation_channel_counts) {
             scalar_fields.emplace_back(count, 2);
         }
-        if (!reader.record("XAnim",
-                true,
-                animation_children,
-                {{"registered_asset_key", 8},
-                    {"identifier_words", 8},
-                    {"records_60", 8},
-                    {"stream_records", 8},
-                    {"animation_payload", 8},
-                    {"auxiliary_78", 8},
-                    {"materials", 8}},
-                output.root,
-                failure) ||
+        const bool has_materials = root_name == "XAnim";
+        std::span<const std::string_view> children = animation_children;
+        std::vector<Width> required{{"registered_asset_key", 8},
+            {"identifier_words", 8},
+            {"records_60", 8},
+            {"stream_records", 8},
+            {"animation_payload", 8},
+            {"auxiliary_78", 8}};
+        if (has_materials) {
+            required.emplace_back("materials", 8);
+        } else {
+            children = children.first(children.size() - 1);
+        }
+        if (!reader.record(root_name, true, children, required, output.root, failure) ||
             !reader.record("XAnimScalars", false, {}, scalar_fields, output.scalars, failure) ||
             !reader.record("Identifier", false, {}, {{"source_low_word", 4}}, output.identifier, failure) ||
             !reader.record("Event", false, animation_event_children, {{"entries", 8}}, output.event, failure) ||
@@ -940,10 +987,10 @@ namespace qcodex::asset_readers::ff25 {
             !reader.record("AuxiliaryU64", false, {}, {}, output.auxiliary_rows[1], failure) ||
             !reader.record("AuxiliaryRow", false, {}, {}, output.auxiliary_rows[2], failure) ||
             !reader.record("MaterialReference", false, {}, {{"asset", 8}}, output.material, failure) ||
-            !reader.array_count("XAnim", "identifier_words", 2, output.root, failure) ||
-            !reader.array_count("XAnim", "records_60", 1, output.root, failure) ||
-            !reader.array_count("XAnim", "stream_records", 1, output.root, failure) ||
-            !reader.array_count("XAnim", "materials", 1, output.root, failure) ||
+            !reader.array_count(root_name, "identifier_words", 2, output.root, failure) ||
+            !reader.array_count(root_name, "records_60", 1, output.root, failure) ||
+            !reader.array_count(root_name, "stream_records", 1, output.root, failure) ||
+            (has_materials && !reader.array_count(root_name, "materials", 1, output.root, failure)) ||
             !reader.array_count("Event", "entries", 4, output.event, failure)) {
             return false;
         }
@@ -985,6 +1032,7 @@ namespace qcodex::asset_readers::ff25 {
         const auto *structures = member(document, "struct");
         std::uint32_t version;
         if (!structures || !integer(document, "schema_version", version) || version != 1 ||
+            !integer(document, "root_changelist", layout.root_changelist) || !layout.root_changelist ||
             !integer(document, "decal_discriminator", layout.decal_discriminator) || !layout.decal_discriminator ||
             !integer(document, "state_stream", layout.state_stream) || layout.state_stream >= 16 ||
             !integer(document, "movie_pool_mask", layout.movie_pool_mask) || !layout.movie_pool_mask) {
@@ -1030,7 +1078,8 @@ namespace qcodex::asset_readers::ff25 {
         return true;
     }
 
-    static bool parse_techset(const Value &document, TechsetLayouts &layout, diagnostics::Failure &failure) {
+    static bool parse_techset(
+        const Value &document, bool cod25, TechsetLayouts &layout, diagnostics::Failure &failure) {
         constexpr auto filename = "ff25-techset.toml";
         constexpr auto code = "invalid_ff25_techset_layout";
         const auto *structures = member(document, "struct");
@@ -1043,6 +1092,10 @@ namespace qcodex::asset_readers::ff25 {
             return false;
         }
         const iw_fastfile::RecordLayoutReader reader{*structures, filename, code};
+        const auto technique_name = cod25 ? "TechniqueCod25" : "Technique";
+        const auto variant_name = cod25 ? "ComputeShaderVariantCod25" : "ComputeShaderVariant";
+        const auto library_name = cod25 ? "LibraryShaderCod25" : "LibraryShader";
+        const auto candidate_name = cod25 ? "LibraryShaderCandidateCod25" : "LibraryShaderCandidate";
         static constexpr std::string_view children[] = {"techniques"};
         const auto root = [&](std::string_view name, iw_fastfile::RecordLayout &record) {
             if (!reader.record(name, true, children, {{"registered_asset_key", 8}}, record, failure)) {
@@ -1066,7 +1119,7 @@ namespace qcodex::asset_readers::ff25 {
         };
         if (!root("Techset", layout.root) || !root("TechsetCompact", layout.compact) ||
             !reader.record("TechniqueSlot", false, {}, {{"record", 8}}, layout.reference, failure) ||
-            !reader.record("Technique",
+            !reader.record(technique_name,
                 false,
                 technique_children,
                 {{"auxiliary_signature_prefix", 6},
@@ -1100,26 +1153,20 @@ namespace qcodex::asset_readers::ff25 {
                 failure) ||
             !reader.array_count("ComputeShader", "groups", 4, layout.compute, failure) ||
             !reader.record("ComputeShaderGroup", false, compute_group_children, {}, layout.compute_group, failure) ||
+            !reader.record(variant_name, false, shader_bytecode_children, {}, layout.compute_variant, failure) ||
+            !reader.array_count(variant_name, "bytecode", 4, layout.compute_variant, failure) ||
             !reader.record(
-                "ComputeShaderVariant", false, shader_bytecode_children, {}, layout.compute_variant, failure) ||
-            !reader.array_count("ComputeShaderVariant", "bytecode", 4, layout.compute_variant, failure) ||
-            !reader.record("LibraryShader",
-                true,
-                library_shader_children,
-                {{"registered_asset_key", 8}},
-                layout.library,
-                failure) ||
-            !reader.array_count("LibraryShader", "bytecode", 4, layout.library, failure) ||
-            !reader.array_count("LibraryShader", "candidates", 4, layout.library, failure) ||
-            !reader.record(
-                "LibraryShaderCandidate", false, shader_bytecode_children, {}, layout.library_candidate, failure) ||
-            !reader.array_count("LibraryShaderCandidate", "bytecode", 4, layout.library_candidate, failure) ||
+                library_name, true, library_shader_children, {{"registered_asset_key", 8}}, layout.library, failure) ||
+            !reader.array_count(library_name, "bytecode", 4, layout.library, failure) ||
+            !reader.array_count(library_name, "candidates", 4, layout.library, failure) ||
+            !reader.record(candidate_name, false, shader_bytecode_children, {}, layout.library_candidate, failure) ||
+            !reader.array_count(candidate_name, "bytecode", 4, layout.library_candidate, failure) ||
             !reader.record("ShaderRecordSlot", false, {}, {{"field_00", 8}}, layout.record_slot, failure) ||
             !shader("Shader", layout.shader) || !shader("ShaderCompact", layout.shader_compact)) {
             return false;
         }
         for (const auto field : std::span{technique_children}.subspan(std::size(technique_shader_stages))) {
-            if (!reader.array_count("Technique", field, 1, layout.technique, failure)) {
+            if (!reader.array_count(technique_name, field, 1, layout.technique, failure)) {
                 return false;
             }
         }
@@ -1198,13 +1245,23 @@ namespace qcodex::asset_readers::ff25 {
             iw_fastfile::read_layout_document(
                 config, executable_directory, "ff25-image.toml", image_text, image_document, result->image_failure) &&
             parse_image(image_document, result->image, result->image_failure);
-        const auto animation_loaded = iw_fastfile::read_layout_document(config,
-                                          executable_directory,
-                                          "ff25-xanim.toml",
-                                          animation_text,
-                                          animation_document,
-                                          result->animation_failure) &&
-            parse_animation(animation_document, result->animation, result->animation_failure);
+        bool animation_loaded = iw_fastfile::read_layout_document(config,
+                                    executable_directory,
+                                    "ff25-xanim.toml",
+                                    animation_text,
+                                    animation_document,
+                                    result->animation_failure) &&
+            parse_animation(animation_document, "XAnim", result->animation, result->animation_failure);
+        if (animation_loaded && member(animation_document, "cod25_changelist")) {
+            if (!integer(animation_document, "cod25_changelist", result->cod25_animation_changelist) ||
+                !result->cod25_animation_changelist) {
+                animation_loaded = false;
+                result->animation_failure = {"invalid_ff25_xanim_layout", "Invalid cod25_changelist"};
+            } else {
+                animation_loaded = parse_animation(
+                    animation_document, "XAnimCod25", result->cod25_animation, result->animation_failure);
+            }
+        }
         const auto material_loaded = iw_fastfile::read_layout_document(config,
                                          executable_directory,
                                          "ff25-material.toml",
@@ -1212,13 +1269,22 @@ namespace qcodex::asset_readers::ff25 {
                                          material_document,
                                          result->material_failure) &&
             parse_material(material_document, result->material, result->material_failure);
-        const auto techset_loaded = iw_fastfile::read_layout_document(config,
-                                        executable_directory,
-                                        "ff25-techset.toml",
-                                        techset_text,
-                                        techset_document,
-                                        result->techset_failure) &&
-            parse_techset(techset_document, result->techset, result->techset_failure);
+        bool techset_loaded = iw_fastfile::read_layout_document(config,
+                                  executable_directory,
+                                  "ff25-techset.toml",
+                                  techset_text,
+                                  techset_document,
+                                  result->techset_failure) &&
+            parse_techset(techset_document, false, result->techset, result->techset_failure);
+        if (techset_loaded && member(techset_document, "cod25_changelist")) {
+            if (!integer(techset_document, "cod25_changelist", result->cod25_techset_changelist) ||
+                !result->cod25_techset_changelist) {
+                techset_loaded = false;
+                result->techset_failure = {"invalid_ff25_techset_layout", "Invalid cod25_changelist"};
+            } else {
+                techset_loaded = parse_techset(techset_document, true, result->cod25_techset, result->techset_failure);
+            }
+        }
         auto physics_debug_loaded = iw_fastfile::read_physics_debug_layouts(config,
             executable_directory,
             "ff25-physics-debug.toml",

@@ -52,6 +52,8 @@ namespace qcodex::names {
     class DictionaryService final : public IDictionary {
     public:
         DictionaryService(database::Database &, std::filesystem::path cache, std::vector<DictionaryFile>);
+        /// @brief 校验候选与目录，按冻结的来源身份原子添加，提交后通知显示层。
+        Addition add_candidates(const Identity &, std::span<const Candidate>, std::stop_token = {}) const;
         bool initialize(diagnostics::Failure &);
         /** @brief 词库选择或持久内容成功提交后同步通知；回调只排队刷新，不读取游戏来源。 */
         delegates::SubscriptionView<void()> changed() const {

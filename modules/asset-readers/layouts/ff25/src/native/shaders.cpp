@@ -201,13 +201,15 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
     namespace {
-        bool checked_techset_layout(
-            const ModelLayouts &source, const TechsetLayouts *&output, diagnostics::Failure &failure) {
+        bool checked_techset_layout(const ModelLayouts &source,
+            std::uint32_t changelist,
+            const TechsetLayouts *&output,
+            diagnostics::Failure &failure) {
             if (!source.techset_failure.code.empty()) {
                 failure = source.techset_failure;
                 return false;
             }
-            output = &source.techset;
+            output = &source.techset_for(changelist);
             return true;
         }
 
@@ -215,7 +217,7 @@ namespace qcodex::asset_readers::ff25::native {
             std::span<const fastfile::zone::View> sources,
             const TechsetLayouts *&output,
             diagnostics::Failure &failure) {
-            return sources.empty() ? checked_techset_layout(graph.model_layouts(), output, failure)
+            return sources.empty() ? checked_techset_layout(graph.model_layouts(), 0, output, failure)
                                    : techset_layouts(graph, sources.front(), output, failure);
         }
     }
@@ -225,8 +227,11 @@ namespace qcodex::asset_readers::ff25::native {
         const TechsetLayouts *&output,
         diagnostics::Failure &failure) {
         const fastfile::LoadedZone *owner;
-        return graph.origin(view, owner, failure) &&
-            checked_techset_layout(*owner->session->wire_body().model_layouts, output, failure);
+        if (!graph.origin(view, owner, failure)) {
+            return false;
+        }
+        const auto &wire = owner->session->wire_body();
+        return checked_techset_layout(*wire.model_layouts, wire.source_changelist, output, failure);
     }
 
     bool technique_set_layout(const TechsetLayouts &layouts,

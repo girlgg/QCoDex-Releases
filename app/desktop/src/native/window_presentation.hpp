@@ -45,16 +45,24 @@ namespace qcodex::desktop {
             std::shared_ptr<GpuCapture> gpu_capture;
         };
 
+        /// @brief 同一桌面共享的阻塞诊断，监测线程只读取调用现场副本。
+        class Monitor;
+        static std::shared_ptr<Monitor> start_monitor();
         static std::unique_ptr<WindowPresentation> open(
-            std::shared_ptr<vulkan::Context>, SDL_Window &, diagnostics::Failure &);
+            std::shared_ptr<vulkan::Context>, SDL_Window &, Monitor &, diagnostics::Failure &);
         ~WindowPresentation();
         WindowPresentation(const WindowPresentation &) = delete;
         WindowPresentation &operator=(const WindowPresentation &) = delete;
         VkSurfaceFormatKHR surface_format() const;
         std::uint32_t image_count() const;
         std::uint32_t next_frame_slot() const;
-        /** @brief 更新本窗口已完成的帧令牌。只观察 fence，等待发生在显式窗口退休。 */
-        void collect_frames();
+        /** @brief 非阻塞观察提交和呈现，回收不再引用的旧交换链。 */
+        bool collect_frames(diagnostics::Failure &);
+        /// @brief 关闭时所有已排队的提交和呈现 fence 是否已完成。
+        bool drained() const;
+        /// @brief 本窗口已成功建立的交换链代次及当前尚待回收的旧链数。
+        std::uint64_t generation() const;
+        std::size_t retired_count() const;
 
         /**
          * @brief 绘制一次可见窗口；minimize、交换链更新或有限的在途帧可跳过本轮。

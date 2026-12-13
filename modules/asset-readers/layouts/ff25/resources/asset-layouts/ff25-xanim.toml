@@ -4,6 +4,8 @@ compact_scalar_base = 0x10
 expanded_scalar_base = 0x14
 resident_stream_mask = 0x80000000
 
+cod25_changelist = 29648188
+
 [payload]
 compact_frame_maximum = 255
 inline_key_limit = 64
@@ -33,6 +35,24 @@ animation_payload = { at = 0x70, width = 8, encoding = "xanimpayload token", hex
 auxiliary_78 = { at = 0x78, width = 8, encoding = "record[72 B] token", hexadecimal = true }
 materials = { at = 0x80, width = 8, encoding = "material[] token", hexadecimal = true, count = "material_count" }
 material_count = { at = 0x88, width = 1, encoding = "u8" }
+
+# cod25 0x38bfa60 reads the group at +0x48, payload at +0x70 and auxiliary at +0x78.
+[struct.XAnimCod25]
+size = 128
+child_stream = 15
+read_order = ["identifier_words", "records_60", "stream_records", "animation_payload", "auxiliary_78"]
+
+[struct.XAnimCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+slot_08 = { at = 8, width = 8, encoding = "serialized slot", hexadecimal = true }
+identifier_words = { at = 0x48, width = 8, encoding = "u32[] token", hexadecimal = true, count = "identifier_count" }
+identifier_count = { at = 0x50, width = 2, encoding = "u16 LE" }
+stream_count = { at = 0x52, width = 1, encoding = "u8" }
+record_60_count = { at = 0x5c, width = 1, encoding = "u8" }
+records_60 = { at = 0x60, width = 8, encoding = "record[16 B] token", hexadecimal = true, count = "record_60_count" }
+stream_records = { at = 0x68, width = 8, encoding = "record[24 B] token", hexadecimal = true, count = "stream_count" }
+animation_payload = { at = 0x70, width = 8, encoding = "xanimpayload token", hexadecimal = true }
+auxiliary_78 = { at = 0x78, width = 8, encoding = "record[72 B] token", hexadecimal = true }
 
 # Both scalar placements share these field offsets relative to their own base.
 [struct.XAnimScalars]

@@ -14,6 +14,7 @@ namespace qcodex::jobs {
     class Executor;
 }
 namespace qcodex::preview {
+    struct RenderInput;
     CompositionOrigin composition_origin(std::string registration, const composition::ModelDocument &);
     /**
      * @brief 按实际强类型来源复核 lease 与依赖，失败时提供诊断。
@@ -120,6 +121,9 @@ namespace qcodex::preview {
 
         /** @brief 按预览策略启动 mip 0 补载，结清所有子任务后返回报告；发布资格仍由文档代次核验。 */
         jobs::Task<MaterialImagePatch> start_material_images(MaterialImageRequest) const;
+        /// @brief 按当前程序绑定分窗补齐允许自动升档的图像，整轮核验后返回新输入。没有候选时返回空任务。
+        jobs::Task<std::shared_ptr<const RenderInput>> start_material_image_upgrade(
+            const source::SourceContext &, const asset::AssetRef &, std::shared_ptr<const RenderInput>) const;
 
     private:
         std::shared_ptr<detail::Core> core;

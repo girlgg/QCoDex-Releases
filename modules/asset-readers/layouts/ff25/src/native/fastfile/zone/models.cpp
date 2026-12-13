@@ -355,14 +355,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         return read_feature_record(body, row, *element, issue);
                     };
                 }
-                if (rule.alternate) {
+                if (rule.build_element || rule.alternate) {
                     return auxiliary::deferred_array(c,
                         v,
                         at,
                         rule.gated,
                         rule.reader,
                         [&](Context &source, auxiliary::ExtentValue &extent, diagnostics::Failure &) {
-                        if (source.alternative(rule.alternate->first)) {
+                        if (rule.build_element && source.input.source_changelist == rule.changelist) {
+                            element = rule.build_element;
+                        } else if (rule.alternate && source.alternative(rule.alternate->first)) {
                             element = rule.alternate->second;
                         }
                         extent = {rule.fixed_count, element->wire.size};
@@ -491,7 +493,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             operation_failure = layouts.animation_failure;
             return false;
         }
-        const auto size = kind == 8 ? layouts.model.size : layouts.animation.root.size;
+        const auto &animation = layouts.animation_for(ctx.input.source_changelist);
+        const auto size = kind == 8 ? layouts.model.size : animation.root.size;
         if (!ctx.read(size, read_1, operation_failure)) {
             return false;
         }
@@ -499,7 +502,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         if (!recurse) {
             return true;
         }
-        const auto child_stream = kind == 8 ? layouts.model.child_stream : layouts.animation.root.child_stream;
+        const auto child_stream = kind == 8 ? layouts.model.child_stream : animation.root.child_stream;
         return ctx.with_stream(child_stream, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
             if (kind == 8) {
                 if (!model(c, header, operation_failure)) {
@@ -507,7 +510,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
 
             } else {
-                return animation_body(c, header, layouts.animation, operation_failure);
+                return animation_body(c, header, animation, operation_failure);
             }
 
             return true;

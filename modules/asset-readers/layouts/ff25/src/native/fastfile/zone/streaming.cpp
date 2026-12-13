@@ -272,7 +272,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             failure = profile.feature_failure;
             return false;
         }
-        const auto &layout = *profile.features.roots.at(76).fallback;
+        const auto &layout = profile.features.roots.at(76).for_build(c.input.source_changelist);
         const auto &directory = *layout.child("directory");
         const auto &synthetic = *layout.child("synthetic");
         std::pair<View, bool> root;

@@ -29,6 +29,11 @@ namespace qcodex::desktop {
         explicit SceneView(Services, std::string language);
         ~SceneView();
         void set_document(std::shared_ptr<const preview::RenderInput>);
+        /// @brief 同一快照的补图先作为候选上传，复核完成前继续绘制旧场景。空值撤销待发布补图。
+        void stage_images(std::shared_ptr<const preview::RenderInput>);
+        bool has_pending_images() const {
+            return static_cast<bool>(pending_images);
+        }
         void set_pose(std::shared_ptr<const render::ScenePose>);
         /// @brief 更新当前文档的网格显示状态，下一帧沿用已准备的几何和材质。
         void set_mesh_states(std::vector<render::MeshViewState>);
@@ -109,7 +114,7 @@ namespace qcodex::desktop {
 
         Services services;
         std::string language;
-        std::shared_ptr<const preview::RenderInput> document;
+        std::shared_ptr<const preview::RenderInput> document, pending_images;
         std::shared_ptr<const render::ScenePose> pose;
         std::shared_ptr<const std::vector<render::MeshViewState>> mesh_states;
         preview::ScenePreparation preparation;

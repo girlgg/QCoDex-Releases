@@ -1,6 +1,19 @@
 # 电影输入、贴花引用、泛光图像和材质声音表。
 schema_version = 1
 
+# cod25 CL 29648188: Lightdef 0x39114e0, IESProfile reference 0x3911130 (native 42).
+[root."424"]
+record = "Lightdef"
+
+[struct.Lightdef]
+size = 16
+child_stream = 15
+read_order = ["ies_profile"]
+
+[struct.Lightdef.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+ies_profile = { at = 8, width = 8, encoding = "asset token", action = "asset", kind = 43, rva = 0x3911130 }
+
 [root."46"]
 record = "PbgBloom"
 

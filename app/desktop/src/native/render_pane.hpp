@@ -9,7 +9,7 @@ namespace qcodex::desktop {
     class RenderPane final {
     public:
         explicit RenderPane(const Services &);
-        void draw(const SceneView &asset,
+        bool draw(const SceneView &asset,
             const SceneView &sequence,
             const std::shared_ptr<const sequence::Playback> &,
             const render::DenoiseOptions &,
@@ -20,14 +20,14 @@ namespace qcodex::desktop {
         }
 
     private:
-        void choose_output(
-            const SceneView &, std::shared_ptr<const sequence::Playback>, const render::DenoiseOptions &);
+        void submit(const SceneView &, std::shared_ptr<const sequence::Playback>, const render::DenoiseOptions &);
 
         Services services;
         std::unique_ptr<application::OfflineRendering> renderer;
         jobs::Task<application::RenderReport> task;
         std::optional<application::RenderReport> report;
-        std::optional<application::RenderRequest> request;
+        std::string destination;
+        std::string filename = "frame_{frame}";
         application::NotificationTask notice;
         std::shared_ptr<FolderDialog> folder;
         diagnostics::Failure failure;

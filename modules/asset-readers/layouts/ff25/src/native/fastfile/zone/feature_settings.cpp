@@ -1096,7 +1096,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         }
                     }
                     const auto branch_index = field.wire_references.find(selector);
-                    if (branch_index == field.wire_references.end()) {
+                    if (branch_index == field.wire_references.end() ||
+                        (branch_index->second.absent_changelist &&
+                            branch_index->second.absent_changelist == c.input.source_changelist)) {
                         const auto &unknown = field.unknown_reference;
                         if (unknown && selector <= unknown->through &&
                             std::ranges::find(unknown->except, selector) == unknown->except.end()) {
@@ -1124,7 +1126,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
                     const auto select = [&](Context &source) -> const FeatureField::WireReference::Choice * {
                         const auto found = std::ranges::find_if(branch.choices, [&](const auto &choice) {
-                            return (!choice.root_kind || source.kind == *choice.root_kind) &&
+                            return (!choice.changelist || choice.changelist == source.input.source_changelist) &&
+                                (!choice.root_kind || source.kind == *choice.root_kind) &&
                                 std::ranges::all_of(choice.wires, [&](const auto wire) {
                                 return source.alternative(wire);
                             });
@@ -1335,6 +1338,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool configured_feature_root(Context &c, const FeatureRoot &root, diagnostics::Failure &failure) {
             const auto *record = root.fallback;
             for (const auto &alternative : root.alternatives) {
+                if (alternative.changelist && alternative.changelist != c.input.source_changelist) {
+                    continue;
+                }
                 if (std::ranges::all_of(alternative.wires, [&](const auto wire) {
                     return c.alternative(wire);
                 })) {
@@ -1511,9 +1517,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
         /// @brief Ragdoll 根与模型碰撞消费者共享同一物理记录。
         bool walk_ragdoll(Context &c, const iw_fastfile::PhysicsAssetLayouts &physics, diagnostics::Failure &failure) {
-            const bool extended = c.alternative(WireLayout::ragdoll);
-            const auto &record = extended ? physics.ragdoll.extended : physics.ragdoll.root;
-            const auto rva = extended ? 0x1f0b2f0u : 0x1e99870u;
+            const auto &layout = physics.ragdoll;
+            const bool cod25 = c.input.source_changelist == layout.build_changelist;
+            const bool extended = !cod25 && c.alternative(WireLayout::ragdoll);
+            const auto &record = cod25 ? layout.cod25 : extended ? layout.extended : layout.root;
+            const auto rva = cod25 ? 0x3881750u : extended ? 0x1f0b2f0u : 0x1e99870u;
             std::pair<View, bool> read;
             if (!c.read(record.size, read, failure)) {
                 return false;
@@ -1544,8 +1552,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                                 issue)) {
                             return false;
                         }
-                    } else if (!body.asset_pointer(
-                                   view, offset, physics.model_collision.physics_kind, 0x1e214d0, issue)) {
+                    } else if (!body.asset_pointer(view,
+                                   offset,
+                                   physics.model_collision.physics_kind,
+                                   cod25 ? 0x387cb50 : 0x1e214d0,
+                                   issue)) {
                         return false;
                     }
                 }

@@ -73,6 +73,17 @@ bytes = { at = 16, width = 8, encoding = "array token", action = "array", alignm
 row_count = { at = 48, width = 1, encoding = "u8" }
 width = { at = 49, width = 1, encoding = "u8" }
 
+# cod25 CL 29648188 0x38825ee..0x388260a: row_count * (width + 1) + 9.
+[struct.XModelPackedCod25]
+size = 56
+read_order = ["rows", "keys", "bytes"]
+[struct.XModelPackedCod25.fields]
+rows = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x3882420, count = "row_count", count_width = 1, stride = 32, gated = true, stream = 13 }
+keys = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x3882420, count = "row_count", count_width = 1, stride = 8, gated = true, stream = 13 }
+bytes = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x3882420, count_terms = ["row_count", { field = "width", add = 1 }], count_product_width = 8, count_post_bias = 9, stride = 1, gated = true, stream = 13, extent_before_reference = true, count_requires_slot = true }
+row_count = { at = 48, width = 1, encoding = "u8" }
+width = { at = 49, width = 1, encoding = "u8" }
+
 [struct.XModelPackedCompact]
 size = 48
 read_order = ["rows", "keys"]

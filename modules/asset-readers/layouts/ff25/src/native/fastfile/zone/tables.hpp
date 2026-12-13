@@ -20,6 +20,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     inline constexpr std::uint32_t map_circle_template_kind = 421;
     inline constexpr std::uint32_t map_editor_part_list_kind = 422;
     inline constexpr std::uint32_t map_editor_part_kind = 423;
+    inline constexpr std::uint32_t lightdef_kind = 424;
     inline constexpr NativeType native_types[] = {
         {0x35ad7ff9, 0},                          // physicssfxeventasset
         {0x8bb5fcda, 1},                          // physicsvfxeventasset
@@ -444,6 +445,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         {0x2c5b515b, map_circle_template_kind},   // mapcircletemplate
         {0xbdfcec6d, map_editor_part_list_kind},  // mapeditorpartlist
         {0xf8f73e81, map_editor_part_kind},       // mapeditorpart
+        {0xb28e3b8e, lightdef_kind},              // lightdef
     };
     // 能力归属独立于运行时结构尺寸和读取参数。
     inline constexpr std::uint32_t scalar_root_kinds[] = {20,
@@ -473,7 +475,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         280,
         301,
         306,
-        307,
         308,
         310,
         311,
@@ -534,7 +535,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         317,
         321,
         354,
-        362,
         365,
         406};
 }

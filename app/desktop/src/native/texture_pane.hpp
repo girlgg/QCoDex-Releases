@@ -11,7 +11,10 @@ namespace qcodex::desktop {
         ~TexturePane();
         /// @brief 接收同一会话已核验的快照；保留文档的视图设置和最近可用画面。
         void set_source(std::shared_ptr<const asset::SourceImage>, const preview::Configuration &);
-        void poll();
+        /// @brief 仅传入仍允许自动补图的来源。手选 mip 由主会话独立处理。
+        void poll(const preview::Service &, const source::SourceContext *);
+        void cancel_upgrade();
+        bool preparing() const;
         void draw(std::string_view language, const diagnostics::Failure &source_failure);
 
     private:
@@ -32,6 +35,7 @@ namespace qcodex::desktop {
             std::shared_ptr<DisplayTexture> texture;
             unsigned mask = 0;
         };
+        void poll_upgrade(const preview::Service &, const source::SourceContext &);
         void start_display();
         void select_mip(std::uint32_t);
         void present_candidate();
@@ -44,7 +48,10 @@ namespace qcodex::desktop {
         NativeDesktop &desktop;
         std::shared_ptr<vulkan::Context> context;
         jobs::TaskScope jobs;
-        preview::Session session;
+        preview::Session session, upgrade;
+        /// @brief 补图不改主会话的自动选级配置，同一代次只尝试一次。
+        bool attempted = false, upgrading_display = false;
+        std::uint64_t generation = 0;
         preview::Configuration configuration;
         std::shared_ptr<const asset::SourceImage> source, last_read;
         jobs::Task<std::vector<std::uint8_t>> display_pixels;

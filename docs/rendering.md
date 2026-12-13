@@ -120,7 +120,13 @@ PassPlan 在准备阶段将资源名解析为已核验的图像、缓冲和 AS �
 
 普通桌面由 SDL3 和 ImGui 驱动，视口在实际目标窗口调用 Vulkan 录制和合成。每窗持有独立 surface、swapchain 与提交槽。候选上传完成并经来源复核后才公布 GPU 输出，窗口实际 fence 驱动资源退休，纹理以 SHADER_READ_ONLY_OPTIMAL 交给合成。
 
-可见窗口共享实际 Vulkan Context 和 DeviceCache。窗口变更时按各自 swapchain 生命周期回收资源。若交换链的呈现信号需要队列确认，退休旧交换链时显式等待队列。RenderDoc 对实际目标窗口的提交捕获，记录对应的完成和呈现事实。
+可见窗口共享 Vulkan Context 和 DeviceCache。尺寸变化、过期或次优时，窗口暂停向旧链提交，合并相邻尺寸变化。帧循环以零超时检查本窗所有在途槽，完成后才通过 `oldSwapchain` 建立下一代交换链。重建不等待共享队列空闲。每代保留自己的图像视图和逐图像呈现信号量，后续帧按呈现资源的释放条件回收。RenderDoc 对实际目标窗口的提交捕获，记录对应的完成和呈现事实。
+
+桌面在可用时启用 `VK_KHR_swapchain_maintenance1` 或 `VK_EXT_swapchain_maintenance1`，每个提交槽分别记录绘制和呈现 fence。呈现 fence 允许回收相关资源，不能证明图像已显示到屏幕。关闭仍有在途工作的浮窗时，先隐藏窗口，在相关 fence 完成后再释放交换链、ImGui 绘制缓冲和 SDL 窗口。最终退出等待本窗口仍在途的工作。
+
+无该扩展时，后续交换链重新取得已呈现过的图像，且等待该图像 acquire 信号量的提交完成后，才释放更早代的呈现资源。关闭该窗口时没有后续 acquire，保留兼容路径的队列等待。参见 [Khronos 交换链回收示例](https://docs.vulkan.org/samples/latest/samples/api/swapchain_recreation/README.html)。
+
+驱动调用持续阻塞、提交或呈现 fence 长时间未完成、持续取不到图像等情况达到两秒后记录 Vulkan 警告。日志包含 SDL 窗口 ID、阶段、耗时、交换链代次、尺寸、重建原因、帧槽、图像索引、获取 / 提交 / 呈现结果及待回收数量。观察线程只读调用现场副本，不访问 GPU 或执行回收。告警阈值不会取消提交或提前销毁资源。
 
 每个实际 Context 拥有独立 VMA 3.3.0 allocator，通过该实例 / 设备的分派加载 Vulkan 1.3 函数。Buffer / Image 使用 VMA 的内存类型选择、子分配、空闲复用及 dedicated allocation，不再保留自有 bump allocator。device address 仅随实际启用能力配置；映射缓冲保持映射，写入 flush、读回 invalidate 由 VMA 处理分配偏移和 nonCoherentAtomSize，不能代替真实 GPU fence。
 

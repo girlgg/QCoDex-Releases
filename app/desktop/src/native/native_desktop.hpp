@@ -43,6 +43,14 @@ namespace qcodex::desktop {
         std::uint32_t main_viewport() const;
         /** @brief 可见浮窗中至少完成过一次 WSI present 的窗口数量。 */
         std::size_t presented_floating_windows() const;
+        /// @brief 实际启用的呈现同步方式和当前桌面待回收资源计数，离屏均为零。
+        struct PresentationStatus {
+            bool present_fences = false;
+            std::uint64_t main_generation = 0;
+            std::size_t retired_chains = 0;
+            std::size_t closing_windows = 0;
+        };
+        PresentationStatus presentation_status() const;
         bool resize(int width, int height, diagnostics::Failure &);
         /** @brief 设置主窗标题栏可拖区域，坐标相对主窗客户区，单位为 SDL 窗口坐标。 */
         void set_title_bar_drag_region(int left, int right, int height);

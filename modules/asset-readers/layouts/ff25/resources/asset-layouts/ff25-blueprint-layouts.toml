@@ -174,6 +174,50 @@ read_order = ["asset_08"]
 [struct.AttachmentBlueprintVariantExpanded.fields]
 asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 279, rva = 0x1e5beb0 }
 
+# cod25 29648188: 0x3835c20
+[struct.AttachmentBlueprintCod25]
+size = 416
+child_stream = 15
+read_order = ["asset_80", "asset_88", "asset_90", "asset_130", "asset_138", "asset_140", "asset_148", "asset_150", "asset_158", "asset_160", "asset_b0", "asset_b8", "asset_00", "asset_08", "asset_10", "asset_98", "asset_a0", "asset_68", "asset_d0", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "text_110", "text_118", "text_120", "text_128", "script_168", "asset_c0", "properties", "asset_c8", "variants"]
+[struct.AttachmentBlueprintCod25.fields]
+registered_asset_key = { at = 0x40, width = 8, encoding = "u64 LE" }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_130 = { at = 0x130, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x38a1400 }
+asset_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x3862d80 }
+asset_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "asset", kind = 88, rva = 0x38b5cc0 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x3896390 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x38903f0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x38903f0 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x38b85b0 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x3883230 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x3883230 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x3855110 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x3855110 }
+text_110 = { at = 0x110, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+text_118 = { at = 0x118, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+text_120 = { at = 0x120, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+text_128 = { at = 0x128, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+script_168 = { at = 0x168, width = 4, encoding = "script string", action = "script_string", rva = 0x3ad4fe0 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x38854f0 }
+properties = { at = 0x20, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x38852f0 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x38bb9f0 }
+count_189 = { at = 0x189, width = 1, encoding = "u8 LE" }
+variants = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3835c20, alignment = 1, gated = true, count = "count_189", count_width = 1, element = "AttachmentBlueprintVariant" }
+
 [struct.AttachmentBlueprint]
 size = 424
 child_stream = 15
@@ -258,6 +302,7 @@ count_1a1 = { at = 0x1a1, width = 1, encoding = "u8 LE" }
 variants = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d9e0, alignment = 1, gated = true, count = "count_1a1", count_width = 1, element = "AttachmentBlueprintVariantExpanded" }
 
 [root."158"]
+build = { changelist = 29648188, record = "AttachmentBlueprintCod25" }
 record = "AttachmentBlueprint"
 alternatives = [{ wire = "attachment_blueprint", record = "AttachmentBlueprintExpanded" }]
 

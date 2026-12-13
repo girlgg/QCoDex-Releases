@@ -24,6 +24,8 @@ template<> struct glz::meta<qcodex::asset::ImageReadOptions> {
         &T::triangle_filter,
         "native_mips",
         &T::native_mips,
+        "prefer_independent_part",
+        &T::prefer_independent_part,
         "tone_map",
         &T::tone_map,
         "metadata_only",

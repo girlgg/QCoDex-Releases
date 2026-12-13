@@ -169,6 +169,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     std::uint64_t MetadataHeader::delta_size() const {
         return metadata_word(std::span(fields).subspan<0x4108, 8>());
     }
+    std::uint32_t MetadataHeader::source_changelist() const {
+        return changelist_declared ? static_cast<std::uint32_t>(metadata_word(std::span(fields).subspan<0x14, 4>())) : 0;
+    }
     std::uint32_t MetadataHeader::map_source_mask() const {
         return static_cast<std::uint32_t>(metadata_word(std::span(fields).subspan<map_source_offset, 4>()));
     }
@@ -229,6 +232,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<std::pair<std::size_t, std::size_t>> field;
             switch (tag) {
             case 0xfd3d473d:
+                result.changelist_declared = payload.size() >= 0x18;
                 field = {{0, 0x18}};
                 break;
             case 0x671833c0:
@@ -253,6 +257,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 field = {{0x40e8, 0xc}};
                 break;
             case 0x7337dacf:
+                result.blob_declared = true;
                 field = {{0x40f8, 0x30}};
                 break;
             case 0x631095b6:
@@ -433,11 +438,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!blob(payload.metadata, base, base.blob_size(), base_blob, operation_failure)) {
             return false;
         }
-        if (!verify_blob(base_blob, base.blob_hash(), base.cursor, operation_failure, cancel)) {
+        if (base.blob_declared) {
+            if (!verify_blob(base_blob, base.blob_hash(), base.cursor, operation_failure, cancel)) {
+                return false;
+            }
+        } else if (!payload.patch) {
+            operation_failure = fail("invalid_fastfile",
+                base.cursor,
+                localization::message("message.patch.missing_base_metadata_requires_patch"));
             return false;
         }
 
         payload.metadata_blob_offset = base.cursor;
+        payload.source_changelist = base.source_changelist();
         if (!payload.patch) {
             operation_output = std::move(payload);
             return true;
@@ -463,6 +476,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return false;
         }
         const auto metadata_size = target.blob_size();
+        if (!base.blob_declared && (!metadata_size || metadata_delta.empty())) {
+            operation_failure = fail("invalid_patch",
+                target.cursor,
+                localization::message("message.patch.missing_base_metadata_requires_target_delta"));
+            return false;
+        }
         if (metadata_size > max_target) {
             operation_failure = diagnostics::Failure{"resource_limit",
                 qcodex::localization::message("message.patch.metadata_exceeds_original_2_gib_host_policy")};
@@ -502,6 +521,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
 
         payload.metadata_blob_offset = target.cursor;
+        payload.source_changelist = target.source_changelist();
         payload.header = std::move(patch.header);
         payload.metadata = std::move(patch.metadata);
         payload.patch.reset();

@@ -37,6 +37,6 @@ namespace qcodex::assets {
             start,
             data.dimension == asset::ImageDimension::d3,
             mips,
-            require_mip_chain || !data.native_mips().empty());
+            require_mip_chain || (data.dimension != asset::ImageDimension::d2 && !data.native_mips().empty()));
     }
 }

@@ -457,7 +457,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 failure = profile.techset_failure;
                 return false;
             }
-            const auto &layouts = profile.techset;
+            const auto &layouts = profile.techset_for(ctx.input.source_changelist);
             const auto alternate = ctx.alternative(WireLayout::techniqueset);
             const auto &root = alternate ? layouts.compact : layouts.root;
             const auto &shader = alternate ? layouts.shader_compact : layouts.shader;
@@ -828,6 +828,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             const auto &sound = layouts.sound;
+            const auto &storage = sound.storage(ctx.input.source_changelist);
             const auto &layout = sound.root;
             std::pair<View, bool> read_5;
             if (!ctx.read(layout.size, read_5, operation_failure)) {
@@ -849,7 +850,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
                 for (const auto step : layout.read_order) {
-                    if (step == 0 && !(flags & sound.storage_mask)) {
+                    if (step == 0 && !(flags & storage.mask)) {
                         if (!read_buffer_at(c,
                                 header,
                                 layout.at("external_key_or_dataref_owner"),
@@ -859,7 +860,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                                 operation_failure)) {
                             return false;
                         }
-                    } else if (step == 1 && (flags & sound.storage_mask)) {
+                    } else if (step == 1 && (flags & storage.mask)) {
                         std::optional<View> body;
                         if (!array(c,
                                 header,
@@ -885,10 +886,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             const auto &leaf = layouts.scalar_roots.at(ctx.kind);
-            const auto size = leaf.expanded_size && ctx.alternative(WireLayout::expanded_scalar_roots)
-                ? leaf.expanded_size
-                : leaf.alternate_size && ctx.alternative(WireLayout::scalar_roots) ? leaf.alternate_size
-                                                                                   : leaf.size;
+            const auto size = leaf.changelist && leaf.changelist == ctx.input.source_changelist ? leaf.build_size
+                : leaf.expanded_size && ctx.alternative(WireLayout::expanded_scalar_roots)      ? leaf.expanded_size
+                : leaf.alternate_size && ctx.alternative(WireLayout::scalar_roots)              ? leaf.alternate_size
+                                                                                                : leaf.size;
             std::pair<View, bool> read_7;
             if (!ctx.read(size, read_7, operation_failure)) {
                 return false;

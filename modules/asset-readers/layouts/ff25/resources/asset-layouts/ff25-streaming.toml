@@ -185,6 +185,40 @@ typed_assets = { at = 0x10, width = 8, encoding = "FastFile token", action = "ar
 
 [root."76"]
 record = "StreamingInfo"
+build = { changelist = 29648188, record = "StreamingInfoCod25" }
+
+[struct.StreamingDirectoryCod25]
+size = 224
+constants = { source_name_directory = 1, first_extra_name = 1 }
+read_order = ["strings", "pose", "string_fields", "file_rows", "asset_rows", "extra_names", "references_a", "references_b", "extra_tables"]
+[struct.StreamingDirectoryCod25.fields]
+strings = { at = 0x0, encoding = "embedded record", action = "embedded", record = "StreamingStringTable", rva = 0x38a19d0 }
+pose = { at = 0x18, encoding = "embedded record", action = "embedded", record = "StreamingPose", rva = 0x38a19d0 }
+count_bc = { at = 0xbc, width = 4, encoding = "u32 LE" }
+string_fields = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_bc", count_width = 4, element = "StreamingAssetName", eager_count = true, extent_before_reference = true }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+file_rows = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "StreamingFileName", eager_count = true, extent_before_reference = true }
+count_c4 = { at = 0xc4, width = 4, encoding = "u32 LE" }
+asset_rows = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_c4", count_width = 4, element = "StreamingAssetName", eager_count = true, extent_before_reference = true }
+count_d4 = { at = 0xd4, width = 4, encoding = "u32 LE" }
+extra_names = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_d4", count_width = 4, element = "StreamingExtraNameIndexed", eager_count = true, extent_before_reference = true }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+references_a = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_c8", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+references_b = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a19d0, alignment = 1, gated = false, count = "count_d8", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+extra_tables = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", element = "StreamingExtraTables", fixed_count = 1, alignment = 1, gated = false, rva = 0x38a19d0, extent_before_reference = true }
+
+[struct.StreamingInfoCod25]
+size = 144
+child_stream = 15
+read_order = ["resources_0", "resources_1", "resources_2", "directory", "synthetic"]
+[struct.StreamingInfoCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+resources_0 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x389cb40 }
+resources_1 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x389cb40 }
+resources_2 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x389cb40 }
+directory = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", element = "StreamingDirectoryCod25", fixed_count = 1, alignment = 1, gated = false, rva = 0x389cb40, deferred_count = true, wire_element = { wire = "streaming_metadata", record = "StreamingDirectoryIndexed", use_bound_extent = true } }
+synthetic = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", element = "StreamingSyntheticDirectory", fixed_count = 1, alignment = 1, gated = false, rva = 0x389cb40, extent_before_reference = true }
 
 [struct.StreamingInfo]
 size = 144

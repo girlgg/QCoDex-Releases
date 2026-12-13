@@ -122,6 +122,15 @@ namespace qcodex::desktop {
         return folder || changing.valid() || selecting.valid() || index_notice;
     }
 
+    void CatalogPane::request_shutdown() {
+        requests.request_shutdown();
+        name_loading.request_shutdown();
+    }
+
+    bool CatalogPane::idle() const {
+        return requests.idle() && name_loading.idle();
+    }
+
     void CatalogPane::change_source(application::SourceUpdate update) {
         source_action = update.action;
         source_target = update.id;

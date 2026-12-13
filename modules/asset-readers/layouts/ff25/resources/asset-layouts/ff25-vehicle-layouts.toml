@@ -431,7 +431,134 @@ asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset"
 asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
 asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
 
+# cod25 29648188: 0x38a3c60
+[struct.VehicleTextDescriptorCod25]
+size = 32
+read_order = ["text_00", "text_08"]
+[struct.VehicleTextDescriptorCod25.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x38a4360 }
+text_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x38a4360 }
+
+[struct.VehicleHandlingCod25]
+size = 3480
+read_order = ["body_150", "body_170", "body_290", "body_2d8", "body_3d0", "body_428", "body_438", "body_448", "body_458", "body_468", "body_828", "body_838", "body_9e8", "body_9f8", "body_a08", "body_a18", "body_a28", "body_a38"]
+[struct.VehicleHandlingCod25.fields]
+body_150 = { at = 0x150, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_170 = { at = 0x170, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_290 = { at = 0x290, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_2d8 = { at = 0x2d8, encoding = "embedded record", action = "embedded", record = "VehicleHandlingAssetSlots", rva = 0x38a4fc0 }
+body_3d0 = { at = 0x3d0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_428 = { at = 0x428, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_438 = { at = 0x438, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_448 = { at = 0x448, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_458 = { at = 0x458, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_468 = { at = 0x468, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_828 = { at = 0x828, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_838 = { at = 0x838, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_9e8 = { at = 0x9e8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_9f8 = { at = 0x9f8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_a08 = { at = 0xa08, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_a18 = { at = 0xa18, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_a28 = { at = 0xa28, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+body_a38 = { at = 0xa38, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a4fc0 }
+
+[struct.VehicleAssetBankCod25]
+size = 2848
+read_order = ["asset_900", "asset_908", "rows_910", "asset_918", "asset_990", "asset_998", "rows_100", "asset_8f8", "asset_988", "text_8e8", "text_8f0"]
+[struct.VehicleAssetBankCod25.fields]
+asset_900 = { at = 0x900, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x38a4d80 }
+asset_908 = { at = 0x908, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x38a4d80 }
+rows_910 = { at = 0x910, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a4d80, alignment = 1, gated = false, fixed_count = 1, element = "VehicleAssetGroup16" }
+asset_918 = { at = 0x918, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x38a4d80 }
+asset_990 = { at = 0x990, width = 8, encoding = "FastFile token", action = "asset", kind = 308, rva = 0x38a4d80 }
+asset_998 = { at = 0x998, width = 8, encoding = "FastFile token", action = "asset", kind = 308, rva = 0x38a4d80 }
+count_114 = { at = 0x114, width = 4, encoding = "u32 LE" }
+rows_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a4d80, alignment = 1, gated = true, count = "count_114", count_width = 4, stride = 12 }
+asset_8f8 = { at = 0x8f8, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x38a4d80 }
+asset_988 = { at = 0x988, width = 8, encoding = "FastFile token", action = "asset", kind = 366, rva = 0x38a4d80 }
+text_8e8 = { at = 0x8e8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x38a4d80 }
+text_8f0 = { at = 0x8f0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x38a4d80 }
+
+[struct.VehicleAnimationDescriptorCod25]
+size = 96
+read_order = ["asset_00", "asset_18", "asset_20", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58"]
+[struct.VehicleAnimationDescriptorCod25.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 57, rva = 0x38a40e0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38a40e0 }
+
+[struct.VehicleCod25]
+size = 13448
+child_stream = 15
+read_order = ["text_descriptor", "script_38", "asset_48", "body_80", "body_168", "body_248", "physics_asset", "asset_a58", "asset_a60", "asset_a68", "body_a70", "body_a90", "handling_descriptor", "body_1d90", "asset_1da0", "asset_1da8", "asset_1db0", "body_1ea0", "body_1f78", "body_2050", "body_2128", "body_2210", "body_26d0", "asset_3228", "asset_3230", "body_3238", "asset_3298", "rows_32b0", "asset_32c8", "asset_32d0", "body_33a0", "body_3428"]
+[struct.VehicleCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_descriptor = { at = 0x8, encoding = "embedded record", action = "embedded", record = "VehicleTextDescriptorCod25", rva = 0x38a3c60 }
+script_38 = { at = 0x38, width = 4, encoding = "script string", action = "script_string", rva = 0x38a3c60 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 236, rva = 0x1eba900 }
+body_80 = { at = 0x80, encoding = "embedded record", action = "embedded", record = "VehicleEarlyDescriptor", rva = 0x38a3c60 }
+body_168 = { at = 0x168, encoding = "embedded record", action = "embedded", record = "VehicleEffectDescriptor", rva = 0x38a3c60 }
+body_248 = { at = 0x248, encoding = "embedded record", action = "embedded", record = "VehiclePhysicsDescriptor", rva = 0x38a3c60 }
+physics_asset_kind = { at = 0xa48, width = 1, encoding = "u8 LE" }
+physics_asset = { at = 0xa50, width = 8, encoding = "FastFile token", action = "asset_variant", rva = 0x38a3c60, selector = "physics_asset_kind", alternatives = [{ value = 1, kind = 8, rva = 0x38c75c0 }, { value = 2, kind = 114, rva = 0x38c6000 }] }
+asset_a58 = { at = 0xa58, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x1ee94a0 }
+asset_a60 = { at = 0xa60, width = 8, encoding = "FastFile token", action = "asset", kind = 2, rva = 0x1e214d0 }
+asset_a68 = { at = 0xa68, width = 8, encoding = "FastFile token", action = "asset", kind = 159, rva = 0x1e75790 }
+body_a70 = { at = 0xa70, encoding = "embedded record", action = "embedded", record = "VehicleMovementDescriptor", rva = 0x38a3c60 }
+body_a90 = { at = 0xa90, encoding = "embedded record", action = "embedded", record = "VehicleEffectsBank", rva = 0x38a3c60 }
+handling_descriptor = { at = 0xff8, encoding = "embedded record", action = "embedded", record = "VehicleHandlingCod25", rva = 0x38a3c60 }
+body_1d90 = { at = 0x1d90, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x38a3c60 }
+asset_1da0 = { at = 0x1da0, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x1df9040 }
+asset_1da8 = { at = 0x1da8, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x1df9040 }
+asset_1db0 = { at = 0x1db0, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x1df9040 }
+body_1ea0 = { at = 0x1ea0, encoding = "embedded record", action = "embedded", record = "VehicleMountDescriptor", rva = 0x38a3c60 }
+body_1f78 = { at = 0x1f78, encoding = "embedded record", action = "embedded", record = "VehicleMountDescriptor", rva = 0x38a3c60 }
+body_2050 = { at = 0x2050, encoding = "embedded record", action = "embedded", record = "VehicleMountDescriptor", rva = 0x38a3c60 }
+body_2128 = { at = 0x2128, encoding = "embedded record", action = "embedded", record = "VehicleMountDescriptor", rva = 0x38a3c60 }
+body_2210 = { at = 0x2210, encoding = "embedded record", action = "embedded", record = "VehicleSoundDescriptor", rva = 0x38a3c60 }
+body_26d0 = { at = 0x26d0, encoding = "embedded record", action = "embedded", record = "VehicleAssetBankCod25", rva = 0x38a3c60 }
+asset_3228 = { at = 0x3228, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_3230 = { at = 0x3230, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+body_3238 = { at = 0x3238, encoding = "embedded record", action = "embedded", record = "VehicleImageDescriptor", rva = 0x38a3c60 }
+asset_3298 = { at = 0x3298, width = 8, encoding = "FastFile token", action = "asset", kind = 262, rva = 0x1dd3bd0 }
+count_32b8 = { at = 0x32b8, width = 4, encoding = "u32 LE" }
+rows_32b0 = { at = 0x32b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a3c60, alignment = 1, gated = true, count = "count_32b8", count_width = 4, stride = 2 }
+asset_32c8 = { at = 0x32c8, width = 8, encoding = "FastFile token", action = "asset", kind = 69, rva = 0x1eea6d0 }
+asset_32d0 = { at = 0x32d0, width = 8, encoding = "FastFile token", action = "asset", kind = 69, rva = 0x1eea6d0 }
+body_33a0 = { at = 0x33a0, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x38a3c60 }
+body_3428 = { at = 0x3428, encoding = "embedded record", action = "embedded", record = "VehicleAnimationDescriptorCod25", rva = 0x38a3c60 }
+
+[root."362"]
+record = "VehicleRevSfx"
+build = { changelist = 29648188, record = "VehicleRevSfxCod25" }
+
+[struct.VehicleRevSfx]
+size = 184
+child_stream = 15
+read_order = ["rows"]
+[struct.VehicleRevSfx.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+count = { at = 100, width = 4, encoding = "u32 LE" }
+rows = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eef7e0, alignment = 1, gated = true, count = "count", count_width = 4, stride = 12 }
+
+[struct.VehicleRevSfxCod25]
+size = 176
+child_stream = 15
+read_order = ["rows"]
+[struct.VehicleRevSfxCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+count = { at = 92, width = 4, encoding = "u32 LE" }
+rows = { at = 72, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a4a80, alignment = 1, gated = true, count = "count", count_width = 4, stride = 12 }
+
 [root."69"]
+build = { changelist = 29648188, record = "VehicleCod25" }
 record = "VehicleLegacy"
 alternatives = [{ wire = "vehicle_root13712", record = "VehicleExtended" }, { wire = "vehicle_components", also = ["vehicle_compact_body"], record = "VehicleCompact" }, { wire = "vehicle_components", record = "VehicleExpanded" }]
 

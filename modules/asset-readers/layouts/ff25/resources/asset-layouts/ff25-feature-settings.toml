@@ -39,6 +39,7 @@ alternatives = [{ wire = "mayhem_root128", record = "MayhemCurrent" }]
 
 [root."117"]
 record = "Terrain896"
+build = { changelist = 29648188, record = "Terrain896Cod25" }
 alternatives = [
   { wire = "terrain_root1016", record = "Terrain1016" },
   { wire = "terrain", record = "Terrain1008" },
@@ -464,6 +465,7 @@ record = "GradingClut"
 record = "FogSpline"
 
 [root."52"]
+build = { changelist = 29648188, record = "PostFxBundleCod25" }
 record = "PostFxBundle"
 alternatives = [
   { wire = "postfx_root17a18", record = "PostFxBundle17a18" },
@@ -496,6 +498,7 @@ record = "MapTable"
 
 [root."185"]
 record = "GameMode"
+build = { changelist = 29648188, record = "GameModeCod25" }
 alternatives = [
   { wire = "game_mode_root384", record = "GameMode384" },
   { wire = "game_mode_root392", record = "GameMode392" },
@@ -506,9 +509,11 @@ record = "SocialPlayerProfile"
 
 [root."244"]
 record = "Emote"
+build = { changelist = 29648188, record = "EmoteCod25" }
 
 [root."245"]
 record = "EmoteTransient"
+build = { changelist = 29648188, record = "EmoteTransientCod25" }
 
 [root."254"]
 record = "VehicleBlueprint"
@@ -527,6 +532,7 @@ alternatives = [
 
 [root."289"]
 record = "AIAnimSettings"
+build = { changelist = 29648188, record = "AIAnimSettingsCod25" }
 
 [root."114"]
 record = "CompositeModel"
@@ -550,13 +556,16 @@ bounded_prefix = true
 
 [root."298"]
 record = "VolumetricSmokeSettings"
+build = { changelist = 29648188, record = "VolumetricSmokeSettingsCod25" }
 
 [root."382"]
 record = "GpuDataBuffer"
+build = { changelist = 29648188, record = "GpuDataBufferCod25" }
 bounded_prefix = true
 
 [root."399"]
 record = "WeaponWearable"
+build = { changelist = 29648188, record = "WeaponWearableCod25" }
 alternatives = [{ wire = "weapon_wearable_tail", record = "WeaponWearableExtended" }]
 
 [root."110"]
@@ -624,6 +633,8 @@ record = "BuildDigest"
 
 [root."190"]
 record = "NameplateSettings"
+# cod25 0x3871ea0: +0x228 string, +0x258..0x270 images, +0x278 descriptor.
+build = { changelist = 29648188, record = "NameplateSettings" }
 alternatives = [
   { wire = "nameplate_root768", record = "NameplateSettings768" },
   { wire = "nameplate_expanded", also = ["nameplate"], record = "NameplateSettings728" },
@@ -682,6 +693,7 @@ record = "GameTypeTable"
 
 [root."159"]
 record = "MovingPlatform"
+build = { changelist = 29648188, record = "MovingPlatformCod25" }
 alternatives = [{ wire = "moving_platform_root296", record = "MovingPlatform296" }, { wire = "moving_platform", record = "MovingPlatform272" }]
 
 [root."184"]
@@ -936,6 +948,30 @@ registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = t
 count_008 = { at = 8, width = 4, encoding = "u32 LE" }
 field_10 = { at = 16, width = 8, encoding = "array token", hexadecimal = true, action = "array", rva = 0x1e66de0, count = "count_008", count_width = 4, element = "MapTableSlot", alignment = 1 }
 
+# cod25 29648188: 0x384e4e0
+[struct.GameModeCod25]
+size = 368
+child_stream = 15
+read_order = ["field_20", "field_28", "field_30", "field_38", "field_40", "field_48", "field_50", "field_58", "field_60", "field_68", "field_90", "field_98", "field_a8", "field_b8", "field_118", "field_160"]
+[struct.GameModeCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE", hexadecimal = true }
+field_20 = { at = 0x20, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 109 }
+field_28 = { at = 0x28, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 253 }
+field_30 = { at = 0x30, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 338 }
+field_38 = { at = 0x38, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 155 }
+field_40 = { at = 0x40, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 173 }
+field_48 = { at = 0x48, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_50 = { at = 0x50, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_58 = { at = 0x58, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_60 = { at = 0x60, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_68 = { at = 0x68, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_90 = { at = 0x90, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 136 }
+field_98 = { at = 0x98, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 136 }
+field_a8 = { at = 0xa8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 136 }
+field_b8 = { at = 0xb8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 136 }
+field_118 = { at = 0x118, width = 8, encoding = "CString token", hexadecimal = true, action = "cstring", rva = 0x384e4e0 }
+field_160 = { at = 0x160, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x384e4e0, kind = 58 }
+
 [struct.GameMode]
 size = 376
 child_stream = 15
@@ -971,6 +1007,17 @@ field_10 = { at = 16, width = 8, encoding = "array token", hexadecimal = true, a
 field_20 = { at = 32, width = 8, encoding = "array token", hexadecimal = true, action = "array", rva = 0x1ecc0e0, count = "count_018", count_width = 4, element = "SocialProfileSlot", alignment = 1, gated = true, signed_count = true }
 field_30 = { at = 48, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1dc3710, kind = 110 }
 
+# cod25 29648188: 0x3848be0
+[struct.EmoteCod25]
+size = 136
+child_stream = 15
+read_order = ["field_18", "field_20", "field_68"]
+[struct.EmoteCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+field_18 = { at = 24, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x3850900, kind = 54 }
+field_20 = { at = 32, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x3850900, kind = 54 }
+field_68 = { at = 104, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38c75c0, kind = 8 }
+
 [struct.Emote]
 size = 128
 child_stream = 15
@@ -979,6 +1026,15 @@ read_order = ["field_18", "field_20"]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 field_18 = { at = 24, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1dccd90, kind = 54 }
 field_20 = { at = 32, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1dccd90, kind = 54 }
+
+# cod25 29648188: 0x3848de0
+[struct.EmoteTransientCod25]
+size = 16
+child_stream = 15
+read_order = ["field_08"]
+[struct.EmoteTransientCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+field_08 = { at = 8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38c75c0, kind = 8 }
 
 [struct.EmoteTransient]
 size = 24
@@ -1025,6 +1081,52 @@ read_order = ["field_40"]
 [struct.DeployableWeaponConfig.fields]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 field_40 = { at = 64, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1df1a50, kind = 58 }
+
+# cod25 29648188: 0x38302e0
+[struct.AIAnimSettingsCod25]
+size = 504
+child_stream = 15
+read_order = ["field_08", "field_3c", "field_4c", "field_5c", "field_6c", "field_7c", "field_8c", "field_9c", "field_ac", "field_bc", "field_cc", "field_e0", "field_f0", "field_194", "field_1a0", "field_1a4", "field_1a8", "field_1ac", "field_1b0", "field_1b4", "field_1b8", "field_1bc", "field_1c0", "field_1c4", "field_1c8", "field_1cc", "field_1d0", "field_1d4", "field_1d8", "field_1dc", "field_1e0", "field_1e4", "field_1e8", "field_1ec", "field_1f0", "field_1f4"]
+[struct.AIAnimSettingsCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+count_0e8 = { at = 232, width = 4, encoding = "i32 LE" }
+count_0f8 = { at = 248, width = 4, encoding = "i32 LE" }
+field_08 = { at = 8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1dcf8c0, kind = 266 }
+field_3c = { at = 60, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_4c = { at = 76, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_5c = { at = 92, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_6c = { at = 108, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_7c = { at = 124, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_8c = { at = 140, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_9c = { at = 156, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_ac = { at = 172, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_bc = { at = 188, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_cc = { at = 204, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_e0 = { at = 224, width = 8, encoding = "array token", hexadecimal = true, action = "array", rva = 0x1dcf440, count = "count_0e8", count_width = 4, element = "FeatureScriptWord", alignment = 1, signed_count = true }
+field_f0 = { at = 240, width = 8, encoding = "array token", hexadecimal = true, action = "array", rva = 0x1dcf440, count = "count_0f8", count_width = 4, element = "FeatureScriptPair", alignment = 1, signed_count = true }
+field_194 = { at = 404, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1a0 = { at = 416, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1a4 = { at = 420, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1a8 = { at = 424, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1ac = { at = 428, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1b0 = { at = 432, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1b4 = { at = 436, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1b8 = { at = 440, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1bc = { at = 444, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1c0 = { at = 448, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1c4 = { at = 452, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1c8 = { at = 456, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1cc = { at = 460, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1d0 = { at = 464, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1d4 = { at = 468, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1d8 = { at = 472, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1dc = { at = 476, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1e0 = { at = 480, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1e4 = { at = 484, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1e8 = { at = 488, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1ec = { at = 492, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1f0 = { at = 496, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
+field_1f4 = { at = 500, width = 4, encoding = "u32 LE", hexadecimal = true, action = "script_string", rva = 0x1dcf440 }
 
 [struct.AIAnimSettings]
 size = 512
@@ -1448,6 +1550,43 @@ read_order = ["field_00"]
 [struct.MlDeformerBindingSlot.fields]
 field_00 = { at = 0, width = 8, encoding = "array token", hexadecimal = true, action = "array", rva = 0x1e1a350, alignment = 4, fixed_count = 1, stride = 12, deferred_count = true }
 
+# cod25 29648188: 0x38a74d0
+[struct.VolumetricSmokeSettingsCod25]
+size = 968
+child_stream = 15
+read_order = ["field_10", "field_18", "field_28", "field_30", "field_40", "field_48", "field_58", "field_60", "smoke_descriptor", "field_108", "field_110", "field_138", "field_140", "field_168", "field_170", "field_198", "field_1a0", "field_1c8", "field_200", "field_210", "field_220", "field_228", "field_268", "field_288", "field_2a8", "field_2c0", "field_2e8", "field_380", "field_3b0"]
+[struct.VolumetricSmokeSettingsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE", hexadecimal = true }
+field_10 = { at = 0x10, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_18 = { at = 0x18, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_28 = { at = 0x28, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_30 = { at = 0x30, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_40 = { at = 0x40, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_48 = { at = 0x48, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_58 = { at = 0x58, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_60 = { at = 0x60, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+smoke_descriptor = { at = 0x68, encoding = "embedded record", record = "SmokeDescriptor", action = "embedded", rva = 0x38a74d0 }
+field_108 = { at = 0x108, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_110 = { at = 0x110, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_138 = { at = 0x138, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_140 = { at = 0x140, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_168 = { at = 0x168, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_170 = { at = 0x170, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_198 = { at = 0x198, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_1a0 = { at = 0x1a0, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 58 }
+field_1c8 = { at = 0x1c8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 193 }
+field_200 = { at = 0x200, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_210 = { at = 0x210, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_220 = { at = 0x220, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_228 = { at = 0x228, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_268 = { at = 0x268, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_288 = { at = 0x288, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_2a8 = { at = 0x2a8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_2c0 = { at = 0x2c0, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_2e8 = { at = 0x2e8, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_380 = { at = 0x380, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+field_3b0 = { at = 0x3b0, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38a74d0, kind = 136 }
+
 [struct.VolumetricSmokeSettings]
 size = 976
 child_stream = 15
@@ -1499,6 +1638,14 @@ read_order = ["field_00"]
 [struct.SmokeEffectRef.fields]
 field_00 = { at = 0, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x1df1a50, kind = 58 }
 
+[struct.GpuDataBufferCod25]
+size = 56
+child_stream = 15
+read_order = ["buffer_descriptor"]
+[struct.GpuDataBufferCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+buffer_descriptor = { at = 16, encoding = "embedded record", record = "GpuBufferDescriptor", action = "buffer", rva = 0x389ba40, require_serialized_extent = true }
+
 [struct.GpuDataBuffer]
 size = 64
 child_stream = 15
@@ -1506,6 +1653,19 @@ read_order = ["buffer_descriptor"]
 [struct.GpuDataBuffer.fields]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 buffer_descriptor = { at = 24, encoding = "embedded record", record = "GpuBufferDescriptor", action = "buffer", rva = 0x1dd0f40, require_serialized_extent = true }
+
+[struct.WeaponWearableCod25]
+size = 224
+child_stream = 15
+read_order = ["data_descriptor", "field_28", "field_30", "field_38", "field_40", "field_d8"]
+[struct.WeaponWearableCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+data_descriptor = { at = 8, encoding = "embedded record", record = "DataArray", action = "tagged_data", rva = 0x38b84c0 }
+field_28 = { at = 40, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38b84c0, kind = 8 }
+field_30 = { at = 48, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38b84c0, kind = 8 }
+field_38 = { at = 56, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38b84c0, kind = 6 }
+field_40 = { at = 64, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38b84c0, kind = 6 }
+field_d8 = { at = 216, width = 8, encoding = "asset token", hexadecimal = true, action = "asset", rva = 0x38b84c0, kind = 6 }
 
 [struct.WeaponWearable]
 size = 240
@@ -2452,6 +2612,15 @@ read_order = ["field_20"]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 field_20 = { at = 32, width = 8, encoding = "asset token", action = "asset", kind = 106, rva = 0x1dfd4b0 }
 
+# cod25 CL 29648188, RVA 0x392b510
+[struct.MovingPlatformCod25]
+size = 224
+child_stream = 15
+read_order = ["field_20"]
+[struct.MovingPlatformCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+field_20 = { at = 32, width = 8, encoding = "asset token", action = "asset", kind = 106, rva = 0x3900ab0 }
+
 [struct.MovingPlatform272]
 size = 272
 child_stream = 15
@@ -2837,6 +3006,16 @@ read_order = ["prelude", "images"]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 prelude = { at = 8, record = "PostFxPrelude", encoding = "embedded record", action = "embedded", rva = 0x1e34b00 }
 images = { at = 0x179b8, record = "PostFxImageSlot", encoding = "embedded record", action = "inline_array", fixed_count = 4, rva = 0x1dc1680 }
+
+# cod25 CL 29648188 0x3854f60: four trailing images at +0x179b0..+0x179c8.
+[struct.PostFxBundleCod25]
+size = 0x179d8
+child_stream = 15
+read_order = ["prelude", "images"]
+[struct.PostFxBundleCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+prelude = { at = 8, record = "PostFxPrelude", encoding = "embedded record", action = "embedded", rva = 0x3854e20 }
+images = { at = 0x179b0, record = "PostFxImageSlot", encoding = "embedded record", action = "inline_array", fixed_count = 4, rva = 0x3852dc0 }
 
 [struct.PostFxBundle179f0]
 size = 0x179f0
@@ -3540,6 +3719,52 @@ index_rows = { at = 432, width = 8, encoding = "FastFile token", action = "array
 field_188 = { at = 448, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ed3c90, deferred_count = true, alignment = 0, gated = false, stride = 64, count = "count_1c8", count_width = 4 }
 surfaces = { at = 464, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ed3c90, deferred_count = true, alignment = 0, gated = true, element = "TerrainSurface112", wire_element = { wire = "terrain_surface128", record = "TerrainSurface128" }, count = "surface_count", count_width = 4 }
 
+# cod25 29648188: 0x38997af multiplies group_count by 0x2a.
+[struct.TerrainDescriptors42]
+size = 32
+read_order = ["buffers", "materials", "groups"]
+[struct.TerrainDescriptors42.fields]
+group_count = { at = 24, width = 4, encoding = "u32 LE" }
+buffer_count = { at = 28, width = 2, encoding = "u16 LE" }
+buffers = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x3899600, deferred_count = true, alignment = 0, gated = false, element = "TerrainBufferRow48", count = "buffer_count", count_width = 2 }
+materials = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3899600, deferred_count = true, alignment = 0, gated = false, element = "TerrainMaterialSlot", count = "group_count", count_width = 4 }
+groups = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x3899600, deferred_count = true, alignment = 0, gated = false, stride = 42, count = "group_count", count_width = 4 }
+
+[struct.Terrain896Cod25]
+size = 896
+child_stream = 15
+read_order = ["chunks", "descriptors", "parts", "values", "rows", "tail", "materials", "material_records", "material_words", "volumetric", "volumetric_records", "volumetric_words", "images", "point_table", "samples", "auxiliary_rows", "last_rows", "image_a", "image_b"]
+[struct.Terrain896Cod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+chunks = { at = 24, record = "TerrainChunks896", encoding = "embedded record", action = "embedded", rva = 0x38997e0 }
+descriptors = { at = 440, record = "TerrainDescriptors42", encoding = "embedded record", action = "embedded", rva = 0x3899600 }
+part_count = { at = 476, width = 4, encoding = "u32 LE" }
+parts = { at = 480, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, element = "TerrainPart48", count = "part_count", count_width = 4 }
+value_count = { at = 496, width = 4, encoding = "u32 LE" }
+values = { at = 488, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 2, count = "value_count", count_width = 4 }
+row_count = { at = 500, width = 4, encoding = "u32 LE" }
+rows = { at = 504, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 32, count = "row_count", count_width = 4 }
+tail = { at = 520, record = "TerrainTailDescriptors", encoding = "embedded record", action = "embedded", rva = 0x1ed63f0 }
+material_count = { at = 536, width = 4, encoding = "u32 LE" }
+materials = { at = 544, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = true, element = "TerrainMaterialSlot", count = "material_count", count_width = 4 }
+material_records = { at = 552, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 1, count_terms = ["material_count", 80], count_product_width = 4, wrap_count_product = true, count_requires_slot = true, stream = 3 }
+material_words = { at = 560, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 4, count = "material_count", count_width = 4, stream = 3 }
+volumetric_count = { at = 568, width = 4, encoding = "u32 LE" }
+volumetric = { at = 576, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = true, element = "TerrainVolumetricSlot", count = "volumetric_count", count_width = 4 }
+volumetric_records = { at = 584, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 1, count_terms = ["volumetric_count", 8], count_product_width = 4, wrap_count_product = true, count_requires_slot = true, stream = 3 }
+volumetric_words = { at = 592, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 4, count = "volumetric_count", count_width = 4, stream = 3 }
+image_count = { at = 664, width = 4, encoding = "u32 LE" }
+images = { at = 672, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = true, element = "TerrainImageSlot", count = "image_count", count_width = 4 }
+point_table = { at = 680, record = "TerrainPointTable", encoding = "embedded record", action = "embedded", rva = 0x1ed3370 }
+sample_count = { at = 704, width = 8, encoding = "u64 LE" }
+samples = { at = 712, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, element = "TerrainSampleRow", count = "sample_count", count_width = 8 }
+auxiliary_count = { at = 720, width = 4, encoding = "u32 LE" }
+auxiliary_rows = { at = 728, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 32, count = "auxiliary_count", count_width = 4 }
+last_count = { at = 840, width = 4, encoding = "u32 LE" }
+last_rows = { at = 848, width = 8, encoding = "FastFile token", action = "array", rva = 0x389a420, deferred_count = true, alignment = 0, gated = false, stride = 28, count = "last_count", count_width = 4 }
+image_a = { at = 856, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x1dc1680 }
+image_b = { at = 888, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x1dc1680 }
+
 [struct.Terrain896]
 size = 896
 child_stream = 15
@@ -3878,9 +4103,11 @@ mask_count = { at = 28, width = 4, encoding = "u32 LE" }
 
 [root."60"]
 record = "AiType"
+build = { changelist = 29648188, record = "AiTypeCod25" }
 
 [root."61"]
 record = "CharacterAsset"
+build = { changelist = 29648188, record = "CharacterAsset" }
 alternatives = [{ wire = "character_root240", record = "CharacterAsset240" }]
 
 [root."78"]
@@ -3895,7 +4122,38 @@ record = "Dismemberment"
 
 [root."401"]
 record = "MetaBoneList"
+build = { changelist = 29648188, record = "MetaBoneListCod25" }
 alternatives = [{ wire = "metabone_selectors", record = "MetaBoneListCurrent" }]
+
+# cod25 29648188: 0x382e0d0, script at +0x100, no metabone table.
+[struct.AiTypeCod25]
+size = 376
+child_stream = 15
+read_order = ["asset_40", "asset_48", "asset_50", "impact_vfx", "effect_60", "effect_68", "dismemberment", "name_78", "script_100", "asset_80", "data_descriptor", "groups", "inline_group", "array_90", "script_groups", "asset_a0", "asset_a8", "shader_168", "shader_170"]
+[struct.AiTypeCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+asset_40 = { at = 64, width = 8, encoding = "asset token", action = "asset", kind = 194, rva = 0x382e0d0 }
+asset_48 = { at = 72, width = 8, encoding = "asset token", action = "asset", kind = 366, rva = 0x382e0d0 }
+asset_50 = { at = 80, width = 8, encoding = "asset token", action = "asset", kind = 199, rva = 0x382e0d0 }
+impact_vfx = { at = 88, width = 8, encoding = "asset token", action = "asset", kind = 197, rva = 0x382e0d0 }
+effect_60 = { at = 96, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x382e0d0 }
+effect_68 = { at = 104, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x382e0d0 }
+dismemberment = { at = 112, width = 8, encoding = "asset token", action = "asset", kind = 213, rva = 0x382e0d0 }
+name_78 = { at = 120, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x382e0d0 }
+script_100 = { at = 256, width = 4, encoding = "u32 LE", action = "script_string", rva = 0x382e0d0, retain_source = true, hexadecimal = true }
+asset_80 = { at = 128, width = 8, encoding = "asset token", action = "asset", kind = 124, rva = 0x382e0d0 }
+data_descriptor = { at = 176, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x382e0d0 }
+count_140 = { at = 320, width = 4, encoding = "i32 LE" }
+groups = { at = 136, width = 8, encoding = "FastFile token", action = "array", rva = 0x382e0d0, deferred_count = true, alignment = 0, gated = false, count = "count_140", count_width = 4, signed_count = true, sign_extend_count = true, element = "AiCharacterGroup" }
+inline_group = { at = 208, encoding = "embedded record", action = "embedded", record = "AiCharacterGroup", rva = 0x382e0d0 }
+count_144 = { at = 324, width = 4, encoding = "i32 LE" }
+array_90 = { at = 144, width = 8, encoding = "FastFile token", action = "array", rva = 0x382e0d0, deferred_count = true, alignment = 0, gated = false, count = "count_144", count_width = 4, signed_count = true, sign_extend_count = true, stride = 8 }
+count_148 = { at = 328, width = 4, encoding = "i32 LE" }
+script_groups = { at = 152, width = 8, encoding = "FastFile token", action = "array", rva = 0x382e0d0, deferred_count = true, alignment = 0, gated = false, count = "count_148", count_width = 4, signed_count = true, sign_extend_count = true, element = "AiScriptGroup" }
+asset_a0 = { at = 160, width = 8, encoding = "asset token", action = "asset", kind = 110, rva = 0x382e0d0 }
+asset_a8 = { at = 168, width = 8, encoding = "asset token", action = "asset", kind = 145, rva = 0x382e0d0 }
+shader_168 = { at = 360, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x382e0d0 }
+shader_170 = { at = 368, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x382e0d0 }
 
 [struct.AiType]
 size = 384
@@ -4148,6 +4406,14 @@ read_order = ["effect_28", "effect_30"]
 [struct.DismembermentVfxRow.fields]
 effect_28 = { at = 40, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
 effect_30 = { at = 48, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+# 0x386fae0
+[struct.MetaBoneListCod25]
+size = 8
+child_stream = 15
+read_order = []
+[struct.MetaBoneListCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
 
 [struct.MetaBoneList]
 size = 48
@@ -4409,6 +4675,7 @@ pool_choice = { base = "WeatherState440", record = "WeatherState440Mp", prefix =
 
 [root."258"]
 record = "WeatherMap"
+build = { changelist = 29648188, record = "WeatherMapCod25" }
 
 [struct.Weather168]
 size = 168
@@ -4495,6 +4762,31 @@ transmittance_r = { at = 12, width = 4, encoding = "f32 LE" }
 transmittance_g = { at = 16, width = 4, encoding = "f32 LE" }
 transmittance_b = { at = 20, width = 4, encoding = "f32 LE" }
 thickness = { at = 24, width = 4, encoding = "f32 LE" }
+
+# cod25 29648188: 0x38b9f00
+[struct.WeatherMapCod25]
+size = 216
+child_stream = 15
+constants = { author_enabled_value = 1 }
+read_order = ["asset_18", "states", "array_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "array_c0", "buffers"]
+[struct.WeatherMapCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE", hexadecimal = true }
+author_enabled = { at = 0x8, width = 1, encoding = "u8 LE" }
+asset_18 = { at = 0x18, width = 8, encoding = "asset token", kind = 276, rva = 0x38b9f00, action = "asset" }
+state_count = { at = 0xc, width = 4, encoding = "u32 LE" }
+states = { at = 0x20, width = 8, encoding = "FastFile token", deferred_count = true, alignment = 0, gated = false, rva = 0x38b9f00, count = "state_count", count_width = 4, element = "WeatherStateSlot", action = "array" }
+array_28 = { at = 0x28, width = 8, encoding = "FastFile token", deferred_count = true, alignment = 0, gated = false, rva = 0x38b9f00, count = "state_count", count_width = 4, stride = 4, action = "array" }
+asset_30 = { at = 0x30, width = 8, encoding = "asset token", kind = 281, rva = 0x38b9f00, action = "asset" }
+asset_38 = { at = 0x38, width = 8, encoding = "asset token", kind = 311, rva = 0x38b9f00, action = "asset" }
+asset_40 = { at = 0x40, width = 8, encoding = "asset token", kind = 295, rva = 0x38b9f00, action = "asset" }
+asset_48 = { at = 0x48, width = 8, encoding = "asset token", kind = 295, rva = 0x38b9f00, action = "asset" }
+asset_50 = { at = 0x50, width = 8, encoding = "asset token", kind = 295, rva = 0x38b9f00, action = "asset" }
+asset_58 = { at = 0x58, width = 8, encoding = "asset token", kind = 295, rva = 0x38b9f00, action = "asset" }
+asset_60 = { at = 0x60, width = 8, encoding = "asset token", kind = 392, rva = 0x38b9f00, action = "asset" }
+count_bc = { at = 0xbc, width = 1, encoding = "u8 LE" }
+array_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", deferred_count = true, alignment = 0, gated = false, rva = 0x38b9f00, count = "count_bc", count_width = 1, stride = 1, action = "array" }
+count_c8 = { at = 0xc8, width = 1, encoding = "u8 LE" }
+buffers = { at = 0xd0, width = 8, encoding = "FastFile token", deferred_count = true, alignment = 0, gated = false, rva = 0x38b9f00, count = "count_c8", count_width = 1, element = "GpuBufferDescriptor", action = "array" }
 
 [struct.WeatherMap]
 size = 224
@@ -4768,6 +5060,193 @@ read_order = ["world"]
 [struct.WorldShell.fields]
 registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
 world = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e421c0, element = "WorldB370", fixed_count = 1, deferred_count = true, alignment = 0, gated = false }
+
+[struct.WorldWeatherRowCod25]
+size = 216
+constants = { nearest_puddle_page = 0, spatial_puddle_page = 1, absent_image_index = 0xffff, absent_rain_group = 0xffff }
+read_order = ["weather_state", "weather_volume", "weather_image_data", "rows_28", "rows_30", "rows_38", "rows_40", "rows_48", "rows_50", "rows_60", "rows_70", "rows_80", "rows_88", "rows_90", "rows_a0", "stream_buffer", "rows_b8", "height_map", "cloud_0", "cloud_1"]
+[struct.WorldWeatherRowCod25.fields]
+count_20 = { at = 32, width = 2, encoding = "u16 LE" }
+count_22 = { at = 34, width = 2, encoding = "u16 LE" }
+count_58 = { at = 88, width = 4, encoding = "u32 LE" }
+count_68 = { at = 104, width = 4, encoding = "u32 LE" }
+count_78 = { at = 120, width = 2, encoding = "u16 LE" }
+count_9c = { at = 156, width = 2, encoding = "u16 LE" }
+count_b2 = { at = 178, width = 2, encoding = "u16 LE" }
+weather_state = { at = 8, width = 8, encoding = "asset token", action = "asset", rva = 0x3858610, kind = 257 }
+weather_volume = { at = 16, width = 8, encoding = "asset token", action = "asset", rva = 0x3858610, kind = 256 }
+weather_image_data = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherImageRow40", fixed_count = 1, deferred_count = true, alignment = 0, gated = false }
+rows_28 = { at = 40, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 64, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_30 = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherVolumeBounds", value_rows = true, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true, stream = 13 }
+rows_38 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 1, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_40 = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 16, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_48 = { at = 72, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherVolumeSlot8", count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_50 = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 2, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_60 = { at = 96, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherImageSlot16", count = "count_58", count_width = 4, deferred_count = true, alignment = 0, gated = true }
+rows_70 = { at = 112, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherImageSlot16", count = "count_68", count_width = 4, deferred_count = true, alignment = 0, gated = true }
+rows_80 = { at = 128, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 2, count = "count_20", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_88 = { at = 136, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherImageRow40", count = "count_78", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+rows_90 = { at = 144, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherVolumeSlot72", count = "count_22", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+rows_a0 = { at = 160, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "WorldWeatherDensitySlot", count = "count_9c", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+stream_buffer = { at = 168, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, element = "MapEntityBuffer", fixed_count = 1, deferred_count = true, alignment = 0, gated = false }
+rows_b8 = { at = 184, width = 8, encoding = "FastFile token", action = "array", rva = 0x3858610, stride = 44, count = "count_b2", count_width = 2, deferred_count = true, alignment = 0, gated = true }
+height_map = { at = 192, width = 8, encoding = "asset token", action = "asset", rva = 0x3858610, kind = 129 }
+cloud_0 = { at = 200, width = 8, encoding = "asset token", action = "asset", rva = 0x3858610, kind = 140 }
+cloud_1 = { at = 208, width = 8, encoding = "asset token", action = "asset", rva = 0x3858610, kind = 140 }
+
+[struct.WorldWeatherCoreCod25]
+size = 64
+constants = { global_wind_scene = 1 }
+read_order = ["weather_map", "weather_rows", "light_states", "sparse"]
+[struct.WorldWeatherCoreCod25.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+light_state_count = { at = 24, width = 1, encoding = "u8" }
+sparse_active = { at = 56, width = 1, encoding = "u8" }
+global_wind_active = { at = 57, width = 1, encoding = "u8" }
+weather_map = { at = 0, width = 8, encoding = "asset token", action = "asset", rva = 0x385df50, kind = 258 }
+weather_rows = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x385df50, element = "WorldWeatherRowCod25", count = "row_count", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+light_states = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x385df50, element = "WorldWeatherLightSlot", count = "light_state_count", count_width = 1, deferred_count = true, alignment = 0, gated = true }
+sparse = { at = 40, encoding = "inline structure", action = "embedded", record = "WorldWeatherSparseLegacy", rva = 0x385df50 }
+
+[struct.WorldWeatherHeaderCod25]
+size = 1728
+read_order = ["images_020", "images_060", "images_0a0", "images_0e0", "images_120", "images_160", "images_1a0", "images_1e0", "images_220", "images_260", "images_2a0", "images_2e0", "images_320", "images_360", "images_3a0", "images_3e0", "images_420", "images_460", "images_4a0", "images_4e0", "images_520", "images_560", "images_5a0", "images_5e0", "images_620", "images_660", "core"]
+[struct.WorldWeatherHeaderCod25.fields]
+images_020 = { at = 32, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_060 = { at = 96, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_0a0 = { at = 160, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_0e0 = { at = 224, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_120 = { at = 288, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_160 = { at = 352, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_1a0 = { at = 416, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_1e0 = { at = 480, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_220 = { at = 544, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_260 = { at = 608, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_2a0 = { at = 672, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_2e0 = { at = 736, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_320 = { at = 800, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_360 = { at = 864, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_3a0 = { at = 928, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_3e0 = { at = 992, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_420 = { at = 1056, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_460 = { at = 1120, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_4a0 = { at = 1184, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_4e0 = { at = 1248, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_520 = { at = 1312, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_560 = { at = 1376, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_5a0 = { at = 1440, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_5e0 = { at = 1504, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_620 = { at = 1568, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+images_660 = { at = 1632, encoding = "inline structure", action = "embedded", record = "WorldImageSet4", rva = 0x385df50 }
+core = { at = 1664, encoding = "inline structure", action = "embedded", record = "WorldWeatherCoreCod25", rva = 0x385df50 }
+
+[struct.WorldTailCod25]
+size = 129880
+constants = { grid_x = 80, grid_y = 80, grid_z = 10, grid_start = 1408, cloud_mode_enabled = 0x10 }
+read_order = ["rows_0458", "rows_0468", "rows_0478", "rows_0488", "rows_0498", "rows_04a0", "image_4b0", "rows_04c0", "rows_04d0", "image_4d8", "image_4e0", "rows_04f0", "preset_rows", "rows_0510", "rows_0528", "rows_0530", "spatial_cells", "spatial_indices", "conditional_indices", "spatial_shapes", "spatial_auxiliaries", "preset_regions_0", "preset_regions_1", "preset_regions_2", "preset_regions_3", "rows_1f9d0", "rows_1f9d8", "rows_1f9e0", "text_0", "text_1", "lookups", "rows_1fb48"]
+[struct.WorldTailCod25.fields]
+mode_8_routes = { at = 0x340, width = 80, encoding = "u16[40] LE" }
+mode_8_count = { at = 0x3a0, width = 4, encoding = "u32 LE" }
+preset_flags = { at = 0x518, width = 2, encoding = "u16 LE" }
+grid_minimum = { at = 0x550, width = 12, encoding = "f32[3] LE" }
+grid_maximum = { at = 0x55c, width = 12, encoding = "f32[3] LE" }
+grid_origin = { at = 0x568, width = 12, encoding = "i32[3] LE" }
+grid_step = { at = 0x574, width = 12, encoding = "i32[3] LE" }
+count_0450 = { at = 1104, width = 4, encoding = "u32 LE" }
+count_0460 = { at = 1120, width = 4, encoding = "u32 LE" }
+count_0470 = { at = 1136, width = 4, encoding = "u32 LE" }
+count_0480 = { at = 1152, width = 4, encoding = "u32 LE" }
+count_0490 = { at = 1168, width = 4, encoding = "u32 LE" }
+count_04b8 = { at = 1208, width = 4, encoding = "u32 LE" }
+count_04e8 = { at = 1256, width = 4, encoding = "u32 LE" }
+count_04f8 = { at = 1272, width = 4, encoding = "u32 LE" }
+count_0508 = { at = 1288, width = 4, encoding = "u32 LE" }
+count_0521 = { at = 1313, width = 1, encoding = "u8" }
+count_1f982 = { at = 129410, width = 2, encoding = "u16 LE" }
+count_1f984 = { at = 129412, width = 4, encoding = "u32 LE" }
+count_053c = { at = 1340, width = 2, encoding = "u16 LE" }
+count_0540 = { at = 1344, width = 4, encoding = "u32 LE" }
+count_0544 = { at = 1348, width = 4, encoding = "u32 LE" }
+count_0538 = { at = 1336, width = 2, encoding = "u16 LE" }
+count_053a = { at = 1338, width = 2, encoding = "u16 LE" }
+count_053e = { at = 1342, width = 2, encoding = "u16 LE" }
+count_0548 = { at = 1352, width = 4, encoding = "u32 LE" }
+rows_0458 = { at = 1112, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 16, count = "count_0450", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0468 = { at = 1128, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 2344, count = "count_0460", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0478 = { at = 1144, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 32, count = "count_0470", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0488 = { at = 1160, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 86620, count = "count_0480", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0498 = { at = 1176, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 220, count = "count_0490", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_04a0 = { at = 1184, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 208, count = "count_0490", count_width = 4, deferred_count = true, alignment = 0, gated = false, stream = 14 }
+image_4b0 = { at = 1200, width = 8, encoding = "asset token", action = "asset", rva = 0x3855570, kind = 14 }
+rows_04c0 = { at = 1216, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 656, count = "count_04b8", count_width = 4, deferred_count = true, alignment = 0, gated = false, stream = 14 }
+rows_04d0 = { at = 1232, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 180, count = "count_04b8", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+image_4d8 = { at = 1240, width = 8, encoding = "asset token", action = "asset", rva = 0x3855570, kind = 14 }
+image_4e0 = { at = 1248, width = 8, encoding = "asset token", action = "asset", rva = 0x3855570, kind = 14 }
+rows_04f0 = { at = 1264, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 252, count = "count_04e8", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+preset_rows = { at = 1280, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentPresetRow", value_rows = true, count = "count_04f8", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0510 = { at = 1296, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 132, count = "count_0508", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_0528 = { at = 1320, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 8, count = "count_0521", count_width = 1, deferred_count = true, alignment = 0, gated = true }
+rows_0530 = { at = 1328, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 1, count = "count_0521", count_width = 1, deferred_count = true, alignment = 0, gated = true }
+spatial_cells = { at = 129416, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentSpatialCell", value_rows = true, count = "count_1f982", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+spatial_indices = { at = 129424, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 2, count = "count_1f984", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+conditional_indices = { at = 129432, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 2, alignment = 1, gated = false, eager_count = true, count = "count_1f982", count_width = 2, count_when = { field = "count_053c", values = [0], invert = true } }
+spatial_shapes = { at = 129440, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentSpatialShape", value_rows = true, count = "count_0540", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+spatial_auxiliaries = { at = 129448, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentSpatialAuxiliary", value_rows = true, count = "count_0544", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+preset_regions_0 = { at = 129456, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentRegion", value_rows = true, count = "count_0538", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+preset_regions_1 = { at = 129464, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentRegion", value_rows = true, count = "count_053a", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+preset_regions_2 = { at = 129472, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentRegion", value_rows = true, count = "count_053c", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+preset_regions_3 = { at = 129480, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, element = "WorldEnvironmentRegion", value_rows = true, count = "count_053e", count_width = 2, deferred_count = true, alignment = 0, gated = false }
+rows_1f9d0 = { at = 129488, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 4, count = "count_0540", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+rows_1f9d8 = { at = 129496, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 4, count = "count_0548", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+count_054c = { at = 1356, width = 4, encoding = "u32 LE" }
+rows_1f9e0 = { at = 129504, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 4, count = "count_054c", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+text_0 = { at = 129512, width = 8, encoding = "CString token", action = "cstring", rva = 0x3855570 }
+text_1 = { at = 129520, width = 8, encoding = "CString token", action = "cstring", rva = 0x3855570 }
+lookups = { at = 129528, encoding = "inline array", action = "inline_array", record = "WorldTailLookup24", rva = 0x3855570, fixed_count = 14 }
+rows_1fb48 = { at = 129864, width = 8, encoding = "FastFile token", action = "array", rva = 0x3855570, stride = 96, count = "count_0540", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+
+[struct.WorldB370Cod25]
+size = 45936
+constants = { expanded = 0, compact = 0, current_mp = 0, has_material_slot = 0, rva = 0x38591b0 }
+read_order = ["name", "arrays_68", "draw_inputs", "draw", "light_records", "visibility_arrays", "environment", "reflection_probes", "environment_rows", "image_rows", "rows_20", "table_56", "occlusion", "table_32", "asset_369", "water_material", "water_base_image", "water_system", "lightmaps", "image_sets", "image", "table_40", "decals", "partitions", "words_16", "weather", "ground_deformation", "deformation_0", "deformation_1", "deformation_2", "deformation_3", "world_tail"]
+[struct.WorldB370Cod25.fields]
+name = { at = 8, width = 8, encoding = "CString token", rva = 0x38591b0, action = "cstring" }
+arrays_68 = { at = 104, encoding = "embedded record", record = "WorldArrays68", rva = 0x38591b0, action = "embedded" }
+light_record_count = { at = 23048, width = 4, encoding = "u32 LE" }
+light_records = { at = 23056, width = 8, encoding = "FastFile token", action = "array", count = "light_record_count", count_width = 4, alignment = 1, gated = false, deferred_count = true, element = "MapLightRecord", rva = 0x38591b0 }
+visibility_arrays = { at = 23120, encoding = "embedded record", record = "WorldVisibilityArrays", rva = 0x38591b0, action = "embedded" }
+environment = { at = 23216, width = 8, encoding = "FastFile token", deferred_count = true, alignment = 0, gated = false, rva = 0x38591b0, fixed_count = 1, element = "WorldEnvironment", action = "array" }
+draw_inputs = { at = 216, encoding = "embedded record", record = "WorldDrawInputs", rva = 0x38591b0, action = "embedded" }
+draw = { at = 600, encoding = "embedded record", record = "WorldDraw", rva = 0x38591b0, action = "embedded" }
+reflection_probes = { at = 23224, encoding = "inline structure", action = "embedded", record = "WorldProbeHeaderLegacy", rva = 0x38591b0 }
+water_base_image = { at = 25808, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x38591b0 }
+water_system = { at = 25816, width = 8, encoding = "asset token", action = "asset", kind = 142, rva = 0x38591b0 }
+partitions = { at = 27336, encoding = "inline structure", action = "embedded", record = "WorldPartitionsLegacy", rva = 0x38591b0 }
+water_material = { at = 25800, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x38591b0 }
+count_5b48 = { at = 23368, width = 4, encoding = "i32 LE" }
+count_5b5c = { at = 23388, width = 4, encoding = "i32 LE" }
+count_6430 = { at = 25648, width = 8, encoding = "u64 LE" }
+count_a9cc = { at = 43468, width = 4, encoding = "u32 LE" }
+environment_rows = { at = 23376, width = 8, encoding = "FastFile token", action = "array", rva = 0x38591b0, stride = 24, count = "count_5b48", count_width = 4, deferred_count = true, alignment = 0, gated = false, signed_count = true }
+image_rows = { at = 23400, width = 8, encoding = "FastFile token", action = "array", rva = 0x38591b0, element = "WorldImageRow96", count = "count_5b5c", count_width = 4, deferred_count = true, alignment = 0, gated = false, signed_count = true }
+rows_20 = { at = 25656, width = 8, encoding = "FastFile token", action = "array", rva = 0x38591b0, stride = 32, count = "count_6430", count_width = 8, deferred_count = true, alignment = 0, gated = false }
+table_56 = { at = 25664, encoding = "inline structure", action = "embedded", record = "WorldTable56", rva = 0x38591b0 }
+occlusion = { at = 25720, encoding = "inline structure", action = "embedded", record = "WorldOcclusion32", rva = 0x38591b0 }
+table_32 = { at = 25752, encoding = "inline structure", action = "embedded", record = "WorldTable32", rva = 0x38591b0 }
+asset_369 = { at = 25784, width = 8, encoding = "asset token", action = "asset", rva = 0x38591b0, kind = 369 }
+lightmaps = { at = 25824, encoding = "inline structure", action = "embedded", record = "WorldLightmapTable", rva = 0x38591b0 }
+image_sets = { at = 25896, encoding = "inline structure", action = "embedded", record = "WorldImageSetsDefault", rva = 0x38591b0 }
+image = { at = 25912, width = 8, encoding = "asset token", action = "asset", rva = 0x38591b0, kind = 14 }
+table_40 = { at = 25944, encoding = "inline structure", action = "embedded", record = "WorldTable40", rva = 0x38591b0 }
+decals = { at = 25984, encoding = "inline structure", action = "embedded", record = "WorldDecalTable", rva = 0x38591b0 }
+words_16 = { at = 43472, width = 8, encoding = "FastFile token", action = "array", rva = 0x38591b0, element = "WorldWords16", count = "count_a9cc", count_width = 4, deferred_count = true, alignment = 0, gated = false }
+weather = { at = 43536, encoding = "inline structure", action = "embedded", record = "WorldWeatherHeaderCod25", rva = 0x38591b0 }
+ground_deformation = { at = 45264, width = 8, encoding = "asset token", action = "asset", rva = 0x38591b0, kind = 270 }
+deformation_0 = { at = 45272, encoding = "inline structure", action = "embedded", record = "WorldDeformationTables", rva = 0x38591b0 }
+deformation_1 = { at = 45432, encoding = "inline structure", action = "embedded", record = "WorldDeformationTables", rva = 0x38591b0 }
+deformation_2 = { at = 45592, encoding = "inline structure", action = "embedded", record = "WorldDeformationTables", rva = 0x38591b0 }
+deformation_3 = { at = 45752, encoding = "inline structure", action = "embedded", record = "WorldDeformationTables", rva = 0x38591b0 }
+world_tail = { at = 45912, width = 8, encoding = "FastFile token", action = "array", rva = 0x38591b0, element = "WorldTailCod25", fixed_count = 1, deferred_count = true, alignment = 0, gated = true }
 
 [struct.WorldB370]
 size = 45936
@@ -5464,6 +5943,7 @@ probe_coefficients = { at = 0, width = 58, encoding = "binary16[29] LE" }
 # FF25 WeatherLayer source variants and preflighted image routes.
 [root."372"]
 record = "WeatherLayer1176"
+build = { changelist = 29648188, record = "WeatherLayerCod25" }
 alternatives = [{ wire = "weatherlayer_root1448", record = "WeatherLayer1448" }, { wire = "environment_tail", record = "WeatherLayer1256" }]
 
 [struct.WeatherLayerCommon]
@@ -5492,6 +5972,25 @@ colour_reflectance = { at = 0, width = 8, encoding = "asset token", kind = 14, r
 normal_surface = { at = 8, width = 8, encoding = "asset token", kind = 14, rva = 0x1dc1680, action = "asset" }
 coverage = { at = 16, width = 8, encoding = "asset token", kind = 14, rva = 0x1dc1680, action = "asset" }
 emission = { at = 24, width = 8, encoding = "asset token", kind = 14, rva = 0x1dc1680, action = "asset" }
+
+[struct.WeatherLayerImagesCod25]
+size = 96
+read_order = ["colour_reflectance", "normal_surface", "coverage", "emission"]
+[struct.WeatherLayerImagesCod25.fields]
+colour_reflectance = { at = 0, width = 8, encoding = "asset token", kind = 14, rva = 0x38b98f0, action = "asset" }
+normal_surface = { at = 8, width = 8, encoding = "asset token", kind = 14, rva = 0x38b98f0, action = "asset" }
+coverage = { at = 16, width = 8, encoding = "asset token", kind = 14, rva = 0x38b98f0, action = "asset" }
+emission = { at = 24, width = 8, encoding = "asset token", kind = 14, rva = 0x38b98f0, action = "asset" }
+
+[struct.WeatherLayerCod25]
+size = 1240
+child_stream = 15
+constants = { surface_supported = 0, author_enabled = 1, channel_flag_mask = 1, classified_group = 5 }
+read_order = ["common", "groups"]
+[struct.WeatherLayerCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+common = { at = 16, encoding = "embedded record", record = "WeatherLayerCommon", rva = 0x38b98f0, action = "embedded" }
+groups = { at = 72, encoding = "embedded records", record = "WeatherLayerImagesCod25", fixed_count = 8, rva = 0x38b98f0, action = "inline_array" }
 
 [struct.WeatherLayer1176]
 size = 1176
@@ -5847,6 +6346,45 @@ registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
 
 [root."29"]
 record = "ComMap"
+build = { changelist = 29648188, record = "ComMapCod25" }
+
+# cod25 29648188: 0x3842a90 reads 0x1f0 bytes and ends after words.
+[struct.ComMapCod25]
+size = 16
+child_stream = 15
+read_order = ["body"]
+[struct.ComMapCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+body = { at = 8, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842f80, element = "ComMapBody496", fixed_count = 1 }
+
+[struct.ComMapBody496]
+size = 496
+read_order = ["buffer", "buffer_tables", "light_records_0", "light_extensions", "group_tables", "light_records_1", "light_record_ids", "bitset", "indices", "text", "wide_tables", "tables_158", "tables_170", "light_indices", "strings", "words"]
+[struct.ComMapBody496.constants]
+select_authored_layout = 0
+[struct.ComMapBody496.fields]
+light_record_count = { at = 92, width = 4, encoding = "u32 LE" }
+bit_count = { at = 88, width = 4, encoding = "u32 LE" }
+indices_count = { at = 280, width = 4, encoding = "u32 LE" }
+light_indices_count = { at = 392, width = 4, encoding = "u32 LE" }
+strings_count = { at = 412, width = 4, encoding = "u32 LE" }
+words_count = { at = 472, width = 4, encoding = "u32 LE" }
+buffer = { at = 32, encoding = "inline structure", action = "embedded", record = "StreamBufferDescriptor", rva = 0x3842a90 }
+buffer_tables = { at = 48, encoding = "inline structure", action = "embedded", record = "ComMapBufferTables", rva = 0x3842a90 }
+light_records_0 = { at = 96, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, element = "MapLightRecord", count = "light_record_count", count_width = 4 }
+light_extensions = { at = 104, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, element = "ComMapLightExtensionRow", count = "light_record_count", count_width = 4 }
+group_tables = { at = 112, encoding = "inline structure", action = "embedded", record = "ComMapGroupTables", rva = 0x3842a90 }
+light_records_1 = { at = 224, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, element = "MapLightRecord", count = "light_record_count", count_width = 4 }
+light_record_ids = { at = 232, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, element = "ComMapLightId", count = "light_record_count", count_width = 4, value_rows = true }
+bitset = { at = 256, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, extent_after_reference = true, value_rows = true, rva = 0x3842a90, element = "ComMapByte", count_terms = ["bit_count"], count_product_width = 4, wrap_count_product = true, count_bias = 31, count_divisor = 32, count_post_scale = 8 }
+indices = { at = 288, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, stride = 2, count = "indices_count", count_width = 4 }
+text = { at = 304, width = 8, encoding = "CString token", action = "cstring", rva = 0x3842a90 }
+wide_tables = { at = 312, encoding = "inline structure", action = "embedded", record = "ComMapWideTables", rva = 0x3842a90 }
+tables_158 = { at = 344, encoding = "inline structure", action = "embedded", record = "ComMapUIntTables", rva = 0x3842a90 }
+tables_170 = { at = 368, encoding = "inline structure", action = "embedded", record = "ComMapUIntTables", rva = 0x3842a90 }
+light_indices = { at = 400, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, stride = 2, count = "light_indices_count", count_width = 4 }
+strings = { at = 416, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, element = "ComMapStringRow", count = "strings_count", count_width = 4 }
+words = { at = 480, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, deferred_count = true, rva = 0x3842a90, stride = 4, count = "words_count", count_width = 4 }
 
 [struct.ComMap]
 size = 16
@@ -6696,6 +7234,64 @@ rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva
 
 [root."36"]
 record = "MapFxObjects"
+build = { changelist = 29648188, record = "MapFxObjectsCod25" }
+
+# cod25 29648188: 0x3869f40
+[struct.MapFxResourceCod25]
+size = 432
+read_order = ["resource"]
+[struct.MapFxResourceCod25.fields]
+resource = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 329, rva = 0x38b6230 }
+
+[struct.MapFxTablesCod25]
+size = 272
+read_order = ["rows_08", "rows_10", "rows_20", "rows_30", "rows_40", "rows_50", "rows_60", "rows_70", "rows_78", "rows_88", "rows_90", "rows_a0", "rows_b0", "rows_b8", "rows_c8", "rows_d0", "rows_e0", "rows_f8", "rows_100"]
+[struct.MapFxTablesCod25.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+count_80 = { at = 0x80, width = 4, encoding = "u32 LE" }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+count_f0 = { at = 0xf0, width = 4, encoding = "u32 LE" }
+count_108 = { at = 0x108, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxObject72", count = "count_00", count_width = 4 }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxBuffer", fixed_count = 1 }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, stride = 4, count = "count_18", count_width = 4 }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxObject64", count = "count_28", count_width = 4 }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dffeb0, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxMaterial56", count = "count_38", count_width = 4 }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00350, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxMaterial48", count = "count_48", count_width = 4 }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00f40, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxMaterial64", count = "count_58", count_width = 4 }
+rows_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00150, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxMaterial464", count = "count_68", count_width = 4 }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxBuffer", fixed_count = 1 }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxObjectTail64", count = "count_80", count_width = 4 }
+rows_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxBuffer", fixed_count = 1 }
+rows_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxRemap36", count = "count_98", count_width = 4 }
+rows_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, stride = 40, count = "count_a8", count_width = 4 }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxBuffer", fixed_count = 1 }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxResourceCod25", count = "count_c0", count_width = 4 }
+rows_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxBufferFinal", fixed_count = 1 }
+rows_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, stride = 2, count = "count_d8", count_width = 4 }
+rows_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, stride = 28, count = "count_f0", count_width = 4 }
+rows_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x383fe90, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxModelRows", count = "count_108", count_width = 4 }
+
+[struct.MapFxObjectsCod25]
+size = 344
+child_stream = 15
+read_order = ["tables", "script_table", "script_rows", "final_script_table"]
+[struct.MapFxObjectsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+script_count = { at = 0x130, width = 4, encoding = "u32 LE" }
+tables = { at = 0x10, encoding = "embedded record", action = "embedded", record = "MapFxTablesCod25", rva = 0x3869f40 }
+script_table = { at = 0x120, encoding = "embedded record", action = "embedded", record = "MapFxScriptTable12", rva = 0x3869f40 }
+script_rows = { at = 0x138, width = 8, encoding = "FastFile token", action = "array", rva = 0x3869f40, extent_before_reference = true, defer_extent_check = true, alignment = 1, gated = false, element = "MapFxRemap4", count = "script_count", count_width = 4 }
+final_script_table = { at = 0x140, encoding = "embedded record", action = "embedded", record = "MapFxScriptTable40", rva = 0x3869f40 }
 
 [struct.MapFxObjects]
 size = 384
@@ -6800,6 +7396,45 @@ words = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rv
 
 [root."32"]
 record = "AiPaths"
+build = { changelist = 29648188, record = "AiPathsCod25" }
+
+# cod25 29648188: 0x387b853 and 0x387b8e8 use a 176-byte stride.
+[struct.AiPathNodeCod25]
+size = 176
+read_order = ["script_04", "script_08", "script_0c", "script_10", "script_14", "script_18", "script_38", "rows"]
+[struct.AiPathNodeCod25.fields]
+row_count = { at = 0x58, width = 2, encoding = "u16 LE" }
+script_04 = { at = 0x4, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_08 = { at = 0x8, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_0c = { at = 0xc, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_10 = { at = 0x10, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_14 = { at = 0x14, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_18 = { at = 0x18, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+script_38 = { at = 0x38, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3ad4fe0 }
+rows = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x38c9d40, alignment = 1, deferred_count = true, gated = false, stride = 12, count = "row_count", count_width = 2 }
+
+[struct.AiPathsCod25]
+size = 176
+child_stream = 15
+read_order = ["rows_10", "rows_20", "rows_40", "rows_50", "rows_60", "rows_68", "rows_78", "rows_90", "rows_a0"]
+[struct.AiPathsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+count_70 = { at = 0x70, width = 4, encoding = "i32 LE" }
+count_98 = { at = 0x98, width = 4, encoding = "i32 LE" }
+count_a8 = { at = 0xa8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathNodeCod25", count = "count_08", count_width = 4 }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathNodeCod25", count = "count_18", count_width = 4 }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathScriptPair", count = "count_48", count_width = 4 }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathWords", count = "count_58", count_width = 4 }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathTreeNode", fixed_count = 1 }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathTreeNode", fixed_count = 1 }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathTreeLink", count = "count_70", count_width = 4, signed_count = true, sign_extend_count = true }
+rows_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, stride = 4, count = "count_98", count_width = 4, signed_count = true, sign_extend_count = true }
+rows_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x387b780, alignment = 1, deferred_count = true, gated = false, element = "AiPathWordGroup", count = "count_a8", count_width = 4, signed_count = true, sign_extend_count = true }
 
 [struct.AiPaths]
 size = 176
@@ -7041,6 +7676,33 @@ cells = { at = 0, encoding = "inline array", action = "inline_array", record = "
 
 [root."28"]
 record = "CollisionMap"
+build = { changelist = 29648188, record = "CollisionMapCod25" }
+
+# cod25 29648188: 0x38c9560
+[struct.CollisionMapCod25]
+size = 8712
+child_stream = 15
+read_order = ["map_entities", "collision_objects", "bytes", "rows_20", "fixed_block", "groups", "text_30", "text_38", "weather_map", "light_states", "asset_58", "weather_depth_grid"]
+[struct.CollisionMapCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+environment_count = { at = 0x21fd, width = 1, encoding = "u8 LE" }
+count_21fc = { at = 0x21fc, width = 1, encoding = "u8" }
+alternate_environment_count = { at = 0x21fe, width = 1, encoding = "u8" }
+alternate_selector_limit = { at = 0x21ff, width = 1, encoding = "u8" }
+map_entities = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 37, rva = 0x38c9560 }
+collision_objects = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, rva = 0x38c9560, element = "CollisionEnvironment", extent_after_reference = true, count_sum = ["environment_count", "alternate_environment_count"] }
+bytes = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, rva = 0x38c9560, stride = 1, deferred_count = true, count = "count_d8", count_width = 4 }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, rva = 0x38c9560, stride = 16, deferred_count = true, count = "count_21fc", count_width = 1 }
+fixed_block = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = true, rva = 0x38c9560, stride = 8216, deferred_count = true, fixed_count = 1 }
+groups = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = false, rva = 0x38c9560, element = "CollisionGroup", deferred_count = true, count = "count_68", count_width = 4 }
+text_30 = { at = 0x30, width = 8, encoding = "CString token", action = "cstring", rva = 0x38c9560 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x38c9560 }
+weather_map = { at = 0x40, width = 8, encoding = "asset token", action = "asset", kind = 258, rva = 0x38c9560 }
+light_states = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", alignment = 0, gated = false, rva = 0x38c9560, element = "CollisionLightState", deferred_count = true, count = "alternate_selector_limit", count_width = 1 }
+asset_58 = { at = 0x58, width = 8, encoding = "asset token", action = "asset", kind = 274, rva = 0x38c9560 }
+weather_depth_grid = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", alignment = 1, gated = true, rva = 0x38c9560, element = "CollisionWeatherDepthGrid", deferred_count = true, fixed_count = 1 }
 
 [struct.CollisionMap]
 size = 8736
@@ -7251,6 +7913,221 @@ foam_coverage_remap_width = { at = 804, width = 4, encoding = "f32 LE" }
 foam_projected_world_frequency = { at = 812, width = 4, encoding = "f32 LE" }
 waves = { at = 100, encoding = "inline array", action = "inline_array", record = "MapEntityWaterWave", rva = 0x1ed15a0, fixed_count = 5 }
 surface_layers = { at = 240, encoding = "inline array", action = "inline_array", record = "MapEntityWaterSurfaceLayer", rva = 0x1ed15a0, fixed_count = 4 }
+
+# cod25 29648188: 0x3868230
+[struct.MapEntityNested544Cod25]
+size = 544
+read_order = ["text_00", "text_18", "text_20", "rows_38", "rows_48", "rows_58", "rows_68", "rows_78", "rows_88", "rows_90", "rows_f8", "rows_108", "rows_110", "rows_180", "rows_190", "rows_198", "rows_1f0", "rows_200", "rows_208"]
+[struct.MapEntityNested544Cod25.fields]
+count_34 = { at = 52, width = 4, encoding = "u32 LE" }
+count_40 = { at = 64, width = 4, encoding = "u32 LE" }
+count_50 = { at = 80, width = 4, encoding = "u32 LE" }
+count_70 = { at = 112, width = 4, encoding = "u32 LE" }
+count_80 = { at = 128, width = 4, encoding = "u32 LE" }
+count_84 = { at = 132, width = 4, encoding = "u32 LE" }
+count_ec = { at = 236, width = 4, encoding = "u32 LE" }
+count_100 = { at = 256, width = 4, encoding = "u32 LE" }
+count_f0 = { at = 240, width = 4, encoding = "u32 LE" }
+count_174 = { at = 372, width = 4, encoding = "u32 LE" }
+count_188 = { at = 392, width = 4, encoding = "u32 LE" }
+count_178 = { at = 376, width = 4, encoding = "u32 LE" }
+count_1e4 = { at = 484, width = 4, encoding = "u32 LE" }
+count_1f8 = { at = 504, width = 4, encoding = "u32 LE" }
+count_1e8 = { at = 488, width = 4, encoding = "u32 LE" }
+text_00 = { at = 0, width = 8, encoding = "CString token", action = "cstring", rva = 0x38a8170 }
+text_18 = { at = 24, width = 8, encoding = "CString token", action = "cstring", rva = 0x38a8170 }
+text_20 = { at = 32, width = 8, encoding = "CString token", action = "cstring", rva = 0x38a8170 }
+rows_38 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_34", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_48 = { at = 72, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_40", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_58 = { at = 88, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_50", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_68 = { at = 104, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, element = "MapEntityRef104", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+rows_78 = { at = 120, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 64, count = "count_70", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_88 = { at = 136, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 12, count = "count_80", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_90 = { at = 144, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 2, count = "count_84", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_f8 = { at = 248, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_ec", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_108 = { at = 264, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 1, count = "count_100", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_110 = { at = 272, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, element = "MapEntityGroup64", count = "count_f0", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_180 = { at = 384, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_174", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_190 = { at = 400, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 1, count = "count_188", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_198 = { at = 408, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, element = "MapEntityByteTableLegacy", count = "count_178", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_1f0 = { at = 496, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 4, count = "count_1e4", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_200 = { at = 512, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, stride = 1, count = "count_1f8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_208 = { at = 520, width = 8, encoding = "FastFile token", action = "array", rva = 0x38a8170, element = "MapEntityGroup96", count = "count_1e8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+
+[struct.MapEntityWaterProfile920Cod25]
+size = 920
+constants = { surface_texture_mask = 32, projected_foam_mask = 16, vertex_foam_mask = 256, foam_motion_mask = 4, foam_detail_mask = 64, foam_coverage_mask = 8, current_profile = 0 }
+read_order = ["waves", "surface_layers"]
+[struct.MapEntityWaterProfile920Cod25.fields]
+surface_flags = { at = 0, width = 4, encoding = "u32 LE" }
+wave_count = { at = 4, width = 4, encoding = "u32 LE" }
+surface_red = { at = 36, width = 4, encoding = "f32 LE" }
+surface_green = { at = 40, width = 4, encoding = "f32 LE" }
+surface_blue = { at = 44, width = 4, encoding = "f32 LE" }
+surface_alpha = { at = 48, width = 4, encoding = "f32 LE" }
+base_smoothness = { at = 52, width = 4, encoding = "f32 LE" }
+scattering_phase = { at = 56, width = 4, encoding = "f32 LE" }
+scatter_red = { at = 60, width = 4, encoding = "f32 LE" }
+scatter_green = { at = 64, width = 4, encoding = "f32 LE" }
+scatter_blue = { at = 68, width = 4, encoding = "f32 LE" }
+absorption_red = { at = 72, width = 4, encoding = "f32 LE" }
+absorption_green = { at = 76, width = 4, encoding = "f32 LE" }
+absorption_blue = { at = 80, width = 4, encoding = "f32 LE" }
+film_scale = { at = 84, width = 4, encoding = "f32 LE" }
+film_bias = { at = 88, width = 4, encoding = "f32 LE" }
+wave_response = { at = 96, width = 4, encoding = "f32 LE" }
+smoothness_depth_0 = { at = 484, width = 4, encoding = "f32 LE" }
+smoothness_depth_1 = { at = 488, width = 4, encoding = "f32 LE" }
+smoothness_depth_2 = { at = 492, width = 4, encoding = "f32 LE" }
+smoothness_depth_3 = { at = 496, width = 4, encoding = "f32 LE" }
+normal_world_frequency = { at = 504, width = 4, encoding = "f32 LE" }
+normal_uv_x = { at = 512, width = 4, encoding = "f32 LE" }
+normal_uv_y = { at = 516, width = 4, encoding = "f32 LE" }
+normal_velocity_scale = { at = 524, width = 4, encoding = "f32 LE" }
+normal_velocity_bias = { at = 528, width = 4, encoding = "f32 LE" }
+normal_speed_multiplier = { at = 532, width = 4, encoding = "f32 LE" }
+normal_cell_frequency = { at = 536, width = 4, encoding = "f32 LE" }
+normal_cell_uv_scale = { at = 540, width = 4, encoding = "f32 LE" }
+normal_flow_mip_floor = { at = 544, width = 4, encoding = "f32 LE" }
+foam_depth_scale = { at = 588, width = 4, encoding = "f32 LE" }
+foam_depth_bias = { at = 592, width = 4, encoding = "f32 LE" }
+foam_vertex_scale = { at = 596, width = 4, encoding = "f32 LE" }
+foam_vertex_bias = { at = 600, width = 4, encoding = "f32 LE" }
+foam_vertex_detail_scale = { at = 604, width = 4, encoding = "f32 LE" }
+foam_vertex_detail_bias = { at = 608, width = 4, encoding = "f32 LE" }
+foam_texture_scale = { at = 612, width = 4, encoding = "f32 LE" }
+foam_texture_bias = { at = 616, width = 4, encoding = "f32 LE" }
+foam_red = { at = 620, width = 4, encoding = "f32 LE" }
+foam_green = { at = 624, width = 4, encoding = "f32 LE" }
+foam_blue = { at = 628, width = 4, encoding = "f32 LE" }
+foam_alpha = { at = 632, width = 4, encoding = "f32 LE" }
+foam_vertex_width = { at = 636, width = 4, encoding = "f32 LE" }
+foam_color_row = { at = 640, width = 4, encoding = "f32 LE" }
+foam_detail_coverage = { at = 644, width = 4, encoding = "f32 LE" }
+foam_edge_width = { at = 648, width = 4, encoding = "f32 LE" }
+foam_edge_power = { at = 652, width = 4, encoding = "f32 LE" }
+foam_coordinate_offset_scale = { at = 700, width = 4, encoding = "f32 LE" }
+foam_direction_strength = { at = 704, width = 4, encoding = "f32 LE" }
+foam_mask_frequency = { at = 708, width = 4, encoding = "f32 LE" }
+foam_direction_frequency = { at = 720, width = 4, encoding = "f32 LE" }
+foam_phase_variation_frequency = { at = 728, width = 4, encoding = "f32 LE" }
+foam_tile_flow_mix = { at = 732, width = 4, encoding = "f32 LE" }
+foam_phase_speed = { at = 740, width = 4, encoding = "f32 LE" }
+foam_phase_period = { at = 744, width = 4, encoding = "f32 LE" }
+foam_phase_frequency = { at = 748, width = 4, encoding = "f32 LE" }
+foam_mask_scale = { at = 756, width = 4, encoding = "f32 LE" }
+foam_mask_bias = { at = 760, width = 4, encoding = "f32 LE" }
+foam_drive_scale = { at = 768, width = 4, encoding = "f32 LE" }
+foam_drive_bias = { at = 772, width = 4, encoding = "f32 LE" }
+foam_uv_x = { at = 776, width = 4, encoding = "f32 LE" }
+foam_uv_y = { at = 780, width = 4, encoding = "f32 LE" }
+film_world_frequency = { at = 792, width = 4, encoding = "f32 LE" }
+foam_coverage_remap_width = { at = 800, width = 4, encoding = "f32 LE" }
+foam_projected_world_frequency = { at = 808, width = 4, encoding = "f32 LE" }
+waves = { at = 100, encoding = "inline array", action = "inline_array", record = "MapEntityWaterWave", rva = 0x3868230, fixed_count = 5 }
+surface_layers = { at = 240, encoding = "inline array", action = "inline_array", record = "MapEntityWaterSurfaceLayer", rva = 0x3868230, fixed_count = 4 }
+
+[struct.MapEntityTables72Cod25]
+size = 16
+read_order = ["rows_08"]
+[struct.MapEntityTables72Cod25.fields]
+count_00 = { at = 0, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898930, element = "MapEntityRow72Cod25", count = "count_00", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+
+[struct.MapEntityRow72Cod25]
+size = 72
+read_order = ["script_04", "script_08", "script_0c", "rows_40"]
+[struct.MapEntityRow72Cod25.fields]
+count_34 = { at = 52, width = 4, encoding = "u32 LE" }
+script_04 = { at = 4, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3898930 }
+script_08 = { at = 8, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3898930 }
+script_0c = { at = 12, width = 4, encoding = "u32 LE", action = "script_string", retain_source_location = true, rva = 0x3898930 }
+rows_40 = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898930, element = "MapEntityScriptRow16", count = "count_34", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+
+[struct.MapEntitiesCod25]
+size = 2376
+child_stream = 15
+constants = { current_map = 0 }
+read_order = ["rows_18", "rows_30", "script_groups_72", "script_groups", "rows_60", "rows_70", "rows_78", "rows_88", "rows_90", "rows_98", "rows_a8", "feature_group_600", "rows_310", "feature_body", "feature_group_176", "materials", "script_table", "rows_580", "rows_590", "rows_5a0", "rows_5b0", "rows_5c0", "rows_5d0", "rows_5e0", "rows_5f0", "rows_600", "rows_610", "rows_620", "rows_630", "rows_650", "local_winds", "water_visibility", "water_selectors", "water_profiles", "profile_rows_6b8", "rows_6c0", "combined_rows", "rows_6d0", "rows_6d8", "rows_6e0", "nested_544", "rows_908", "profile_rows_tail", "rows_918", "rows_920", "rows_940"]
+[struct.MapEntitiesCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+local_wind_count = { at = 1628, width = 4, encoding = "u32 LE" }
+water_profile_count = { at = 1640, width = 4, encoding = "u32 LE" }
+water_visibility_count = { at = 1644, width = 4, encoding = "u32 LE" }
+count_10 = { at = 16, width = 4, encoding = "u32 LE" }
+count_28 = { at = 40, width = 4, encoding = "u32 LE" }
+count_58 = { at = 88, width = 4, encoding = "u32 LE" }
+count_68 = { at = 104, width = 4, encoding = "u32 LE" }
+count_08 = { at = 8, width = 4, encoding = "u32 LE" }
+count_84 = { at = 132, width = 4, encoding = "u32 LE" }
+count_a0 = { at = 160, width = 4, encoding = "u32 LE" }
+count_308 = { at = 776, width = 4, encoding = "u32 LE" }
+count_578 = { at = 1400, width = 4, encoding = "u32 LE" }
+count_588 = { at = 1416, width = 4, encoding = "u32 LE" }
+count_598 = { at = 1432, width = 4, encoding = "u32 LE" }
+count_5a8 = { at = 1448, width = 4, encoding = "u32 LE" }
+count_5b8 = { at = 1464, width = 4, encoding = "u32 LE" }
+count_5c8 = { at = 1480, width = 4, encoding = "u32 LE" }
+count_5d8 = { at = 1496, width = 4, encoding = "u32 LE" }
+count_5e8 = { at = 1512, width = 4, encoding = "u32 LE" }
+count_5f8 = { at = 1528, width = 4, encoding = "u32 LE" }
+count_608 = { at = 1544, width = 4, encoding = "u32 LE" }
+count_618 = { at = 1560, width = 4, encoding = "u32 LE" }
+count_628 = { at = 1576, width = 4, encoding = "u32 LE" }
+count_690 = { at = 1680, width = 4, encoding = "u32 LE" }
+count_698 = { at = 1688, width = 4, encoding = "u32 LE" }
+count_694 = { at = 1684, width = 4, encoding = "u32 LE" }
+count_69c = { at = 1692, width = 4, encoding = "u32 LE" }
+count_680 = { at = 1664, width = 4, encoding = "u32 LE" }
+count_6a4 = { at = 1700, width = 4, encoding = "u32 LE" }
+count_6a8 = { at = 1704, width = 4, encoding = "u32 LE" }
+count_6ac = { at = 1708, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 32, count = "count_10", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_30 = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityRef28Body", count = "count_28", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+script_groups_72 = { at = 56, encoding = "inline structure", action = "embedded", record = "MapEntityTables72Cod25", rva = 0x3898930 }
+script_groups = { at = 72, encoding = "inline structure", action = "embedded", record = "MapEntityTables168", rva = 0x3868230 }
+rows_60 = { at = 96, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 1, count = "count_58", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_70 = { at = 112, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityRef38", count = "count_68", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_78 = { at = 120, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 8, count = "count_08", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_88 = { at = 136, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityRef131", count = "count_84", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_90 = { at = 144, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityBuffer", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+rows_98 = { at = 152, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityPair24", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+rows_a8 = { at = 168, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityModelScriptRow", count = "count_a0", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+feature_group_600 = { at = 176, encoding = "inline structure", action = "embedded", record = "MapEntityGroup600", rva = 0x3868230 }
+rows_310 = { at = 784, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityScriptRow8", count = "count_308", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+feature_body = { at = 792, encoding = "inline structure", action = "embedded", record = "MapEntityBody336", rva = 0x3868230 }
+feature_group_176 = { at = 1232, encoding = "inline structure", action = "embedded", record = "MapEntityGroup168Cod25", rva = 0x3868230 }
+materials = { at = 1128, encoding = "inline structure", action = "embedded", record = "MapEntityMaterialTables", rva = 0x3868230 }
+script_table = { at = 1208, encoding = "inline structure", action = "embedded", record = "MapEntityScriptTable", rva = 0x3868230 }
+rows_580 = { at = 1408, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntitySource96Legacy", count = "count_578", count_width = 4, deferred_count = true, alignment = 1, gated = true }
+rows_590 = { at = 1424, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityDecalTableLegacy", count = "count_588", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5a0 = { at = 1440, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 40, count = "count_598", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5b0 = { at = 1456, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 20, count = "count_5a8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5c0 = { at = 1472, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 8, count = "count_5b8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5d0 = { at = 1488, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 16, count = "count_5c8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5e0 = { at = 1504, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityNested544Cod25", count = "count_5d8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_5f0 = { at = 1520, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 4, count = "count_5e8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_600 = { at = 1536, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityRows24", count = "count_5f8", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_610 = { at = 1552, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityPackedRows", count = "count_608", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_620 = { at = 1568, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 8, count = "count_618", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_630 = { at = 1584, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityText36", count = "count_628", count_width = 4, deferred_count = true, alignment = 1, gated = true }
+rows_650 = { at = 1616, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityBuffer", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+local_winds = { at = 1632, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, gated = true, deferred_count = true, alignment = 1, element = "MapEntityWindReference", count = "local_wind_count", count_width = 4 }
+water_visibility = { at = 1648, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, gated = true, deferred_count = true, alignment = 1, element = "MapEntityWaterVisibilityReference", count = "water_visibility_count", count_width = 4 }
+water_selectors = { at = 1656, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, gated = true, deferred_count = true, alignment = 1, element = "MapEntityWaterVisibilitySelector", count = "water_profile_count", count_width = 4, value_rows = true }
+water_profiles = { at = 1712, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, gated = true, deferred_count = true, alignment = 1, element = "MapEntityWaterProfile920Cod25", count = "water_profile_count", count_width = 4, stream = 14, value_rows = true }
+profile_rows_6b8 = { at = 1720, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 8, count = "water_profile_count", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_6c0 = { at = 1728, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 16, count = "count_690", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+combined_rows = { at = 1736, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, alignment = 1, gated = false, extent_after_reference = true, element = "MapEntityWord16", value_rows = true, count_sum = ["count_698", "count_694"], count_product_width = 4, wrap_count_product = true }
+rows_6d0 = { at = 1744, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 2, count = "count_69c", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_6d8 = { at = 1752, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 24, count = "count_680", count_width = 4, deferred_count = true, alignment = 1, gated = true, stream = 14 }
+rows_6e0 = { at = 1760, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 36, count = "count_628", count_width = 4, deferred_count = true, alignment = 1, gated = true, stream = 14 }
+nested_544 = { at = 1768, encoding = "inline structure", action = "embedded", record = "MapEntityNested544Cod25", rva = 0x3868230 }
+rows_908 = { at = 2312, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 36, count = "count_6a4", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+profile_rows_tail = { at = 2320, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 28, count = "water_profile_count", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_918 = { at = 2328, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 16, count = "count_6a8", count_width = 4, deferred_count = true, alignment = 1, gated = false, stream = 3 }
+rows_920 = { at = 2336, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, stride = 2, count = "count_6ac", count_width = 4, deferred_count = true, alignment = 1, gated = false, stream = 3 }
+rows_940 = { at = 2368, width = 8, encoding = "FastFile token", action = "array", rva = 0x3868230, element = "MapEntityTail56", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
 
 [struct.MapEntities2376]
 size = 2376
@@ -8073,6 +8950,60 @@ rows_28 = { at = 40, width = 8, encoding = "FastFile token", action = "array", r
 
 [root."35"]
 record = "MapGameObjects"
+build = { changelist = 29648188, record = "MapGameObjectsCod25" }
+
+# cod25 29648188: 0x386a200 / 0x3898040
+[struct.MapEntityGroupText32Cod25]
+size = 32
+count_parent = "MapEntityGroup168Cod25"
+read_order = ["text", "bytes"]
+[struct.MapEntityGroupText32Cod25.fields]
+text = { at = 0, width = 8, encoding = "CString token", action = "cstring", rva = 0x38986a0 }
+bytes = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x38986a0, alignment = 1, gated = false, extent_after_reference = true, count_terms = [{ parent = "count_00" }], element = "TacByte", value_rows = true }
+
+[struct.MapEntityLinks72Cod25]
+size = 72
+count_parent = "MapEntityGroup168Cod25"
+read_order = ["rows_10", "rows_20", "rows_30", "rows_38"]
+[struct.MapEntityLinks72Cod25.fields]
+count_08 = { at = 8, width = 2, encoding = "u16 LE" }
+count_18 = { at = 24, width = 2, encoding = "u16 LE" }
+count_28 = { at = 40, width = 2, encoding = "u16 LE" }
+count_40 = { at = 64, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x38986a0, element = "MapEntityGroupLink56", count = "count_08", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+rows_20 = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x38986a0, stride = 2, count = "count_18", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+rows_30 = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x38986a0, element = "MapEntityGroupText32Cod25", count = "count_28", count_width = 2, deferred_count = true, alignment = 1, gated = false, keep_count_scope = true }
+rows_38 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x38986a0, element = "MapEntityIndices4", count = "count_40", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+
+[struct.MapEntityGroup168Cod25]
+size = 168
+read_order = ["rows_08", "rows_18", "rows_28", "rows_38", "rows_48", "rows_a0"]
+[struct.MapEntityGroup168Cod25.fields]
+count_00 = { at = 0, width = 1, encoding = "u8" }
+count_10 = { at = 16, width = 4, encoding = "u32 LE" }
+count_20 = { at = 32, width = 2, encoding = "u16 LE" }
+count_30 = { at = 48, width = 2, encoding = "u16 LE" }
+count_40 = { at = 64, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, stride = 64, count = "count_00", count_width = 1, deferred_count = true, alignment = 1, gated = false }
+rows_18 = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, stride = 20, count = "count_10", count_width = 4, deferred_count = true, alignment = 1, gated = false }
+rows_28 = { at = 40, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, element = "MapEntityGrouping16", count = "count_20", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+rows_38 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, element = "MapEntityLinks72Cod25", count = "count_30", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+rows_48 = { at = 72, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, stride = 4, count = "count_40", count_width = 2, deferred_count = true, alignment = 1, gated = false }
+rows_a0 = { at = 160, width = 8, encoding = "FastFile token", action = "array", rva = 0x3898040, element = "MapEntityIndices6", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+
+[struct.MapGameObjectsCod25]
+size = 144
+child_stream = 15
+read_order = ["object_data", "models", "feature_body", "group_38", "group_20", "material_tables", "script_table"]
+[struct.MapGameObjectsCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+object_data = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapGameObjectData96", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+models = { at = 64, encoding = "inline structure", action = "embedded", record = "MapGameObjectModelTable", rva = 0x386a200 }
+feature_body = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapEntityBody336", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+group_38 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapEntityGroup600", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+group_20 = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapEntityGroup168Cod25", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+material_tables = { at = 40, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapEntityMaterialTables", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
+script_table = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x386a200, element = "MapEntityScriptTable", fixed_count = 1, deferred_count = true, alignment = 1, gated = false }
 
 [struct.MapGameObjects]
 size = 144
@@ -8090,6 +9021,7 @@ script_table = { at = 48, width = 8, encoding = "FastFile token", action = "arra
 
 [root."37"]
 record = "MapEntities2376"
+build = { changelist = 29648188, record = "MapEntitiesCod25" }
 alternatives = [{ wire = "map_entities_root2424", record = "MapEntities2424" }]
 
 [struct.WorldProbeImageSlot]
@@ -8190,7 +9122,13 @@ read_order = ["rows"]
 [struct.WorldPartitionsExpanded.fields]
 rows = { at = 0, encoding = "inline array", action = "inline_array", record = "WorldPartitionSlotExpanded", rva = 0x1eb4bb0, fixed_count = 2016 }
 
+# 客户端地图名称批次及子集请求。cod25: 0x3ad804f, 0x3ad824f, 0x3a53a36..0x3a53ac3
+[map_sources]
+default = { plain_mask = 0x3c79ffc000, techsets_mask = 0x206000ffc, entities = 0x200000000, ai = 0x400 }
+cod25 = { changelist = 29648188, plain_mask = 0x78f3ffc000, techsets_mask = 0x40c000ffc, entities = 0x400000000, ai = 0x400000000 }
+
 [world_body]
+build = { changelist = 29648188, record = "WorldB370Cod25" }
 alternatives = [{ wire = "world_rootbeb0", record = "WorldBEB0" }, { wire = "world_rootc538", record = "WorldC538" }, { wire = "world_draw", also = ["world_compact_root"], record = "WorldC528" }, { wire = "world_draw", record = "WorldC530" }]
 
 [struct.WorldMaterialSlot]
@@ -10170,8 +11108,46 @@ rows_08 = { at = 8, width = 8, encoding = "FastFile token", action = "array", rv
 
 
 [root."42"]
+build = { changelist = 29648188, record = "WorldPartitionCod25" }
 record = "WorldPartition392"
 alternatives = [{ wire = "world_transient", record = "WorldPartition400" }]
+
+# cod25 CL 29648188 RVA 0x391a150: draw +0x18, shapes +0x60, 104-byte pairs +0x70.
+[struct.WorldPartitionCod25]
+size = 400
+child_stream = 15
+read_order = ["stream_block", "draw", "rows_50", "descriptors", "shape_sets", "buffer_sets", "cell_tables", "table_80", "probe_textures", "decals", "rows_b0", "wind_sets", "occlusion_tomes", "image", "table_f8", "table_148", "asset_381", "table_180"]
+[struct.WorldPartitionCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+partition_index = { at = 20, width = 4, encoding = "u32 LE" }
+stream_block = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, stream = 11, stride = 16, fixed_count = 1 }
+draw = { at = 24, encoding = "inline structure", action = "embedded", record = "WorldPartitionDraw", rva = 0x391a150 }
+rows_50 = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionIndexTable", fixed_count = 1 }
+descriptors = { at = 88, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionDescriptorsLegacy", wire_element = { wire = "world_transient_descriptors3872", record = "WorldPartitionDescriptorsExpanded", before_binding = true, require_slot = true, preferred_wire = "world_transient" }, fixed_count = 1 }
+shape_count = { at = 104, width = 4, encoding = "i32 LE" }
+shape_sets = { at = 96, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionShapeSlotCod25", fixed_count = 2 }
+pair_count = { at = 120, width = 4, encoding = "i32 LE" }
+buffer_sets = { at = 112, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, signed_count = true, element = "WorldPartitionBufferPair", count = "pair_count", count_width = 4 }
+cell_tables = { at = 128, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionCellTables", fixed_count = 1 }
+table_80 = { at = 136, encoding = "inline structure", action = "embedded", record = "WorldPartitionTable80", rva = 0x391a150 }
+probe_textures = { at = 168, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionProbeTextures", fixed_count = 1 }
+decals = { at = 176, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionDecals", fixed_count = 1 }
+rows_b0 = { at = 184, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionRows160", fixed_count = 1 }
+wind_sets = { at = 192, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionVolumeSets", fixed_count = 1 }
+umbra_count = { at = 200, width = 4, encoding = "u32 LE" }
+occlusion_tomes = { at = 240, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, eager_count = true, element = "WorldUmbraSlot", count = "umbra_count", count_width = 4 }
+image = { at = 248, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x391a150 }
+table_f8 = { at = 256, encoding = "inline structure", action = "embedded", record = "WorldPartitionTableF8", rva = 0x391a150 }
+table_148 = { at = 336, encoding = "inline structure", action = "embedded", record = "WorldPartitionTable148", rva = 0x391a150 }
+asset_381 = { at = 384, width = 8, encoding = "asset token", action = "asset", kind = 381, rva = 0x391a150 }
+table_180 = { at = 392, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, element = "WorldPartitionTable180", fixed_count = 1 }
+
+[struct.WorldPartitionShapeSlotCod25]
+size = 8
+count_parent = "WorldPartitionCod25"
+read_order = ["shapes"]
+[struct.WorldPartitionShapeSlotCod25.fields]
+shapes = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x391a150, alignment = 1, gated = false, extent_before_reference = true, signed_count = true, element = "WorldPartitionShape72", count_terms = [{ parent = "shape_count" }], count_product_width = 4, wrap_count_product = true, count_requires_slot = true }
 
 [struct.WorldPartition392]
 size = 392

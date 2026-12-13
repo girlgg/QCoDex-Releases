@@ -751,17 +751,21 @@ namespace qcodex::assets {
                 return false;
             }
             diagnostics::Failure discovery_failure;
+            asset::SourceCandidates discovered;
             const bool found = filter_types
-                ? provider->discover_types(installation, types, result.candidates, discovery_failure, cancel)
-                : provider->discover(installation, result.candidates, discovery_failure, cancel);
+                ? provider->discover_types(installation, types, discovered, discovery_failure, cancel)
+                : provider->discover(installation, discovered, discovery_failure, cancel);
             if (!found) {
                 if (discovery_failure.kind == diagnostics::FailureKind::cancelled) {
                     failure = std::move(discovery_failure);
                     return false;
                 }
-                result.candidates.clear();
-                result.failures.push_back({installation, std::move(discovery_failure)});
+                result.failures.push_back({installation, std::move(discovery_failure), {}});
             } else {
+                result.candidates = std::move(discovered.candidates);
+                for (auto &file : discovered.failures) {
+                    result.failures.push_back({installation, std::move(file.failure), std::move(file.path)});
+                }
                 result.completed_sources = 1;
             }
         } else {

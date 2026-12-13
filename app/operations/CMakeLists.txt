@@ -11,6 +11,7 @@ add_library(qcodex_application_operations STATIC
     src/materials/scan.cpp
     src/materials/model_scan.cpp
     src/names.cpp
+    src/names/recovery.cpp
     src/names/exchange.cpp
     src/render.cpp
     src/playback.cpp
@@ -25,7 +26,7 @@ add_library(qcodex_application_operations STATIC
 add_library(QCoDex::ApplicationOperations ALIAS qcodex_application_operations)
 target_include_directories(qcodex_application_operations PUBLIC include)
 target_link_libraries(qcodex_application_operations
-    PUBLIC QCoDex::Delegates QCoDex::DiagnosticContracts QCoDex::Serialization QCoDex::MeasurementSession QCoDex::RenderDoc QCoDex::Sources QCoDex::Assets QCoDex::Catalog QCoDex::Preview QCoDex::Export
+    PUBLIC QCoDex::NameRecovery QCoDex::Delegates QCoDex::DiagnosticContracts QCoDex::Serialization QCoDex::MeasurementSession QCoDex::RenderDoc QCoDex::Sources QCoDex::Assets QCoDex::Catalog QCoDex::Preview QCoDex::Export
         QCoDex::NameDictionary QCoDex::Sequences QCoDex::Composition QCoDex::CompositionContracts
     PRIVATE QCoDex::Jobs QCoDex::Io QCoDex::Animation QCoDex::Localization QCoDex::Diagnostics
         QCoDex::Materials QCoDex::Crypto QCoDex::Vulkan QCoDex::Render QCoDex::AssetReaders)

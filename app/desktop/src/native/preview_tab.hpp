@@ -54,7 +54,7 @@ namespace qcodex::desktop {
             std::shared_ptr<const source::SourceContext> = {},
             bool original_asset = false);
         ~PreviewTab();
-        void poll();
+        void poll(const preview::Service &, bool automatic_images);
         void draw(
             Inspection &, std::span<const std::unique_ptr<PreviewTab>>, const std::function<void()> &render_options);
         void set_language(const std::string &);
@@ -96,6 +96,8 @@ namespace qcodex::desktop {
         void end_notice();
         void set_progress(application::NotificationProgress);
         void poll_load_progress();
+        void poll_material_images(const preview::Service &, bool enabled);
+        void cancel_material_images();
         ui::ViewportFeedback load_feedback() const;
         void draw_details(Inspection &, std::span<const std::unique_ptr<PreviewTab>>);
         void draw_skeleton(const asset::SkeletonData &);
@@ -123,6 +125,9 @@ namespace qcodex::desktop {
         std::shared_ptr<const source::SourceContext> source_installation;
         std::unique_ptr<MaterialDetails> material_details;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> material_update;
+        jobs::Task<std::shared_ptr<const preview::RenderInput>> image_update;
+        std::shared_ptr<const preview::RenderInput> staged_images;
+        bool images_attempted = false;
         material::Values material_draft, material_overrides;
         diagnostics::Failure material_failure;
         bool material_width_set = false;

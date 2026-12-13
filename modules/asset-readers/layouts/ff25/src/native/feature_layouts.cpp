@@ -722,6 +722,9 @@ namespace qcodex::asset_readers::ff25::native {
                         (!selector && member(alternative, "value")) || !number(alternative, "rva", branch.rva) ||
                         !flag(alternative, "gated", branch.gated) ||
                         !flag(alternative, "select_after_binding", branch.select_after_binding) ||
+                        (member(alternative, "absent_changelist") &&
+                            (!selector || !number(alternative, "absent_changelist", branch.absent_changelist) ||
+                                !branch.absent_changelist)) ||
                         !flag(alternative, "extent_before_reference", branch.extent_before_reference) ||
                         (member(alternative, "probe_slot_rva") &&
                             (!number(alternative, "probe_slot_rva", branch.probe_slot_rva) ||
@@ -746,7 +749,11 @@ namespace qcodex::asset_readers::ff25::native {
                         for (const auto &choice : choices->get_array()) {
                             const auto found = wire_selector(member(choice, "wire"));
                             FeatureField::WireReference::Choice selected{};
-                            if (found == std::end(selectors) || !read_target(choice, selected.record) ||
+                            const bool by_build = member(choice, "changelist") != nullptr;
+                            if ((by_build &&
+                                    (member(choice, "wire") || member(choice, "also") ||
+                                        !number(choice, "changelist", selected.changelist) || !selected.changelist)) ||
+                                (!by_build && found == std::end(selectors)) || !read_target(choice, selected.record) ||
                                 (branch.select_after_binding && !selected.record) ||
                                 (member(choice, "root_kind") &&
                                     !number(choice, "root_kind", selected.root_kind.emplace())) ||
@@ -754,7 +761,9 @@ namespace qcodex::asset_readers::ff25::native {
                                     (branch.select_after_binding || !number(choice, "rva", selected.rva.emplace())))) {
                                 return bad();
                             }
-                            selected.wires.push_back(found->second);
+                            if (!by_build) {
+                                selected.wires.push_back(found->second);
+                            }
                             if (const auto *additional = member(choice, "also")) {
                                 if (!additional->is_array() || additional->get_array().empty()) {
                                     return bad();
@@ -1378,8 +1387,11 @@ namespace qcodex::asset_readers::ff25::native {
             const auto *models = &record;
             if (weapon.metadata) {
                 models = weapon.metadata->element;
-                if (weapon.metadata->action != FeatureAction::array || weapon.metadata->fixed_count != 1 || !models ||
-                    !sized(*models, "model_type", 1) || !sized(*models, "model_flags", 1)) {
+                if (weapon.metadata->action != FeatureAction::array || weapon.metadata->fixed_count != 1 || !models) {
+                    return false;
+                }
+                if ((models->wire.fields.contains("model_type") || models->wire.fields.contains("model_flags")) &&
+                    (!sized(*models, "model_type", 1) || !sized(*models, "model_flags", 1))) {
                     return false;
                 }
             }
@@ -1433,6 +1445,16 @@ namespace qcodex::asset_readers::ff25::native {
                     variants && (root.bounded_prefix || !wire_alternatives(*variants, record, root.alternatives))) {
                     failure = {code, std::format("Invalid FF25 feature variant for kind {}", kind)};
                     return false;
+                }
+                if (const auto *build = member(*definition, "build")) {
+                    const auto *selected = record(build);
+                    std::uint32_t changelist;
+                    if (!selected || !number(*build, "changelist", changelist) || !changelist) {
+                        failure = {code, std::format("Invalid FF25 build layout for kind {}", kind)};
+                        return false;
+                    }
+                    root.alternatives.insert(
+                        root.alternatives.begin(), FeatureRoot::Alternative{{}, selected, changelist});
                 }
                 if (const auto *choice = member(*definition, "pool_choice")) {
                     const auto *candidate = record(choice);
@@ -1701,8 +1723,20 @@ namespace qcodex::asset_readers::ff25::native {
         return root->child("grid");
     }
 
-    const FeatureRecord *FeatureLayouts::map_entities_for_extent(std::size_t size) const {
-        return root_for_extent(37, size);
+    const FeatureRecord *FeatureLayouts::root_for_source(
+        std::uint32_t kind, std::size_t size, std::uint32_t changelist) const {
+        const auto &root = roots.at(kind);
+        const auto *selected = root.fallback->wire.size == size ? root.fallback : nullptr;
+        for (const auto &variant : root.alternatives) {
+            if (variant.changelist) {
+                if (variant.changelist == changelist) {
+                    return variant.record->wire.size == size ? variant.record : nullptr;
+                }
+            } else if (variant.record->wire.size == size) {
+                selected = variant.record;
+            }
+        }
+        return selected;
     }
 
     bool read_feature_layouts(const std::filesystem::path &config,
@@ -2186,15 +2220,21 @@ namespace qcodex::asset_readers::ff25::native {
             return rva != slots->element->constants.end() && rva->second <= UINT32_MAX;
         };
         const auto &streaming = output.roots.at(76);
-        const auto &streaming_root = *streaming.fallback;
-        const auto *directory = streaming_root.child("directory");
-        const auto *synthetic = streaming_root.child("synthetic");
-        if (!streaming.alternatives.empty() || streaming_root.source_request || !fixed_record(directory) ||
-            !directory->wire_element || !directory->wire_element->use_bound_extent ||
-            !streaming_directory(*directory->element) || !streaming_directory(*directory->wire_element->record) ||
-            !fixed_record(synthetic) || !file_name(synthetic->element->child("names"), true) ||
-            !std::ranges::all_of(streaming_root.fields, [&](const auto &field) {
-            return field.action != FeatureAction::embedded || streaming_descriptor(*field.element);
+        const auto valid_streaming = [&](const FeatureRecord &streaming_root) {
+            const auto *directory = streaming_root.child("directory");
+            const auto *synthetic = streaming_root.child("synthetic");
+            return !streaming_root.source_request && fixed_record(directory) && directory->wire_element &&
+                directory->wire_element->use_bound_extent && streaming_directory(*directory->element) &&
+                streaming_directory(*directory->wire_element->record) && fixed_record(synthetic) &&
+                file_name(synthetic->element->child("names"), true) &&
+                std::ranges::all_of(streaming_root.fields, [&](const auto &field) {
+                return field.action != FeatureAction::embedded || streaming_descriptor(*field.element);
+            });
+        };
+        if (!valid_streaming(*streaming.fallback) ||
+            !std::ranges::all_of(streaming.alternatives, [&](const auto &variant) {
+            return variant.changelist && variant.record->wire.size == streaming.fallback->wire.size &&
+                valid_streaming(*variant.record);
         })) {
             failure = {code, "FF25 StreamingInfo requires compatible source, resource and name records"};
             return false;
@@ -2254,11 +2294,19 @@ namespace qcodex::asset_readers::ff25::native {
             const auto embedded = [](const FeatureField *field) {
                 return field && field->action == FeatureAction::embedded && field->element;
             };
-            if (!sized(terrain, "avt_enabled", 1) || !terrain.constants.contains("avt_enabled_value") ||
-                !terrain.constants.contains("missing_image_index") || !embedded(chunks) || !embedded(descriptors) ||
-                !counted_rows(images, 4) || images->element->fields.size() != 1 ||
-                images->element->fields.front().action != FeatureAction::asset ||
+            if (!embedded(chunks) || !embedded(descriptors) || !counted_rows(images, 4) ||
+                images->element->fields.size() != 1 || images->element->fields.front().action != FeatureAction::asset ||
                 images->element->fields.front().kind != 14) {
+                failure = {code, "FF25 terrain requires chunks, descriptors and image references"};
+                return false;
+            }
+            // 与默认紧凑根同尺寸的构建分支没有扩展 AVT 表。
+            if (variant.changelist && terrain_root.fallback && terrain.wire.size == terrain_root.fallback->wire.size &&
+                !terrain.wire.fields.contains("avt_enabled")) {
+                continue;
+            }
+            if (!sized(terrain, "avt_enabled", 1) || !terrain.constants.contains("avt_enabled_value") ||
+                !terrain.constants.contains("missing_image_index")) {
                 failure = {code, "FF25 terrain requires its configured expanded root for AVT"};
                 return false;
             }
@@ -2927,56 +2975,67 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {code, "FF25 World requires its wrapper and body slot"};
             return false;
         }
-        const auto &collision_root = *output.roots.at(28).fallback;
-        const auto *collision_env = collision_root.child("collision_objects");
-        const auto *collision_row = collision_env ? collision_env->element : nullptr;
-        const auto *collision_groups = collision_row ? collision_row->child("groups") : nullptr;
-        const auto *collision_planes =
-            collision_groups && collision_groups->element ? collision_groups->element->child("planes") : nullptr;
-        const auto *depth_field = collision_root.child("weather_depth_grid");
-        const auto *depth_grid = depth_field ? depth_field->element : nullptr;
-        const auto *depth_cells = depth_grid ? depth_grid->child("cells") : nullptr;
-        const auto *depth_entries =
-            depth_cells && depth_cells->element ? depth_cells->element->child("entries") : nullptr;
         const auto has_asset = [](const FeatureRecord *layout, std::string_view name, std::uint32_t kind) {
             const auto *field = layout ? layout->child(name) : nullptr;
             return field && field->action == FeatureAction::asset && field->kind == kind;
         };
-        if (!sized(collision_root, "environment_count", 2) ||
-            !sized(collision_root, "alternate_environment_count", 1) ||
-            !sized(collision_root, "alternate_selector_limit", 1) || !has_asset(&collision_root, "map_entities", 37) ||
-            !collision_env || collision_env->action != FeatureAction::array || !collision_env->sum_count_terms ||
-            collision_env->count_terms.size() != 2 ||
-            collision_env->count_terms[0].offset != collision_root.wire.at("environment_count") ||
-            collision_env->count_terms[0].width != 2 ||
-            collision_env->count_terms[1].offset != collision_root.wire.at("alternate_environment_count") ||
-            collision_env->count_terms[1].width != 1 || !collision_row || !sized(*collision_row, "light_selector", 2) ||
-            !sized(*collision_row, "sun_angle_degrees", 4) || !has_asset(collision_row, "time_lapse_sky", 161) ||
-            !has_asset(collision_row, "material_0", 10) || !has_asset(collision_row, "material_1", 10) ||
-            !collision_groups || !sized(*collision_row, "group_count", 2) || collision_groups->count_width != 2 ||
-            collision_groups->count_offset != collision_row->wire.at("group_count") || !collision_planes ||
-            !collision_planes->element || collision_planes->count_width != 4 ||
-            !std::ranges::all_of(
-                std::array{"minimum_x", "minimum_y", "minimum_z", "maximum_x", "maximum_y", "maximum_z"},
-                [&](const auto field) {
-            return sized(*collision_row, field, 4);
-        }) ||
-            !std::ranges::all_of(std::array{"x", "y", "z", "w"},
-                [&](const auto field) {
-            return sized(*collision_planes->element, field, 4);
-        }) ||
-            !depth_field || depth_field->action != FeatureAction::array || depth_field->fixed_count != 1 ||
-            !depth_cells || depth_cells->action != FeatureAction::inline_array ||
-            !depth_grid->constants.contains("grid_width") || !depth_grid->constants.contains("tile_extent") ||
-            !depth_grid->constants.contains("origin_distance") || !depth_grid->constants.at("tile_extent") ||
-            !depth_entries || depth_entries->count_width != 4 || !has_asset(depth_entries->element, "tile", 302)) {
-            failure = {code, "FF25 collision map requires its environment tables and weather depth grid"};
-            return false;
-        }
-        const auto grid_width = depth_grid->constants.at("grid_width");
-        if (!grid_width || grid_width > *depth_cells->fixed_count ||
-            grid_width * grid_width != *depth_cells->fixed_count) {
-            failure = {code, "FF25 collision map weather depth grid dimensions differ from the declared rows"};
+        const auto valid_collision = [&](const FeatureRecord &collision_root) {
+            const auto *collision_env = collision_root.child("collision_objects");
+            const auto *collision_row = collision_env ? collision_env->element : nullptr;
+            const auto *collision_groups = collision_row ? collision_row->child("groups") : nullptr;
+            const auto *collision_planes =
+                collision_groups && collision_groups->element ? collision_groups->element->child("planes") : nullptr;
+            const auto *depth_field = collision_root.child("weather_depth_grid");
+            const auto *depth_grid = depth_field ? depth_field->element : nullptr;
+            const auto *depth_cells = depth_grid ? depth_grid->child("cells") : nullptr;
+            const auto *depth_entries =
+                depth_cells && depth_cells->element ? depth_cells->element->child("entries") : nullptr;
+            if ((!sized(collision_root, "environment_count", 2) && !sized(collision_root, "environment_count", 1)) ||
+                !sized(collision_root, "alternate_environment_count", 1) ||
+                !sized(collision_root, "alternate_selector_limit", 1) ||
+                !has_asset(&collision_root, "map_entities", 37) || !collision_env ||
+                collision_env->action != FeatureAction::array || !collision_env->sum_count_terms ||
+                collision_env->count_terms.size() != 2 ||
+                collision_env->count_terms[0].offset != collision_root.wire.at("environment_count") ||
+                !sized(collision_root, "environment_count", collision_env->count_terms[0].width) ||
+                collision_env->count_terms[1].offset != collision_root.wire.at("alternate_environment_count") ||
+                collision_env->count_terms[1].width != 1 || !collision_row ||
+                !sized(*collision_row, "light_selector", 2) || !sized(*collision_row, "sun_angle_degrees", 4) ||
+                !has_asset(collision_row, "time_lapse_sky", 161) || !has_asset(collision_row, "material_0", 10) ||
+                !has_asset(collision_row, "material_1", 10) || !collision_groups ||
+                !sized(*collision_row, "group_count", 2) || collision_groups->count_width != 2 ||
+                collision_groups->count_offset != collision_row->wire.at("group_count") || !collision_planes ||
+                !collision_planes->element || collision_planes->count_width != 4 ||
+                !std::ranges::all_of(
+                    std::array{"minimum_x", "minimum_y", "minimum_z", "maximum_x", "maximum_y", "maximum_z"},
+                    [&](const auto field) {
+                return sized(*collision_row, field, 4);
+            }) ||
+                !std::ranges::all_of(std::array{"x", "y", "z", "w"},
+                    [&](const auto field) {
+                return sized(*collision_planes->element, field, 4);
+            }) ||
+                !depth_field || depth_field->action != FeatureAction::array || depth_field->fixed_count != 1 ||
+                !depth_cells || depth_cells->action != FeatureAction::inline_array ||
+                !depth_grid->constants.contains("grid_width") || !depth_grid->constants.contains("tile_extent") ||
+                !depth_grid->constants.contains("origin_distance") || !depth_grid->constants.at("tile_extent") ||
+                !depth_entries || depth_entries->count_width != 4 || !has_asset(depth_entries->element, "tile", 302)) {
+                failure = {code, "FF25 collision map requires its environment tables and weather depth grid"};
+                return false;
+            }
+            const auto grid_width = depth_grid->constants.at("grid_width");
+            if (!grid_width || grid_width > *depth_cells->fixed_count ||
+                grid_width * grid_width != *depth_cells->fixed_count) {
+                failure = {code, "FF25 collision map weather depth grid dimensions differ from the declared rows"};
+                return false;
+            }
+            return true;
+        };
+        const auto &collision = output.roots.at(28);
+        if (!valid_collision(*collision.fallback) ||
+            !std::ranges::all_of(collision.alternatives, [&](const auto &choice) {
+            return valid_collision(*choice.record);
+        })) {
             return false;
         }
         const auto valid_water_profile = [&](const FeatureRecord &layout) {
@@ -3082,12 +3141,13 @@ namespace qcodex::asset_readers::ff25::native {
         const auto *current_entities = record("MapEntities2424");
         const auto &entity_root = output.roots.at(37);
         if (!base_entities || !current_entities || base_entities->wire.size == current_entities->wire.size ||
-            entity_root.fallback != base_entities || entity_root.alternatives.size() != 1 ||
-            entity_root.alternatives.front().record != current_entities) {
-            failure = {code, "FF25 MapEnts requires two distinguishable source roots"};
+            entity_root.fallback != base_entities || entity_root.alternatives.size() != 2 ||
+            !entity_root.alternatives.front().changelist ||
+            entity_root.alternatives.back().record != current_entities) {
+            failure = {code, "FF25 MapEnts requires a build override and two distinct default extents"};
             return false;
         }
-        for (const auto *map : {base_entities, current_entities}) {
+        for (const auto *map : {base_entities, current_entities, entity_root.alternatives.front().record}) {
             const auto *visibility_refs = map->child("water_visibility");
             const auto *selectors = map->child("water_selectors");
             const auto *profiles = map->child("water_profiles");
@@ -3189,7 +3249,17 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {code, "FF25 ComMap and World require their declared native light rows and authored fields"};
             return false;
         }
-        for (const auto *body : {com_map_body->element, com_map_body->wire_element->record}) {
+        std::vector<const FeatureRecord *> map_bodies{com_map_body->element, com_map_body->wire_element->record};
+        for (const auto &variant : output.roots.at(29).alternatives) {
+            const auto *field = variant.record->child("body");
+            if (!variant.changelist || !field || field->action != FeatureAction::array || field->fixed_count != 1 ||
+                !field->element || field->wire_element) {
+                failure = {code, "FF25 ComMap build requires one fixed body layout"};
+                return false;
+            }
+            map_bodies.push_back(field->element);
+        }
+        for (const auto *body : map_bodies) {
             const auto *primary = body->child("light_records_0");
             const auto *secondary = body->child("light_records_1");
             const auto *ids = body->child("light_record_ids");
@@ -3583,7 +3653,31 @@ namespace qcodex::asset_readers::ff25::native {
                 has_entries("fixed_angles", rules.at("fixed_angle_index_mask"), 4 * sizeof(float)) &&
                 sized(*globals->element, "coefficients", 216);
         };
-        for (const auto name : {"WorldB370", "WorldBEB0", "WorldC528", "WorldC530", "WorldC538"}) {
+        const auto *sources = member(document, "map_sources");
+        const auto source_flags = [](const Value *table, MapSourceFlags &flags) {
+            return table && number(*table, "plain_mask", flags.plain_mask) && flags.plain_mask &&
+                number(*table, "techsets_mask", flags.techsets_mask) && flags.techsets_mask &&
+                number(*table, "entities", flags.entities) && flags.entities && number(*table, "ai", flags.ai) &&
+                flags.ai;
+        };
+        const auto *cod25_sources = sources ? member(*sources, "cod25") : nullptr;
+        if (!sources || !source_flags(member(*sources, "default"), output.default_sources) ||
+            !source_flags(cod25_sources, output.cod25_sources) ||
+            !number(*cod25_sources, "changelist", output.cod25_source_changelist) || !output.cod25_source_changelist) {
+            failure = {code, "FF25 map sources require verified name masks and subset request flags"};
+            return false;
+        }
+        const auto *body_rule = member(document, "world_body");
+        const auto *build = body_rule ? member(*body_rule, "build") : nullptr;
+        const auto *build_name = build ? member(*build, "record") : nullptr;
+        std::uint32_t build_id = 0;
+        if (!build_name || !build_name->is_string() || !number(*build, "changelist", build_id) || !build_id) {
+            failure = {code, "FF25 World requires a valid build selector"};
+            return false;
+        }
+        const auto *build_body = record(build_name->get_string());
+        for (const std::string_view name : std::array<std::string_view, 6>{
+                 "WorldB370", "WorldBEB0", "WorldC528", "WorldC530", "WorldC538", build_name->get_string()}) {
             const auto *world = record(name);
             if (!world || world->root || !world->constants.contains("rva") || !world->constants.contains("expanded") ||
                 !world->constants.contains("compact") || !world->constants.contains("current_mp") ||
@@ -3636,7 +3730,7 @@ namespace qcodex::asset_readers::ff25::native {
                 !has_asset(decal_materials->element, "material", 10) || !decal_masks ||
                 decal_masks->action != FeatureAction::array || decal_masks->count_width != 4 ||
                 !has_asset(decal_masks->element, "mask", 126) ||
-                !output.world_bodies.try_emplace(world->wire.size, world).second) {
+                (world != build_body && !output.world_bodies.try_emplace(world->wire.size, world).second)) {
                 failure = {code, std::format("Invalid FF25 World fields for {}", name)};
                 return false;
             }
@@ -3742,7 +3836,6 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {code, "FF25 spline packed fields differ from the declared segment and placement ranges"};
             return false;
         }
-        const auto *body_rule = member(document, "world_body");
         const auto *variants_rule = body_rule ? member(*body_rule, "alternatives") : nullptr;
         const auto *world_field = world_shell->child("world");
         const auto body_record = [&](const Value *choice) -> const FeatureRecord * {
@@ -3760,6 +3853,8 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {code, "FF25 World requires declared body selection and reference extent"};
             return false;
         }
+        output.world_body_alternatives.insert(
+            output.world_body_alternatives.begin(), FeatureRoot::Alternative{{}, build_body, build_id});
         const auto valid_partition_texture = [&](const FeatureRecord *texture) {
             if (!texture) {
                 return false;

@@ -492,7 +492,7 @@ namespace qcodex::asset_readers::ff25::native {
             operation_failure = layouts.animation_failure;
             return false;
         }
-        const auto &layout = layouts.animation;
+        const auto &layout = layouts.animation_for(owner->session->wire_body().source_changelist);
         if (bytes.size() != layout.root.size) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.xanim.animation_body_size_does_not_match_the_contract")};

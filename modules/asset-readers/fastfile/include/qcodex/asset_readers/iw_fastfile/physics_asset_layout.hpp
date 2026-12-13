@@ -57,6 +57,9 @@ namespace qcodex::asset_readers::iw_fastfile {
     /// @brief 各原生 Ragdoll 根、FF25 内嵌表及模型碰撞允许的已绑定根宽度。
     struct RagdollLayout {
         RecordLayout root, extended, descriptor;
+        /// @brief FF25 指定构建的独立根记录，按来源构建号选择。
+        RecordLayout cod25;
+        std::uint32_t build_changelist = 0;
         std::size_t bone_stride = 0, descriptor_stride = 0, compact_bound_size = 0;
     };
 

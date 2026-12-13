@@ -25,6 +25,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         const auto &world = *shell.child("world");
         const auto *layout = world.element;
         for (const auto &choice : profile.features.world_body_alternatives) {
+            if (choice.changelist && choice.changelist != c.input.source_changelist) {
+                continue;
+            }
             if (std::ranges::all_of(choice.wires, [&](const auto wire) {
                 return c.alternative(wire);
             })) {

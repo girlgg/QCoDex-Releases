@@ -50,6 +50,7 @@ namespace qcodex::cli {
         case Command::verify_name_imports:
         case Command::clear_name_imports:
         case Command::names_index:
+        case Command::names_recover:
         case Command::names_status:
             return run_names(services, request, output, errors, stop);
         case Command::playback:

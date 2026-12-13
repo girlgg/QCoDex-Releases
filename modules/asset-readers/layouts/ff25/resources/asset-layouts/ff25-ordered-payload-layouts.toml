@@ -3,6 +3,7 @@ schema_version = 1
 
 [root."164"]
 record = "Font"
+build = { changelist = 29648188, record = "FontCod25" }
 
 [struct.Font]
 size = 128
@@ -16,6 +17,20 @@ count_60 = { at = 0x60, width = 4, encoding = "i32 LE" }
 bytes_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1da80, alignment = 1, gated = true, count = "count_60", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
 count_78 = { at = 0x78, width = 4, encoding = "i32 LE" }
 bytes_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1da80, alignment = 1, gated = true, count = "count_78", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
+
+# cod25 CL 29648188, RVA 0x390b0e0
+[struct.FontCod25]
+size = 120
+child_stream = 15
+read_order = ["index", "bytes_48", "bytes_40"]
+[struct.FontCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_30 = { at = 0x30, width = 4, encoding = "i32 LE" }
+index = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x390b0e0, alignment = 1, gated = false, count = "count_30", count_width = 4, stride = 2, signed_count = true }
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+bytes_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x390b0e0, alignment = 1, gated = true, count = "count_58", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
+count_70 = { at = 0x70, width = 4, encoding = "i32 LE" }
+bytes_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x390b0e0, alignment = 1, gated = true, count = "count_70", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
 
 [root."80"]
 record = "Ttf"
@@ -296,6 +311,24 @@ rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array",
 
 [root."274"]
 record = "SndAcoustics"
+build = { changelist = 29648188, record = "SndAcousticsCod25" }
+
+# cod25 29648188: 0x388ec70, row reader 0x388eaa0
+[struct.SndAcousticsCod25]
+size = 256
+child_stream = 15
+read_order = ["rows", "asset_10", "payload_60", "payload_70", "payload_20", "payload_30", "payload_40", "payload_50"]
+[struct.SndAcousticsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_80 = { at = 0x80, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x388ec70, alignment = 1, gated = false, count = "count_80", count_width = 4, element = "SndAcousticsRow" }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 274, rva = 0x388ec70 }
+payload_60 = { at = 0x60, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
+payload_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
+payload_20 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
+payload_30 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
+payload_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
+payload_50 = { at = 0x50, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x388ec70 }
 
 [struct.SndAcoustics]
 size = 264

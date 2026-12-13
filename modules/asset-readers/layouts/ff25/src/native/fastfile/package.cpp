@@ -1905,9 +1905,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         operation_output = &*owner;
         return true;
     }
-    const ModelLayouts *PackageGraph::model_layouts(zone::View view, diagnostics::Failure &failure) const {
+    const ModelLayouts *PackageGraph::model_layouts(
+        zone::View view, diagnostics::Failure &failure, std::uint32_t *changelist) const {
         const LoadedZone *owner;
-        return origin(view, owner, failure) ? owner->session->wire_body().model_layouts.get() : nullptr;
+        if (!origin(view, owner, failure)) {
+            return nullptr;
+        }
+        const auto &wire = owner->session->wire_body();
+        if (changelist) {
+            *changelist = wire.source_changelist;
+        }
+        return wire.model_layouts.get();
     }
     bool PackageGraph::bytes(zone::View v, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const {
         for (const auto &state : native_chain(v)) {
@@ -2409,7 +2417,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 return false;
             }
             input = full.get();
-            wire = WireInput(input->payload.body);
+            wire = WireInput(input->payload);
         }
         if (input->receipt.input_sha256 != ranged->input.receipt.input_sha256 ||
             input->receipt.observation_key != ranged->input.receipt.observation_key || !input->prepared_directory) {
@@ -2589,7 +2597,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 return false;
             }
             input = full.get();
-            wire = WireInput(input->payload.body);
+            wire = WireInput(input->payload);
         }
         const auto &directory = input->directory;
         const auto &native_directory = input->prepared_directory;
@@ -2695,7 +2703,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             input = full.get();
             directory = full->directory;
-            wire = WireInput(full->payload.body);
+            wire = WireInput(full->payload);
             wire.owner = full;
         }
         qcodex::asset_readers::ff25::native::fastfile::zone::VerifiedDefaults defaults;
@@ -3245,7 +3253,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!io::encode_path(source, read_3, operation_failure)) {
                 return false;
             }
-            WireInput full_wire(payload.body);
+            WireInput full_wire(payload);
             full_wire.owner = retained;
             full_wire.model_layouts = layouts;
             if (!zone::Session::parse(std::move(full_wire),

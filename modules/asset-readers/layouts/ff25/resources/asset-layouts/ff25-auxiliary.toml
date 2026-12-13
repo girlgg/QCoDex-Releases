@@ -472,7 +472,28 @@ asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset"
 
 [root."361"]
 record = "FootstepDecalDescription"
+build = { changelist = 29648188, record = "FootstepDecalDescriptionCod25" }
 alternatives = [{ wire = "footstep_decal_root6680", record = "FootstepDecalDescriptionExpanded" }]
+
+# cod25 29648188: 0x384ba30
+[struct.FootstepDecalRowCod25]
+size = 48
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28"]
+[struct.FootstepDecalRowCod25.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+
+[struct.FootstepDecalDescriptionCod25]
+size = 3096
+child_stream = 15
+read_order = ["decals"]
+[struct.FootstepDecalDescriptionCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+decals = { at = 0x18, encoding = "inline array", action = "inline_array", record = "FootstepDecalRowCod25", fixed_count = 64, owner_asset_slots = true, rva = 0x384ba30 }
 
 [struct.FootstepDecalDescription]
 size = 3608
@@ -525,6 +546,36 @@ read_order = ["parameters"]
 registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
 parameters = { at = 0x10, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ebf3b0 }
 
+# cod25 29648188: 0x3894fb0, 0x128 per row, first eight references at +0x90.
+[struct.SoundTableRowCod25]
+size = 296
+read_order = ["asset_90", "asset_98", "asset_a0", "asset_a8", "asset_b0", "asset_b8", "asset_c0", "asset_c8", "asset_d0", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100"]
+[struct.SoundTableRowCod25.fields]
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 292, rva = 0x388fa60 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 261, rva = 0x3894e70 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 264, rva = 0x3894ab0 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 235, rva = 0x3891390 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 253, rva = 0x38908e0 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 294, rva = 0x38915e0 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 307, rva = 0x3895be0 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 329, rva = 0x38b6230 }
+
+[struct.SoundTableCod25]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.SoundTableCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3894fb0, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTableRowCod25", deferred_count = true }
+
 [struct.SoundTableRow]
 size = 304
 read_order = ["asset_98", "asset_a0", "asset_a8", "asset_b0", "asset_b8", "asset_c0", "asset_c8", "asset_d0", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108"]
@@ -547,6 +598,7 @@ asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asse
 
 [root."200"]
 record = "SoundTable"
+build = { changelist = 29648188, record = "SoundTableCod25" }
 
 [struct.SoundTable]
 size = 24

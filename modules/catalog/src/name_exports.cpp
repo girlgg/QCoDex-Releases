@@ -6,6 +6,12 @@
 #include <format>
 
 namespace qcodex::catalog {
+    bool Service::verify_name_target(const source::SourceContext &context,
+        const asset::AssetRef &ref,
+        diagnostics::Failure &failure,
+        std::stop_token stop) const {
+        return verify_indexed_source(context, ref, failure, stop);
+    }
     bool Service::name_targets(const source::SourceContext &context,
         const names::TargetExportRequest &request,
         names::TargetSelection &operation_output,

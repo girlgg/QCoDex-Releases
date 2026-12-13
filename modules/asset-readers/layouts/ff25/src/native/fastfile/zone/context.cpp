@@ -693,7 +693,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     bool Context::bytes(View view,
         ByteSpan &operation_output,
         diagnostics::Failure &operation_failure,
-        const ModelLayouts **layout) const {
+        const ModelLayouts **layout,
+        std::uint32_t *changelist) const {
         if (view.owner != data.owner) {
             const auto found = std::ranges::find_if(previous, [&](const auto &s) {
                 return s->owns(view);
@@ -707,11 +708,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (!(*found)->bytes(view, source_value, operation_failure, cancel)) {
                 return false;
             }
+            if (changelist) {
+                *changelist = (*found)->wire_body().source_changelist;
+            }
             if (layout) {
                 *layout = (*found)->wire_body().model_layouts.get();
             }
             operation_output = source_value;
             return true;
+        }
+        if (changelist) {
+            *changelist = input.source_changelist;
         }
         ByteSpan result;
         if (view.allocation < borrowed.size() && borrowed[view.allocation]) {

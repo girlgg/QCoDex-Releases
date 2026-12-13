@@ -199,6 +199,7 @@ namespace qcodex::preview {
             options.image_options.tone_map = true;
             image_display_policy(options.image_options, ref.identity);
             options.image_options.native_mips = request.max_edge == 0;
+            options.image_options.prefer_independent_part = true;
             options.shaders = true;
 
             options.stream_progress = stream_progress;
@@ -242,6 +243,7 @@ namespace qcodex::preview {
             options.image_options.tone_map = options.image_options.rgba;
             image_display_policy(options.image_options, ref.identity);
             options.image_options.native_mips = request.max_edge == 0;
+            options.image_options.prefer_independent_part = true;
             options.shaders = true;
 
             options.stream_progress = stream_progress;
@@ -278,6 +280,7 @@ namespace qcodex::preview {
             options.max_edge = request.max_edge;
             options.rgba = true;
             options.native_mips = request.max_edge == 0;
+            options.prefer_independent_part = true;
             options.tone_map = true;
             image_display_policy(options, ref.identity);
 
@@ -321,6 +324,7 @@ namespace qcodex::preview {
             options.image_options.tone_map = true;
             image_display_policy(options.image_options, ref.identity);
             options.image_options.native_mips = request.max_edge == 0;
+            options.image_options.prefer_independent_part = true;
 
             options.stream_progress = stream_progress;
             asset::MaterialReadOptions configured;

@@ -15,6 +15,14 @@
 #include <limits>
 
 namespace qcodex::asset_readers::ff25::native {
+    std::uint16_t collision_environment_count(const FeatureRecord &layout, fastfile::ByteSpan header) {
+        const auto &count = layout.child("collision_objects")->count_terms.front();
+        if (count.width == 1) {
+            return header[count.offset];
+        }
+        return fastfile::zone::decode<std::uint16_t>(header.subspan(count.offset, count.width));
+    }
+
     const FeatureRecord *collision_map_layout(
         const fastfile::PackageGraph &graph, fastfile::zone::View collision, diagnostics::Failure &failure) {
         const auto *profile = graph.model_layouts(collision, failure);
@@ -39,12 +47,22 @@ namespace qcodex::asset_readers::ff25::native {
         ComMapLightTables &output,
         diagnostics::Failure &failure) {
         namespace ff = fastfile;
-        const auto *header_profile = graph.model_layouts(header, failure);
-        if (!header_profile) {
+        const ff::LoadedZone *header_owner;
+        if (!graph.origin(header, header_owner, failure)) {
             return false;
         }
-        const auto *root = header_profile->features.root_for_extent(29, header.size);
-        if (!root) {
+        const auto map_root = [](const ff::LoadedZone &owner) {
+            const auto &wire = owner.session->wire_body();
+            const auto &layouts = wire.model_layouts->features.roots.at(29);
+            for (const auto &variant : layouts.alternatives) {
+                if (variant.changelist && variant.changelist == wire.source_changelist) {
+                    return variant.record;
+                }
+            }
+            return layouts.fallback;
+        };
+        const auto *root = map_root(*header_owner);
+        if (!root || root->wire.size != header.size) {
             failure = {"unsupported_layout", "FF25 ComMap has no verified authored light body"};
             return false;
         }
@@ -57,17 +75,17 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {"unsupported_layout", "FF25 ComMap has no verified authored light body"};
             return false;
         }
-        const auto *profile = graph.model_layouts(*body, failure);
-        if (!profile) {
+        const ff::LoadedZone *body_owner;
+        if (!graph.origin(*body, body_owner, failure)) {
             return false;
         }
-        const auto &layout = *profile->features.roots.at(29).fallback->child("body");
-        const auto *base = layout.element;
-        const auto *variant = layout.wire_element->record;
-        const auto *selected = base->wire.size == body->size ? base
-            : variant->wire.size == body->size               ? variant
-                                                             : nullptr;
-        if (!selected) {
+        const auto *profile = body_owner->session->wire_body().model_layouts.get();
+        const auto &layout = *map_root(*body_owner)->child("body");
+        const auto *selected = layout.element;
+        if (layout.wire_element && layout.wire_element->record->wire.size == body->size) {
+            selected = layout.wire_element->record;
+        }
+        if (!selected || selected->wire.size != body->size) {
             failure = {"unsupported_layout", "FF25 ComMap has no verified authored light body"};
             return false;
         }
@@ -719,7 +737,8 @@ namespace qcodex::asset_readers::ff25::native {
 
     const FeatureRecord *world_partition_layout(
         const fastfile::PackageGraph &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
-        const auto *profile = graph.model_layouts(view, failure);
+        std::uint32_t changelist;
+        const auto *profile = graph.model_layouts(view, failure, &changelist);
         if (!profile) {
             return nullptr;
         }
@@ -727,7 +746,7 @@ namespace qcodex::asset_readers::ff25::native {
             failure = profile->feature_failure;
             return nullptr;
         }
-        const auto *record = profile->features.root_for_extent(42, view.size);
+        const auto *record = profile->features.root_for_source(42, view.size, changelist);
         if (!record) {
             failure = {"unsupported_layout", "World transient header layout is unsupported"};
         }
@@ -748,6 +767,19 @@ namespace qcodex::asset_readers::ff25::native {
         const auto *profile = graph.model_layouts(world, failure);
         if (!profile) {
             return nullptr;
+        }
+        const fastfile::LoadedZone *owner;
+        if (!graph.origin(world, owner, failure)) {
+            return nullptr;
+        }
+        for (const auto &choice : profile->features.world_body_alternatives) {
+            if (choice.changelist && choice.changelist == owner->session->wire_body().source_changelist) {
+                if (choice.record->wire.size != world.size) {
+                    failure = {"unsupported_layout", "FF25 World body differs from its build layout"};
+                    return nullptr;
+                }
+                return choice.record;
+            }
         }
         const auto body = profile->features.world_bodies.find(world.size);
         if (body == profile->features.world_bodies.end()) {

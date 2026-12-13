@@ -1,11 +1,10 @@
 #include "export_pane.hpp"
-#include "widgets.hpp"
+#include "export_form.hpp"
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/export/naming.hpp>
 #include <qcodex/io/path.hpp>
 #include <imgui.h>
-#include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
 
 namespace qcodex::desktop {
@@ -17,14 +16,6 @@ namespace qcodex::desktop {
         constexpr std::array quality_labels{"message.configuration.highest_local_quality",
             "message.configuration.highest_quality_may_require_downloading",
             "message.configuration.specific_mip"};
-
-        void option_label(const std::string &label) {
-            const float field = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x * 0.36F;
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label.c_str());
-            ImGui::SameLine(field);
-            ImGui::SetNextItemWidth(-1.0F);
-        }
     }
 
     void ExportPane::load_model_form() {
@@ -191,7 +182,7 @@ namespace qcodex::desktop {
             diagnostics::Failure naming;
             std::string stem;
             if (!exporting::output_name(
-                    model_filename, samples[index].name, index + 1, inspection->total > 1, stem, naming)) {
+                    filename, samples[index].name, index + 1, inspection->total > 1, stem, naming)) {
                 ImGui::TextWrapped("%s", localization::render(naming.message, language).c_str());
                 return false;
             }
@@ -261,33 +252,7 @@ namespace qcodex::desktop {
         return true;
     }
 
-    void ExportPane::draw_model_status() const {
-        if (!running() && failure.code.empty() && !report) {
-            return;
-        }
-        ImGui::Separator();
-        if (running()) {
-            ImGui::TextDisabled("%s", text("ui.ModelExport.running").c_str());
-        } else if (!failure.code.empty()) {
-            ImGui::TextWrapped("%s", localization::render(failure.message, language).c_str());
-        } else {
-            const auto &result = report->report;
-            const auto summary = localization::message(
-                "ui.ModelExport.result", {result.succeeded, result.failed, result.skipped, result.cancelled_items});
-            ImGui::TextWrapped("%s", localization::render(summary, language).c_str());
-            for (const auto &item : result.items) {
-                if (item.failure) {
-                    ImGui::TextWrapped("%s", localization::render(item.failure->message, language).c_str());
-                    break;
-                }
-            }
-        }
-    }
-
-    ExportPane::ModelAction ExportPane::draw_model() {
-        if (!model_form_available()) {
-            return ModelAction::none;
-        }
+    bool ExportPane::draw_model() {
         const auto &sample = inspection->model_output_samples.front();
         if (inspection->total == 1) {
             ImGui::TextWrapped("%s", sample.name.c_str());
@@ -298,6 +263,11 @@ namespace qcodex::desktop {
                     lods += "–" + std::to_string(levels.back().index);
                 }
                 ImGui::TextDisabled("%s", lods.c_str());
+            } else if (reading_lods.valid()) {
+                ImGui::TextDisabled("%s", text("ui.ModelExport.reading_lods").c_str());
+            } else {
+                const auto label = localization::message("ui.ModelExport.lod_unknown", {sample.name});
+                ImGui::TextDisabled("%s", localization::render(label, language).c_str());
             }
         } else {
             const auto label = localization::message("ui.ModelExport.model_count", {inspection->total});
@@ -309,22 +279,23 @@ namespace qcodex::desktop {
                 ImGui::SameLine();
             }
             ImGui::BeginDisabled(!model_drafts[index].format);
-            const bool selected = index == model_format;
-            if (selected) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            }
-            if (ImGui::Button(model_labels[index])) {
+            if (format_button(model_labels[index], !original_model && index == model_format)) {
                 model_format = index;
-            }
-            if (selected) {
-                ImGui::PopStyleColor();
+                original_model = false;
+                request.individual_directories = false;
             }
             ImGui::EndDisabled();
         }
-        bool original = false;
         if (supports_original()) {
             ImGui::SameLine();
-            original = ImGui::Button(text("ui.ModelExport.original").c_str());
+            if (format_button(text("message.service.native_extraction").c_str(), original_model) && !original_model) {
+                original_model = true;
+                for (std::size_t index = 0; index < formats.size(); ++index) {
+                    const auto &exporters = inspection->groups[index].exporters;
+                    const auto found = std::ranges::find(exporters, original_id, &exporting::ExporterInfo::id);
+                    load_format(index, static_cast<std::size_t>(found - exporters.begin()));
+                }
+            }
         }
         auto &draft = model_drafts[model_format];
         const float available = ImGui::GetContentRegionAvail().x;
@@ -332,7 +303,10 @@ namespace qcodex::desktop {
         const auto option_width = available * 0.46F;
         if (ImGui::BeginChild("##model-options", {option_width, height}, ImGuiChildFlags_Borders)) {
             ImGui::PushID(draft.format->id.c_str());
-            if (model_format == 0) {
+            if (original_model) {
+                ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(), &request.individual_directories);
+                ImGui::TextWrapped("%s", text("ui.ExportDialog.native_source").c_str());
+            } else if (model_format == 0) {
                 draw_fbx_options(draft.options);
             } else if (model_format == 1) {
                 draw_cast_options(draft.options);
@@ -345,56 +319,24 @@ namespace qcodex::desktop {
         ImGui::SameLine();
         bool named = true;
         if (ImGui::BeginChild("##model-outputs", {0.0F, height}, ImGuiChildFlags_Borders)) {
-            named = draw_model_outputs(draft);
-            draw_model_status();
+            named = original_model ? draw_outputs() : draw_model_outputs(draft);
+            draw_status();
         }
         ImGui::EndChild();
-        const auto browse = text("ui.ExportDialog.browse");
-        const auto close = text("ui.ExportDialog.close");
-        const auto submit = text("ui.ModelExport.submit");
-        const auto button_width = [](const std::string &label) {
-            return ImGui::CalcTextSize(label.c_str()).x + 2.0F * ImGui::GetStyle().FramePadding.x;
-        };
-        const auto gap = ImGui::GetStyle().ItemSpacing.x;
-        const auto directory_width = available * 0.55F;
-        const auto filename_x = ImGui::GetCursorPosX() + directory_width + gap;
-        ImGui::TextUnformatted(text("ui.ExportDialog.output_directory").c_str());
-        ImGui::SameLine(filename_x);
-        ImGui::TextUnformatted(text("export.filename").c_str());
-        ImGui::SetNextItemWidth(directory_width - button_width(browse) - gap);
-        ImGui::InputTextWithHint(
-            "##model-destination", text("ui.ExportDialog.select_export_directory").c_str(), &model_directory);
-        ImGui::SameLine();
-        if (ImGui::Button(browse.c_str())) {
+        ImGui::EndDisabled();
+        const auto action = draw_output_bar(destination,
+            filename,
+            running() || directory,
+            named && (original_model || !reading_lods.valid()),
+            language);
+        if (action == OutputAction::browse) {
             directory = FolderDialog::open();
-            selecting_model_directory = true;
-        }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-button_width(close) - button_width(submit) - 2.0F * gap);
-        ImGui::InputText("##model-filename", &model_filename);
-        ImGui::SameLine();
-        ImGui::EndDisabled();
-        const bool close_requested = ImGui::Button(close.c_str());
-        ImGui::SameLine();
-        ImGui::BeginDisabled(running() || directory || !named || model_directory.empty() || reading_lods.valid());
-        if (ui::primary_button(submit.c_str())) {
+        } else if (action == OutputAction::submit) {
             std::filesystem::path path;
-            if (io::decode_path(model_directory, path, failure)) {
-                report.reset();
-                begin_export(std::move(path), draft.format->id);
+            if (io::decode_path(destination, path, failure)) {
+                begin_export(std::move(path), original_model ? std::string_view{} : draft.format->id);
             }
         }
-        ImGui::EndDisabled();
-        if (original) {
-            for (std::size_t index = 0; index < formats.size(); ++index) {
-                const auto &exporters = inspection->groups[index].exporters;
-                const auto found = std::ranges::find(exporters, original_id, &exporting::ExporterInfo::id);
-                load_format(index, static_cast<std::size_t>(found - exporters.begin()));
-            }
-        }
-        if (original) {
-            return ModelAction::extract_original;
-        }
-        return close_requested ? ModelAction::close : ModelAction::none;
+        return action == OutputAction::close;
     }
 }

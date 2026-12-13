@@ -40,6 +40,19 @@ nodes = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", r
 
 [root."160"]
 record = "HardwareConfig"
+build = { changelist = 29648188, record = "HardwareConfigCod25" }
+
+# cod25 29648188: 0x3860360
+[struct.HardwareConfigCod25]
+size = 40
+child_stream = 15
+read_order = ["parameters", "nodes"]
+[struct.HardwareConfigCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+parameters = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x3860360, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 8 }
+count_24 = { at = 0x24, width = 4, encoding = "u32 LE" }
+nodes = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x38614f0, alignment = 1, gated = false, count = "count_24", count_width = 4, element = "HardwareConfigNode" }
 
 [struct.HardwareConfig]
 size = 40
@@ -79,6 +92,17 @@ groups = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", 
 
 [root."232"]
 record = "HardwareConfigTieredGroup"
+build = { changelist = 29648188, record = "HardwareConfigTieredGroupCod25" }
+
+# cod25 29648188: 0x3861150
+[struct.HardwareConfigTieredGroupCod25]
+size = 32
+child_stream = 15
+read_order = ["tiers"]
+[struct.HardwareConfigTieredGroupCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_14 = { at = 0x14, width = 4, encoding = "u32 LE" }
+tiers = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebe270, alignment = 1, gated = false, count = "count_14", count_width = 4, element = "HardwareTier" }
 
 [struct.HardwareConfigTieredGroup]
 size = 32
@@ -102,6 +126,28 @@ text_58 = { at = 0x58, width = 8, encoding = "CString token", action = "cstring"
 
 [root."379"]
 record = "HardwareConfigGroup"
+build = { changelist = 29648188, record = "HardwareConfigGroupCod25" }
+
+# cod25 29648188: 0x38607c0
+[struct.HardwareConfigGroupRowCod25]
+size = 104
+read_order = ["text_08", "text_18", "text_28", "text_38", "text_48", "text_58"]
+[struct.HardwareConfigGroupRowCod25.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+text_28 = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+text_58 = { at = 0x58, width = 8, encoding = "CString token", action = "cstring", rva = 0x3860a10 }
+
+[struct.HardwareConfigGroupCod25]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.HardwareConfigGroupCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x38607c0, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "HardwareConfigGroupRowCod25" }
 
 [struct.HardwareConfigGroup]
 size = 24
@@ -170,6 +216,35 @@ text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring"
 
 [root."144"]
 record = "Keybinds"
+build = { changelist = 29648188, record = "KeybindsCod25" }
+
+# cod25 29648188: 0x38647f0
+[struct.KeybindRow120]
+size = 120
+read_order = ["text_00"]
+[struct.KeybindRow120.fields]
+text_00 = { at = 0, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+
+[struct.KeybindsCod25]
+size = 25440
+child_stream = 15
+read_order = ["first", "second", "lookup", "text_40", "text_48", "text_50", "text_58", "text_60", "text_68", "text_70", "text_78"]
+[struct.KeybindsCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+first = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x38647f0, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "KeybindRow120", deferred_count = true }
+count_18 = { at = 0x18, width = 8, encoding = "u64 LE" }
+second = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x38647f0, alignment = 1, gated = false, count = "count_18", count_width = 8, element = "KeybindRow184", deferred_count = true }
+count_28 = { at = 0x28, width = 8, encoding = "u64 LE" }
+lookup = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x38647f0, alignment = 1, gated = false, count = "count_28", count_width = 8, stride = 2, deferred_count = true }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_50 = { at = 0x50, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_58 = { at = 0x58, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_60 = { at = 0x60, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_68 = { at = 0x68, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_70 = { at = 0x70, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
+text_78 = { at = 0x78, width = 8, encoding = "CString token", action = "cstring", rva = 0x38647f0 }
 
 [struct.Keybinds]
 size = 26320

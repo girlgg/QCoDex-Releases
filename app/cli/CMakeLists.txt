@@ -41,7 +41,7 @@ target_link_libraries(qcodex_cli
     PRIVATE QCoDex::Sources QCoDex::Assets QCoDex::Catalog QCoDex::Preview QCoDex::Export
         QCoDex::Sequences QCoDex::NameDictionary QCoDex::Io QCoDex::Crypto
         QCoDex::Animation QCoDex::TaskContracts QCoDex::Localization QCoDex::Diagnostics
-        QCoDex::Materials QCoDex::MeasurementSession QCoDex::RenderDoc)
+        QCoDex::Render QCoDex::Vulkan QCoDex::Materials QCoDex::MeasurementSession QCoDex::RenderDoc)
 set_target_properties(qcodex_cli PROPERTIES AUTOMOC OFF AUTOUIC OFF)
 
 target_link_libraries(qcodex_cli PRIVATE QCoDex::Serialization)

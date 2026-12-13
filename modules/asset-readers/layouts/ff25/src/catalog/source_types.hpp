@@ -434,5 +434,6 @@ namespace qcodex::asset_readers::ff25 {
         {0x2c5b515bu, "mapcircletemplate"},
         {0xbdfcec6du, "mapeditorpartlist"},
         {0xf8f73e81u, "mapeditorpart"},
+        {0xb28e3b8eu, "lightdef"},
     };
 }

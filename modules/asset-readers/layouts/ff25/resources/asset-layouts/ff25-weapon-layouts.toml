@@ -327,6 +327,242 @@ read_order = ["asset_00", "rows"]
 asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x1e434e0 }
 rows = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, stride = 32, alignment = 1, gated = true, rva = 0x1e74720 }
 
+# cod25 29648188: 0x38b3440 / 0x38b28d0
+[struct.WeaponMetadataCod25]
+size = 6968
+read_order = ["text_70", "asset_448", "asset_418", "asset_420", "asset_428", "asset_3c8", "asset_3d0", "asset_3d8", "asset_3c0", "asset_350", "asset_360", "asset_358", "asset_338", "asset_348", "asset_340", "asset_3a0", "asset_3b0", "asset_3a8", "asset_398", "text_78", "text_68", "ref_a0", "ref_a8", "ref_128", "ref_130", "ref_138", "asset_c0", "asset_110", "asset_120", "asset_378", "asset_300", "asset_c8", "asset_d0", "asset_d8", "asset_3e8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "asset_1910", "body_610", "asset_460", "asset_4f8", "asset_500", "asset_bf0", "asset_3e0", "asset_140", "asset_148", "asset_150", "asset_158", "asset_160", "ref_90", "ref_98", "asset_168", "asset_170", "asset_178", "asset_180", "asset_188", "asset_190", "asset_198", "asset_328", "asset_330", "text_80", "body_c38", "asset_2d0", "asset_2d8", "asset_2e0", "asset_320", "asset_318", "asset_468", "asset_470", "asset_260", "asset_268", "asset_250", "asset_240", "asset_258", "asset_248", "asset_1a0", "asset_2f8", "asset_220", "asset_230", "asset_228", "asset_238", "asset_218", "asset_1a8", "asset_2e8", "asset_2f0", "asset_3b8", "asset_1c0", "asset_1c8", "asset_1e0", "asset_1e8", "asset_1f0", "asset_1f8", "asset_200", "asset_208", "asset_210", "asset_1d0", "asset_1d8", "asset_1b0", "asset_1b8", "asset_2c8", "asset_88", "rows_60", "asset_488", "asset_490", "asset_4a0", "asset_4a8", "asset_4b8", "asset_4c0", "asset_4d0", "asset_4d8", "asset_4e8", "asset_4f0", "rows_b0", "rows_118", "asset_690", "scripts_6a4", "asset_11f0", "scripts_1204", "ref_368", "ref_370", "asset_478", "asset_270", "asset_278", "asset_280", "asset_288", "asset_290", "asset_298", "asset_2a0", "asset_2a8", "asset_2b0", "asset_2b8", "asset_2c0", "asset_308", "asset_310", "rows_b8", "asset_380", "asset_388", "asset_390", "asset_1700", "asset_c30", "body_1b18", "asset_1b30"]
+[struct.WeaponMetadataCod25.fields]
+model_candidate_0 = { at = 0x3f0, width = 8, encoding = "asset token" }
+model_candidate_1 = { at = 0x3f8, width = 8, encoding = "asset token" }
+model_candidate_2 = { at = 0x400, width = 8, encoding = "asset token" }
+model_candidate_3 = { at = 0x430, width = 8, encoding = "asset token" }
+model_candidate_4 = { at = 0x438, width = 8, encoding = "asset token" }
+model_candidate_5 = { at = 0x440, width = 8, encoding = "asset token" }
+text_70 = { at = 0x70, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+asset_448 = { at = 0x448, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_418 = { at = 0x418, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_420 = { at = 0x420, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_428 = { at = 0x428, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_3c0 = { at = 0x3c0, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_350 = { at = 0x350, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_3a0 = { at = 0x3a0, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38bfb90 }
+asset_3b0 = { at = 0x3b0, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38bfb90 }
+asset_3a8 = { at = 0x3a8, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38bfb90 }
+asset_398 = { at = 0x398, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38bfb90 }
+text_78 = { at = 0x78, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+text_68 = { at = 0x68, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+ref_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 16, element = "WeaponScriptWord", alignment = 1, gated = true, rva = 0x38b3440 }
+ref_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 16, element = "WeaponScriptWord", alignment = 1, gated = true, rva = 0x38b3440 }
+ref_128 = { at = 0x128, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 128, alignment = 1, gated = true, rva = 0x38b3440 }
+ref_130 = { at = 0x130, width = 8, encoding = "FastFile token", action = "array", fixed_count = 16, element = "WeaponParticleSlot", alignment = 1, gated = true, rva = 0x38b3440 }
+ref_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 128, alignment = 1, gated = true, rva = 0x38b3440 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "asset", kind = 89, rva = 0x38b8380 }
+asset_378 = { at = 0x378, width = 8, encoding = "FastFile token", action = "asset", kind = 88, rva = 0x38b5cc0 }
+asset_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "asset", kind = 177, rva = 0x388d120 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_1910 = { at = 0x1910, width = 8, encoding = "FastFile token", action = "asset", kind = 145, rva = 0x383d840 }
+body_610 = { at = 0x610, encoding = "embedded record", action = "embedded", record = "WeaponLegacyMaterialAndImageInputs", rva = 0x382ce30 }
+asset_460 = { at = 0x460, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x38b08c0 }
+asset_4f8 = { at = 0x4f8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+asset_500 = { at = 0x500, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x3883e10 }
+asset_bf0 = { at = 0xbf0, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x38bfb90 }
+asset_3e0 = { at = 0x3e0, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+ref_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 256, alignment = 1, gated = true, rva = 0x38b3440 }
+ref_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 256, alignment = 1, gated = true, rva = 0x38b3440 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_170 = { at = 0x170, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_178 = { at = 0x178, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_180 = { at = 0x180, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_188 = { at = 0x188, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_190 = { at = 0x190, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x38a97e0 }
+asset_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x38a97e0 }
+text_80 = { at = 0x80, width = 8, encoding = "CString token", action = "cstring", rva = 0x3ad4920 }
+body_c38 = { at = 0xc38, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+asset_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2d8 = { at = 0x2d8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "asset", kind = 138, rva = 0x38a2290 }
+asset_318 = { at = 0x318, width = 8, encoding = "FastFile token", action = "asset", kind = 138, rva = 0x38a2290 }
+asset_468 = { at = 0x468, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x38a1400 }
+asset_470 = { at = 0x470, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x38a1400 }
+asset_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_268 = { at = 0x268, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_248 = { at = 0x248, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x3865090 }
+asset_1a0 = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_230 = { at = 0x230, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_228 = { at = 0x228, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_238 = { at = 0x238, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_3b8 = { at = 0x3b8, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
+asset_1c0 = { at = 0x1c0, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1c8 = { at = 0x1c8, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1f0 = { at = 0x1f0, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1f8 = { at = 0x1f8, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_200 = { at = 0x200, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_210 = { at = 0x210, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1d0 = { at = 0x1d0, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1d8 = { at = 0x1d8, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 288, rva = 0x3847710 }
+count_1838 = { at = 0x1838, width = 4, encoding = "u32 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b3440, alignment = 1, gated = false, count = "count_1838", count_width = 4, element = "WeaponLegacyAnimation45Group" }
+asset_488 = { at = 0x488, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_490 = { at = 0x490, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4a0 = { at = 0x4a0, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4a8 = { at = 0x4a8, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4b8 = { at = 0x4b8, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4c0 = { at = 0x4c0, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4d0 = { at = 0x4d0, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4d8 = { at = 0x4d8, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4e8 = { at = 0x4e8, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+asset_4f0 = { at = 0x4f0, width = 8, encoding = "FastFile token", action = "asset", kind = 87, rva = 0x38a9ff0 }
+count_183c = { at = 0x183c, width = 4, encoding = "u32 LE" }
+rows_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b3440, alignment = 1, gated = false, count = "count_183c", count_width = 4, element = "WeaponLegacyAnimation88Group" }
+count_1104 = { at = 0x1104, width = 4, encoding = "u32 LE" }
+rows_118 = { at = 0x118, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b3440, alignment = 1, gated = false, count = "count_1104", count_width = 4, element = "WeaponLegacyAnimation89Group" }
+asset_690 = { at = 0x690, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+scripts_6a4 = { at = 0x6a4, encoding = "inline array", action = "inline_array", record = "WeaponScriptRow", fixed_count = 38, rva = 0x3ad4fe0 }
+asset_11f0 = { at = 0x11f0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+scripts_1204 = { at = 0x1204, encoding = "inline array", action = "inline_array", record = "WeaponScriptRow", fixed_count = 38, rva = 0x3ad4fe0 }
+ref_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 20, alignment = 1, gated = true, rva = 0x38b3440 }
+ref_370 = { at = 0x370, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 20, alignment = 1, gated = true, rva = 0x38b3440 }
+asset_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "asset", kind = 57, rva = 0x38b32b0 }
+asset_270 = { at = 0x270, width = 8, encoding = "FastFile token", action = "asset", kind = 334, rva = 0x385ec20 }
+asset_278 = { at = 0x278, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_288 = { at = 0x288, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_298 = { at = 0x298, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_2a0 = { at = 0x2a0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2a8 = { at = 0x2a8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2b0 = { at = 0x2b0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x3884030 }
+asset_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "asset", kind = 195, rva = 0x3882a70 }
+asset_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x38854f0 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 278, rva = 0x388e030 }
+count_1840 = { at = 0x1840, width = 4, encoding = "u32 LE" }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b3440, alignment = 1, gated = false, count = "count_1840", count_width = 4, stride = 48 }
+asset_380 = { at = 0x380, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x38bb9f0 }
+asset_388 = { at = 0x388, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x38bb9f0 }
+asset_390 = { at = 0x390, width = 8, encoding = "FastFile token", action = "asset", kind = 298, rva = 0x38a7740 }
+asset_1700 = { at = 0x1700, width = 8, encoding = "FastFile token", action = "asset", kind = 54, rva = 0x3850900 }
+asset_c30 = { at = 0xc30, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x38854f0 }
+body_1b18 = { at = 0x1b18, encoding = "embedded record", action = "embedded", record = "WeaponLegacyTuningDescriptors", rva = 0x38b6ac0 }
+asset_1b30 = { at = 0x1b30, width = 8, encoding = "FastFile token", action = "asset", kind = 340, rva = 0x38b7aa0 }
+
+[struct.WeaponCod25]
+size = 1384
+child_stream = 15
+read_order = ["internal_name", "metadata", "asset_28", "text_48", "ref_50", "ref_58", "body_68", "attachment_groups", "curve_groups", "rows_2a8", "rows_2b8", "rows_2c8", "rows_2d8", "rows_2e8", "rows_2f8", "rows_308", "rows_318", "rows_328", "rows_338", "rows_348", "rows_358", "rows_368", "rows_378", "rows_388", "fixed_attachments", "blueprints", "rows_440", "rows_448", "rows_458", "rows_468", "rows_478", "asset_490", "asset_498", "asset_4a0", "asset_4a8", "asset_4b0", "asset_4b8", "asset_4c0", "asset_4c8", "text_4f0", "text_500", "text_508", "text_510", "ref_518"]
+[struct.WeaponCod25.constants]
+# 仅核实序列化字段。名称键、模型类别和槽位用途需独立证据。
+composition_attachment_count_mask = 0xffffffff
+[struct.WeaponCod25.fields]
+composition_label = { at = 0x40, width = 8, encoding = "hash u64 LE" }
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+internal_name = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+metadata = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponMetadataCod25", alignment = 1, gated = true, rva = 0x38b28d0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 57, rva = 0x38b32b0 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+ref_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 256, alignment = 1, gated = true, rva = 0x38b28d0 }
+ref_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 256, alignment = 1, gated = true, rva = 0x38b28d0 }
+body_68 = { at = 0x68, encoding = "embedded record", action = "embedded", record = "WeaponLegacyAnimationArray", rva = 0x38b28d0 }
+attachment_groups = { at = 0x80, encoding = "inline array", action = "inline_array", record = "WeaponLegacyAttachmentArray", fixed_count = 17, rva = 0x38b28d0 }
+curve_groups = { at = 0x190, encoding = "inline array", action = "inline_array", record = "WeaponLegacyCurveArray", fixed_count = 17, rva = 0x38b28d0 }
+count_2b0 = { at = 0x2b0, width = 4, encoding = "u32 LE" }
+rows_2a8 = { at = 0x2a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_2b0", count_width = 4, stride = 8 }
+count_2c0 = { at = 0x2c0, width = 4, encoding = "u32 LE" }
+rows_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_2c0", count_width = 4, stride = 8 }
+count_2d0 = { at = 0x2d0, width = 4, encoding = "u32 LE" }
+rows_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_2d0", count_width = 4, stride = 8 }
+count_2e0 = { at = 0x2e0, width = 4, encoding = "u32 LE" }
+rows_2d8 = { at = 0x2d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_2e0", count_width = 4, stride = 8 }
+count_2f0 = { at = 0x2f0, width = 4, encoding = "u32 LE" }
+rows_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_2f0", count_width = 4, stride = 8 }
+count_300 = { at = 0x300, width = 4, encoding = "u32 LE" }
+rows_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_300", count_width = 4, stride = 8 }
+count_310 = { at = 0x310, width = 4, encoding = "u32 LE" }
+rows_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_310", count_width = 4, stride = 8 }
+count_320 = { at = 0x320, width = 4, encoding = "u32 LE" }
+rows_318 = { at = 0x318, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_320", count_width = 4, stride = 8 }
+count_330 = { at = 0x330, width = 4, encoding = "u32 LE" }
+rows_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_330", count_width = 4, stride = 8 }
+count_340 = { at = 0x340, width = 4, encoding = "u32 LE" }
+rows_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_340", count_width = 4, stride = 8 }
+count_350 = { at = 0x350, width = 4, encoding = "u32 LE" }
+rows_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_350", count_width = 4, stride = 8 }
+count_360 = { at = 0x360, width = 4, encoding = "u32 LE" }
+rows_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_360", count_width = 4, stride = 8 }
+count_370 = { at = 0x370, width = 4, encoding = "u32 LE" }
+rows_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_370", count_width = 4, stride = 8 }
+count_380 = { at = 0x380, width = 4, encoding = "u32 LE" }
+rows_378 = { at = 0x378, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_380", count_width = 4, stride = 8 }
+count_390 = { at = 0x390, width = 4, encoding = "u32 LE" }
+rows_388 = { at = 0x388, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_390", count_width = 4, stride = 8 }
+fixed_attachments = { at = 0x3a0, encoding = "inline array", action = "inline_array", record = "WeaponLegacyAttachmentSlot", fixed_count = 17, owner_asset_slots = true, rva = 0x38b0a00 }
+blueprints = { at = 0x428, encoding = "embedded record", action = "embedded", record = "WeaponLegacyBlueprintArray", rva = 0x38b2630 }
+count_43c = { at = 0x43c, width = 4, encoding = "u32 LE" }
+rows_440 = { at = 0x440, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = true, count = "count_43c", count_width = 4, element = "WeaponScriptWord" }
+rows_448 = { at = 0x448, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = true, count = "count_43c", count_width = 4, element = "WeaponScriptWord" }
+count_450 = { at = 0x450, width = 4, encoding = "u32 LE" }
+rows_458 = { at = 0x458, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_450", count_width = 4, element = "WeaponLegacyTaggedScriptArrays" }
+count_460 = { at = 0x460, width = 4, encoding = "u32 LE" }
+rows_468 = { at = 0x468, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_460", count_width = 4, element = "WeaponLegacyScriptArrays" }
+count_470 = { at = 0x470, width = 1, encoding = "u8 LE" }
+rows_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "array", rva = 0x38b28d0, alignment = 1, gated = false, count = "count_470", count_width = 1, stride = 8 }
+asset_490 = { at = 0x490, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_498 = { at = 0x498, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_4a0 = { at = 0x4a0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x386ce00 }
+asset_4a8 = { at = 0x4a8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_4b0 = { at = 0x4b0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_4b8 = { at = 0x4b8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_4c0 = { at = 0x4c0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+asset_4c8 = { at = 0x4c8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3852dc0 }
+text_4f0 = { at = 0x4f0, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+text_500 = { at = 0x500, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+text_508 = { at = 0x508, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+text_510 = { at = 0x510, width = 8, encoding = "CString token", action = "cstring", rva = 0x38b28d0 }
+ref_518 = { at = 0x518, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponImageGroup", alignment = 1, gated = false, rva = 0x38b28d0 }
+
 [struct.WeaponLegacyMetadata]
 size = 4576
 read_order = ["text_70", "asset_478", "asset_448", "asset_450", "asset_458", "asset_3f8", "asset_400", "asset_408", "asset_3f0", "asset_378", "asset_388", "asset_380", "asset_390", "asset_360", "asset_370", "asset_368", "asset_3d0", "asset_3e0", "asset_3d8", "asset_3c8", "text_78", "text_68", "asset_88", "ref_a8", "ref_b0", "ref_140", "ref_148", "ref_150", "asset_d0", "asset_120", "asset_130", "asset_3a8", "asset_328", "asset_d8", "asset_e0", "asset_e8", "asset_418", "asset_f0", "asset_f8", "asset_100", "asset_108", "asset_110", "asset_118", "asset_c8", "body_6d0", "asset_488", "asset_5b8", "asset_5c0", "asset_7f0", "asset_410", "asset_158", "asset_160", "asset_168", "asset_170", "asset_178", "ref_98", "ref_a0", "asset_180", "asset_188", "asset_190", "asset_198", "asset_1a0", "asset_1a8", "asset_1b0", "asset_1b8", "asset_350", "asset_358", "text_80", "body_880", "asset_2f8", "asset_300", "asset_308", "asset_348", "asset_340", "asset_490", "asset_498", "asset_288", "asset_290", "asset_278", "asset_268", "asset_280", "asset_270", "asset_1c0", "asset_320", "asset_248", "asset_258", "asset_250", "asset_260", "asset_240", "asset_1c8", "asset_310", "asset_318", "asset_3e8", "asset_1e0", "asset_1e8", "asset_200", "asset_208", "asset_210", "asset_218", "asset_220", "asset_228", "asset_230", "asset_1f0", "asset_1f8", "asset_1d0", "asset_1d8", "asset_2f0", "asset_90", "rows_60", "asset_548", "asset_550", "asset_560", "asset_568", "asset_578", "asset_580", "asset_590", "asset_598", "asset_5a8", "asset_5b0", "rows_b8", "rows_128", "rows_138", "body_750", "body_e50", "ref_398", "ref_3a0", "asset_4a0", "asset_298", "asset_2a0", "asset_2a8", "asset_2b0", "asset_2b8", "asset_2c0", "asset_2c8", "asset_2d0", "asset_2d8", "asset_2e0", "asset_2e8", "asset_330", "asset_338", "rows_c0", "asset_3b0", "asset_3b8", "asset_3c0", "asset_238", "asset_830", "body_860", "asset_878", "asset_8e0"]
@@ -1854,5 +2090,6 @@ count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
 rows = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95970, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "WeaponLegacyAnimationSlot" }
 
 [root."57"]
+build = { changelist = 29648188, record = "WeaponCod25" }
 record = "Weapon"
 alternatives = [{ wire = "weapon_inline_metadata", also = ["weapon_root5776"], record = "WeaponInline5776" }, { wire = "weapon_inline_metadata", also = ["weapon_compact_metadata"], record = "WeaponInlineCompactMetadata" }, { wire = "weapon_inline_metadata", also = ["weapon_expanded_metadata"], record = "WeaponInlineExpandedMetadata" }, { wire = "weapon_inline_metadata", record = "WeaponInline" }]

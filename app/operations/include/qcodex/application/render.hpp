@@ -64,6 +64,8 @@ namespace qcodex::application {
         preview::FramePublication &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
+    /// @brief 按实际帧号展开渲染文件名中的全部 {frame}，返回不含扩展名的名称。
+    std::string render_frame_stem(std::string pattern, std::int64_t frame);
     bool validate_render_request(const RenderRequest &, diagnostics::Failure &);
     /**
      * @brief 拥有实际后台离线渲染工作范围的应用协调器，借用依赖须覆盖工作结清。

@@ -205,14 +205,6 @@ arrays = [
   { at = 8, count_at = 16, stride = 16 },
 ]
 
-[root."362"] # vehiclerevsfx
-size = 184
-child_stream = 15
-reader_rva = 0x1eef7e0
-arrays = [
-  { at = 80, count_at = 100, stride = 12, gated = true },
-]
-
 [root."365"] # turretshootstyle
 size = 24
 child_stream = 15

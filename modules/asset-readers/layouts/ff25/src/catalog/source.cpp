@@ -405,7 +405,7 @@ namespace qcodex::asset_readers::ff25 {
                 return true;
             }
             bool discover(const source::SourceContext &installation,
-                std::vector<asset::SourceCandidate> &operation_output,
+                asset::SourceCandidates &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token cancel) const override {
                 if (installation.identity != descriptor().identity ||
@@ -423,68 +423,66 @@ namespace qcodex::asset_readers::ff25 {
                     if (!observe(installation, installation.input, selected, operation_failure, cancel)) {
                         return false;
                     }
-                    operation_output = std::move(std::vector<asset::SourceCandidate>{std::move(selected)});
+                    operation_output = {{std::move(selected)}, {}};
                     return true;
                 }
-                std::vector<asset::SourceCandidate> result;
+                asset::SourceCandidates result;
                 std::vector<std::filesystem::directory_entry> entries;
                 if (!sources::files(installation, false, entries, operation_failure, cancel)) {
                     return false;
                 }
-                for (const auto &file : entries) {
-                    if ((cancel).stop_requested()) {
+                const auto skip_file = [&](const std::filesystem::path &path, diagnostics::Failure failure) {
+                    if (cancel.stop_requested() || failure.kind == diagnostics::FailureKind::cancelled) {
                         operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-
-                    std::filesystem::file_status status;
-                    if (!io::query_link_status(file.path(), status, operation_failure)) {
+                    result.failures.push_back({path, std::move(failure)});
+                    return true;
+                };
+                for (const auto &file : entries) {
+                    if (cancel.stop_requested()) {
+                        operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                    if (std::filesystem::is_regular_file(status) && !std::filesystem::is_symlink(status) &&
-                        ((!this->containers_only && io::filename_equals(file.path().extension(), L".ff")) ||
-                            native::container_source(file.path()))) {
-                        if (io::filename_equals(file.path().extension(), L".ff")) {
-                            bool supported = true;
-                            bool accepted_value;
-                            diagnostics::Failure accepted_failure;
-                            const bool accepted = formats::format_adapter()->accepts(
-                                file.path(), accepted_value, accepted_failure, cancel);
-                            if (accepted) {
-                                supported = accepted_value;
-                            } else if (!accepted_failure.system_error && accepted_failure.code != "source_changed") {
-                                operation_failure = accepted_failure;
+                    const auto &path = file.path();
+                    const bool fastfile = !this->containers_only && io::filename_equals(path.extension(), L".ff");
+                    if (!fastfile && !native::container_source(path)) {
+                        continue;
+                    }
+
+                    diagnostics::Failure file_failure;
+                    std::filesystem::file_status status;
+                    if (!io::query_link_status(path, status, file_failure)) {
+                        if (!skip_file(path, std::move(file_failure))) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!std::filesystem::is_regular_file(status)) {
+                        continue;
+                    }
+                    if (fastfile) {
+                        bool supported;
+                        if (!recognizes(path, supported, file_failure, cancel)) {
+                            if (!skip_file(path, std::move(file_failure))) {
                                 return false;
                             }
-                            if (!supported) {
-                                continue;
-                            }
+                            continue;
                         }
-                        std::string key;
-                        if (!io::encode_path(file.path().filename(), key, operation_failure)) {
-                            return false;
+                        if (!supported) {
+                            continue;
                         }
-                        for (auto &c : key) {
-                            if (c >= 'A' && c <= 'Z') {
-                                c += 32;
-                            }
-                        }
-                        std::filesystem::path path;
-                        if (!io::resolve_path(file.path(), path, operation_failure)) {
-                            return false;
-                        }
-                        std::string name;
-                        if (!io::encode_path(file.path().filename(), name, operation_failure)) {
-                            return false;
-                        }
-                        asset::SourceCandidate observed;
-                        if (!observe(installation, path, observed, operation_failure, cancel)) {
-                            return false;
-                        }
-                        result.push_back(std::move(observed));
                     }
+                    asset::SourceCandidate observed;
+                    if (!observe(installation, path, observed, file_failure, cancel)) {
+                        if (!skip_file(path, std::move(file_failure))) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    result.candidates.push_back(std::move(observed));
                 }
-                std::ranges::sort(result, [&](const auto &a, const auto &b) {
+                std::ranges::sort(result.candidates, [](const auto &a, const auto &b) {
                     const bool ac = native::container_source(a.path), bc = native::container_source(b.path);
                     return ac != bc ? !ac : a.provider_key < b.provider_key;
                 });
@@ -504,21 +502,6 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 auto result = std::move(result_input_value);
                 operation_output = std::move(std::move(static_cast<asset::SourceIndex &>(result)));
-                return true;
-            }
-            bool discover_types(const source::SourceContext &i,
-                std::span<const std::string>,
-                std::vector<asset::SourceCandidate> &operation_output,
-                diagnostics::Failure &operation_failure,
-                std::stop_token stop) const override {
-                std::vector<qcodex::asset::SourceCandidate> result;
-                if (!discover(i, result, operation_failure, stop)) {
-                    return false;
-                }
-                std::stable_sort(result.begin(), result.end(), [](const auto &a, const auto &b) {
-                    return !native::container_source(a.path) && native::container_source(b.path);
-                });
-                operation_output = std::move(result);
                 return true;
             }
             bool index_types(const source::SourceContext &i,

@@ -3,6 +3,9 @@
 #include "output.hpp"
 #include "commands/names/presentation.hpp"
 #include <ostream>
+#include <qcodex/jobs/executor.hpp>
+#include <qcodex/render/device_cache.hpp>
+#include <qcodex/application/recovery.hpp>
 #include <qcodex/cli/application.hpp>
 #include "commands/names/exchange.hpp"
 #include "dispatch.hpp"
@@ -13,6 +16,11 @@
 #include <vector>
 
 namespace qcodex::cli {
+    /// @brief 推算命中与已有文件证据分列，新增数仅统计首次获得本地归属的记录。
+    struct RecoverySummary {
+        std::uint64_t targets, cpu, gpu, resumed, inferred, evidence, added, existing, rejected;
+        bool fallback, committed;
+    };
     bool write_name_status(std::ostream &output, const asset::NameIndexStatus &status, diagnostics::Failure &failure) {
         return write_json(output, NameStatusReport{name_status_record(status)}, failure);
     }
@@ -40,6 +48,7 @@ namespace qcodex::cli {
             return qcodex::cli::run_name_exchange(services, request, output, errors, stop);
         }
         case Command::names_index:
+        case Command::names_recover:
         case Command::names_status: {
 
             source::SourceContext installation;
@@ -50,6 +59,50 @@ namespace qcodex::cli {
                     stop,
                     request.text_encoding)) {
                 return report_failure(errors, installation_input_failure);
+            }
+            if (request.command == Command::names_recover) {
+                recovery::Progress progress;
+                if (!request.data_root.empty()) {
+                    progress.cache = request.data_root / L"cache" / L"name-recovery";
+                }
+                std::shared_ptr<render::DeviceCache> device;
+                if (request.recovery_gpu) {
+                    try {
+                        vulkan::Options options;
+                        options.cpu_memory = services.jobs.memory_budget();
+                        device = std::make_shared<render::DeviceCache>(
+                            std::make_shared<vulkan::Context>(std::move(options)));
+                    } catch (const std::exception &e) {
+                        return report_failure(errors, diagnostics::Failure{"compute_unavailable", e.what()});
+                    }
+                }
+                const auto report = application::recover_names(services.jobs,
+                    services.catalog,
+                    services.name_dictionary,
+                    installation,
+                    device.get(),
+                    progress,
+                    stop);
+                const auto &added = report.publication;
+                if (added.failure) {
+                    return report_failure(errors, *added.failure);
+                }
+                diagnostics::Failure failure;
+                const RecoverySummary summary{progress.targets.load(),
+                    progress.cpu.load(),
+                    progress.gpu.load(),
+                    progress.resumed.load(),
+                    report.inferred,
+                    report.evidence,
+                    added.added,
+                    added.existing,
+                    added.rejected,
+                    progress.fallback.load(),
+                    added.committed};
+                if (!write_json(output, summary, failure)) {
+                    return report_failure(errors, failure);
+                }
+                return 0;
             }
             if (request.command == qcodex::cli::Command::names_status) {
                 asset::NameIndexStatus read_1_input_value;
@@ -84,9 +137,17 @@ namespace qcodex::cli {
 
 namespace qcodex::cli {
     CommandLine parse_names_command(std::span<const std::string_view> arguments) {
-        if (arguments.front() == "names-index" || arguments.front() == "names-status") {
-            CommandLine result{arguments.front() == "names-index" ? Command::names_index : Command::names_status, {}};
+        if (arguments.front() == "names-index" || arguments.front() == "names-status" ||
+            arguments.front() == "names-recover") {
+            CommandLine result{arguments.front() == "names-index" ? Command::names_index
+                    : arguments.front() == "names-recover"        ? Command::names_recover
+                                                                  : Command::names_status,
+                {}};
             for (std::size_t n = 1; n < arguments.size(); ++n) {
+                if (arguments[n] == "--gpu" && result.command == Command::names_recover && !result.recovery_gpu) {
+                    result.recovery_gpu = true;
+                    continue;
+                }
                 if (arguments[n] == "--retry-failed" && result.command == Command::names_index &&
                     !result.retry_failed) {
                     result.retry_failed = true;

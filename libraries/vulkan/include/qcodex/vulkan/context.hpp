@@ -62,7 +62,7 @@ namespace qcodex::vulkan {
     struct Options {
         /// @note 明确请求 validation 时必须提供该 layer，不能静默关闭后继续。
         bool validation = false;
-        /// @brief Qt 桌面实际需要 Win32 present / swapchain；离线 Context 不要求 WSI。
+        /// @brief 桌面需要 Win32 present / swapchain；离线 Context 不要求 WSI。
         bool presentation = false;
         std::optional<std::array<std::uint8_t, VK_UUID_SIZE>> device_uuid;
         std::shared_ptr<ValidationLog> validation_log;
@@ -96,6 +96,8 @@ namespace qcodex::vulkan {
         RayCapabilities rays;
         /// @brief 已核验并启用 Win32 外部缓冲与二进制 semaphore 导出能力。
         bool external_interop = false;
+        /// @brief 已启用 KHR 或 EXT swapchain maintenance1，可为每次呈现指定回收 fence。
+        bool present_fences = false;
     };
     /**
      * @brief 当前设备实际加载的扩展函数表。
@@ -140,7 +142,7 @@ namespace qcodex::vulkan {
         VkPhysicalDevice physical_device() const;
         VkDevice device() const;
         VkQueue queue() const;
-        /** @brief 宿主队列操作的共享外部同步锁；Qt 桥接覆盖其帧开始到提交 / present 结束。 */
+        /** @brief 宿主队列操作的共享外部同步锁；桌面用它串行化提交与呈现。 */
         std::recursive_mutex &submission_mutex() const;
         MemoryUsage memory_usage() const;
         std::shared_ptr<memory::Budget> cpu_memory() const;

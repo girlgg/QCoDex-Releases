@@ -13,8 +13,11 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         Walk &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        auto base = s.offset(layout.header.at("channels"));
-        if (!base) {
+        const auto base = s.offset(layout.header.at("channels"));
+        // 静态事件流可以没有通道区。只有声明了通道行时才要求该槽存在。
+        if (!base && (h.nf || std::any_of(h.counts.begin() + 1, h.counts.end(), [](auto count) {
+            return count != 0;
+        }))) {
             diag(d,
                 "channel_region_absent",
                 qcodex::localization::message("message.xanim-channels.channel_region_slot_0x04_missing"));

@@ -1,6 +1,7 @@
 #include "source_visibility.hpp"
 #include "patch.hpp"
 #include "package.hpp"
+#include "../model_record.hpp"
 #include "../read_progress.hpp"
 #include <set>
 #include "zone/zone.hpp"
@@ -350,9 +351,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
 
         /** @brief 将原生五槽名称batch的登记prefix及越界回退替代纳入集合；保留不确定配置的真实歧义。 */
-        void request_names(std::string_view logical, std::uint64_t flags, std::vector<std::string> &output) {
+        void request_names(const MapSourceFlags &policy,
+            std::string_view logical,
+            std::uint64_t flags,
+            std::vector<std::string> &output) {
             // SP A8D6530→B7AA4E0、MP A293390→B069130：三登记值，越界返回空串。
-            if (logical.starts_with("srv_") || logical.starts_with("techsets_") || (flags & 0x3c79ffc000)) {
+            if (logical.starts_with("srv_") || logical.starts_with("techsets_") || (flags & policy.plain_mask)) {
                 output.emplace_back(logical);
                 return;
             }
@@ -363,7 +367,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 output.push_back(std::format("{}_{}", prefix, logical));
             }
             output.emplace_back(logical);
-            if ((flags & 0x206000ffc) || logical == "global" || logical == "ingame") {
+            if ((flags & policy.techsets_mask) || logical == "global" || logical == "ingame") {
                 output.push_back(std::format("techsets_{}", logical));
             }
         }
@@ -378,25 +382,27 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
 
         /** @brief 从已核验启动输入的 gamemodeinit 实际引用收集模式请求；不任选某一模式资产。 */
-        void mode_requests(const SourceRequestFields &fields, std::vector<std::string> &names) {
+        void mode_requests(
+            const MapSourceFlags &policy, const SourceRequestFields &fields, std::vector<std::string> &names) {
             for (const auto &field : fields.records) {
                 if (field.type_hash != 0x29c39002) {
                     continue;
                 }
                 for (const auto &logical : field.names) {
-                    request_names(logical, 4, names);
+                    request_names(policy, logical, 4, names);
                 }
             }
         }
 
         /** @brief 读取当前MP/SP streaminginfo实际注册的三组文件名，不以未分配资产路由推断文件缺席。 */
-        void transient_requests(const SourceRequestFields &fields, std::vector<std::string> &names) {
+        void transient_requests(
+            const MapSourceFlags &policy, const SourceRequestFields &fields, std::vector<std::string> &names) {
             for (const auto &field : fields.records) {
                 if (field.type_hash != 0xe4ea2a5f) {
                     continue;
                 }
                 for (const auto &logical : field.names) {
-                    request_names(logical, 4, names);
+                    request_names(policy, logical, 4, names);
                 }
             }
         }
@@ -495,12 +501,19 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const auto &loader = packages.inputs();
         SourceVisibility result;
         // MP/SP生产者分别核验；目录只限定来源投影域，不给同键候选排优先级。
-        const bool client_mp = io::filename_equals(origin.path.parent_path().filename(), L"cod26");
+        const bool cod25 = io::filename_equals(origin.path.parent_path().filename(), L"cod25");
+        const bool client_mp = cod25 || io::filename_equals(origin.path.parent_path().filename(), L"cod26");
         if (region || !io::filename_equals(origin.path.extension(), L".ff") ||
             (!client_mp && !io::filename_equals(origin.path.parent_path().filename(), L"sp26"))) {
             output = std::move(result);
             return true;
         }
+        const auto profile = packages.model_configuration(installation);
+        if (!profile->feature_failure.code.empty()) {
+            failure = profile->feature_failure;
+            return false;
+        }
+        const auto &policy = cod25 ? profile->features.cod25_sources : profile->features.default_sources;
         ReadStage candidate_progress(progress, asset::GeometryReadPhase::dependency_candidates);
 
         catalog::CatalogQuery query;
@@ -562,7 +575,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 if (client_mp && !owner_origin) {
                     // 21D53A0 的地图请求经 23E9EA0 展开本地图直接名称组，使用同一原生展开规则核对物理来源。
                     std::vector<std::string> map_names;
-                    request_names(candidate, 0x400, map_names);
+                    request_names(policy, candidate, 0x400, map_names);
                     bool requested = false;
                     for (const auto &name : map_names) {
                         if (!io::decode_path(name + ".ff", generated, failure)) {
@@ -662,7 +675,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         // MP 21D53A0和SP 22DC9A0均先请求owner，bit0才追加entities。
         // 此处是明确的本产品来源策略，未观察原游戏配置byte+28或任意会话队列。
         const auto mask = metadata.map_source_mask();
-        if (metadata.digest_matches == false || (!client_mp && !(mask & 1))) {
+        if ((cod25 && metadata.source_changelist() != profile->features.cod25_source_changelist) ||
+            metadata.digest_matches == false || (!client_mp && !(mask & 1))) {
             failure = {
                 "dependency_visibility_unavailable", "FastFile native map metadata does not qualify its source policy"};
             return false;
@@ -705,7 +719,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         // SP 24BCD10、MP 23E9EA0按实际枚举表扩展名称；所有合法prefix替代仍保持歧义。
         std::vector<std::string> names;
         for (const auto common : {"code_pre_gfx", "automation", "code_post_gfx"}) {
-            request_names(common, 1, names);
+            request_names(policy, common, 1, names);
         }
         for (const auto &name : names) {
             if (!prepare_candidate(name)) {
@@ -715,24 +729,24 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         names.clear();
         // SP A47C100、MP 9ED3F00静态表正面配置global/frontend_ui_boot/frontend_ui。
         for (const auto initial : {"global", "frontend_ui_boot", "frontend_ui", "ingame"}) {
-            request_names(initial, 0x400, names);
+            request_names(policy, initial, 0x400, names);
         }
         // SP 7BD97A0、MP 7A85EE0均有这两项静态请求；不据可选调用状态选胜者。
-        request_names("mp_codcaster", 2, names);
-        request_names("mp_codcaster_br", 2, names);
-        request_names(logical, 0x400, names);
+        request_names(policy, "mp_codcaster", 2, names);
+        request_names(policy, "mp_codcaster_br", 2, names);
+        request_names(policy, logical, 0x400, names);
         if (mask & 1) {
-            request_names(logical + "_entities", 0x200000000, names);
+            request_names(policy, logical + "_entities", policy.entities, names);
         }
         if (mask & 4) {
-            request_names(logical + "_subset_terrain", 0x400, names);
+            request_names(policy, logical + "_subset_terrain", 0x400, names);
         }
         if (mask & 2) {
             if (client_mp) {
                 // 23EE2F0的incoming mask=2；21D5957生成client的真实AI subset请求。
-                request_names(logical + "_subset_ai", 0x400, names);
+                request_names(policy, logical + "_subset_ai", policy.ai, names);
             } else {
-                request_names("srv_" + logical, 0x200000000, names);
+                request_names(policy, "srv_" + logical, 0x200000000, names);
             }
         }
         // SP A48A580、MP 9EDAAC0/87EB4F0只有ffotd或ffotd_tu4_*生成域，保留未知启用替代。
@@ -741,7 +755,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!ffotd_members(ffotd->directory, ffotd->members, failure)) {
             return false;
         }
-        request_names("ffotd", 0x2000, names);
+        request_names(policy, "ffotd", 0x2000, names);
         for (const auto &path : ffotd->members) {
             std::string stem;
             if (!io::encode_path(path.stem(), stem, failure)) {
@@ -772,8 +786,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     return false;
                 }
                 inputs->sources.push_back(fields.lease);
-                mode_requests(fields, names);
-                transient_requests(fields, names);
+                mode_requests(policy, fields, names);
+                transient_requests(policy, fields, names);
             }
         }
         const asset::SourceReceipt *origin_input = nullptr;
@@ -831,8 +845,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         // MP 21D5A4A..58仅在caller flags.bit1置位时进入server/module/配置地图臂；
         // QCoDex此入口明确为fresh client-map，无server argv、active gametype或游戏PSO请求。
         // MP自身boot/group、23E9EA0名称batch、21E9AA0声明均由上方保守闭包固定。
-        result.policy =
-            client_mp ? "qcodex.ff25.MP-fresh-client-map-source/1" : "qcodex.ff25.SP-ordinary-standalone-source/1";
+        result.policy = cod25 ? "qcodex.ff25.cod25-client-map-source/1"
+            : client_mp       ? "qcodex.ff25.MP-fresh-client-map-source/1"
+                              : "qcodex.ff25.SP-ordinary-standalone-source/1";
         result.established = true;
         result.permitted_paths = std::move(candidates.accepted);
         result.lease = std::move(inputs);

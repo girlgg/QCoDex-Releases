@@ -88,6 +88,7 @@ rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva
 
 [root."145"]
 record = "CalloutMarkerPing"
+build = { changelist = 29648188, record = "CalloutMarkerPingCod25" }
 
 [struct.CalloutMarkerPing]
 size = 192
@@ -100,6 +101,19 @@ asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset",
 text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
 text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
 text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
+
+# cod25 CL 29648188, RVA 0x38ff120
+[struct.CalloutMarkerPingCod25]
+size = 152
+child_stream = 15
+read_order = ["asset_00", "asset_08", "text_38", "text_40", "text_48"]
+[struct.CalloutMarkerPingCod25.fields]
+registered_asset_key = { at = 0x18, width = 8, encoding = "u64 LE" }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3a5ffc0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x3a5ffc0 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x38ff120 }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x38ff120 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x38ff120 }
 
 [root."208"]
 record = "SndReverbPreset"

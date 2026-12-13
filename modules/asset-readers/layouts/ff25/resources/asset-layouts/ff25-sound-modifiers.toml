@@ -353,7 +353,24 @@ registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
 
 [root."250"]
 record = "VehicleTunables"
+build = { changelist = 29648188, record = "VehicleTunablesCod25" }
 alternatives = [{ wire = "vehicle_tunables_root728", record = "VehicleTunablesExpanded" }]
+
+# cod25 29648188: 0x38a5480
+[struct.VehicleTunablesCod25]
+size = 672
+child_stream = 15
+read_order = ["asset_08", "asset_10", "asset_18", "parameters_58", "parameters_70", "parameters_88", "parameters_c8", "parameters_290"]
+[struct.VehicleTunablesCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x38a5590 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x38a5590 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x383df30 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+parameters_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+parameters_88 = { at = 0x88, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+parameters_c8 = { at = 0xc8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
+parameters_290 = { at = 0x290, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x385e760 }
 
 [struct.VehicleTunables]
 size = 688
@@ -438,6 +455,7 @@ parameters_350 = { at = 0x350, encoding = "embedded record", action = "embedded"
 
 [root."83"]
 record = "Camera"
+build = { changelist = 29648188, record = "CameraCod25" }
 alternatives = [{ wire = "camera_root1472", record = "CameraExpanded" }, { wire = "camera_root1280", record = "Camera1280" }, { wire = "camera", also = ["camera_compact_tail"], record = "CameraCompact" }, { wire = "camera", record = "Camera992" }]
 
 [struct.Camera]
@@ -451,3 +469,50 @@ parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", 
 parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
 parameters_270 = { at = 0x270, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
 parameters_328 = { at = 0x328, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+
+# cod25 CL 29648188, RVA 0x38ff890
+[struct.CameraCod25]
+size = 904
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_260", "parameters_310"]
+[struct.CameraCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x391b580 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x391b580 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x391b580 }
+parameters_260 = { at = 0x260, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x391b580 }
+parameters_310 = { at = 0x310, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x391b580 }
+
+[root."307"]
+record = "SndZoneWeather"
+build = { changelist = 29648188, record = "SndZoneWeatherCod25" }
+
+[struct.SndZoneWeather]
+size = 16
+child_stream = 15
+read_order = []
+[struct.SndZoneWeather.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+
+# cod25 29648188: 0x3895aa0 reads four groups, each with eight ambient references.
+[struct.SndZoneWeatherAmbientSlot]
+size = 8
+read_order = ["ambient"]
+[struct.SndZoneWeatherAmbientSlot.fields]
+ambient = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 292, rva = 0x388fa60 }
+
+[struct.SndZoneWeatherGroup]
+size = 88
+read_order = ["ambient_slots", "filter"]
+[struct.SndZoneWeatherGroup.fields]
+ambient_slots = { at = 0, record = "SndZoneWeatherAmbientSlot", encoding = "embedded records", action = "inline_array", fixed_count = 8, rva = 0x388fa60 }
+filter = { at = 80, width = 8, encoding = "asset token", action = "asset", kind = 235, rva = 0x3891390 }
+
+[struct.SndZoneWeatherCod25]
+size = 376
+child_stream = 15
+read_order = ["zone_weather", "groups"]
+[struct.SndZoneWeatherCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+zone_weather = { at = 8, width = 8, encoding = "asset token", action = "asset", kind = 307, rva = 0x3895be0 }
+groups = { at = 16, record = "SndZoneWeatherGroup", encoding = "embedded records", action = "inline_array", fixed_count = 4, rva = 0x3895aa0 }

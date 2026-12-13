@@ -44,6 +44,10 @@ namespace qcodex::desktop {
         void draw_library();
         void set_language(std::string);
         void poll();
+        /// @brief 桌面确认退出后停止来源、目录和名称请求，保留被借用的会话直到结算。
+        void request_shutdown();
+        /// @brief 检查目录相关的后台任务是否已全部结算。
+        bool idle() const;
         bool open_id(std::string_view asset, diagnostics::Failure &);
         /// @brief 通过完整引用打开资源；文档可传入原安装上下文以独立于浏览器选择。
         bool open_ref(const asset::AssetRef &,

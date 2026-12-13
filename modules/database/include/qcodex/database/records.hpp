@@ -198,6 +198,8 @@ namespace qcodex::database {
         std::uint64_t count() const;
         /// @brief 已准备列载荷的逻辑字节估算，用于发布批次准入，不表示 RSS 或 SQLite 页数。
         std::uint64_t bytes() const;
+        /// @brief 已成功提交且暂存页像较小的准备区可以在本轮刷新中交还给下一来源。
+        bool reusable() const;
         const std::vector<std::string> &types() const;
 
     private:

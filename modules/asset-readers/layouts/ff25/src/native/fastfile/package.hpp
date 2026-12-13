@@ -131,7 +131,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return *native_zones.front().session->wire_body().model_layouts;
         }
         /// @brief 借用原生视图所属会话的布局，失败时报告来源无效。
-        const ModelLayouts *model_layouts(zone::View, diagnostics::Failure &) const;
+        const ModelLayouts *model_layouts(
+            zone::View, diagnostics::Failure &, std::uint32_t *changelist = nullptr) const;
         bool origin(zone::View, const LoadedZone *&operation_output, diagnostics::Failure &operation_failure) const;
         bool bytes(zone::View, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const;
         bool subview(zone::View,

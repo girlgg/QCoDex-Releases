@@ -76,6 +76,7 @@ namespace qcodex::desktop {
         preparation.cancel();
         stop_navigation();
         ++view_revision;
+        pending_images.reset();
         this->document = std::move(document);
         pose.reset();
         mesh_states.reset();
@@ -112,6 +113,20 @@ namespace qcodex::desktop {
             this->document->geometry.scene->source_up_axis == asset::SourceUpAxis::positive_y,
             lighting,
             failure);
+    }
+
+    void SceneView::stage_images(std::shared_ptr<const preview::RenderInput> next) {
+        if (pending_images == next ||
+            (next &&
+                (!document || next->snapshot != document->snapshot ||
+                    next->geometry.scene != document->geometry.scene))) {
+            return;
+        }
+        preparation.cancel();
+        candidate.reset();
+        validating = false;
+        pending_images = std::move(next);
+        requested = {};
     }
 
     void SceneView::set_pose(std::shared_ptr<const render::ScenePose> value) {
@@ -320,7 +335,7 @@ namespace qcodex::desktop {
         view.lights.assign(lighting.lights.begin(), lighting.lights.begin() + lighting.count);
         preparation.begin({services.context,
             document->geometry.scene,
-            document->geometry.images,
+            pending_images ? pending_images->geometry.images : document->geometry.images,
             std::move(view),
             2,
             services.staging,
@@ -350,7 +365,8 @@ namespace qcodex::desktop {
             return;
         }
         if (candidate->scene->execution().ready() && !validating) {
-            preparation.begin_validation([document = document, input = environment](diagnostics::Failure &failure) {
+            preparation.begin_validation([document = pending_images ? pending_images : document, input = environment](
+                                             diagnostics::Failure &failure) {
                 return document->verify_sources(failure) && input.verify(failure);
             });
             validating = true;
@@ -363,6 +379,10 @@ namespace qcodex::desktop {
         }
         if (verified) {
             candidate->scene->execution().publish_shared_resources();
+            if (pending_images) {
+                document = std::move(pending_images);
+                ++view_revision;
+            }
             shown = std::move(candidate);
             validating = false;
         }
@@ -1100,6 +1120,9 @@ namespace qcodex::desktop {
         remember_displayable_frame();
         poll_environment();
         update_preparation();
+        if (pending_images && !failure.code.empty()) {
+            pending_images.reset();
+        }
         if (window_slot && !preparation.pending() && !candidate && failure.code.empty() &&
             (requested.width != extent.width || requested.height != extent.height)) {
             prepare(extent, camera(extent));

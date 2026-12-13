@@ -178,15 +178,16 @@ namespace qcodex::cli {
                 return parse_name_imports(arguments);
             }
             if (arguments.front() == "names-dictionary-status" || arguments.front() == "names-import" ||
-                arguments.front() == "names-import-csv" ||
-                arguments.front() == "names-sync" || arguments.front() == "names-query" ||
-                arguments.front() == "names-lookup" || arguments.front() == "names-candidates" ||
-                arguments.front() == "names-choose" || arguments.front() == "names-sources" ||
-                arguments.front() == "names-select-source" || arguments.front() == "names-update-source" ||
-                arguments.front() == "names-remove-source" || arguments.front() == "names-add-source") {
+                arguments.front() == "names-import-csv" || arguments.front() == "names-sync" ||
+                arguments.front() == "names-query" || arguments.front() == "names-lookup" ||
+                arguments.front() == "names-candidates" || arguments.front() == "names-choose" ||
+                arguments.front() == "names-sources" || arguments.front() == "names-select-source" ||
+                arguments.front() == "names-update-source" || arguments.front() == "names-remove-source" ||
+                arguments.front() == "names-add-source") {
                 return parse_dictionary(arguments);
             }
-            if (arguments.front() == "names-index" || arguments.front() == "names-status") {
+            if (arguments.front() == "names-index" || arguments.front() == "names-status" ||
+                arguments.front() == "names-recover") {
                 return parse_names_command(arguments);
             }
             if (arguments.front() == "resources" || arguments.front() == "register-resource" ||

@@ -34,6 +34,8 @@ namespace qcodex::asset {
         /// @brief 仅限制 RGBA8 显示副本的最大像素边长，零保留原尺寸，不改变原生载荷。
         std::uint32_t max_edge = 0;
         std::optional<std::uint32_t> native_max_edge;
+        /// @brief 预览优先保留选中级至独立分片末尾的连续原生级别。无独立分片时沿用 native_mips。
+        bool prefer_independent_part = false;
     };
     /**
      * @brief 一个原生 mip 的像素尺寸、层数及编码字节。
@@ -68,7 +70,7 @@ namespace qcodex::asset {
             const auto &mips = std::get<std::vector<ImageMip>>(*native_storage);
             return mips.empty() ? empty : mips.front().bytes;
         }
-        /// @brief 借用从 selected_mip 开始的连续后缀；仅持有选中载荷时返回空集合。
+        /// @brief 借用从 selected_mip 开始的连续范围，可能仅覆盖一个独立分片；仅持有选中载荷时返回空集合。
         const std::vector<ImageMip> &native_mips() const {
             const auto *mips = native_storage ? std::get_if<std::vector<ImageMip>>(native_storage.get()) : nullptr;
             static const std::vector<ImageMip> empty;
@@ -78,7 +80,7 @@ namespace qcodex::asset {
         void set_native_payload(std::vector<std::uint8_t> bytes) {
             native_storage = std::make_shared<NativeStorage>(std::move(bytes));
         }
-        /// @brief 转移整个后缀的所有权，首项同时是选中载荷，无第二份字节副本。
+        /// @brief 转移连续范围的所有权，首项同时是选中载荷，无第二份字节副本。
         void set_native_mips(std::vector<ImageMip> mips) {
             native_storage = std::make_shared<NativeStorage>(std::move(mips));
         }
@@ -99,6 +101,8 @@ namespace qcodex::asset {
         bool native_preview_omitted = false;
         /// @brief 本次实时地图预览允许按画面更新此普通二维纹理。
         bool map_mip_streamable = false;
+        /// @brief 本次实时读取允许后台补齐更细级别。由提供方按原生布局和输入约束标记，不随快照归档。
+        bool automatic_mip_upgrade = false;
 
     private:
         using NativeStorage = std::variant<std::vector<std::uint8_t>, std::vector<ImageMip>>;

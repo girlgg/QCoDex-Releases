@@ -1,16 +1,17 @@
 #pragma once
 #include "folder_dialog.hpp"
+#include <map>
 #include <qcodex/application/catalog.hpp>
 #include <qcodex/application/notification.hpp>
 #include <qcodex/export/service.hpp>
 
 namespace qcodex::desktop {
-    /** @brief 持有独立模型导出窗口与通用面板的来源范围、格式参数和导出任务。 */
+    /** @brief 持有统一资产导出窗口的来源范围、格式参数和导出任务。 */
     class ExportPane final {
     public:
         ExportPane(const exporting::Service &, const catalog::Service &, jobs::Executor &, std::string language);
         bool select(source::SourceContext, exporting::Scope, bool prepare_model_form = false);
-        /** @brief 提交已检查的导出；模型窗口在用户确认后调用。 */
+        /** @brief 提交已检查的导出；输出栏确认后或由脚本直接调用。 */
         bool begin_export(std::filesystem::path, std::string_view format = {});
         bool inspecting_scope() const {
             return inspecting.valid();
@@ -33,15 +34,8 @@ namespace qcodex::desktop {
             return notice ? notice.id() : 0;
         }
         bool bind_asset(const asset::AssetRef &, diagnostics::Failure &);
-        void draw();
-        bool model_form_available() const;
-        enum class ModelAction {
-            none,
-            close,
-            extract_original
-        };
-        /// @brief 绘制模型窗口内容，将关窗或转到原样提取的动作交回窗口宿主。
-        ModelAction draw_model();
+        bool draw();
+        std::string title() const;
         void set_language(std::string value) {
             language = std::move(value);
         }
@@ -50,7 +44,9 @@ namespace qcodex::desktop {
     private:
         struct Format {
             std::size_t index = 0;
+            bool loaded = false;
             exporting::SettingsValue values;
+            std::map<std::size_t, exporting::SettingsValue> drafts;
         };
         struct ModelDraft {
             const exporting::ExporterInfo *format = nullptr;
@@ -62,6 +58,9 @@ namespace qcodex::desktop {
         };
         void load_format(std::size_t group, std::size_t candidate = 0);
         void load_model_form();
+        bool model_form_available() const;
+        bool draw_model();
+        void draw_formats(std::size_t group);
         const exporting::ModelConfiguration *model_draft(std::string_view id) const;
         bool supports_original() const;
         void draw_fbx_options(exporting::ModelConfiguration &);
@@ -70,9 +69,9 @@ namespace qcodex::desktop {
         void draw_model_geometry(exporting::ModelConfiguration &);
         void draw_model_textures(exporting::ModelConfiguration &);
         bool draw_model_outputs(const ModelDraft &) const;
-        void draw_model_status() const;
+        void draw_status() const;
         void draw_format(std::size_t group);
-        void draw_report() const;
+        bool draw_outputs() const;
         std::string text(std::string_view) const;
         const exporting::Service &service;
         const catalog::Service &catalog;
@@ -90,12 +89,11 @@ namespace qcodex::desktop {
         std::array<ModelDraft, 3> model_drafts;
         std::vector<ModelLods> model_lods;
         std::size_t model_format = 0;
-        std::string model_directory;
-        std::string model_filename = "{name}";
+        std::string destination;
+        std::string filename = "{name}";
+        bool original_model = false;
         bool prepare_model_form = false;
-        bool selecting_model_directory = false;
         std::optional<std::pair<std::size_t, std::string>> binding_request;
-        std::array<char, 240> filename{};
         diagnostics::Failure failure;
     };
 

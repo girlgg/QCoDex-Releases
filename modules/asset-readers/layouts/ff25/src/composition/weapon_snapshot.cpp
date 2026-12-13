@@ -880,8 +880,10 @@ namespace qcodex::asset_readers::ff25::weapons {
                             !graph.bytes(header, metadata_bytes, operation_failure)) {
                             return false;
                         }
-                        metadata.native_class = metadata_bytes[record.at("model_type")];
-                        metadata.inventory_type = metadata_bytes[record.at("model_flags")];
+                        if (record.fields.contains("model_type")) {
+                            metadata.native_class = metadata_bytes[record.at("model_type")];
+                            metadata.inventory_type = metadata_bytes[record.at("model_flags")];
+                        }
                     }
                 }
                 if (model_record) {

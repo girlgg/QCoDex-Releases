@@ -712,7 +712,9 @@ namespace qcodex::asset_readers::ff25::native {
             if (image.native_mips().empty()) {
                 return !chain || start + 1 == image.mip_count;
             }
-            if (image.native_mips().size() != image.mip_count - start) {
+            if (image.native_mips().size() > image.mip_count - start ||
+                ((chain || dim != asset::ImageDimension::d2) &&
+                    image.native_mips().size() != image.mip_count - start)) {
                 return bool(false);
             }
             for (std::size_t n = 0; n < image.native_mips().size(); ++n) {
@@ -1646,7 +1648,7 @@ namespace qcodex::asset_readers::ff25::native {
 
         std::map<std::uint32_t, asset::ImageReadOptions> out;
         for (const auto &[slot, ref] : bindings.textures) {
-            auto &options = out[ref.image];
+            auto &options = out.try_emplace(ref.image, asset::ImageReadOptions{.native_mips = false}).first->second;
             const materials::Declaration *read_1;
             if (!named(contract, "globals", slot, read_1, operation_failure)) {
                 return false;
@@ -1659,6 +1661,15 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 const auto *input = read_2;
+                if (input) {
+                    bool chain;
+                    diagnostics::Failure failure;
+                    if (!materials::declarations::optional(*input, "mip_chain", false, chain, failure)) {
+                        operation_failure = std::move(failure);
+                        return false;
+                    }
+                    options.native_mips = options.native_mips || chain;
+                }
                 bool condition_read_4 = static_cast<bool>(input);
                 if (condition_read_4) {
                     bool read_3;

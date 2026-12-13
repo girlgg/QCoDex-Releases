@@ -24,6 +24,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         BoundedAsset result;
         const auto *directory = &ranged->input.directory;
         result.receipt = ranged->input.receipt;
+        result.source_changelist = ranged->input.payload.source_changelist;
         if (!ranged->available) {
             if (!loader.read(context,
                     ref.source_path,
@@ -75,10 +76,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (include_body) {
             ff::WireInput wire;
             if (result.full) {
-                wire = ff::WireInput(result.full->payload.body);
+                wire = ff::WireInput(result.full->payload);
                 wire.owner = result.full;
             } else {
-                wire = ff::WireInput(ranged->input.payload.body);
+                wire = ff::WireInput(ranged->input.payload);
                 wire.extent = static_cast<std::size_t>(ranged->body_size);
                 wire.owner = ranged;
                 wire.source_blocks = ranged->blocks;

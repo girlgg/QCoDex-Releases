@@ -154,7 +154,7 @@ namespace qcodex::desktop {
         void show_updates();
         void hide_updates();
         void draw_updates();
-        void draw_model_export();
+        void draw_export_windows();
         std::optional<std::uint32_t> surface_viewport(std::string_view) const;
         void draw_exit();
         void open_settings(SettingsPage);
@@ -194,8 +194,8 @@ namespace qcodex::desktop {
         std::unique_ptr<DictionaryPane> dictionary;
         std::unique_ptr<UpdatePane> updater;
         ToolWindow update_window{"###qcodex.tool.updates"};
-        ToolWindow model_export_window{"###qcodex.tool.model-export"};
-        bool opening_export = false;
+        ToolWindow export_window{"###qcodex.tool.model-export"};
+        ToolWindow render_window{"###qcodex.tool.render-jobs"};
         AboutPane about{update::executable_path().parent_path() / L"licenses"};
         std::unique_ptr<Inspection> inspector;
         std::unique_ptr<AssemblyPane> assembly;
@@ -346,7 +346,18 @@ namespace qcodex::desktop {
         }
         exporter = std::make_unique<ExportPane>(
             services.workspace.exports, services.workspace.catalog, services.jobs, language);
-        dictionary = std::make_unique<DictionaryPane>(services.sources.dictionary, services.jobs, language);
+        dictionary = std::make_unique<DictionaryPane>(services.sources.dictionary,
+            services.jobs,
+            language,
+            services.workspace.catalog,
+            preview_graphics->programs,
+            options.data_root / L"cache" / L"name-recovery",
+            [this]() -> const source::SourceContext * {
+            if (!browser || !browser->registration()) {
+                return nullptr;
+            }
+            return &browser->registration()->installation;
+        });
         updater = std::make_unique<UpdatePane>(services.jobs, options.data_root, services.diagnostics.version);
         assembly = std::make_unique<AssemblyPane>(services, [this](preview::Session session) {
             open_asset(std::move(session));
@@ -364,13 +375,8 @@ namespace qcodex::desktop {
             return open_entry(installation, std::move(request), std::move(label), failure);
         },
             [this](source::SourceContext installation, exporting::Scope scope) {
-            if (exporter->select(std::move(installation), std::move(scope), true)) {
-                opening_export = true;
-            } else if (exporter->model_form_available()) {
-                model_export_window.show();
-            } else {
-                workspace.show("export");
-            }
+            exporter->select(std::move(installation), std::move(scope), true);
+            export_window.show();
         },
             [this](const asset::AssetRef &asset, diagnostics::Failure &failure) {
             return exporter->bind_asset(asset, failure);
@@ -440,11 +446,6 @@ namespace qcodex::desktop {
         },
                 {},
                 true) ||
-            !workspace.add(panel_types::export_assets,
-                "export",
-                [this] {
-            exporter->draw();
-        }) ||
             !workspace.add(panel_types::dictionary,
                 "dictionary",
                 [this] {
@@ -464,16 +465,6 @@ namespace qcodex::desktop {
                 "model-configuration",
                 [this] {
             model_configuration->draw(language);
-        }) ||
-            !workspace.add(panel_types::render_jobs,
-                "render-jobs",
-                [this] {
-            const auto *selected = render_preview_id.empty() ? current_preview() : find_preview(render_preview_id);
-            render_jobs->draw(selected ? selected->view : *empty_view,
-                *sequence_view,
-                prepared_sequence ? prepared_sequence->playback : nullptr,
-                settings_pane->denoise(),
-                language);
         }) ||
             !workspace.add(panel_types::settings,
                 "settings",
@@ -698,7 +689,7 @@ namespace qcodex::desktop {
             workspace.show("render");
         }
         for (const auto &tab : previews) {
-            tab->poll();
+            tab->poll(services.workspace.previews, settings_pane->automatic_images());
             if (std::exchange(tab->pending_registration, false)) {
                 workspace.hide("render");
                 const auto type = tab->original_asset ? panel_types::original_asset : panel_types::render;
@@ -709,7 +700,7 @@ namespace qcodex::desktop {
                     item->draw(*inspector, previews, [this, item] {
                         render_preview_id = item->id;
                         render_jobs->set_sequence(false);
-                        workspace.show("render-jobs");
+                        render_window.show();
                     });
                 });
             } else {
@@ -722,7 +713,7 @@ namespace qcodex::desktop {
         sequence_layout.draw([this] {
             sequence_view->draw([this] {
                 render_jobs->set_sequence(true);
-                workspace.show("render-jobs");
+                render_window.show();
             }, text("ui.Main.animation_project"));
         }, {}, [this] {
             draw_timeline();
@@ -865,16 +856,6 @@ namespace qcodex::desktop {
     void NativeSession::State::poll() {
         browser->poll();
         exporter->poll();
-        if (opening_export && !exporter->inspecting_scope()) {
-            opening_export = false;
-            if (exporter->model_form_available()) {
-                workspace.hide("export");
-                model_export_window.show();
-            } else {
-                model_export_window.hide();
-                workspace.show("export");
-            }
-        }
         dictionary->poll();
         assembly->poll();
         model_configuration->poll();
@@ -1358,6 +1339,20 @@ namespace qcodex::desktop {
         }
         if (ImGui::BeginMenu(menu_label(text("ui.Main.view")).c_str())) {
             workspace.draw_view_menu_items();
+            if (ImGui::MenuItem(text("ui.ExportDialog.export_assets").c_str(), nullptr, export_window.visible())) {
+                if (export_window.visible()) {
+                    export_window.hide();
+                } else {
+                    export_window.show();
+                }
+            }
+            if (ImGui::MenuItem(text("ui.Workspace.offline_render").c_str(), nullptr, render_window.visible())) {
+                if (render_window.visible()) {
+                    render_window.hide();
+                } else {
+                    render_window.show();
+                }
+            }
             ImGui::Separator();
             if (ImGui::MenuItem(text("ui.Python.local_automation").c_str(), nullptr, bool(editor_pipe))) {
                 if (editor_pipe) {
@@ -1535,20 +1530,29 @@ namespace qcodex::desktop {
         }
     }
 
-    void NativeSession::State::draw_model_export() {
-        if (!model_export_window.visible() || !exporter->model_form_available()) {
-            return;
-        }
-        const auto title = text("ui.ModelExport.title");
-        const auto close_label = localization::render(localization::message("ui.UiDialog.close", {title}), language);
-        if (model_export_window.begin(*desktop, title, close_label, 960.0F)) {
-            const auto action = exporter->draw_model();
-            model_export_window.end();
-            if (action != ExportPane::ModelAction::none) {
-                model_export_window.hide();
+    void NativeSession::State::draw_export_windows() {
+        const auto begin = [this](ToolWindow &window, const std::string &title) {
+            const auto close_label =
+                localization::render(localization::message("ui.UiDialog.close", {title}), language);
+            return window.begin(*desktop, title, close_label, 960.0F);
+        };
+        if (export_window.visible() && begin(export_window, exporter->title())) {
+            const bool close = exporter->draw();
+            export_window.end();
+            if (close) {
+                export_window.hide();
             }
-            if (action == ExportPane::ModelAction::extract_original) {
-                workspace.show("export");
+        }
+        if (render_window.visible() && begin(render_window, text("ui.Workspace.offline_render"))) {
+            const auto *selected = render_preview_id.empty() ? current_preview() : find_preview(render_preview_id);
+            const bool close = render_jobs->draw(selected ? selected->view : *empty_view,
+                *sequence_view,
+                prepared_sequence ? prepared_sequence->playback : nullptr,
+                settings_pane->denoise(),
+                language);
+            render_window.end();
+            if (close) {
+                render_window.hide();
             }
         }
     }
@@ -1557,8 +1561,11 @@ namespace qcodex::desktop {
         if (target == "about") {
             return about.viewport();
         }
-        if (target == "model-export") {
-            return model_export_window.viewport();
+        if (target == "render-jobs") {
+            return render_window.viewport();
+        }
+        if (target == "model-export" || target == "export") {
+            return export_window.viewport();
         }
         return target == "updates" ? update_window.viewport() : workspace.viewport(panel_target(target));
     }
@@ -2212,7 +2219,14 @@ namespace qcodex::desktop {
                 failure = {"invalid_parameters", "A panel instance is required"};
             } else {
                 const bool show = request.operation == "workspace.show";
-                if (pane == "tasks") {
+                if (pane == "export" || pane == "model-export" || pane == "render-jobs") {
+                    auto &window = pane == "render-jobs" ? render_window : export_window;
+                    if (show) {
+                        window.show();
+                    } else {
+                        window.hide();
+                    }
+                } else if (pane == "tasks") {
                     notifications.request_visible(show);
                 } else if (pane == "updates") {
                     if (show) {
@@ -2256,7 +2270,12 @@ namespace qcodex::desktop {
             }
             failure = {"invalid_parameters", "Valid panel instances are required"};
         } else if (request.operation == "workspace.inspect") {
+            const auto presentation = desktop->presentation_status();
             ScriptValue::object_t result{{"mainFrames", desktop->main_frames()},
+                {"presentFences", presentation.present_fences},
+                {"mainSwapchainGeneration", presentation.main_generation},
+                {"retiredSwapchains", presentation.retired_chains},
+                {"closingWindows", presentation.closing_windows},
                 {"presentedFloatingWindows", desktop->presented_floating_windows()}};
             if (const auto *panels = field(arguments, "panels"); panels && panels->is_array()) {
                 ScriptValue::object_t hosts;
@@ -2682,7 +2701,7 @@ namespace qcodex::desktop {
                 tab->view.finish_frame();
             }
             state->draw_updates();
-            state->draw_model_export();
+            state->draw_export_windows();
             state->about.draw(*state->desktop, state->services.diagnostics.version, state->language);
             state->draw_exit();
             state->poll_script();
@@ -2691,6 +2710,28 @@ namespace qcodex::desktop {
                 ImGui::EndFrame();
                 break;
             }
+            if (!state->desktop->present(failure)) {
+                return 1;
+            }
+        }
+        // 关闭协商已经结束。仅处理窗口事件和收尾画面，不再轮询会派发查询的面板或脚本。
+        state->browser->request_shutdown();
+        while (!state->browser->idle()) {
+            bool close_requested = false;
+            state->desktop->process_events(close_requested, {});
+            if (state->browser->idle()) {
+                break;
+            }
+            state->desktop->begin_frame(state->preferences.dark);
+            const auto *viewport = ImGui::GetMainViewport();
+            ImGui::SetNextWindowViewport(viewport->ID);
+            ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {0.5F, 0.5F});
+            ImGui::Begin("###closing",
+                nullptr,
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking);
+            ImGui::TextUnformatted(state->text("ui.Main.cancelling").c_str());
+            ImGui::End();
             if (!state->desktop->present(failure)) {
                 return 1;
             }

@@ -39,6 +39,8 @@ namespace qcodex::asset_readers::ff25::native {
         fastfile::zone::View header,
         ComMapLightTables &output,
         diagnostics::Failure &failure);
+    /// @brief 从已核验的碰撞图根读取普通环境行数，宽度与原生数组计数声明保持一致。
+    std::uint16_t collision_environment_count(const FeatureRecord &layout, fastfile::ByteSpan header);
     /// @brief 借用碰撞图当前来源核验过的原生根布局。
     const FeatureRecord *collision_map_layout(
         const fastfile::PackageGraph &, fastfile::zone::View collision, diagnostics::Failure &);

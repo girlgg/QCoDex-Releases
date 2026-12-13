@@ -43,6 +43,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         mutable std::stop_token read_cancel;
         mutable iw_fastfile::LogicalMemory bytes;
     };
+    struct NativePayload;
     /** @brief 保留原始逻辑偏移的只读正文视图；可提供完整正文或目录前缀加按需压缩块。 */
     struct WireInput {
         ByteSpan prefix;
@@ -52,9 +53,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::shared_ptr<const ModelLayouts> model_layouts;
         std::shared_ptr<const void> owner;
         std::shared_ptr<iw_fastfile::Blocks> source_blocks;
+        /// @brief 有效 FF/FP 元数据的 changelist，缺失时为零。
+        std::uint32_t source_changelist = 0;
         WireInput() = default;
         WireInput(ByteSpan bytes) : prefix(bytes), extent(bytes.size()) {}
         WireInput(const Bytes &bytes) : WireInput(ByteSpan(bytes)) {}
+        explicit WireInput(const NativePayload &);
         std::size_t size() const {
             return extent;
         }
@@ -93,6 +97,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 body = std::move(other.body);
                 body_prefix_blocks = std::move(other.body_prefix_blocks);
                 metadata_blob_offset = other.metadata_blob_offset;
+                source_changelist = other.source_changelist;
                 directory_only = other.directory_only;
                 body_delta_size = other.body_delta_size;
                 patch = std::move(other.patch);
@@ -133,6 +138,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         /// @brief 无BODY差分时，正文前缀在base物理文件中的压缩块；容器区域基址已计入。
         std::vector<iw_fastfile::Blocks::BlockOrigin> body_prefix_blocks;
         std::size_t metadata_blob_offset = 0;
+        /// @brief 通过元数据校验的有效目标 changelist，存在 FP 时取其目标头。
+        std::uint32_t source_changelist = 0;
         /// @brief 仅准备独立目录；body 与 BODY delta 未读取，不声明内容核验完成。
         bool directory_only = false;
         /// @brief 已核验FP头声明的BODY delta解码字节数；零表示沿用FF正文，目录模式也保留。
@@ -142,6 +149,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::vector<std::shared_ptr<const io::ReadOnlyFile>> leases;
         bool verify(diagnostics::Failure &operation_failure) const;
     };
+
+    inline WireInput::WireInput(const NativePayload &payload)
+        : prefix(payload.body), extent(payload.body.size()), source_changelist(payload.source_changelist) {}
     struct Region {
         std::shared_ptr<const io::ReadOnlyFile> file;
         std::uint64_t offset = 0, length = 0;

@@ -7,9 +7,11 @@ namespace qcodex::assets {
     struct DiscoveryFailure {
         source::SourceContext source;
         diagnostics::Failure failure;
+        /// @brief 失败的文件路径；空路径表示整成员的发现失败。
+        std::filesystem::path file;
     };
     /**
-     * @brief 来源发现报告；候选仅含成功来源，失败项保留完整诊断，计数为成功成员数。
+     * @brief 来源发现报告；候选仅含成功来源，计数为完成枚举的成员数。
      * @note 同步发现成功返回表示报告有效；failures 非空表示部分或整体发现失败。
      * 取消及报告构造失败不发布输出，调用方不得据部分报告删除未发现来源的旧内容。
      */

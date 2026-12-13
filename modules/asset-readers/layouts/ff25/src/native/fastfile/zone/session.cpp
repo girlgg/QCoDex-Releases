@@ -88,10 +88,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
                 return context.bytes(view, output, failure);
             }
-            const ModelLayouts *model_layouts(View view, diagnostics::Failure &failure) const {
+            const ModelLayouts *model_layouts(
+                View view, diagnostics::Failure &failure, std::uint32_t *changelist = nullptr) const {
                 ByteSpan verified;
                 const ModelLayouts *layout;
-                if (!context.bytes(view, verified, failure, &layout)) {
+                if (!context.bytes(view, verified, failure, &layout, changelist)) {
                     return nullptr;
                 }
                 if (!layout) {

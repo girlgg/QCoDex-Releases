@@ -155,6 +155,13 @@ read_order = ["module_links", "descriptors"]
 module_links = { at = 8, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
 descriptors = { at = 208, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e84c60, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 1, extent_before_reference = true }
 
+# cod25 29648188: 0x38777b0 reads 48 bytes, links at +0x10.
+[struct.ParticleModuleTag4Cod25]
+size = 48
+read_order = ["module_links"]
+[struct.ParticleModuleTag4Cod25.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinks10", action = "embedded", record = "ParticleModuleLinks10", rva = 0x3876cf0 }
+
 [struct.ParticleModuleTag4]
 size = 64
 read_order = ["module_links"]
@@ -564,10 +571,10 @@ alternatives = [
     { value = 1, record = "ParticleModuleTag1", rva = 0x1e821d0, extent_before_reference = false },
     { value = 2, record = "ParticleModuleTag2", rva = 0x1e821d0, select_after_binding = true },
     { value = 3, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
-    { value = 4, record = "ParticleModuleTag4", rva = 0x1e821d0, select_after_binding = true },
+    { value = 4, record = "ParticleModuleTag4", rva = 0x1e821d0, select_after_binding = true, choices = [{ changelist = 29648188, record = "ParticleModuleTag4Cod25" }] },
     { value = 5, record = "ParticleModuleTag5", rva = 0x1e821d0, extent_before_reference = false },
     { value = 6, record = "ParticleModuleTag6", rva = 0x1e821d0, select_after_binding = true },
-    { value = 7, record = "ParticleModuleByteBuffers", rva = 0x1ef62e0, select_after_binding = true, choices = [{ wire = "particle_byte_buffers", record = "ParticleModuleByteBuffersExpanded" }] },
+    { value = 7, record = "ParticleModuleByteBuffers", rva = 0x1ef62e0, select_after_binding = true, choices = [{ changelist = 29648188, record = "ParticleModuleByteBuffers" }, { wire = "particle_byte_buffers", record = "ParticleModuleByteBuffersExpanded" }] },
     { value = 8, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
     { value = 9, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
     { value = 10, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
@@ -632,14 +639,15 @@ alternatives = [
     { value = 71, record = "ParticleModuleTag71", rva = 0x1e821d0, select_after_binding = true },
     { value = 72, record = "ParticleModuleTag72", rva = 0x1e821d0, select_after_binding = true },
     { value = 73, record = "ParticleModuleTag73", rva = 0x1e821d0, select_after_binding = true },
-    { value = 74, record = "ParticleModuleTag74", rva = 0x1e821d0, select_after_binding = true, choices = [{ wire = "particle_tagged_group48", record = "ParticleModuleTag74Alternate" }, { wire = "particle_tag74_body128", record = "ParticleModuleTag74Alternate" }] },
+    { value = 74, record = "ParticleModuleTag74", rva = 0x1e821d0, select_after_binding = true, choices = [{ changelist = 29648188, record = "ParticleModuleTag74" }, { wire = "particle_tagged_group48", record = "ParticleModuleTag74Alternate" }, { wire = "particle_tag74_body128", record = "ParticleModuleTag74Alternate" }] },
     { value = 75, record = "ParticleModuleTag75", rva = 0x1e821d0, select_after_binding = true },
-    { value = 76, record = "ParticleModuleTag76", rva = 0x1e821d0, select_after_binding = true, choices = [{ wire = "particle_tagged_group48", record = "ParticleModuleTag76Alternate" }, { wire = "particle_tag76_body112", record = "ParticleModuleTag76Alternate" }] },
+    { value = 76, record = "ParticleModuleTag76", rva = 0x1e821d0, select_after_binding = true, choices = [{ changelist = 29648188, record = "ParticleModuleTag76" }, { wire = "particle_tagged_group48", record = "ParticleModuleTag76Alternate" }, { wire = "particle_tag76_body112", record = "ParticleModuleTag76Alternate" }] },
     { value = 77, record = "ParticleModuleTag77", rva = 0x1e821d0, select_after_binding = true },
     { value = 78, record = "ParticleModuleTag78", rva = 0x1e821d0, select_after_binding = true },
     { value = 79, record = "ParticleModuleTag79", rva = 0x1e821d0, select_after_binding = true },
     { value = 80, record = "ParticleModuleTag80", rva = 0x1e821d0, select_after_binding = true },
-    { value = 81, record = "ParticleModuleTag81", rva = 0x1e821d0, select_after_binding = true }
+    # cod25 dispatch ends at 0x387ad5b after testing tag 80.
+    { value = 81, absent_changelist = 29648188, record = "ParticleModuleTag81", rva = 0x1e821d0, select_after_binding = true }
 ]
 
 [struct.ParticleModuleGroupRow]

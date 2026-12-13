@@ -560,13 +560,20 @@ namespace qcodex::asset_readers::iw_fastfile {
             }
             const RecordLayoutReader::Width fields[] = {
                 {"registered_asset_key", 8}, {"descriptor", ragdoll.descriptor.size}};
-            if (!reader.record("RagdollAsset", true, ragdoll_ff25_children, fields, ragdoll.root, failure) ||
+            const auto *build = member(*ragdoll_options, "build_changelist");
+            if (!build || !serialization::read_integer_value(*build, ragdoll.build_changelist) ||
+                !ragdoll.build_changelist ||
+                !reader.record("RagdollAssetCod25", true, ragdoll_ff25_children, fields, ragdoll.cod25, failure) ||
+                !reader.array_count("RagdollAssetCod25", "bone_data", 1, ragdoll.cod25, failure) ||
+                !reader.record("RagdollAsset", true, ragdoll_ff25_children, fields, ragdoll.root, failure) ||
                 !reader.array_count("RagdollAsset", "bone_data", 1, ragdoll.root, failure) ||
                 !reader.record("RagdollExtended", true, ragdoll_ff25_children, fields, ragdoll.extended, failure) ||
                 !reader.array_count("RagdollExtended", "bone_data", 1, ragdoll.extended, failure)) {
                 return false;
             }
-            if (ragdoll.extended.size == ragdoll.compact_bound_size || ragdoll.compact_bound_size < ragdoll.root.size) {
+            if (ragdoll.cod25.size == ragdoll.extended.size || ragdoll.cod25.size == ragdoll.root.size ||
+                ragdoll.cod25.size == ragdoll.compact_bound_size ||
+                ragdoll.extended.size == ragdoll.compact_bound_size || ragdoll.compact_bound_size < ragdoll.root.size) {
                 failure = {code, std::format("{} has inconsistent Ragdoll bound view widths", filename)};
                 return false;
             }

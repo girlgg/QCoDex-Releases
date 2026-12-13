@@ -274,6 +274,9 @@ namespace qcodex::catalog {
             const CatalogProgressSink &observe = {},
             const std::function<bool()> &safe_point = {}) const;
 
+        /// @brief 按冻结引用复查本地发现的来源观察值。
+        bool verify_name_target(
+            const source::SourceContext &, const asset::AssetRef &, diagnostics::Failure &, std::stop_token) const;
         bool export_missing_names(const source::SourceContext &,
             const std::filesystem::path &,
             std::uint64_t &operation_output,

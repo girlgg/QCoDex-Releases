@@ -139,18 +139,6 @@ namespace qcodex::asset_readers::ff25::native {
             99,
             31,
             66};
-        bool row_layout(std::uint32_t width,
-            std::uint32_t height,
-            std::uint32_t format,
-            std::pair<std::size_t, std::size_t> &output,
-            diagnostics::Failure &failure) {
-            image::SurfaceLayout layout;
-            if (!image::surface_layout(width, height, format, layout, failure)) {
-                return false;
-            }
-            output = {layout.row_bytes, layout.rows};
-            return true;
-        }
         bool extent(std::uint32_t width,
             std::uint32_t height,
             std::uint32_t format,
@@ -160,7 +148,9 @@ namespace qcodex::asset_readers::ff25::native {
         }
         struct StreamMip {
             std::uint64_t key;
-            std::uint32_t width, height, mips, added;
+            std::uint32_t width, height;
+            /// @brief mips 为归一化后的累计覆盖级数，added 为该分片自身的级数。
+            std::uint32_t mips, added;
             std::size_t size;
         };
         enum class StreamPacking {
@@ -265,23 +255,84 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = std::move(out);
             return true;
         }
+        /// @brief 立方体面、带行填充的纹理及按 mip 对齐的紧密行共用解包路径。
+        struct StreamRows {
+            bool cube = false;
+            std::size_t mip_alignment = 0;
+        };
+
+        /// @brief 单个 mip 在解压后分片内的字节范围及行布局。BC 格式的行按块计。
+        struct StreamLevel {
+            std::size_t offset = 0, end = 0, row_bytes = 0, rows = 0, pitch = 0;
+        };
+
+        /// @brief 从上一层末尾推进到当前层，分片预检和实际解包共用同一套对齐与边界规则。
+        bool next_stream_level(const StreamMip &row,
+            std::uint32_t local,
+            std::uint32_t format,
+            StreamRows storage,
+            StreamLevel &level,
+            diagnostics::Failure &failure) {
+            image::SurfaceLayout surface;
+            if (!image::surface_layout(
+                    dimension(row.width, local), dimension(row.height, local), format, surface, failure)) {
+                return false;
+            }
+            level.offset = level.end;
+            if (storage.mip_alignment && !aligned(level.end, storage.mip_alignment, level.offset, failure)) {
+                return false;
+            }
+            level.row_bytes = surface.row_bytes;
+            level.rows = surface.rows;
+            level.pitch = surface.row_bytes;
+            if (!storage.cube && !storage.mip_alignment &&
+                (!aligned(level.end, 512, level.offset, failure) ||
+                    !aligned(surface.row_bytes, 256, level.pitch, failure))) {
+                return false;
+            }
+            std::size_t plane_bytes, size;
+            if (!multiply(level.pitch, level.rows, plane_bytes, failure) ||
+                !multiply(plane_bytes, storage.cube ? 6 : 1, size, failure) ||
+                !add(level.offset, size, level.end, failure)) {
+                return false;
+            }
+            std::size_t stored_end = level.end;
+            if (storage.mip_alignment && !aligned(level.end, storage.mip_alignment, stored_end, failure)) {
+                return false;
+            }
+            if (stored_end > row.size) {
+                failure = invalid(localization::message("message.images.image_mip_stream_is_truncated"));
+                return false;
+            }
+            if (local + 1 == row.added && stored_end != row.size) {
+                failure = invalid(localization::message("message.images.image_stream_has_unconsumed_bytes"));
+                return false;
+            }
+            return true;
+        }
+
         bool unpack(Bytes bytes,
             const StreamMip &row,
             std::uint32_t first,
             std::uint32_t format,
-            bool cube,
+            StreamRows storage,
             std::uint32_t retain_begin,
             std::uint32_t retain_end,
             std::vector<asset::ImageMip> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel) {
+            const bool cube = storage.cube;
             if (cube && (format != 95 || bytes.size() != row.size)) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.cube_native_stream_size_or_format_differs"));
                 return false;
             }
-            const auto input_size = bytes.size();
-            std::size_t offset = 0;
+            if (bytes.size() != row.size) {
+                operation_failure =
+                    invalid(localization::message("message.images.decoded_image_stream_length_differs"));
+                return false;
+            }
+            StreamLevel level;
             std::vector<asset::ImageMip> mips;
             for (std::uint32_t local = 0; local < row.added; ++local) {
                 if ((cancel).stop_requested()) {
@@ -289,42 +340,16 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
 
+                if (!next_stream_level(row, local, format, storage, level, operation_failure)) {
+                    return false;
+                }
+                const auto &[offset, end, row_bytes, rows, pitch] = level;
                 const auto w = dimension(row.width, local);
                 const auto h = dimension(row.height, local);
                 asset::ImageMip mip{first + local, w, h, 1, cube ? 6u : 1u, {}};
-                std::pair<std::size_t, std::size_t> read_1;
-                if (!row_layout(w, h, format, read_1, operation_failure)) {
-                    return false;
-                }
-                const auto [row_bytes, rows] = std::move(read_1);
-                std::size_t pitch = row_bytes;
-                if (!cube) {
-                    std::size_t aligned_pitch;
-                    if (!aligned(row_bytes, 256, aligned_pitch, operation_failure)) {
-                        return false;
-                    }
-                    pitch = aligned_pitch;
-                }
-                std::size_t read_2;
-                if (!multiply(pitch, rows, read_2, operation_failure)) {
-                    return false;
-                }
-                std::size_t size;
-                if (!multiply(read_2, cube ? 6 : 1, size, operation_failure)) {
-                    return false;
-                }
-                std::size_t end;
-                if (!add(offset, size, end, operation_failure)) {
-                    return false;
-                }
-                if (end > input_size) {
-                    operation_failure =
-                        invalid(qcodex::localization::message("message.images.image_mip_stream_is_truncated"));
-                    return false;
-                }
                 if (mip.level >= retain_begin && mip.level < retain_end) {
                     if (pitch == row_bytes) {
-                        if (row.added == 1 && end == input_size) {
+                        if (row.added == 1 && end == bytes.size()) {
                             mip.bytes = std::move(bytes);
                         } else {
                             mip.bytes.assign(bytes.begin() + offset, bytes.begin() + end);
@@ -343,20 +368,6 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                     mips.push_back(std::move(mip));
                 }
-                if (!cube && local + 1 < row.added) {
-                    std::size_t next;
-                    if (!aligned(end, 512, next, operation_failure)) {
-                        return false;
-                    }
-                    offset = next;
-                } else {
-                    offset = end;
-                }
-            }
-            if (offset != input_size) {
-                operation_failure =
-                    invalid(qcodex::localization::message("message.images.image_stream_has_unconsumed_bytes"));
-                return false;
             }
             operation_output = std::move(mips);
             return true;
@@ -485,7 +496,7 @@ namespace qcodex::asset_readers::ff25::native {
                         *it,
                         out.mip_count - it->mips,
                         out.dxgi_format,
-                        cube,
+                        {.cube = cube},
                         0,
                         out.mip_count,
                         mips,
@@ -608,6 +619,16 @@ namespace qcodex::asset_readers::ff25::native {
         }
         ImageInput input;
         input.source_layout = wire;
+        const auto &image = layouts.image;
+        if (image.tight_changelist && owner->session->wire_body().source_changelist == image.tight_changelist) {
+            std::uint32_t flags;
+            if (!u32(h, wire.flags, flags, operation_failure)) {
+                return false;
+            }
+            if ((flags & image.tight_mask) == image.tight_value) {
+                input.source_layout->tight_mip_alignment = image.tight_mip_alignment;
+            }
+        }
         input.header.assign(h.begin(), h.end());
         const auto bytes = [&](std::size_t slot,
                                std::size_t size,
@@ -677,14 +698,15 @@ namespace qcodex::asset_readers::ff25::native {
         return true;
     }
     static bool read_native_image(const ImageInput &input,
-        std::optional<std::uint32_t> mip,
-        bool collect_mips,
-        std::optional<std::uint32_t> native_max_edge,
+        const asset::ImageReadOptions &options,
         const StreamReader &extract,
         asset::ImageData &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel) {
         QCODEX_MEASURE_SCOPE(Ff25::DecodeNativeImage);
+        const auto mip = options.mip;
+        const auto native_max_edge = mip ? std::nullopt : options.native_max_edge;
+        const bool collect_mips = options.native_mips;
         if ((cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
@@ -808,7 +830,8 @@ namespace qcodex::asset_readers::ff25::native {
         }
         crypto::Sha256 digest = std::move(read_2);
         if (flags & wire.streamed_mask) {
-            if (!compact_array && !compact_volume && (flags & 0x10003804) != 0x10000804) {
+            const bool tight_rows = wire.tight_mip_alignment != 0;
+            if (!tight_rows && !compact_array && !compact_volume && (flags & 0x10003804) != 0x10000804) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.unsupported_image_stream_row_layout"));
                 return false;
@@ -838,9 +861,10 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             std::vector<StreamMip> rows;
-            // MP/SP 紧凑 BC6H 逐段描述符：0x8 分支的每段 mip 请求独立，字节量仍为累计端点。
+            // MP 08221437 / SP 0824DDE4 按 flags 位 3 选择段内 mip 计数，与像素格式无关。
+            // MP 0ABF06BE / SP 0B14253E 仍按相邻累计字节端点做差。
             const bool independent_mip_counts =
-                packing == StreamPacking::compact && out.dxgi_format == 95 && (flags & wire.independent_mips_mask) != 0;
+                packing == StreamPacking::compact && (flags & wire.independent_mips_mask) != 0;
             if (!layout(input.streams, wire, rows, operation_failure, packing, independent_mip_counts)) {
                 return false;
             }
@@ -891,23 +915,40 @@ namespace qcodex::asset_readers::ff25::native {
                         qcodex::localization::message("message.images.image_stream_mip_ranges_are_discontinuous"));
                     return false;
                 }
+                if (row.width != dimension(out.width, first) || row.height != dimension(out.height, first)) {
+                    operation_failure =
+                        invalid(qcodex::localization::message("message.images.image_mip_dimensions_are_discontinuous"));
+                    return false;
+                }
+                // 独立计数只说明段内级数。选择分片前先核验所有二维分片能否组成原图的连续链。
+                if (tight_rows || (independent_mip_counts && dim == asset::ImageDimension::d2)) {
+                    StreamLevel level;
+                    for (std::uint32_t local = 0; local < row.added; ++local) {
+                        if (!next_stream_level(row,
+                                local,
+                                out.dxgi_format,
+                                {.mip_alignment = wire.tight_mip_alignment},
+                                level,
+                                operation_failure)) {
+                            return false;
+                        }
+                    }
+                }
                 if (compact_array) {
-                    std::pair<std::size_t, std::size_t> layout_size;
-                    if (!row_layout(row.width, row.height, out.dxgi_format, layout_size, operation_failure)) {
+                    image::SurfaceLayout surface;
+                    if (!image::surface_layout(row.width, row.height, out.dxgi_format, surface, operation_failure)) {
                         return false;
                     }
-                    const auto [row_bytes, row_count] = layout_size;
-                    auto pitch = row_bytes;
-                    if (padded_array_rows && !aligned(row_bytes, 256, pitch, operation_failure)) {
+                    auto pitch = surface.row_bytes;
+                    if (padded_array_rows && !aligned(surface.row_bytes, 256, pitch, operation_failure)) {
                         return false;
                     }
                     std::size_t plane_bytes, bytes;
-                    if (!multiply(pitch, row_count, plane_bytes, operation_failure) ||
+                    if (!multiply(pitch, surface.rows, plane_bytes, operation_failure) ||
                         !multiply(plane_bytes, out.array_layers, bytes, operation_failure)) {
                         return false;
                     }
-                    if (row.width != dimension(out.width, first) || row.height != dimension(out.height, first) ||
-                        row.size != bytes) {
+                    if (row.size != bytes) {
                         operation_failure = invalid("FF25 compact array stream differs from the original layer extent");
                         return false;
                     }
@@ -924,11 +965,6 @@ namespace qcodex::asset_readers::ff25::native {
             for (std::size_t i = rows.size(); i-- > 0;) {
                 const auto &row = rows[i];
                 const auto first = out.mip_count - row.mips;
-                if (row.width != dimension(out.width, first) || row.height != dimension(out.height, first)) {
-                    operation_failure =
-                        invalid(qcodex::localization::message("message.images.image_mip_dimensions_are_discontinuous"));
-                    return false;
-                }
                 if (mip && (*mip < first || *mip >= first + row.added)) {
                     continue;
                 }
@@ -959,8 +995,14 @@ namespace qcodex::asset_readers::ff25::native {
             }
             std::vector<std::optional<StreamData>> retained(*chosen_index + 1);
             retained[*chosen_index] = std::move(chosen_data);
-            if (collect_mips) {
-                // 原生上传需要连续 mip 后缀，最高可读分片不等于后缀完整。
+            // MP 0ABDBD18 / SP 0B12C6D9 允许独立流跳过前片。只对已验证可映射到原图的紧凑二维分片启用。
+            // MP 08221D26 / SP 0824E6C5 使用分片自身尺寸和级数，保留原图级号供调用方核验。
+            const bool independent_part =
+                options.prefer_independent_part && independent_mip_counts && dim == asset::ImageDimension::d2;
+            const bool collect_range = collect_mips || independent_part;
+            const bool collect_suffix = collect_mips && !independent_part;
+            if (collect_suffix) {
+                // 完整链请求需要连续 mip 后缀，最高可读分片不等于后缀完整。
                 // 先从最粗级别核对到候选级别；自动请求只采用缺片以下的完整后缀。
                 // 显式 mip、取消及非缺失流错误仍失败，不发布部分图像或补造级别。
                 const auto candidate_index = *chosen_index;
@@ -994,8 +1036,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto chosen = mip.value_or((std::max)(out.mip_count - rows[*chosen_index].mips, minimum));
             out.selected_mip = chosen;
+            out.automatic_mip_upgrade = options.prefer_independent_part && !mip && minimum == 0 &&
+                dim == asset::ImageDimension::d2 && chosen > 0;
             for (std::size_t i = *chosen_index + 1; i-- > 0;) {
-                if (!collect_mips && i != *chosen_index) {
+                if (!collect_suffix && i != *chosen_index) {
                     break;
                 }
                 if ((cancel).stop_requested()) {
@@ -1025,9 +1069,9 @@ namespace qcodex::asset_readers::ff25::native {
                                row,
                                out.mip_count - row.mips,
                                out.dxgi_format,
-                               false,
+                               {.mip_alignment = wire.tight_mip_alignment},
                                chosen,
-                               collect_mips ? out.mip_count : chosen + 1,
+                               collect_range ? out.mip_count : chosen + 1,
                                mips,
                                operation_failure,
                                cancel)) {
@@ -1035,10 +1079,10 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 for (auto &m : mips) {
                     if (m.level >= chosen) {
-                        if (m.level == chosen && !collect_mips) {
+                        if (m.level == chosen && !collect_range) {
                             out.set_native_payload(std::move(m.bytes));
                         }
-                        if (collect_mips) {
+                        if (collect_range) {
                             out.append_native_mip(std::move(m));
                         }
                     }
@@ -1166,10 +1210,8 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = std::move(out);
             return true;
         }
-        const auto native_limit = options.mip ? std::nullopt : options.native_max_edge;
         asset::ImageData out;
-        if (!read_native_image(
-                input, options.mip, options.native_mips, native_limit, extract, out, operation_failure, cancel)) {
+        if (!read_native_image(input, options, extract, out, operation_failure, cancel)) {
             return false;
         }
         if (options.rgba) {

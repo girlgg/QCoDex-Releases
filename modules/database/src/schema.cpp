@@ -70,9 +70,9 @@ WHERE NOT EXISTS (
         }
         return true;
     }
-    /** @brief 创建或核验业务库；v7 保留目录读取的布局修订。 */
+    /** @brief 创建或核验业务库；v8 分开保存本地名称发现与上游归属。 */
     bool initialize_schema(Connection &db, diagnostics::Failure &failure) {
-        constexpr std::int64_t schema_version = 7;
+        constexpr std::int64_t schema_version = 8;
         constexpr std::int64_t application_id = 0x51434442;
         std::int64_t version;
         if (!sqlite::read_scalar(db, "PRAGMA user_version", version, failure)) {
@@ -168,9 +168,19 @@ CREATE INDEX asset_locator_identity ON assets(substr(locator,1,32));
         if (!db.execute(R"sql(
 CREATE TABLE IF NOT EXISTS dictionary_variants(source_id INTEGER NOT NULL,key_domain TEXT NOT NULL,name_key INTEGER NOT NULL,name TEXT NOT NULL,parent_domain TEXT NOT NULL,parent_key INTEGER NOT NULL,parent_name TEXT NOT NULL,PRIMARY KEY(source_id,key_domain,name_key,name,parent_domain,parent_key,parent_name),FOREIGN KEY(source_id,parent_domain,parent_key,parent_name) REFERENCES dictionary_entries(source_id,key_domain,name_key,name) ON DELETE CASCADE) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dictionary_variant_states(source_id INTEGER PRIMARY KEY REFERENCES dictionary_sources(id) ON DELETE CASCADE,content_revision TEXT NOT NULL,rules TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dictionary_discoveries(
+ source_id INTEGER NOT NULL,key_domain TEXT NOT NULL,name_key INTEGER NOT NULL,name TEXT NOT NULL,
+ upstream INTEGER NOT NULL,method TEXT NOT NULL,asset_id TEXT NOT NULL,revision TEXT NOT NULL,
+ PRIMARY KEY(source_id,key_domain,name_key,name),
+ FOREIGN KEY(source_id,key_domain,name_key,name) REFERENCES dictionary_entries(source_id,key_domain,name_key,name) ON DELETE CASCADE
+) WITHOUT ROWID;
+DROP VIEW IF EXISTS dictionary_origins;
+CREATE VIEW dictionary_origins AS
+ SELECT e.*,coalesce(d.upstream,1) AS upstream FROM dictionary_entries e
+ LEFT JOIN dictionary_discoveries d USING(source_id,key_domain,name_key,name);
 DROP VIEW IF EXISTS effective_dictionary;
 CREATE VIEW effective_dictionary AS
- SELECT source_id,key_domain,name_key,name,selected,0 AS derived FROM dictionary_entries
+ SELECT source_id,key_domain,name_key,name,selected,1-upstream AS derived FROM dictionary_origins
  UNION ALL
  SELECT v.source_id,v.key_domain,v.name_key,v.name,0,1 FROM dictionary_variants v
  WHERE (NOT EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=v.source_id AND e.key_domain=v.parent_domain AND e.name_key=v.parent_key AND e.selected=1)
@@ -178,20 +188,15 @@ CREATE VIEW effective_dictionary AS
  AND NOT EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=v.source_id AND e.key_domain=v.key_domain AND e.name_key=v.name_key AND e.name=v.name);
 DROP VIEW IF EXISTS resolved_dictionary;
 CREATE VIEW resolved_dictionary AS
- SELECT source_id,key_domain,name_key,COALESCE(MAX(CASE WHEN selected=1 THEN name END),MIN(name)) AS name,
-        COUNT(*) AS candidate_count,MIN(name) AS default_name,MAX(selected) AS manual
- FROM dictionary_entries GROUP BY source_id,key_domain,name_key;
+ SELECT source_id,key_domain,name_key,COALESCE(MAX(CASE WHEN selected=1 THEN name END),MIN(CASE WHEN upstream THEN name END),CASE WHEN COUNT(*)=1 THEN MIN(name) END) AS name,
+        COUNT(*) AS candidate_count,COALESCE(MIN(CASE WHEN upstream THEN name END),CASE WHEN COUNT(*)=1 THEN MIN(name) END) AS default_name,MAX(selected) AS manual
+ FROM dictionary_origins GROUP BY source_id,key_domain,name_key;
 )sql",
                 failure)) {
             return false;
         }
-        if (!dictionary_schema.commit(failure)) {
-            return false;
-        }
-        storage::Transaction schema_upgrade;
         if (upgrade) {
-            if (!schema_upgrade.begin(db, true, failure) ||
-                !sqlite::read_scalar(db, "PRAGMA user_version", version, failure)) {
+            if (!sqlite::read_scalar(db, "PRAGMA user_version", version, failure)) {
                 return false;
             }
             if (version < 4 || version > schema_version) {
@@ -201,8 +206,10 @@ CREATE VIEW resolved_dictionary AS
         }
         const bool upgrade_references = upgrade && version == 4;
         const bool upgrade_layout_revision = upgrade && version < 7;
-        const std::array<std::pair<const char *, const char *>, 28> layout = {
+        const std::array<std::pair<const char *, const char *>, 30> layout = {
             {{"dictionary_variants", "source_id,key_domain,name_key,name,parent_domain,parent_key,parent_name"},
+                {"dictionary_discoveries", "source_id,key_domain,name_key,name,upstream,method,asset_id,revision"},
+                {"dictionary_origins", "source_id,key_domain,name_key,name,selected,upstream"},
                 {"dictionary_variant_states", "source_id,content_revision,rules"},
                 {"effective_dictionary", "source_id,key_domain,name_key,name,selected,derived"},
                 {"versions", "id,root_path,catalog_revision,names_revision"},
@@ -289,9 +296,9 @@ CREATE VIEW resolved_dictionary AS
                     return false;
                 }
             }
-            if (!schema_upgrade.commit(failure)) {
-                return false;
-            }
+        }
+        if (!dictionary_schema.commit(failure)) {
+            return false;
         }
         storage::Query mode;
         if (!mode.prepare(db, "PRAGMA journal_mode=WAL", failure)) {

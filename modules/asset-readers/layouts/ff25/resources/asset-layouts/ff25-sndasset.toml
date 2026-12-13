@@ -6,6 +6,12 @@ backing_inline_mask = 0x80000000
 codec_mask = 0x0f
 opus_codec = 5
 
+# cod25 CL 29648188 reader RVA 0x388fe06. An inline Opus sample uses flag 0x20.
+[[storage_builds]]
+changelist = 29648188
+storage_mask = 0x30
+inline_storage = 0x20
+
 [struct.SndAsset]
 size = 64
 child_stream = 15

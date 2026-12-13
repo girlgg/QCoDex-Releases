@@ -202,7 +202,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             case 134: {
                 const auto &ragdoll = layout->physics_asset.ragdoll;
-                record = size == ragdoll.extended.size ? &ragdoll.extended : &ragdoll.root;
+                record = size == ragdoll.cod25.size ? &ragdoll.cod25
+                    : size == ragdoll.extended.size ? &ragdoll.extended
+                                                    : &ragdoll.root;
                 break;
             }
             case 186: {

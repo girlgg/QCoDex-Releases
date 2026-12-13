@@ -23,6 +23,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::span<const std::uint8_t> root, inline_bytes;
         std::string inline_source;
         const SoundLayout *layout = nullptr;
+        std::uint32_t source_changelist = 0;
     };
 
     /// @brief 读取 sndasset 根及原生 loader 绑定的内联范围。

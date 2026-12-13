@@ -161,8 +161,20 @@ namespace qcodex::vulkan {
             });
         };
         std::vector<const char *> enabled;
+        const bool surface_queries = options.presentation && supports(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        const bool surface_khr = surface_queries && supports(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+        const bool surface_ext = surface_queries && supports(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
         if (options.presentation) {
             enabled = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME};
+            if (surface_khr || surface_ext) {
+                enabled.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+            }
+            if (surface_khr) {
+                enabled.push_back(VK_KHR_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            }
+            if (surface_ext) {
+                enabled.push_back(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
+            }
         }
         for (const auto *extension : enabled) {
             if (!supports(extension)) {
@@ -378,6 +390,18 @@ namespace qcodex::vulkan {
         VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         supported.pNext = &supported13;
         supported13.pNext = &supported12;
+        const char *maintenance = nullptr;
+        if (surface_khr && device_supports(VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) {
+            maintenance = VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+        } else if (surface_ext && device_supports(VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME)) {
+            maintenance = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME;
+        }
+        VkPhysicalDeviceSwapchainMaintenance1FeaturesKHR swapchain_features{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_KHR};
+        if (maintenance) {
+            swapchain_features.pNext = supported.pNext;
+            supported.pNext = &swapchain_features;
+        }
         self.instance_function<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(
             self.physical, &supported);
         self.info.features = supported.features;
@@ -435,6 +459,12 @@ namespace qcodex::vulkan {
         queue.pQueuePriorities = &priority;
         VkDeviceCreateInfo device{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
         device.pNext = &enabled13;
+        if (maintenance && swapchain_features.swapchainMaintenance1) {
+            enabled_device_extensions.push_back(maintenance);
+            swapchain_features.pNext = &enabled13;
+            device.pNext = &swapchain_features;
+            self.info.present_fences = true;
+        }
         device.queueCreateInfoCount = 1;
         device.pQueueCreateInfos = &queue;
         device.enabledExtensionCount = static_cast<std::uint32_t>(enabled_device_extensions.size());

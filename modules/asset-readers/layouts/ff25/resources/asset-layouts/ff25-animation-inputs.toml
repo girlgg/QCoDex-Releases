@@ -157,7 +157,18 @@ body_68 = { at = 0x68, encoding = "embedded record", action = "embedded", record
 
 [root."253"]
 record = "SndBreathState"
+build = { changelist = 29648188, record = "SndBreathStateCod25" }
 alternatives = [{ wire = "sound_breath_state_root40", record = "SndBreathStateExpanded" }]
+
+# cod25 29648188: 0x38907d0 reads count * 3 * 32 bytes without child calls.
+[struct.SndBreathStateCod25]
+size = 24
+child_stream = 15
+read_order = ["rows_08"]
+[struct.SndBreathStateCod25.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x38907d0, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 96 }
 
 [struct.SndBreathState]
 size = 24

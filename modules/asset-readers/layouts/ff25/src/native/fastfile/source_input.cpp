@@ -608,7 +608,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     }
 
     bool ranged_wire(std::shared_ptr<const RangedSource> source, WireInput &output, diagnostics::Failure &failure) {
-        WireInput result(source->input.payload.body);
+        WireInput result(source->input.payload);
         result.extent = static_cast<std::size_t>(source->body_size);
         result.source_blocks = source->blocks;
         if (!SparseBody::create(source->blocks, result.extent, source->region.cpu, result.sparse, failure)) {
@@ -896,6 +896,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             value->payload.header = input.payload.header;
             value->payload.metadata = input.payload.metadata;
             value->payload.metadata_blob_offset = input.payload.metadata_blob_offset;
+            value->payload.source_changelist = input.payload.source_changelist;
             value->payload.body_delta_size = input.payload.body_delta_size;
             if (!reserve_directory(*value, failure)) {
                 return false;

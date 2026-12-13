@@ -1,5 +1,6 @@
 #include <qcodex/assets/log.hpp>
 #include <qcodex/preview/scene_geometry.hpp>
+#include <qcodex/preview/offline_render.hpp>
 #include <qcodex/image/pixels.hpp>
 #include "runtime.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -147,6 +148,116 @@ namespace qcodex::preview {
         }
         return result;
     }
+    jobs::Task<std::shared_ptr<const RenderInput>> Service::start_material_image_upgrade(
+        const source::SourceContext &installation,
+        const asset::AssetRef &owner,
+        std::shared_ptr<const RenderInput> base) const {
+        if (!base || !base->snapshot) {
+            return {};
+        }
+        const auto *origin = std::get_if<AssetOrigin>(&base->snapshot->request.origin);
+        if (!origin || origin->asset != owner) {
+            return {};
+        }
+        const auto &input = base->geometry;
+        if (!input.materials || !input.images || !input.source || !input.materials->appearance ||
+            (!std::holds_alternative<std::shared_ptr<const asset::SourceModel>>(base->snapshot->source) &&
+                !std::holds_alternative<std::shared_ptr<const asset::SourceMaterial>>(base->snapshot->source))) {
+            return {};
+        }
+
+        // 只处理当前程序实际引用、由读取器允许补图的槽。多视图共享一次读取。
+        const auto &slots = input.materials->appearance->images;
+        std::vector<std::uint32_t> indices;
+        for (const auto &[key, image] : input.images->sources) {
+            const auto index = key.first;
+            if (index < slots.size() && slots[index].description.automatic_mip_upgrade &&
+                (indices.empty() || indices.back() != index)) {
+                indices.push_back(index);
+            }
+        }
+        if (indices.empty()) {
+            return {};
+        }
+        MaterialImageRequest request{installation, owner, input.source, input.materials->appearance};
+        return core->image_tasks.launch("preview.material-images",
+            [this, base = std::move(base), request = std::move(request), indices = std::move(indices)](
+                jobs::TaskContext context) mutable -> jobs::Work<std::shared_ptr<const RenderInput>> {
+            const auto stop = context.stop_token();
+            auto appearance = std::make_shared<asset::AppearanceData>(*request.appearance);
+            std::vector<std::shared_ptr<const asset::ISourceLease>> leases;
+            for (std::size_t first = 0; first < indices.size(); first += request.window) {
+                if (stop.stop_requested()) {
+                    co_return diagnostics::cancellation_failure();
+                }
+                request.targets.clear();
+                for (auto i = first; i < std::min(indices.size(), first + request.window); ++i) {
+                    request.targets.push_back({indices[i], 0, true});
+                }
+                auto task = start_material_images(request);
+                task.context().parent(context.id());
+                const std::stop_callback cancel(stop, [&task] {
+                    task.cancel();
+                });
+                auto result = co_await task;
+                if (!result) {
+                    co_return result.error();
+                }
+                auto patch = std::move(result).value();
+                if (stop.stop_requested() || patch.cancelled) {
+                    co_return diagnostics::cancellation_failure();
+                }
+                if (patch.failure) {
+                    co_return diagnostics::Failure{patch.failure->code, patch.failure->message};
+                }
+                if (patch.source != request.source || patch.appearance != request.appearance ||
+                    patch.images.size() != request.targets.size()) {
+                    co_return diagnostics::Failure{"source_changed", "Material image source changed"};
+                }
+                for (std::size_t i = 0; i < patch.images.size(); ++i) {
+                    auto &item = patch.images[i];
+                    if (item.error) {
+                        co_return diagnostics::Failure{item.error->code, item.error->message};
+                    }
+                    const auto index = request.targets[i].index;
+                    auto &slot = appearance->images[index];
+                    if (item.index != index || !item.usable() || !item.value->lease ||
+                        item.value->image_index != index || slot.source_asset_id != item.value->image.source_asset_id ||
+                        slot.description.logical_key != item.value->image.description.logical_key) {
+                        co_return diagnostics::Failure{"source_changed", "Material image no longer matches its slot"};
+                    }
+                    leases.push_back(item.value->lease);
+                    slot = std::move(item.value->image);
+                }
+            }
+            auto next = std::make_shared<RenderInput>(*base);
+            auto updated = std::make_shared<materials::PreparedMaterials>(*base->geometry.materials);
+            updated->appearance = appearance;
+            auto uploads = std::make_shared<materials::PreparedImageUploads>();
+            diagnostics::Failure failure;
+            if (!materials::prepare_image_changes(
+                    *updated, *appearance, *base->geometry.images, indices, *uploads, failure, stop)) {
+                co_return failure;
+            }
+            for (const auto &issue : uploads->diagnostics) {
+                if (std::ranges::binary_search(indices, issue.image)) {
+                    co_return diagnostics::Failure{issue.diagnostic.code, issue.diagnostic.message};
+                }
+            }
+            next->geometry.materials = std::move(updated);
+            next->geometry.images = std::move(uploads);
+            next->verify = [verify = base->verify, leases = std::move(leases)](diagnostics::Failure &error) {
+                return (!verify || verify(error)) && std::ranges::all_of(leases, [&](const auto &lease) {
+                    return lease->verify(error);
+                });
+            };
+            if (!next->verify_sources(failure)) {
+                co_return failure;
+            }
+            co_return std::shared_ptr<const RenderInput>(std::move(next));
+        });
+    }
+
     jobs::Task<MaterialImagePatch> Service::start_material_images(MaterialImageRequest request) const {
         return core->image_tasks.launch("material.images",
             [this, request = std::move(request)](jobs::TaskContext context) mutable -> jobs::Work<MaterialImagePatch> {
@@ -181,6 +292,8 @@ namespace qcodex::preview {
                     [this, request, target, position](
                         jobs::TaskContext context) -> tasks::Result<asset::SourceMaterialImage> {
                     asset::ImageReadOptions options;
+                    options.prefer_independent_part =
+                        request.appearance->images[target.index].description.automatic_mip_upgrade;
                     const auto index = target.index;
                     if (target.download_finer) {
                         options.mip = target.mip;

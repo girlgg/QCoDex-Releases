@@ -27,6 +27,10 @@ namespace qcodex::desktop {
             const settings::LocalizationOptions &,
             const diagnostics::Failure &language_failure,
             std::function<void(const std::string &)> select_language);
+        /// @brief 本次运行中当前生效的后台高清补图偏好。
+        bool automatic_images() const {
+            return downloads.automatic_images;
+        }
         void show(SettingsPage page);
         void draw(std::string_view language);
         /// @brief 受理关闭前重试已应用但尚未持久化的下载设置。

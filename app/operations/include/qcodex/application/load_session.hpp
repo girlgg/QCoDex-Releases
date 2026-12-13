@@ -101,6 +101,10 @@ namespace qcodex::application {
         LoadSubscription subscribe_names(NameDemand, std::function<void(const NameSnapshot &)>);
         bool refresh(std::vector<std::filesystem::path>, std::optional<bool> with_names, bool background);
         void cancel();
+        /// @brief 最终关闭时停止接收扫描与名称需求，并请求取消未完成工作。
+        void request_shutdown();
+        /// @brief 检查会话托管的后台任务是否已经结算。
+        bool idle() const;
         void request_names(
             std::uint64_t subscription, std::vector<asset::DisplayNameTarget> priority, bool retry = false);
         void pause_names(std::uint64_t subscription);

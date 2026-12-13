@@ -128,6 +128,19 @@ namespace qcodex::desktop {
         VkPipeline pipeline(VkFormat);
 
         std::shared_ptr<vulkan::Context> context;
+        std::shared_ptr<WindowPresentation::Monitor> monitor;
+        /** @brief 原 viewport 可立即删除。提交退休前保留后端缓冲和 SDL 窗口，按依赖逆序释放。 */
+        struct ClosingWindow {
+            std::unique_ptr<WindowPresentation> presentation;
+            ImGuiViewport host;
+
+            ~ClosingWindow() {
+                presentation.reset();
+                detach_imgui_viewport(host);
+                ImGui::GetPlatformIO().Platform_DestroyWindow(&host);
+            }
+        };
+        std::vector<std::unique_ptr<ClosingWindow>> closing;
         std::unique_ptr<ImTextureData> icon;
         bool icon_attempted = false;
         SDL_Window *main_window = nullptr;
@@ -169,6 +182,7 @@ namespace qcodex::desktop {
         if (vulkan_backend) {
             ImGui::DestroyPlatformWindows();
         }
+        closing.clear();
         presentation.reset();
         recorders.clear();
         for (const auto &[format, pipeline] : pipelines) {
@@ -235,7 +249,8 @@ namespace qcodex::desktop {
                 failure = {"desktop_window", SDL_GetError()};
                 return false;
             }
-            presentation = WindowPresentation::open(context, *main_window, failure);
+            monitor = WindowPresentation::start_monitor();
+            presentation = WindowPresentation::open(context, *main_window, *monitor, failure);
             if (!presentation) {
                 return false;
             }
@@ -440,7 +455,7 @@ namespace qcodex::desktop {
         if (const auto tool = self.tool_title_bars.find(viewport); tool != self.tool_title_bars.end()) {
             install_tool_title_bar(window, tool->second);
         }
-        auto presentation = WindowPresentation::open(self.context, *window, self.viewport_failure);
+        auto presentation = WindowPresentation::open(self.context, *window, *self.monitor, self.viewport_failure);
         if (!presentation) {
             return;
         }
@@ -459,7 +474,21 @@ namespace qcodex::desktop {
                 }
                 self.tool_title_bars.erase(tool);
             }
-            self.windows.erase(viewport);
+            if (const auto found = self.windows.find(viewport); found != self.windows.end()) {
+                if (!found->second->drained()) {
+                    if (auto *window = viewport_window(*viewport)) {
+                        SDL_HideWindow(window);
+                    }
+                    // ImGui 接下来仍会调用平台销毁回调。移走用户数据，避免它提前释放原生窗口。
+                    auto &pending = self.closing.emplace_back(std::make_unique<ClosingWindow>());
+                    pending->presentation = std::move(found->second);
+                    pending->host.RendererUserData = std::exchange(viewport->RendererUserData, nullptr);
+                    pending->host.PlatformUserData = std::exchange(viewport->PlatformUserData, nullptr);
+                    pending->host.PlatformHandle = std::exchange(viewport->PlatformHandle, nullptr);
+                    pending->host.PlatformHandleRaw = std::exchange(viewport->PlatformHandleRaw, nullptr);
+                }
+                self.windows.erase(found);
+            }
             self.presented_floating.erase(viewport);
             if (const auto found = self.captures.find(viewport); found != self.captures.end()) {
                 found->second->failure = {"window_closed", "The screenshot window closed before recording"};
@@ -623,11 +652,17 @@ namespace qcodex::desktop {
         if (state->canvas) {
             state->canvas->collect();
         } else {
-            state->presentation->collect_frames();
+            state->presentation->collect_frames(state->viewport_failure);
         }
         for (const auto &[id, window] : state->windows) {
-            window->collect_frames();
+            if (!state->viewport_failure.code.empty() || !window->collect_frames(state->viewport_failure)) {
+                break;
+            }
         }
+        std::erase_if(state->closing, [&](const auto &pending) {
+            return state->viewport_failure.code.empty() &&
+                pending->presentation->collect_frames(state->viewport_failure) && pending->presentation->drained();
+        });
         ImGui_ImplVulkan_NewFrame();
         if (state->platform_backend) {
             ImGui_ImplSDL3_NewFrame();
@@ -639,6 +674,10 @@ namespace qcodex::desktop {
     bool NativeDesktop::present(diagnostics::Failure &failure) {
         try {
             ImGui::Render();
+            if (!state->viewport_failure.code.empty()) {
+                failure = std::move(state->viewport_failure);
+                return false;
+            }
             if (state->canvas) {
                 auto frame = state->make_frame(*ImGui::GetDrawData(), state->canvas->format());
                 state->canvas->draw(frame);
@@ -731,6 +770,23 @@ namespace qcodex::desktop {
 
     std::size_t NativeDesktop::presented_floating_windows() const {
         return state->presented_floating.size();
+    }
+
+    NativeDesktop::PresentationStatus NativeDesktop::presentation_status() const {
+        PresentationStatus status;
+        if (state->presentation) {
+            status.present_fences = state->context->info().present_fences;
+            status.main_generation = state->presentation->generation();
+            status.retired_chains = state->presentation->retired_count();
+            for (const auto &[viewport, window] : state->windows) {
+                status.retired_chains += window->retired_count();
+            }
+            for (const auto &pending : state->closing) {
+                status.retired_chains += pending->presentation->retired_count();
+            }
+            status.closing_windows = state->closing.size();
+        }
+        return status;
     }
 
     bool NativeDesktop::resize(int width, int height, diagnostics::Failure &failure) {

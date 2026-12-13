@@ -21,7 +21,7 @@ target_sources(qcodex_desktop PRIVATE
     src/native/update_pane.cpp src/native/update_pane.hpp
     src/native/tool_window.cpp src/native/tool_window.hpp
     src/native/export_pane.cpp src/native/export_pane.hpp
-    src/native/model_export_form.cpp
+    src/native/export_form.hpp src/native/model_export_form.cpp
     src/native/notification_popup.cpp src/native/notification_popup.hpp
     src/native/folder_dialog.cpp src/native/folder_dialog.hpp
     src/native/gpu_capture.cpp src/native/gpu_capture.hpp

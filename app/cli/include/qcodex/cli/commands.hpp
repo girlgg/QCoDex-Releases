@@ -182,6 +182,7 @@ namespace qcodex::cli {
         remove_resource,
         names_index,
         names_status,
+        names_recover,
         name_lookup,
         asset_names,
         export_missing_names,
@@ -221,6 +222,7 @@ namespace qcodex::cli {
         bool images = false, all_images = false;
         std::string resource_id;
         bool retry_failed = false;
+        bool recovery_gpu = false;
         bool force_refresh = false;
         bool refresh_definitions = false;
         std::optional<std::uint32_t> catalog_page;

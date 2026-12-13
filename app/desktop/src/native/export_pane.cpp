@@ -1,4 +1,8 @@
 #include "export_pane.hpp"
+#include "export_form.hpp"
+#include "widgets.hpp"
+#include <misc/cpp/imgui_stdlib.h>
+#include <qcodex/export/naming.hpp>
 #include <qcodex/application/export.hpp>
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/io/path.hpp>
@@ -13,10 +17,7 @@ namespace qcodex::desktop {
         const catalog::Service &catalog,
         jobs::Executor &executor,
         std::string language)
-        : service(service), catalog(catalog), language(std::move(language)), tasks(executor, jobs::Lane::io) {
-        constexpr std::string_view rule = "{name}";
-        std::ranges::copy(rule, filename.begin());
-    }
+        : service(service), catalog(catalog), language(std::move(language)), tasks(executor, jobs::Lane::io) {}
 
     std::string ExportPane::text(std::string_view id) const {
         return localization::translate(id, language);
@@ -31,6 +32,7 @@ namespace qcodex::desktop {
         reading_lods = {};
         model_lods.clear();
         model_drafts = {};
+        original_model = false;
         prepare_model_form = with_model_form;
         request = {};
         request.installation = std::move(installation);
@@ -60,9 +62,12 @@ namespace qcodex::desktop {
             }
             return false;
         }
+        if (!prepare_model_form && !io::encode_path(path, destination, failure)) {
+            return false;
+        }
         request.output = std::move(path);
         const auto *draft = model_draft(requested_format);
-        request.filename = draft ? model_filename : filename.data();
+        request.filename = filename;
         request.scope.generation = inspection->generation;
         request.selections.clear();
         failure = {};
@@ -96,6 +101,8 @@ namespace qcodex::desktop {
             }
             request.selections.push_back({group.binding.id, format.id, std::move(options)});
         }
+        report.reset();
+        binding_request.reset();
         exporting_task = service.start_export(request);
         const auto running = exporting_task.view();
         tasks.manage(running);
@@ -149,12 +156,8 @@ namespace qcodex::desktop {
             std::filesystem::path path;
             if (directory->take(path, failure)) {
                 directory.reset();
-                if (std::exchange(selecting_model_directory, false)) {
-                    if (!path.empty()) {
-                        io::encode_path(path, model_directory, failure);
-                    }
-                } else if (!path.empty()) {
-                    begin_export(std::move(path));
+                if (!path.empty()) {
+                    io::encode_path(path, destination, failure);
                 }
             }
         }
@@ -190,7 +193,18 @@ namespace qcodex::desktop {
 
     void ExportPane::load_format(std::size_t index, std::size_t candidate) {
         auto &selection = formats[index];
+        if (selection.loaded) {
+            if (selection.index == candidate) {
+                return;
+            }
+            selection.drafts.insert_or_assign(selection.index, std::move(selection.values));
+        }
         selection.index = candidate;
+        selection.loaded = true;
+        if (auto saved_draft = selection.drafts.extract(candidate); !saved_draft.empty()) {
+            selection.values = std::move(saved_draft.mapped());
+            return;
+        }
         const auto &format = inspection->groups[index].exporters[candidate];
         exporting::Options loaded;
         selection.values = exporting::SettingsValue::object_t{};
@@ -231,24 +245,43 @@ namespace qcodex::desktop {
         return true;
     }
 
+    void ExportPane::draw_formats(std::size_t index) {
+        const auto &group = inspection->groups[index];
+        auto &selected = formats[index];
+        if (group.exporters.empty()) {
+            return;
+        }
+        for (std::size_t i = 0; i < group.exporters.size(); ++i) {
+            const auto &info = group.exporters[i];
+            const auto label = localization::render(info.name, language);
+            if (i && ImGui::GetContentRegionAvail().x > 0 &&
+                ImGui::GetItemRectMax().x + ImGui::CalcTextSize(label.c_str()).x + ImGui::GetFrameHeight() <
+                    ImGui::GetWindowPos().x + ImGui::GetWindowWidth()) {
+                ImGui::SameLine();
+            }
+            if (format_button(label.c_str(), i == selected.index) && i != selected.index) {
+                binding_request.reset();
+                load_format(index, i);
+            }
+        }
+    }
+
     void ExportPane::draw_format(std::size_t index) {
         const auto &group = inspection->groups[index];
         auto &selected = formats[index];
         if (group.exporters.empty()) {
             return;
         }
-        const auto selection = localization::render(group.exporters[selected.index].name, language);
-        if (ImGui::BeginCombo("##export-format", selection.c_str())) {
-            for (std::size_t i = 0; i < group.exporters.size(); ++i) {
-                const auto label = localization::render(group.exporters[i].name, language);
-                if (ImGui::Selectable(label.c_str(), i == selected.index)) {
-                    binding_request.reset();
-                    load_format(index, i);
-                }
-            }
-            ImGui::EndCombo();
+        const auto &format = group.exporters[selected.index];
+        const auto &schema = format.settings;
+        if (schema.fields.empty()) {
+            ImGui::TextWrapped("%s",
+                text(group.binding.input_contract == "qcodex.audio" ? "ui.ExportDialog.audio_source"
+                                                                    : "ui.ExportDialog.native_source")
+                    .c_str());
+        } else {
+            ImGui::SeparatorText(text("ui.ExportDialog.export_parameters").c_str());
         }
-        const auto &schema = group.exporters[selected.index].settings;
         for (const auto &field : schema.fields) {
             if (field.visible_when &&
                 !serialization::equal_values(
@@ -258,6 +291,10 @@ namespace qcodex::desktop {
             ImGui::PushID(field.key.c_str());
             const auto label = localization::render(field.label, language);
             auto &value = selected.values[field.key];
+            if (field.type == exporting::FieldType::integer || field.type == exporting::FieldType::choice ||
+                field.type == exporting::FieldType::real) {
+                option_label(label);
+            }
             if (field.type == exporting::FieldType::boolean) {
                 bool enabled = value.is_boolean() && value.get<bool>();
                 if (ImGui::Checkbox(label.c_str(), &enabled)) {
@@ -266,7 +303,7 @@ namespace qcodex::desktop {
             } else if (field.type == exporting::FieldType::integer) {
                 std::int64_t entered = 0;
                 serialization::read_integer_value(value, entered);
-                if (ImGui::InputScalar(label.c_str(), ImGuiDataType_S64, &entered)) {
+                if (ImGui::InputScalar("##value", ImGuiDataType_S64, &entered)) {
                     value = entered;
                 }
             } else if (field.type == exporting::FieldType::real) {
@@ -276,7 +313,7 @@ namespace qcodex::desktop {
                 } else if (std::int64_t integral = 0; serialization::read_integer_value(value, integral)) {
                     entered = static_cast<double>(integral);
                 }
-                if (ImGui::InputDouble(label.c_str(), &entered)) {
+                if (ImGui::InputDouble("##value", &entered)) {
                     value = entered;
                 }
             } else if (field.type == exporting::FieldType::choice) {
@@ -284,7 +321,7 @@ namespace qcodex::desktop {
                 const auto found = std::ranges::find(field.choices, key, &exporting::Choice::value);
                 const auto caption =
                     found == field.choices.end() ? std::string{} : localization::render(found->label, language);
-                if (ImGui::BeginCombo(label.c_str(), caption.c_str())) {
+                if (ImGui::BeginCombo("##value", caption.c_str())) {
                     for (const auto &choice : field.choices) {
                         const auto name = localization::render(choice.label, language);
                         if (ImGui::Selectable(name.c_str(), choice.value == key)) {
@@ -294,16 +331,22 @@ namespace qcodex::desktop {
                     ImGui::EndCombo();
                 }
             } else if (field.type == exporting::FieldType::asset_reference) {
+                if ((format.id == "builtin.animation.fbx" || format.id == "builtin.animation.gltf") &&
+                    value.is_null()) {
+                    ImGui::TextWrapped(
+                        "%s", text("message.service.fbx_gltf_animation_requires_an_explicit_binding_model").c_str());
+                }
                 if (ImGui::Button(label.c_str())) {
                     binding_request = std::pair{index, field.key};
                 }
+                if (binding_request && binding_request->first == index && binding_request->second == field.key) {
+                    ImGui::TextWrapped("%s", text("ui.ExportDialog.bind_hint").c_str());
+                }
                 if (value.is_object()) {
-                    ImGui::SameLine();
                     const auto &object = value.get<exporting::SettingsValue::object_t>();
                     if (const auto id = object.find("asset_id"); id != object.end() && id->second.is_string()) {
-                        ImGui::TextUnformatted(id->second.get<std::string>().c_str());
+                        ImGui::TextWrapped("%s", id->second.get<std::string>().c_str());
                     }
-                    ImGui::SameLine();
                     if (ImGui::SmallButton(text("ui.ExportDialog.restore_defaults").c_str())) {
                         value = field.default_value;
                         binding_request.reset();
@@ -314,45 +357,247 @@ namespace qcodex::desktop {
         }
     }
 
-    void ExportPane::draw_report() const {
-        if (!report) {
+    void ExportPane::draw_status() const {
+        if (!running() && failure.code.empty() && !report) {
             return;
         }
-        for (const auto &item : report->report.items) {
-            std::string path;
-            diagnostics::Failure encoding;
-            if (item.output && io::encode_path(*item.output, path, encoding)) {
-                ImGui::TextUnformatted(path.c_str());
-            } else {
-                ImGui::TextUnformatted(item.name.c_str());
+        ImGui::Separator();
+        if (running()) {
+            ImGui::TextDisabled("%s", text("ui.ModelExport.running").c_str());
+        } else if (!failure.code.empty()) {
+            ImGui::TextWrapped("%s", localization::render(failure.message, language).c_str());
+        } else {
+            const auto &result = report->report;
+            const auto summary = localization::message(
+                "ui.ModelExport.result", {result.succeeded, result.failed, result.skipped, result.cancelled_items});
+            ImGui::TextWrapped("%s", localization::render(summary, language).c_str());
+            for (const auto &item : result.items) {
+                if (item.failure) {
+                    ImGui::TextWrapped("%s", localization::render(item.failure->message, language).c_str());
+                    break;
+                }
             }
         }
     }
 
-    void ExportPane::draw() {
-        if (!failure.code.empty()) {
-            ImGui::TextWrapped("%s", localization::render(failure.message, language).c_str());
+    void option_label(const std::string &label) {
+        const auto offset = ImGui::GetContentRegionAvail().x * 0.40F;
+        const auto start = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label.c_str());
+        if (ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().ItemSpacing.x < offset) {
+            ImGui::SameLine(start + offset);
         }
-        if (inspection && !formats.empty()) {
-            ImGui::BeginDisabled(exporting_task.valid() || static_cast<bool>(directory));
-            for (std::size_t index = 0; index < formats.size(); ++index) {
-                const auto &group = inspection->groups[index];
-                const auto label = localization::render(group.binding.name, language) + " · " +
-                    std::to_string(group.count) + "###" + group.binding.id;
-                ImGui::PushID(static_cast<int>(index));
-                if (ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
-                    draw_format(index);
+        ImGui::SetNextItemWidth(-1);
+    }
+
+    bool format_button(const char *label, bool selected) {
+        if (selected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        }
+        const bool clicked = ImGui::Button(label);
+        if (selected) {
+            ImGui::PopStyleColor();
+        }
+        return clicked;
+    }
+
+    OutputAction draw_output_bar(
+        std::string &directory, std::string &filename, bool busy, bool ready, std::string_view language) {
+        const auto text = [language](std::string_view key) {
+            return localization::translate(key, language);
+        };
+        const auto browse = text("ui.ExportDialog.browse");
+        const auto close = text("ui.ExportDialog.close");
+        const auto submit = text("ui.ModelExport.submit");
+        const auto width = [](const std::string &label) {
+            return ImGui::CalcTextSize(label.c_str()).x + 2 * ImGui::GetStyle().FramePadding.x;
+        };
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float actions = width(close) + width(submit) + 2 * gap;
+        const bool stacked = available * 0.45F < actions + ImGui::GetFontSize() * 9;
+        const float left = stacked ? available : available * 0.55F;
+        const float right_x = ImGui::GetCursorPosX() + left + gap;
+        ImGui::BeginDisabled(busy);
+        ImGui::TextUnformatted(text("ui.ExportDialog.output_directory").c_str());
+        if (!stacked) {
+            ImGui::SameLine(right_x);
+            ImGui::TextUnformatted(text("export.filename").c_str());
+        }
+        ImGui::SetNextItemWidth(left - width(browse) - gap);
+        ImGui::InputTextWithHint("##destination", text("ui.ExportDialog.select_export_directory").c_str(), &directory);
+        ImGui::SameLine();
+        OutputAction action = OutputAction::none;
+        if (ImGui::Button(browse.c_str())) {
+            action = OutputAction::browse;
+        }
+        if (stacked) {
+            ImGui::TextUnformatted(text("export.filename").c_str());
+        } else {
+            ImGui::SameLine(right_x);
+        }
+        ImGui::SetNextItemWidth(-actions);
+        ImGui::InputText("##filename", &filename);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button(close.c_str())) {
+            action = OutputAction::close;
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(busy || !ready || directory.empty() || filename.empty());
+        if (ui::primary_button(submit.c_str())) {
+            action = OutputAction::submit;
+        }
+        ImGui::EndDisabled();
+        return action;
+    }
+
+    std::string ExportPane::title() const {
+        if (model_form_available()) {
+            return text("ui.ModelExport.title");
+        }
+        if (inspection && formats.size() == 1) {
+            return text("ui.ModelExport.submit") + " · " +
+                localization::render(inspection->groups.front().binding.name, language);
+        }
+        return text("ui.ExportDialog.export_assets");
+    }
+
+    bool ExportPane::draw_outputs() const {
+        ImGui::SeparatorText(text("ui.ModelExport.output").c_str());
+        if (inspection->total > 1) {
+            ImGui::TextWrapped("%s", text("ui.ExportDialog.samples").c_str());
+        }
+        for (std::size_t i = 0; i < formats.size(); ++i) {
+            const auto &group = inspection->groups[i];
+            if (group.exporters.empty()) {
+                continue;
+            }
+            const auto &selection = formats[i];
+            const auto &info = group.exporters[selection.index];
+            std::string stem;
+            diagnostics::Failure error;
+            if (!exporting::output_name(
+                    filename, group.sample_name, group.sample_sequence, inspection->total > 1, stem, error)) {
+                ImGui::TextWrapped("%s", localization::render(error.message, language).c_str());
+                return false;
+            }
+            ImGui::TextDisabled("%s · %llu",
+                localization::render(info.name, language).c_str(),
+                static_cast<unsigned long long>(group.count));
+            const std::string prefix = request.individual_directories ? stem + "/" : "";
+            const auto file = [&](std::string_view extension, std::string_view suffix = {}) {
+                ImGui::TextWrapped("%s", (prefix + exporting::primary_filename(stem, extension, suffix)).c_str());
+            };
+            if (info.format == "original") {
+                ImGui::TextWrapped("%s", (prefix + "native-index.json").c_str());
+                continue;
+            }
+            if (info.numbered_lods) {
+                ImGui::TextWrapped("%s", (prefix + stem + " · glTF + BIN").c_str());
+                ImGui::TextWrapped("%s", text("ui.ModelExport.gltf_layout").c_str());
+            } else {
+                file(info.format);
+                if (info.format == "gltf") {
+                    file("bin");
+                }
+            }
+            const auto &values = selection.values.get<exporting::SettingsValue::object_t>();
+            const auto enabled = [&](const char *key) {
+                const auto found = values.find(key);
+                return found != values.end() && found->second.is_boolean() && found->second.get<bool>();
+            };
+            if (enabled("channel_views")) {
+                for (const auto suffix : {"_chR", "_chG", "_chB", "_chA"}) {
+                    file("png", suffix);
+                }
+            }
+            if (enabled("textures")) {
+                const auto &encoding = values.at("texture_format");
+                if (encoding.is_string()) {
+                    ImGui::TextWrapped(
+                        "%s", (prefix + text("ui.ModelExport.texture_pattern") + encoding.get<std::string>()).c_str());
+                }
+            }
+        }
+        return true;
+    }
+
+    bool ExportPane::draw() {
+        if (model_form_available()) {
+            return draw_model();
+        }
+        if (!inspection || formats.empty()) {
+            ImGui::TextWrapped(
+                "%s", text(inspecting_scope() ? "ui.ExportDialog.inspecting" : "ui.ExportDialog.empty").c_str());
+            draw_status();
+            return ImGui::Button(text("ui.ExportDialog.close").c_str());
+        }
+        const auto summary =
+            localization::message("ui.ExportDialog.count", {inspection->total, inspection->unsupported});
+        ImGui::TextWrapped("%s",
+            (inspection->total == 1 ? inspection->groups.front().sample_name : localization::render(summary, language))
+                .c_str());
+        const bool busy = running() || directory;
+        const auto lines = formats.size() > 1 || inspection->groups.front().exporters.empty()
+            ? 11.0F
+            : std::clamp(3.0F +
+                      static_cast<float>(
+                          inspection->groups.front().exporters[formats.front().index].settings.fields.size()),
+                  5.0F,
+                  11.0F);
+        const float height = ImGui::GetFrameHeightWithSpacing() * lines;
+        ImGui::BeginDisabled(busy);
+        if (formats.size() == 1) {
+            draw_formats(0);
+        }
+        if (ImGui::BeginChild(
+                "##options", {ImGui::GetContentRegionAvail().x * 0.46F, height}, ImGuiChildFlags_Borders)) {
+            ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(), &request.individual_directories);
+            for (std::size_t i = 0; i < formats.size(); ++i) {
+                const auto &group = inspection->groups[i];
+                ImGui::PushID(group.binding.id.c_str());
+                const auto label =
+                    localization::render(group.binding.name, language) + " · " + std::to_string(group.count);
+                if (formats.size() == 1 || ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+                    if (formats.size() > 1) {
+                        draw_formats(i);
+                    }
+                    draw_format(i);
                 }
                 ImGui::PopID();
             }
-            ImGui::InputText(text("ui.Workspace.export_filename_template").c_str(), filename.data(), filename.size());
-            ImGui::Checkbox(text("ui.Workspace.export_separate_folders").c_str(), &request.individual_directories);
-            if (ImGui::Button(text("ui.ExportDialog.select_export_directory").c_str())) {
-                directory = FolderDialog::open();
-            }
-            ImGui::EndDisabled();
         }
-        draw_report();
+        ImGui::EndChild();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        bool ready = false;
+        if (ImGui::BeginChild("##outputs", {0, height}, ImGuiChildFlags_Borders)) {
+            ready = draw_outputs();
+            draw_status();
+            if (report) {
+                for (const auto &item : report->report.items) {
+                    std::string path;
+                    diagnostics::Failure encoding;
+                    if (item.output && io::encode_path(*item.output, path, encoding)) {
+                        ImGui::TextWrapped("%s", path.c_str());
+                    } else {
+                        ImGui::TextWrapped("%s", item.name.c_str());
+                    }
+                }
+            }
+        }
+        ImGui::EndChild();
+        const auto action = draw_output_bar(destination, filename, busy, ready, language);
+        if (action == OutputAction::browse) {
+            directory = FolderDialog::open();
+        } else if (action == OutputAction::submit) {
+            std::filesystem::path path;
+            if (io::decode_path(destination, path, failure)) {
+                begin_export(std::move(path));
+            }
+        }
+        return action == OutputAction::close;
     }
-
 }

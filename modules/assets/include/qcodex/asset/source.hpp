@@ -249,6 +249,16 @@ namespace qcodex::asset {
         /// @brief 目录准备工作集估计字节；零时装配方使用统一策略的单项工作窗口。
         std::uint64_t index_memory_bytes = 0;
     };
+    /// @brief 批量发现中无法观察的单文件及其原始诊断。
+    struct SourceFileFailure {
+        std::filesystem::path path;
+        diagnostics::Failure failure;
+    };
+    /// @brief 提供方已发现的候选及可独立跳过的文件，整批失败或取消时不发布。
+    struct SourceCandidates {
+        std::vector<SourceCandidate> candidates;
+        std::vector<SourceFileFailure> failures;
+    };
     /**
      * @brief 原始记录数据及其 AssetRef 和来源核验收据。
      */
@@ -591,7 +601,7 @@ namespace qcodex::asset {
         virtual std::vector<SourceTypeCount> declared_types() const = 0;
         virtual std::vector<DomainDeclaration> domains() const = 0;
         virtual bool discover(const source::SourceContext &,
-            std::vector<SourceCandidate> &operation_output,
+            SourceCandidates &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token) const = 0;
         /// @note 检查清单保留未支持来源文件，作为待解释工作项。
@@ -599,11 +609,16 @@ namespace qcodex::asset {
             std::vector<SourceCandidate> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token s) const {
-            return discover(c, operation_output, operation_failure, s);
+            SourceCandidates discovered;
+            if (!discover(c, discovered, operation_failure, s)) {
+                return false;
+            }
+            operation_output = std::move(discovered.candidates);
+            return true;
         }
         virtual bool discover_types(const source::SourceContext &game,
             std::span<const std::string>,
-            std::vector<SourceCandidate> &operation_output,
+            SourceCandidates &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) const {
             return discover(game, operation_output, operation_failure, stop);

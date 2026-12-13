@@ -24,6 +24,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
     struct BoundedAsset {
         asset::SourceReceipt receipt;
         ff::AssetRange range;
+        std::uint32_t source_changelist = 0;
         memory::Lease charge;
         ff::Bytes selected;
         std::shared_ptr<const ff::SourceInput> full;

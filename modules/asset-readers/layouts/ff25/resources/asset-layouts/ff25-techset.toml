@@ -2,6 +2,7 @@
 schema_version = 1
 resident_shader_mask = 0x80000000
 shader_alignment = 16
+cod25_changelist = 29648188
 
 # Standalone compute and library records have separate bytecode layouts.
 [struct.ComputeShader]
@@ -45,6 +46,32 @@ candidate_count = { at = 56, width = 4, encoding = "u32 LE" }
 size = 56
 read_order = ["bytecode"]
 [struct.LibraryShaderCandidate.fields]
+bytecode = { at = 16, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 24, width = 4, encoding = "u32 LE" }
+
+# cod25 CL 29648188: compute variant 0x38440c0, library and candidates 0x3865ba0.
+[struct.ComputeShaderVariantCod25]
+size = 104
+read_order = ["bytecode"]
+[struct.ComputeShaderVariantCod25.fields]
+bytecode = { at = 24, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 32, width = 4, encoding = "i32 LE" }
+
+[struct.LibraryShaderCod25]
+size = 96
+child_stream = 15
+read_order = ["bytecode", "candidates"]
+[struct.LibraryShaderCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+bytecode = { at = 16, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 24, width = 4, encoding = "u32 LE" }
+candidates = { at = 80, width = 8, encoding = "candidate slot[] token", hexadecimal = true, count = "candidate_count" }
+candidate_count = { at = 88, width = 4, encoding = "u32 LE" }
+
+[struct.LibraryShaderCandidateCod25]
+size = 88
+read_order = ["bytecode"]
+[struct.LibraryShaderCandidateCod25.fields]
 bytecode = { at = 16, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
 bytecode_length = { at = 24, width = 4, encoding = "u32 LE" }
 
@@ -103,6 +130,30 @@ primary_count = { at = 0xa0, width = 1, encoding = "u8" }
 shader_stage_mode = { at = 0xa2, width = 1, encoding = "u8" }
 auxiliary_signature_suffix_head = { at = 0xa1, width = 1, encoding = "u8" }
 auxiliary_signature_suffix_tail = { at = 0xa3, width = 5, encoding = "bytes" }
+
+# cod25 0x386da70: 0xc8 bytes, counts at 0xc0 and 0xbe.
+[struct.TechniqueCod25]
+size = 200
+read_order = ["vertex_shader", "pixel_shader", "slot_48", "slot_50", "slot_58", "array_08", "array_60", "array_80"]
+[struct.TechniqueCod25.fields]
+array_08 = { at = 0x08, width = 8, encoding = "record[] token", hexadecimal = true, count = "primary_count" }
+vertex_shader = { at = 0x38, width = 8, encoding = "shader token", hexadecimal = true }
+pixel_shader = { at = 0x40, width = 8, encoding = "shader token", hexadecimal = true }
+slot_48 = { at = 0x48, width = 8, encoding = "shader token", hexadecimal = true }
+slot_50 = { at = 0x50, width = 8, encoding = "shader token", hexadecimal = true }
+slot_58 = { at = 0x58, width = 8, encoding = "shader token", hexadecimal = true }
+array_60 = { at = 0x60, width = 8, encoding = "record[] token", hexadecimal = true, count = "primary_count" }
+raster_state = { at = 0x68, width = 8, encoding = "u64 LE", hexadecimal = true }
+blend_state_low = { at = 0x70, width = 8, encoding = "u64 LE", hexadecimal = true }
+blend_state_high = { at = 0x78, width = 8, encoding = "u64 LE", hexadecimal = true }
+array_80 = { at = 0x80, width = 8, encoding = "record[] token", hexadecimal = true, count = "secondary_count" }
+auxiliary_signature_prefix = { at = 0xb8, width = 6, encoding = "bytes" }
+secondary_count = { at = 0xbe, width = 1, encoding = "u8" }
+color_attachment_count = { at = 0xbf, width = 1, encoding = "u8" }
+primary_count = { at = 0xc0, width = 1, encoding = "u8" }
+shader_stage_mode = { at = 0xc2, width = 1, encoding = "u8" }
+auxiliary_signature_suffix_head = { at = 0xc1, width = 1, encoding = "u8" }
+auxiliary_signature_suffix_tail = { at = 0xc3, width = 5, encoding = "bytes" }
 
 [struct.TechniqueArray08]
 size = 16

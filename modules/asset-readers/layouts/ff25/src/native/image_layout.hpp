@@ -30,6 +30,8 @@ namespace qcodex::asset_readers::ff25 {
         std::uint32_t streamed_mask = 0, independent_mips_mask = 0, dimension_mask = 0;
         std::uint32_t volume_dimension = 0, cube_dimension = 0, array_dimension = 0;
         ImageStreamPacking direct, compact;
+        /// @brief 紧密行布局每级 mip 的字节对齐，零表示沿用原行布局。
+        std::size_t tight_mip_alignment = 0;
     };
 
     /// @brief FF25 图像原生读取和原始资产页共用的布局。
@@ -38,6 +40,9 @@ namespace qcodex::asset_readers::ff25 {
         std::uint8_t optional_buffer_mask = 0;
         std::uint32_t resident_stream = 0;
         ImageCoordinates coordinates;
+        /// @brief 按所属构建和图像头标志匹配紧密行布局。
+        std::uint32_t tight_changelist = 0, tight_mask = 0, tight_value = 0;
+        std::size_t tight_mip_alignment = 0;
         /// @brief 给原始页的动态计数表达式，视图借用本布局的文本。
         std::array<std::string, 3> count_descriptions;
     };

@@ -4,6 +4,7 @@ schema_version = 1
 
 [root.73]
 record = "Scriptable"
+build = { changelist = 29648188, record = "Scriptable" }
 alternatives = [{ wire = "scriptable_root224", record = "ScriptableIndirect" }, { wire = "scriptable_root", record = "ScriptableExpanded" }]
 
 [struct.ScriptableTransportRemap]
@@ -208,6 +209,21 @@ text_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "cstring
 text_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
 text_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
 asset_98 = { at = 0x98, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+# cod25 29648188: 0x388a3a0 reads the two byte counts at +5 and +4.
+[struct.ScriptableUnionBody17Cod25]
+size = 232
+read_order = ["rows_18", "rows_28", "text_38", "text_68", "asset_70", "asset_90", "asset_a0"]
+[struct.ScriptableUnionBody17Cod25.fields]
+count_05 = { at = 0x5, width = 1, encoding = "u8 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x388a3a0, alignment = 1, gated = true, stride = 8, count = "count_05", count_width = 1, extent_before_reference = true, eager_count = true }
+count_04 = { at = 0x4, width = 1, encoding = "u8 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x388a3a0, alignment = 1, gated = true, stride = 8, count = "count_04", count_width = 1, extent_before_reference = true, eager_count = true }
+text_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x388a3a0 }
+text_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x388a3a0 }
+asset_70 = { at = 0x70, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x384cd40 }
+asset_90 = { at = 0x90, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x38b32b0 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "asset token", action = "asset", kind = 222, rva = 0x3862d80 }
 
 [struct.ScriptableUnionBody17]
 size = 232
@@ -557,7 +573,7 @@ alternatives = [
     { value = 14, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody14" },
     { value = 15, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody15" },
     { value = 16, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody16" },
-    { value = 17, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody17" },
+    { value = 17, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody17", choices = [{ changelist = 29648188, record = "ScriptableUnionBody17Cod25", rva = 0x3887830 }] },
     { value = 18, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody18" },
     { value = 19, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody19" },
     { value = 20, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque20" },
@@ -586,8 +602,9 @@ alternatives = [
     { value = 43, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody43" },
     { value = 44, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
     { value = 45, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody45" },
-    { value = 46, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
-    { value = 47, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody47", choices = [{ wire = "scriptable_hud192", record = "ScriptableUnionHudExpanded" }] },
+    # cod25 0x3888983 branches to the same 12-byte reader as tag 1.
+    { value = 46, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16", choices = [{ changelist = 29648188, record = "ScriptableOpaque12", rva = 0x38878db }] },
+    { value = 47, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody47", choices = [{ changelist = 29648188, record = "ScriptableUnionBody47" }, { wire = "scriptable_hud192", record = "ScriptableUnionHudExpanded" }] },
     { value = 48, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
     { value = 49, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque20" },
     { value = 50, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque4" },
@@ -596,9 +613,9 @@ alternatives = [
     { value = 53, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque2" },
     { value = 54, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody54" },
     { value = 56, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque4" },
-    { value = 57, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
+    { value = 57, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ changelist = 29648188, record = "ScriptableUnionMaterialPairs" }, { wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
     { value = 58, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody58" },
-    { value = 59, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
+    { value = 59, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ changelist = 29648188, record = "ScriptableUnionMaterialPairs" }, { wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
     { value = 60, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody60" },
     { value = 61, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
     { value = 62, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
@@ -629,12 +646,12 @@ alternatives = [
     { value = 88, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody88" },
     { value = 89, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque36" },
     { value = 90, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody90" },
-    { value = 91, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24", choices = [{ wire = "scriptable_event91_body32", record = "ScriptableOpaque32" }] },
+    { value = 91, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24", choices = [{ changelist = 29648188, record = "ScriptableOpaque24" }, { wire = "scriptable_event91_body32", record = "ScriptableOpaque32" }] },
     { value = 92, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
     { value = 93, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
     { value = 94, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
-    { value = 95, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody95" },
-    { value = 96, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" }
+    { value = 95, rva = 0x1ea81a0, absent_changelist = 29648188, gated = false, extent_before_reference = false, record = "ScriptableUnionBody95" },
+    { value = 96, rva = 0x1ea81a0, absent_changelist = 29648188, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" }
 ]
 
 [struct.ScriptableEventWeapon]
@@ -688,7 +705,7 @@ alternatives = [
     { value = 2, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableEventRemap" },
     { value = 3, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableEventImage" },
     { value = 4, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
-    { value = 5, rva = 0x1eb2360, gated = false, extent_before_reference = false, probe_slot_rva = 0x1f255f0, choices = [{ wire = "scriptable_extra_event", record = "ScriptableOpaque12" }] }
+    { value = 5, rva = 0x1eb2360, absent_changelist = 29648188, gated = false, extent_before_reference = false, probe_slot_rva = 0x1f255f0, choices = [{ wire = "scriptable_extra_event", record = "ScriptableOpaque12" }] }
 ]
 
 [struct.ScriptablePart]

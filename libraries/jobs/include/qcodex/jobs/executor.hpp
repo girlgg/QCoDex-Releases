@@ -293,15 +293,39 @@ namespace qcodex::jobs {
             shutdown();
         }
 
-        void shutdown() {
+        /// @brief 停止接收新任务并在锁外请求取消，让事件循环能继续工作。析构仍等待全部任务结算。
+        void request_shutdown() {
             std::vector<TaskView> tasks;
             {
                 std::lock_guard lock(mutex);
+                if (closing) {
+                    return;
+                }
                 closing = true;
                 tasks = active;
             }
             for (const auto &task : tasks) {
                 task.cancel();
+            }
+        }
+
+        /// @brief 检查当前托管任务是否全部结算，不消费结果。关闭后不再接收新任务。
+        bool idle() const {
+            std::lock_guard lock(mutex);
+            for (const auto &task : active) {
+                if (!task.ready()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        void shutdown() {
+            request_shutdown();
+            std::vector<TaskView> tasks;
+            {
+                std::lock_guard lock(mutex);
+                tasks = active;
             }
             for (const auto &task : tasks) {
                 task.wait();

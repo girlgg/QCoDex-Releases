@@ -105,6 +105,15 @@ namespace qcodex::application {
             details->bytes, details->png_encode_ns.value_or(0), details->publish_ns.value_or(0)};
         return true;
     }
+    std::string render_frame_stem(std::string pattern, std::int64_t frame) {
+        const auto number = std::format("{:06}", frame);
+        std::size_t at = 0;
+        while ((at = pattern.find("{frame}", at)) != std::string::npos) {
+            pattern.replace(at, 7, number);
+            at += number.size();
+        }
+        return pattern;
+    }
     bool validate_render_request(const RenderRequest &request, diagnostics::Failure &failure) {
         if (request.output.empty() || request.first_frame < 0 || request.last_frame < request.first_frame ||
             request.last_frame - request.first_frame > 1000000 || !std::isfinite(request.frames_per_second) ||
@@ -385,13 +394,7 @@ namespace qcodex::application {
                 output.options = state->options;
                 output.index = state->report.frames.size();
                 output.total = state->report.total;
-                output.stem = state->request.filename;
-                const auto number = std::format("{:06}", frame->frame_number);
-                std::size_t at = 0;
-                while ((at = output.stem.find("{frame}", at)) != std::string::npos) {
-                    output.stem.replace(at, 7, number);
-                    at += number.size();
-                }
+                output.stem = render_frame_stem(state->request.filename, frame->frame_number);
                 state->report_progress(context,
                     {"render.encode",
                         std::to_string(frame->frame_number),

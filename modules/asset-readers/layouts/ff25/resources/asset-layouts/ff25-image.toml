@@ -10,6 +10,13 @@ array_dimension = 0x2000
 stream_count_mask = 15
 resident_stream = 1
 
+# cod25 2D streams store consecutive rows and align each complete mip.
+[tight_rows]
+changelist = 29648188
+mask = 0x10003804
+value = 0x804
+mip_alignment = 16
+
 [packing.direct]
 dimension_bits = 15
 dimension_bias = 0

@@ -12,6 +12,19 @@
 
 namespace qcodex::names {
     using Key = std::uint64_t;
+    /// @brief 业务发现的原文与命中的真实目录定位，哈希值由名称库独立复算。
+    struct Candidate {
+        std::string domain;
+        Key key = 0;
+        std::string name, asset_id, revision, type, native_key;
+        bool inferred = false;
+    };
+    /// @brief 本批提交事实。重复提交不增加新增数，失败不报告暂存成果。
+    struct Addition {
+        std::uint64_t added = 0, rejected = 0, existing = 0;
+        bool committed = false;
+        std::optional<diagnostics::Failure> failure;
+    };
     /**
      * @brief 目标键对应的一项原词库候选键及明确后缀；由提供方生成，名称仍需完整哈希核验。
      */
@@ -136,7 +149,10 @@ namespace qcodex::names {
         std::uint64_t completed = 0, total = 0;
     };
     using ProgressSink = std::function<void(const Progress &)>;
-    enum class SyncMode { branch_csv, release_cdb };
+    enum class SyncMode {
+        branch_csv,
+        release_cdb
+    };
 
     /// @brief 绑定一次同步的当前词库代次、目标提交及可选的 GitHub 发布附件。
     struct SyncTarget {

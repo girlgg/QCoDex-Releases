@@ -135,6 +135,7 @@ size = 168
 [struct.ModelCollisionTail.fields]
 
 [ragdoll]
+build_changelist = 29648188
 bone_stride = 8
 descriptor_stride = 8
 # The model collision consumer recognizes a 360-byte bound view for the compact relation.
@@ -148,6 +149,19 @@ count_a = { at = 0, width = 4, encoding = "u32 LE" }
 row_a = { at = 8, width = 8, encoding = "array token", hexadecimal = true, count = "count_a" }
 count_b = { at = 16, width = 4, encoding = "u32 LE" }
 row_b = { at = 24, width = 8, encoding = "array token", hexadecimal = true, count = "count_b" }
+
+# cod25 29648188: 0x3881750 / 0x38819e0
+[struct.RagdollAssetCod25]
+size = 168
+child_stream = 15
+read_order = ["descriptor", "collision_a", "collision_b", "bone_data"]
+[struct.RagdollAssetCod25.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+descriptor = { at = 88, record = "RagdollDescriptor", encoding = "record" }
+collision_a = { at = 120, width = 8, encoding = "asset token", hexadecimal = true }
+collision_b = { at = 128, width = 8, encoding = "asset token", hexadecimal = true }
+bone_count = { at = 136, width = 1, encoding = "u8" }
+bone_data = { at = 144, width = 8, encoding = "array token", hexadecimal = true, count = "bone_count" }
 
 [struct.RagdollAsset]
 size = 320

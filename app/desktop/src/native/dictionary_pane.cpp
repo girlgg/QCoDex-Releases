@@ -35,8 +35,16 @@ namespace qcodex::desktop {
         }
     }
 
-    DictionaryPane::DictionaryPane(const names::DictionaryService &service, jobs::Executor &jobs, std::string language)
-        : service(service), language(std::move(language)), requests(jobs, jobs::Lane::io) {}
+    DictionaryPane::DictionaryPane(const names::DictionaryService &service,
+        jobs::Executor &jobs,
+        std::string language,
+        const catalog::Service &catalog,
+        std::shared_ptr<render::DeviceCache> programs,
+        std::filesystem::path root,
+        std::function<const source::SourceContext *()> installation)
+        : executor(jobs), catalog(catalog), programs(std::move(programs)), installation(std::move(installation)),
+          cache_root(std::move(root)), service(service), language(std::move(language)), requests(jobs, jobs::Lane::io) {
+    }
 
     std::string DictionaryPane::text(std::string_view id) const {
         return localization::translate(id, language);
@@ -45,7 +53,8 @@ namespace qcodex::desktop {
     void DictionaryPane::perform(application::DictionaryRequest request) {
         request.query = query;
         const application::DictionaryView view{query, browse ? std::optional{browse->page.identity} : std::nullopt};
-        syncing_release = request.operation == DictionaryOperation::sync && request.sync.mode == names::SyncMode::release_cdb;
+        syncing_release =
+            request.operation == DictionaryOperation::sync && request.sync.mode == names::SyncMode::release_cdb;
         offer_csv = false;
         switch (request.operation) {
         case DictionaryOperation::import_directory:
@@ -94,6 +103,32 @@ namespace qcodex::desktop {
     }
 
     void DictionaryPane::poll() {
+        if (recovery_task.valid() && recovery_task.ready()) {
+            auto result = recovery_task.get();
+            recovery_task = {};
+            if (result) {
+                recovered = std::move(result.value());
+            } else {
+                recovered.emplace();
+                recovered->publication.failure = result.error();
+            }
+            if (recovered->publication.failure) {
+                failure = *recovered->publication.failure;
+                if (recovery_notice) {
+                    recovery_notice.finish({.failure = failure});
+                }
+            } else {
+                if (recovery_notice) {
+                    recovery_notice.finish();
+                }
+                if (recovered->publication.added && !operation.valid()) {
+                    query.cursor.reset();
+                    back.clear();
+                    reload();
+                }
+            }
+            recovery_notice = {};
+        }
         if (directory) {
             std::filesystem::path path;
             if (directory->take(path, failure)) {
@@ -176,7 +211,8 @@ namespace qcodex::desktop {
             }
             const auto &status = browse->status;
             if (!status.commit.empty()) {
-                const auto source_kind = status.release_tag.empty() ? std::string{} : "Release " + status.release_tag + " · ";
+                const auto source_kind =
+                    status.release_tag.empty() ? std::string{} : "Release " + status.release_tag + " · ";
                 ui::detail((source_kind + status.commit.substr(0, 12)).c_str());
             }
         }
@@ -237,16 +273,19 @@ namespace qcodex::desktop {
         if (!sync_review || !ImGui::BeginPopupModal(title.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             return;
         }
-        const auto detail = localization::message("ui.NameDictionaryPane.sync_review_loss", {sync_review->discarded_choices});
+        const auto detail =
+            localization::message("ui.NameDictionaryPane.sync_review_loss", {sync_review->discarded_choices});
         ImGui::TextWrapped("%s", localization::render(detail, language).c_str());
         if (ui::primary_button(text("ui.NameDictionaryPane.sync_apply").c_str())) {
-            const auto mode = sync_review->target.tag.empty() ? names::SyncMode::branch_csv : names::SyncMode::release_cdb;
+            const auto mode =
+                sync_review->target.tag.empty() ? names::SyncMode::branch_csv : names::SyncMode::release_cdb;
             auto approval = std::exchange(sync_review, std::nullopt);
             ImGui::CloseCurrentPopup();
             sync(mode, std::move(approval));
         }
         ImGui::SameLine();
-        if (ImGui::Button(text("ui.NameDictionaryPane.sync_keep_current").c_str()) || ImGui::Shortcut(ImGuiKey_Escape)) {
+        if (ImGui::Button(text("ui.NameDictionaryPane.sync_keep_current").c_str()) ||
+            ImGui::Shortcut(ImGuiKey_Escape)) {
             sync_review.reset();
             ImGui::CloseCurrentPopup();
         }
@@ -258,10 +297,10 @@ namespace qcodex::desktop {
             return;
         }
         if (browse->page.rows.empty()) {
-            const bool acquired = !browse->status.commit.empty();
+            const bool acquired = !browse->status.commit.empty() || browse->status.mappings;
             ui::detail(text(acquired ? "ui.NameDictionaryPane.no_matching_mappings"
                                      : "ui.NameDictionaryPane.no_name_dictionary_downloaded")
-                           .c_str());
+                    .c_str());
             if (!acquired && ImGui::Button(text("ui.NameDictionaryPane.get_from_github").c_str())) {
                 sync(names::SyncMode::branch_csv);
             }
@@ -287,7 +326,8 @@ namespace qcodex::desktop {
             ImGui::TableSetupColumn(text("ui.NameDictionaryPane.hash").c_str(),
                 ImGuiTableColumnFlags_WidthFixed,
                 ImGui::CalcTextSize("0000000000000000").x + ImGui::GetStyle().FramePadding.x * 2.0F);
-            ImGui::TableSetupColumn(text("ui.NameDictionaryPane.current_name").c_str(), ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn(
+                text("ui.NameDictionaryPane.current_name").c_str(), ImGuiTableColumnFlags_WidthStretch);
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TableHeadersRow();
             ImGui::PopStyleColor();
@@ -362,10 +402,19 @@ namespace qcodex::desktop {
             const auto &source = browse->status.identity.source;
             ui::detail((source.repository + " @ " + source.branch).c_str());
         }
-        const std::array filters{"", "conflicts", "manual"};
+        bool ff24 = query.domain == "native:24:asset";
+        if (ImGui::Checkbox("FF24", &ff24)) {
+            query.domain = ff24 ? "native:24:asset" : "asset";
+            query.cursor.reset();
+            back.clear();
+            reload();
+            return;
+        }
+        const std::array filters{"", "conflicts", "manual", "local"};
         const std::array labels{"ui.NameDictionaryPane.all_mappings",
             "ui.NameDictionaryPane.multiple_candidates",
-            "ui.NameDictionaryPane.manual_selections"};
+            "ui.NameDictionaryPane.manual_selections",
+            "ui.NameDictionaryPane.local"};
         const auto filter = std::ranges::find(filters, query.filter) - filters.begin();
         if (ImGui::BeginTable("##dictionary-tools", 2, ImGuiTableFlags_NoSavedSettings)) {
             ImGui::TableSetupColumn("##search", ImGuiTableColumnFlags_WidthStretch);
@@ -399,6 +448,136 @@ namespace qcodex::desktop {
         draw_rows();
     }
 
+    void DictionaryPane::draw_recovery() {
+        const auto *source = installation();
+        const bool running = recovery_task.valid();
+        if (!source) {
+            ui::detail(text("ui.NameDictionaryPane.need_source").c_str());
+        }
+        if (browse) {
+            ui::detail(browse->status.identity.source.repository.c_str());
+        }
+        ImGui::BeginDisabled(running);
+        ImGui::InputText(text("ui.NameDictionaryPane.type_filter").c_str(), type_filter.data(), type_filter.size());
+        const std::array modes{text("ui.NameDictionaryPane.quick"),
+            text("ui.NameDictionaryPane.smart"),
+            text("ui.NameDictionaryPane.deep"),
+            text("ui.NameDictionaryPane.custom")};
+        if (ImGui::BeginCombo(text("ui.NameDictionaryPane.strategy").c_str(), modes[strategy].c_str())) {
+            for (int i = 0; i < 4; ++i) {
+                if (ImGui::Selectable(modes[i].c_str(), strategy == i)) {
+                    strategy = i;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (strategy == 3) {
+            ImGui::InputText(text("ui.NameDictionaryPane.suffix").c_str(), suffix.data(), suffix.size());
+        }
+        ImGui::SliderInt("CPU", &workers, 1, 16);
+        ImGui::Checkbox("Vulkan GPU + CPU", &gpu);
+        ImGui::EndDisabled();
+        if (!running) {
+            ImGui::BeginDisabled((strategy == 3 && !suffix[0]) || !source || operation.valid() || !browse ||
+                !browse->status.identity.source_id);
+            if (ui::primary_button(text("ui.NameDictionaryPane.start").c_str()) && source) {
+                progress = std::make_shared<recovery::Progress>();
+                progress->cache = cache_root;
+                progress->expected = browse->status.identity;
+                progress->options = {type_filter.data(),
+                    strategy == 3 ? suffix.data() : "",
+                    static_cast<unsigned>(workers),
+                    strategy == 0       ? 32u
+                        : strategy == 2 ? 1024u
+                                        : 256u,
+                    strategy == 0       ? 1u
+                        : strategy == 2 ? 5u
+                                        : 3u};
+                recovered.reset();
+                failure = {};
+                recovery_notice =
+                    application::NotificationCenter::begin(localization::message("ui.NameDictionaryPane.recovery"));
+                recovery_task = requests.launch("desktop.name-recovery",
+                    [executor = &executor,
+                        catalog = &catalog,
+                        dictionary = &service,
+                        device = gpu ? programs : nullptr,
+                        source = *source,
+                        progress = progress](jobs::TaskContext &task) -> tasks::Result<application::RecoveryReport> {
+                    return application::recover_names(
+                        *executor, *catalog, *dictionary, source, device.get(), *progress, task.stop_token());
+                });
+                if (recovery_notice) {
+                    recovery_notice.update(
+                        {.actions = application::NotificationActions{.cancel = [task = recovery_task.view()] {
+                        task.cancel();
+                    }}});
+                }
+            }
+            ImGui::EndDisabled();
+        } else {
+            if (ImGui::Button(
+                    text(progress->paused ? "ui.NameDictionaryPane.resume" : "ui.NameDictionaryPane.pause").c_str())) {
+                progress->paused = !progress->paused;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(text("ui.NameDictionaryPane.stop").c_str())) {
+                recovery_task.view().cancel();
+            }
+        }
+        if (!progress) {
+            return;
+        }
+        ImGui::Separator();
+        if (progress->groups) {
+            ImGui::ProgressBar(
+                static_cast<float>(progress->completed.load()) / static_cast<float>(progress->groups.load()),
+                ImVec2(-1, 0),
+                std::format("{} / {}", progress->completed.load(), progress->groups.load()).c_str());
+        }
+        if (progress->resumed) {
+            ImGui::TextWrapped("%s  %llu", text("ui.NameDictionaryPane.resumed").c_str(), progress->resumed.load());
+        }
+        ImGui::TextWrapped("%s  %llu    %s  %llu",
+            text("ui.NameDictionaryPane.targets").c_str(),
+            progress->targets.load(),
+            text("ui.NameDictionaryPane.hits").c_str(),
+            progress->hits.load());
+        ImGui::TextWrapped("CPU  %llu    GPU  %llu", progress->cpu.load(), progress->gpu.load());
+        if (progress->fallback) {
+            ui::detail(text("ui.NameDictionaryPane.fallback").c_str());
+        }
+        if (recovered) {
+            ImGui::TextWrapped("%s  %llu", text("ui.NameDictionaryPane.saved").c_str(), recovered->publication.added);
+            ImGui::TextWrapped("%s  %llu    %s  %llu    %s  %llu",
+                text("ui.NameDictionaryPane.inferred").c_str(),
+                recovered->inferred,
+                text("ui.NameDictionaryPane.evidence").c_str(),
+                recovered->evidence,
+                text("ui.NameDictionaryPane.rejected").c_str(),
+                recovered->publication.rejected);
+            if (!recovered->examples.empty() &&
+                ImGui::BeginTable("##recovery-results", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn(text("ui.NameDictionaryPane.hash").c_str());
+                ImGui::TableSetupColumn(text("ui.NameDictionaryPane.method").c_str());
+                ImGui::TableSetupColumn(text("ui.NameDictionaryPane.candidate").c_str());
+                ImGui::TableHeadersRow();
+                for (const auto &row : recovered->examples) {
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::Text("%016llx", row.key);
+                    ImGui::TableNextColumn();
+                    ImGui::TextWrapped("%s / %s",
+                        row.domain.c_str(),
+                        text(row.inferred ? "ui.NameDictionaryPane.inferred" : "ui.NameDictionaryPane.evidence")
+                            .c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextWrapped("%s", row.name.c_str());
+                }
+                ImGui::EndTable();
+            }
+        }
+    }
     void DictionaryPane::draw() {
         if (!std::exchange(loaded, true)) {
             reload();
@@ -417,6 +596,10 @@ namespace qcodex::desktop {
                 ImGui::BeginDisabled(operation.valid() || static_cast<bool>(directory));
                 draw_sources();
                 ImGui::EndDisabled();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text("ui.NameDictionaryPane.recovery").c_str())) {
+                draw_recovery();
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();

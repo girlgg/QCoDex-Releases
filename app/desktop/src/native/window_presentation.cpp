@@ -4,18 +4,76 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <chrono>
+#include <condition_variable>
+#include <thread>
+#include <utility>
+#include <qcodex/diagnostics/log.hpp>
 
 namespace qcodex::desktop {
     namespace {
         constexpr std::uint32_t frames_in_flight = 2;
 
+        using Clock = std::chrono::steady_clock;
+        constexpr auto stall_threshold = std::chrono::seconds(2);
+
+        /** @brief 复制最后一次呈现调用的数值；监测线程不访问 SDL、Vulkan 或窗口对象。 */
+        struct PresentationTrace {
+            SDL_WindowID window = 0;
+            std::uint64_t generation = 0;
+            VkExtent2D extent{}, requested{};
+            std::uint32_t slot = 0;
+            std::uint32_t image = UINT32_MAX;
+            VkResult acquire = VK_NOT_READY, submit = VK_NOT_READY, present = VK_NOT_READY;
+            std::size_t retired = 0;
+            bool fences = false;
+            const char *reason = "initial";
+
+            void warn(const char *stage, Clock::duration elapsed) const {
+                QCODEX_LOG_WARNING("Vulkan",
+                    "window={} stage={} elapsed_ms={} generation={} extent={}x{} requested={}x{} reason={} "
+                    "slot={} image={} acquire={} submit={} present={} retired={} present_fences={}",
+                    window,
+                    stage,
+                    std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count(),
+                    generation,
+                    extent.width,
+                    extent.height,
+                    requested.width,
+                    requested.height,
+                    reason,
+                    slot,
+                    image,
+                    static_cast<int>(acquire),
+                    static_cast<int>(submit),
+                    static_cast<int>(present),
+                    retired,
+                    fences);
+            }
+        };
+
         struct BackBuffer {
             VkImage image = VK_NULL_HANDLE;
             VkImageView view = VK_NULL_HANDLE;
             VkSemaphore ready_to_present = VK_NULL_HANDLE;
+            bool was_presented = false;
+        };
+
+        /** @brief 一代交换链拥有全部图像视图及按图像复用的呈现信号量。 */
+        struct Chain {
+            VkSwapchainKHR handle = VK_NULL_HANDLE;
+            std::uint64_t generation = 0;
+            std::vector<BackBuffer> buffers;
+            bool queued = false;
         };
 
         struct Frame {
+            VkFence presented = VK_NULL_HANDLE;
+            bool submitting = false, presenting = false;
+            std::uint64_t reacquired_generation = 0;
+            Clock::time_point started{};
+            bool warned = false;
+            PresentationTrace trace;
             VkCommandPool pool = VK_NULL_HANDLE;
             VkCommandBuffer commands = VK_NULL_HANDLE;
             VkSemaphore acquired = VK_NULL_HANDLE;
@@ -61,50 +119,93 @@ namespace qcodex::desktop {
         }
     }
 
+    /** @brief 桌面线程逐次进入驱动，独立计时以便调用不返回时仍能报告。 */
+    class WindowPresentation::Monitor {
+    public:
+        class Call {
+        public:
+            Call(Monitor &monitor, const PresentationTrace &trace, const char *operation) : monitor(monitor) {
+                stage(trace, operation);
+            }
+            void stage(const PresentationTrace &trace, const char *operation) {
+                const std::lock_guard lock(monitor.mutex);
+                monitor.trace = trace;
+                monitor.operation = operation;
+                monitor.started = Clock::now();
+            }
+            ~Call() {
+                const std::lock_guard lock(monitor.mutex);
+                monitor.operation = nullptr;
+            }
+            Call(const Call &) = delete;
+            Call &operator=(const Call &) = delete;
+
+        private:
+            Monitor &monitor;
+        };
+
+    private:
+        std::mutex mutex;
+        std::condition_variable_any wake;
+        PresentationTrace trace;
+        const char *operation = nullptr;
+        Clock::time_point started{};
+        std::jthread worker{[this](std::stop_token stop) {
+            std::unique_lock lock(mutex);
+            while (!stop.stop_requested()) {
+                wake.wait_for(lock, stop, std::chrono::milliseconds(500), [] {
+                    return false;
+                });
+                const auto elapsed = Clock::now() - started;
+                if (operation && elapsed >= stall_threshold) {
+                    const auto snapshot = trace;
+                    const auto stage = std::exchange(operation, nullptr);
+                    lock.unlock();
+                    snapshot.warn(stage, elapsed);
+                    lock.lock();
+                }
+            }
+        }};
+    };
+
+    std::shared_ptr<WindowPresentation::Monitor> WindowPresentation::start_monitor() {
+        return std::make_shared<Monitor>();
+    }
+
     struct WindowPresentation::State {
-        explicit State(std::shared_ptr<vulkan::Context> context, SDL_Window &window)
-            : context(std::move(context)), window(window) {}
-        ~State() {
-            if (swapchain) {
-                std::lock_guard lock(context->submission_mutex());
-                context->api().vkQueueWaitIdle(context->queue());
-                destroy_back_buffers();
-            }
-            const auto device = context->device();
-            const auto &api = context->api();
-            for (auto &frame : frames) {
-                retire(frame);
-                if (frame.submitted) {
-                    api.vkDestroyFence(device, frame.submitted, nullptr);
-                }
-                if (frame.acquired) {
-                    api.vkDestroySemaphore(device, frame.acquired, nullptr);
-                }
-                if (frame.pool) {
-                    api.vkDestroyCommandPool(device, frame.pool, nullptr);
-                }
-            }
-            if (surface) {
-                SDL_Vulkan_DestroySurface(context->instance(), surface, nullptr);
-            }
+        State(std::shared_ptr<vulkan::Context> context, SDL_Window &window, Monitor &monitor)
+            : context(std::move(context)), window(window), monitor(monitor) {
+            trace.window = SDL_GetWindowID(&window);
+            trace.fences = this->context->info().present_fences;
         }
+        ~State();
 
         bool pixels(VkExtent2D &size, diagnostics::Failure &failure) const;
         bool initialize(diagnostics::Failure &);
         bool rebuild(VkExtent2D size, diagnostics::Failure &);
-        void destroy_back_buffers();
-        void collect_frames();
+        void destroy_chain(Chain &);
+        bool collect_frames(diagnostics::Failure &);
         void retire(Frame &);
         bool draw(const WindowPresentation::Draw &, bool &presented, diagnostics::Failure &);
+        bool drained() const;
+        void report_stall(const char *stage);
 
         std::shared_ptr<vulkan::Context> context;
         SDL_Window &window;
+        Monitor &monitor;
+        PresentationTrace trace;
+        Clock::time_point stalled_since{};
+        Clock::time_point resize_started{}, last_resize{};
+        VkExtent2D pending_pixels{};
+        bool reported = false;
         VkSurfaceKHR surface = VK_NULL_HANDLE;
-        VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+        Chain current;
+        std::vector<Chain> retired;
+        // 无呈现 fence 时，重获已呈现图像的提交完成后，才可释放更早代的呈现资源。
+        std::uint64_t confirmed_generation = 0;
         VkSurfaceFormatKHR format{};
         VkExtent2D window_pixels{}, extent{};
         std::array<Frame, frames_in_flight> frames;
-        std::vector<BackBuffer> back_buffers;
         std::uint32_t frame_index = 0;
         bool rebuild_pending = false;
         bool capture_available = false;
@@ -214,15 +315,79 @@ namespace qcodex::desktop {
                     failure)) {
                 return false;
             }
+            if (trace.fences &&
+                !vulkan::status(api.vkCreateFence(device, &fence_info, nullptr, &frame.presented),
+                    "Create window presentation fence",
+                    failure)) {
+                return false;
+            }
         }
         VkExtent2D size;
         return pixels(size, failure) && rebuild(size, failure);
     }
 
-    void WindowPresentation::State::destroy_back_buffers() {
+    WindowPresentation::State::~State() {
         const auto device = context->device();
         const auto &api = context->api();
-        for (const auto &buffer : back_buffers) {
+        // 正常关闭浮窗已在帧循环中完成轮询。主窗退出和提前失败仍须等本窗口已入队的工作。
+        for (auto &frame : frames) {
+            for (const auto fence : {frame.submitting ? frame.submitted : VK_NULL_HANDLE,
+                     frame.presenting ? frame.presented : VK_NULL_HANDLE}) {
+                if (fence) {
+                    Monitor::Call call(
+                        monitor, frame.trace, fence == frame.submitted ? "close-submit" : "close-present");
+                    const auto result = api.vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX);
+                    if (result != VK_SUCCESS) {
+                        QCODEX_LOG_WARNING(
+                            "Vulkan", "window={} close fence result={}", trace.window, static_cast<int>(result));
+                    }
+                }
+            }
+        }
+        // 旧设备关闭后不再有下一次 acquire 可作为证明。仅在最终释放此 surface 时兼容等待。
+        if (!trace.fences && (current.queued || !retired.empty())) {
+            Monitor::Call call(monitor, trace, "close-legacy-queue");
+            VkResult result;
+            {
+                const std::lock_guard lock(context->submission_mutex());
+                result = api.vkQueueWaitIdle(context->queue());
+            }
+            if (result != VK_SUCCESS) {
+                QCODEX_LOG_WARNING("Vulkan", "window={} close queue result={}", trace.window, static_cast<int>(result));
+            }
+        }
+        for (auto &chain : retired) {
+            destroy_chain(chain);
+        }
+        destroy_chain(current);
+        for (auto &frame : frames) {
+            retire(frame);
+            if (frame.presented) {
+                api.vkDestroyFence(device, frame.presented, nullptr);
+            }
+            if (frame.submitted) {
+                api.vkDestroyFence(device, frame.submitted, nullptr);
+            }
+            if (frame.acquired) {
+                api.vkDestroySemaphore(device, frame.acquired, nullptr);
+            }
+            if (frame.pool) {
+                api.vkDestroyCommandPool(device, frame.pool, nullptr);
+            }
+        }
+        if (surface) {
+            SDL_Vulkan_DestroySurface(context->instance(), surface, nullptr);
+        }
+    }
+
+    void WindowPresentation::State::destroy_chain(Chain &chain) {
+        if (!chain.handle) {
+            return;
+        }
+        Monitor::Call call(monitor, trace, "destroy-swapchain");
+        const auto device = context->device();
+        const auto &api = context->api();
+        for (const auto &buffer : chain.buffers) {
             if (buffer.ready_to_present) {
                 api.vkDestroySemaphore(device, buffer.ready_to_present, nullptr);
             }
@@ -230,12 +395,13 @@ namespace qcodex::desktop {
                 api.vkDestroyImageView(device, buffer.view, nullptr);
             }
         }
-        back_buffers.clear();
-        destroy_swapchain(device, swapchain, nullptr);
-        swapchain = VK_NULL_HANDLE;
+        destroy_swapchain(device, chain.handle, nullptr);
+        chain = {};
     }
 
     bool WindowPresentation::State::rebuild(VkExtent2D size, diagnostics::Failure &failure) {
+        trace.requested = size;
+        Monitor::Call call(monitor, trace, "surface-capabilities");
         VkSurfaceCapabilitiesKHR caps{};
         if (!vulkan::status(capabilities(context->physical_device(), surface, &caps),
                 "Query Vulkan window capabilities",
@@ -276,30 +442,35 @@ namespace qcodex::desktop {
         swapchain_info.compositeAlpha = static_cast<VkCompositeAlphaFlagBitsKHR>(alpha & (~alpha + 1));
         swapchain_info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         swapchain_info.clipped = VK_TRUE;
-        if (swapchain) {
-            // 提交 fence 只证明绘制结束。回收旧图像的呈现 semaphore 前须等待 WSI 使用完毕。
-            std::lock_guard lock(context->submission_mutex());
-            if (!vulkan::status(
-                    context->api().vkQueueWaitIdle(context->queue()), "Retire old window swapchain", failure)) {
-                return false;
-            }
-            destroy_back_buffers();
+        swapchain_info.oldSwapchain = current.handle;
+        if (current.handle) {
+            // 传入 oldSwapchain 后即使创建失败旧链也已退休，绝不能再从它 acquire。
+            retired.emplace_back();
+            std::swap(current, retired.back());
         }
+        trace.retired = retired.size();
         const auto device = context->device();
         const auto &api = context->api();
+        VkSwapchainKHR created = VK_NULL_HANDLE;
+        call.stage(trace, "create-swapchain");
         if (!vulkan::status(
-                create_swapchain(device, &swapchain_info, nullptr, &swapchain), "Create window swapchain", failure) ||
-            !vulkan::status(get_images(device, swapchain, &count, nullptr), "Count window images", failure)) {
+                create_swapchain(device, &swapchain_info, nullptr, &created), "Create window swapchain", failure)) {
+            return false;
+        }
+        current.handle = created;
+        current.generation = ++trace.generation;
+        call.stage(trace, "prepare-images");
+        if (!vulkan::status(get_images(device, current.handle, &count, nullptr), "Count window images", failure)) {
             return false;
         }
         std::vector<VkImage> images(count);
-        if (!vulkan::status(get_images(device, swapchain, &count, images.data()), "Read window images", failure)) {
+        if (!vulkan::status(get_images(device, current.handle, &count, images.data()), "Read window images", failure)) {
             return false;
         }
-        back_buffers.resize(count);
+        current.buffers.resize(count);
         const VkSemaphoreCreateInfo semaphore_info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         for (std::size_t index = 0; index < count; ++index) {
-            auto &buffer = back_buffers[index];
+            auto &buffer = current.buffers[index];
             buffer.image = images[index];
             VkImageViewCreateInfo view_info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             view_info.image = buffer.image;
@@ -315,6 +486,7 @@ namespace qcodex::desktop {
                 return false;
             }
         }
+        trace.extent = next_extent;
         extent = next_extent;
         window_pixels = size;
         rebuild_pending = false;
@@ -330,14 +502,63 @@ namespace qcodex::desktop {
         }
     }
 
-    void WindowPresentation::State::collect_frames() {
+    bool WindowPresentation::State::drained() const {
+        return std::ranges::none_of(frames, [](const Frame &frame) {
+            return frame.submitting || frame.presenting;
+        });
+    }
+
+    void WindowPresentation::State::report_stall(const char *stage) {
+        const auto now = Clock::now();
+        if (stalled_since == Clock::time_point{}) {
+            stalled_since = now;
+        } else if (!reported && now - stalled_since >= stall_threshold) {
+            trace.warn(stage, now - stalled_since);
+            reported = true;
+        }
+    }
+
+    bool WindowPresentation::State::collect_frames(diagnostics::Failure &failure) {
         const auto &api = context->api();
         for (auto &frame : frames) {
-            if (frame.completion &&
-                api.vkWaitForFences(context->device(), 1, &frame.submitted, VK_TRUE, 0) == VK_SUCCESS) {
-                retire(frame);
+            if (!frame.submitting && !frame.presenting) {
+                continue;
+            }
+            Monitor::Call call(monitor, frame.trace, "poll-fences");
+            if (frame.submitting) {
+                const auto result = api.vkWaitForFences(context->device(), 1, &frame.submitted, VK_TRUE, 0);
+                if (result == VK_SUCCESS) {
+                    frame.submitting = false;
+                    confirmed_generation = std::max(confirmed_generation, frame.reacquired_generation);
+                    retire(frame);
+                } else if (result != VK_TIMEOUT) {
+                    return vulkan::status(result, "Poll window submission", failure);
+                }
+            }
+            if (frame.presenting) {
+                const auto result = api.vkWaitForFences(context->device(), 1, &frame.presented, VK_TRUE, 0);
+                if (result == VK_SUCCESS) {
+                    frame.presenting = false;
+                } else if (result != VK_TIMEOUT) {
+                    return vulkan::status(result, "Poll window presentation", failure);
+                }
+            }
+            if ((frame.submitting || frame.presenting) && !frame.warned &&
+                Clock::now() - frame.started >= stall_threshold) {
+                frame.trace.warn(frame.submitting ? "submit-fence" : "present-fence", Clock::now() - frame.started);
+                frame.warned = true;
             }
         }
+        std::erase_if(retired, [&](Chain &chain) {
+            if (!trace.fences && chain.queued && chain.generation >= confirmed_generation) {
+                return false;
+            }
+            // 代次切换前已经确认本窗全部帧槽退休。
+            destroy_chain(chain);
+            return true;
+        });
+        trace.retired = retired.size();
+        return true;
     }
 
     bool WindowPresentation::State::draw(
@@ -353,40 +574,75 @@ namespace qcodex::desktop {
         if (size.width == 0 || size.height == 0) {
             return true;
         }
-        if (!swapchain || rebuild_pending || size.width != window_pixels.width || size.height != window_pixels.height) {
+        auto &frame = frames[frame_index];
+        if (frame.submitting || frame.presenting) {
+            return true;
+        }
+        if (!current.handle || rebuild_pending || size.width != window_pixels.width ||
+            size.height != window_pixels.height) {
+            // Win32 窗口尺寸刚变化时，驱动在创建替代链内部也可能同步等候旧呈现。
+            // 让事件循环继续推进，等本窗全部在途槽完成再进入 WSI。连续拖动时合并相邻尺寸。
+            if (current.handle) {
+                const auto now = Clock::now();
+                if (resize_started == Clock::time_point{}) {
+                    resize_started = now;
+                }
+                if (size.width != pending_pixels.width || size.height != pending_pixels.height) {
+                    pending_pixels = size;
+                    last_resize = now;
+                }
+                const bool settling = now - last_resize < std::chrono::milliseconds(32);
+                const bool awaiting_reacquire = !trace.fences && !retired.empty();
+                if (!drained() ||
+                    (settling && (awaiting_reacquire || now - resize_started < std::chrono::milliseconds(150)))) {
+                    return true;
+                }
+            }
+            if (!rebuild_pending && current.handle) {
+                trace.reason = "resize";
+            }
             if (!rebuild(size, failure)) {
                 return false;
             }
-            if (!swapchain || rebuild_pending) {
+            if (!current.handle || rebuild_pending) {
                 return true;
             }
         }
+        resize_started = {};
+        pending_pixels = {};
+        trace.slot = frame_index;
         const auto device = context->device();
         const auto &api = context->api();
-        auto &frame = frames[frame_index];
-        const auto ready = api.vkWaitForFences(device, 1, &frame.submitted, VK_TRUE, 0);
-        if (ready == VK_TIMEOUT) {
-            return true;
-        }
-        if (!vulkan::status(ready, "Wait for window frame", failure)) {
-            return false;
-        }
-        retire(frame);
         std::uint32_t index = 0;
-        const auto acquired = acquire(device, swapchain, 0, frame.acquired, VK_NULL_HANDLE, &index);
+        VkResult acquired;
+        {
+            Monitor::Call call(monitor, trace, "acquire");
+            acquired = acquire(device, current.handle, 0, frame.acquired, VK_NULL_HANDLE, &index);
+        }
+        trace.acquire = acquired;
         if (acquired == VK_NOT_READY || acquired == VK_TIMEOUT) {
+            report_stall("acquire-retry");
             return true;
         }
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR) {
+            trace.reason = "acquire-out-of-date";
             rebuild_pending = true;
+            report_stall("acquire-out-of-date");
             return true;
         }
         if (acquired == VK_SUBOPTIMAL_KHR) {
-            rebuild_pending = true;
+            trace.reason = "acquire-suboptimal";
+            // 兼容路径须给仍可用的次优链重获图像的机会，避免每次呈现都累积一代旧链。
+            rebuild_pending = trace.fences || retired.empty();
         } else if (!vulkan::status(acquired, "Acquire window image", failure)) {
             return false;
         }
-        const auto &buffer = back_buffers[index];
+        stalled_since = {};
+        reported = false;
+        trace.image = index;
+        trace.submit = VK_NOT_READY;
+        trace.present = VK_NOT_READY;
+        auto &buffer = current.buffers[index];
         if (draw.gpu_capture) {
             const auto handle =
                 SDL_GetPointerProperty(SDL_GetWindowProperties(&window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
@@ -488,19 +744,46 @@ namespace qcodex::desktop {
         present_info.waitSemaphoreCount = 1;
         present_info.pWaitSemaphores = &buffer.ready_to_present;
         present_info.swapchainCount = 1;
-        present_info.pSwapchains = &swapchain;
+        present_info.pSwapchains = &current.handle;
         present_info.pImageIndices = &index;
-        VkResult result;
-        {
-            const std::lock_guard lock(context->submission_mutex());
+        VkSwapchainPresentFenceInfoKHR present_fences{VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_FENCE_INFO_KHR};
+        if (frame.presented) {
             if (!vulkan::status(
-                    api.vkQueueSubmit(context->queue(), 1, &submit, frame.submitted), "Submit window frame", failure)) {
+                    api.vkResetFences(device, 1, &frame.presented), "Reset window present fence", failure)) {
                 return false;
             }
+            present_fences.swapchainCount = 1;
+            present_fences.pFences = &frame.presented;
+            present_info.pNext = &present_fences;
+        }
+        VkResult result;
+        {
+            Monitor::Call call(monitor, trace, "submission-lock");
+            const std::lock_guard lock(context->submission_mutex());
+            call.stage(trace, "submit");
+            trace.submit = api.vkQueueSubmit(context->queue(), 1, &submit, frame.submitted);
+            if (!vulkan::status(trace.submit, "Submit window frame", failure)) {
+                return false;
+            }
+            frame.submitting = true;
+            frame.started = Clock::now();
+            frame.warned = false;
+            frame.reacquired_generation = buffer.was_presented ? current.generation : 0;
+            call.stage(trace, "present");
             result = queue_present(context->queue(), &present_info);
         }
+        trace.present = result;
+        frame.trace = trace;
         const bool accepted = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
+        // OUT_OF_DATE 和 SURFACE_LOST 仍会排入队列；未入队的失败不能等待未提交的 fence。
+        if (accepted || result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR ||
+            result == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) {
+            current.queued = true;
+            frame.presenting = frame.presented != VK_NULL_HANDLE;
+        }
+        buffer.was_presented = accepted;
         if (draw.gpu_capture && draw.gpu_capture->active()) {
+            Monitor::Call call(monitor, trace, "capture");
             diagnostics::Failure completion_failure;
             const bool completed = vulkan::status(api.vkWaitForFences(device, 1, &frame.submitted, VK_TRUE, UINT64_MAX),
                 "Wait for captured window commands",
@@ -515,7 +798,8 @@ namespace qcodex::desktop {
         }
         frame_index = (frame_index + 1) % frames_in_flight;
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) {
-            rebuild_pending = true;
+            rebuild_pending = result == VK_ERROR_OUT_OF_DATE_KHR || trace.fences || retired.empty();
+            trace.reason = result == VK_ERROR_OUT_OF_DATE_KHR ? "present-out-of-date" : "present-suboptimal";
             presented = accepted;
             return true;
         }
@@ -524,8 +808,8 @@ namespace qcodex::desktop {
     }
 
     std::unique_ptr<WindowPresentation> WindowPresentation::open(
-        std::shared_ptr<vulkan::Context> context, SDL_Window &window, diagnostics::Failure &failure) {
-        auto state = std::make_unique<State>(std::move(context), window);
+        std::shared_ptr<vulkan::Context> context, SDL_Window &window, Monitor &monitor, diagnostics::Failure &failure) {
+        auto state = std::make_unique<State>(std::move(context), window, monitor);
         if (!state->initialize(failure)) {
             return {};
         }
@@ -541,15 +825,27 @@ namespace qcodex::desktop {
     }
 
     std::uint32_t WindowPresentation::image_count() const {
-        return static_cast<std::uint32_t>(state->back_buffers.size());
+        return static_cast<std::uint32_t>(state->current.buffers.size());
     }
 
     std::uint32_t WindowPresentation::next_frame_slot() const {
         return state->frame_index;
     }
 
-    void WindowPresentation::collect_frames() {
-        state->collect_frames();
+    bool WindowPresentation::collect_frames(diagnostics::Failure &failure) {
+        return state->collect_frames(failure);
+    }
+
+    bool WindowPresentation::drained() const {
+        return state->drained();
+    }
+
+    std::uint64_t WindowPresentation::generation() const {
+        return state->current.generation;
+    }
+
+    std::size_t WindowPresentation::retired_count() const {
+        return state->retired.size();
     }
 
     bool WindowPresentation::present(const Draw &draw, bool &presented, diagnostics::Failure &failure) {

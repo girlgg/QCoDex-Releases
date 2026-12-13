@@ -141,10 +141,10 @@ namespace qcodex::database {
         }
         bool read(ReadSession &, diagnostics::Failure &, std::stop_token = {}) const;
         /**
-         * @brief 同一事务内核验 expected 根、文件和依赖，再原子发布资产、名称及依赖关系。
-         * @note 调用方先完成来源 lease 核验；失败不发布部分索引，提交后的迟到取消不改写成功。
+         * @brief 为新来源开始独立的暂存事务。
+         * @param[in,out] staging 空准备区或本库已发布的准备区。复用前清空上个来源的数据，失败后丢弃。
          */
-        bool prepare_file_index(FileIndexImport &, diagnostics::Failure &, std::stop_token = {}) const;
+        bool prepare_file_index(FileIndexImport &staging, diagnostics::Failure &, std::stop_token = {}) const;
         /** @brief 创建本次刷新的发布上下文；不在创建或等待准备期间占用写事务。 */
         bool begin_file_publication(FileIndexPublication &, diagnostics::Failure &, std::stop_token = {}) const;
         bool maintain(Maintenance &, diagnostics::Failure &, std::stop_token = {}) const;
