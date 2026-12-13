@@ -55,6 +55,18 @@ namespace qcodex::preview {
         std::vector<asset::Vec3> vertices;
         std::vector<CollisionDraw> draws;
     };
+    /** @brief 以来源模型空间冻结的骨组输入；绘制时用当前关节调色板求两种原点。 */
+    struct PreparedDismemberment {
+        struct Point {
+            std::uint32_t compensation_bone, point_bone;
+            asset::Vec3 bind_position;
+        };
+        bool detached = false;
+        bool weight_blend = true;
+        /// @brief 按原骨骼索引保存组号；255 表示未分组。
+        std::vector<std::uint32_t> bone_groups;
+        std::vector<Point> points;
+    };
 
     /** @brief 将已核验骨架世界姿态转换为辅助显示；调用期间借用输入，成功后输出独立有效。 */
     bool prepare_pose_skeleton(const asset::SkeletonData &,
@@ -67,6 +79,10 @@ namespace qcodex::preview {
      */
     struct PreparedMeshGeometry : render::MeshGeometry {
         std::shared_ptr<const materials::Instance> material;
+        /// @brief 借用已验证的曲面帧输入及其来源所有者，空值沿用逐顶点蒙皮。
+        std::shared_ptr<const asset::SkinWeights> frame_deformation;
+        /// @brief 使用作者子级索引绘制，位置和帧取自本视图的蒙皮后细分。
+        std::shared_ptr<const asset::SurfaceSubdivision> subdivision;
         /// @brief 此绘制分区内所有三角形共同归属的可切换骨骼。
         std::optional<std::uint32_t> visibility_bone;
         /// @brief 真实来源与原始材质槽，仅用于定位；组装重编号保留该来源。
@@ -152,6 +168,7 @@ namespace qcodex::preview {
         std::shared_ptr<const materials::Instance> diagnostic_material, inspection_material;
         std::shared_ptr<const materials::Instance> wire_material, facing_material;
         std::vector<PreparedMeshGeometry> meshes;
+        std::optional<PreparedDismemberment> dismemberment;
         std::shared_ptr<const render::SkyAtlas> sky_atlas;
         std::vector<std::shared_ptr<const render::SkyAtlas>> sky_alternatives;
         std::vector<render::SkyRegion> sky_regions;

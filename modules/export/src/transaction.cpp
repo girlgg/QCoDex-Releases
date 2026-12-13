@@ -2,6 +2,7 @@
 #include <qcodex/io/error.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/export/contracts.hpp>
+#include <qcodex/export/naming.hpp>
 #include "transaction.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/io/atomic_file.hpp>
@@ -642,8 +643,7 @@ namespace qcodex::exporting::detail {
         diagnostics::Failure &operation_failure,
         std::string_view suffix) const {
         std::filesystem::path read_1;
-        if (!io::decode_path(
-                this->stem + std::string(suffix) + "." + std::string(extension), read_1, operation_failure)) {
+        if (!io::decode_path(primary_filename(stem, extension, suffix), read_1, operation_failure)) {
             return false;
         }
         operation_output = std::move(read_1);

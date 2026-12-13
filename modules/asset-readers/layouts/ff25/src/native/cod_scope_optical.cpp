@@ -43,13 +43,14 @@ namespace qcodex::asset_readers::ff25::native {
     bool qualify_scope_optical_pass(
         const material_evidence::Technique &technique, const NativePassState &state, MaterialError &failure) {
         const fastfile::ByteSpan header = technique.header.bytes;
-        if (header.size() < 0xa3) {
+        const auto layout = technique.source_layout.value_or(material_evidence::TechniqueCoordinates{});
+        if (std::max({layout.attachments, layout.stage_mode, layout.variant_count}) >= header.size()) {
             failure = MaterialInputError(MaterialFailure::unresolved_source,
                 "scope_optical_pass_state",
                 "Selected optical technique lacks its original PSO state and variant count");
             return false;
         }
-        if (header[0xa2] != 0) {
+        if (header[layout.stage_mode] != 0) {
             failure = MaterialInputError(MaterialFailure::unsupported_output_scope,
                 "scope_optical_pass_state",
                 "Selected optical technique uses a native shader-stage assembly mode outside the verified VS/PS path");
@@ -57,7 +58,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const material_evidence::TechniqueArray *variants = nullptr;
         for (const auto &array : technique.arrays) {
-            if (array.offset == 0x60) {
+            if (array.offset == layout.variant_slot) {
                 if (variants) {
                     failure = MaterialInputError(MaterialFailure::invalid_operand,
                         "scope_optical_pass_state",
@@ -67,29 +68,34 @@ namespace qcodex::asset_readers::ff25::native {
                 variants = &array;
             }
         }
-        if (!variants || header[0xa0] == 0) {
+        if (!variants || header[layout.variant_count] == 0) {
             failure = MaterialInputError(MaterialFailure::unresolved_source,
                 "scope_optical_pass_state",
                 "Selected optical technique has no sourced format variant table");
             return false;
         }
-        if (variants->stride != 8 || variants->count != header[0xa0] ||
-            variants->bytes.bytes.size() != variants->count * 8) {
+        if (!layout.variant_stride || variants->stride != layout.variant_stride ||
+            variants->count != header[layout.variant_count] ||
+            variants->bytes.bytes.size() / layout.variant_stride != variants->count ||
+            variants->bytes.bytes.size() % layout.variant_stride ||
+            std::ranges::max(layout.variant_fields) >= layout.variant_stride) {
             failure = MaterialInputError(MaterialFailure::invalid_operand,
                 "scope_optical_pass_state",
                 "Selected optical technique variant table shape differs from its original count");
             return false;
         }
         // 原 PSO 的有效附件数来自 header+9f；未消费的行尾字节不限定。
-        if (header[0x9f] != 3) {
+        if (header[layout.attachments] != 3) {
             failure = MaterialInputError(MaterialFailure::unresolved_source,
                 "scope_optical_pass_state",
                 "Selected optical technique does not declare the verified three active color attachments");
             return false;
         }
         for (std::size_t index = 0; index < variants->count; ++index) {
-            const auto row = variants->bytes.bytes.data() + index * 8;
-            if (row[0] != 0x1a || row[1] != 4 || row[2] != 0x28 || row[3] != 0x28 || row[4] != 0x28) {
+            const auto row = variants->bytes.bytes.data() + index * layout.variant_stride;
+            if (row[layout.variant_fields[0]] != 0x1a || row[layout.variant_fields[1]] != 4 ||
+                row[layout.variant_fields[2]] != 0x28 || row[layout.variant_fields[3]] != 0x28 ||
+                row[layout.variant_fields[4]] != 0x28) {
                 failure = MaterialInputError(MaterialFailure::unresolved_source,
                     "scope_optical_pass_state",
                     "Selected optical technique includes a depth/color/sample variant outside the verified "
@@ -107,7 +113,7 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::uint64_t raster;
-        if (diagnostics::Failure read_failure; !fastfile::u64(header, 0x68, raster, read_failure)) {
+        if (diagnostics::Failure read_failure; !fastfile::u64(header, layout.raster, raster, read_failure)) {
             failure = read_failure;
             return false;
         }

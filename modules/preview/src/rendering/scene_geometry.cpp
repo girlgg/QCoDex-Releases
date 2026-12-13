@@ -880,6 +880,8 @@ namespace qcodex::preview {
             if (source.skin && !source.skin->reference_pose_only) {
                 if (source.skin->weight_blend) {
                     value.weight_blend = source.skin->weight_blend->blend[i];
+                } else if (source.skin->uses_dual_quaternion_skinning()) {
+                    value.weight_blend = 0;
                 }
                 for (std::size_t j = 0; j < 4; ++j) {
                     value.joints[j] =
@@ -895,21 +897,39 @@ namespace qcodex::preview {
             }
             return value;
         }
+        render::SceneVertex subdivision_vertex(
+            const asset::SurfaceSubdivision &source, const asset::Vec4 &color, std::size_t i) {
+            render::SceneVertex value;
+            value.position = source.positions[i];
+            value.normal = source.normals[i];
+            value.tangent = source.tangents[i];
+            value.texcoords_01 = {source.uvs[i][0], source.uvs[i][1], 0, 0};
+            value.color = color;
+            value.normal_transforms.fill({1, 0, 0, 1});
+            return value;
+        }
         class NativeVertexSource final : public render::GeometryVertexSource {
         public:
             NativeVertexSource(std::shared_ptr<const void> owner,
                 const asset::MeshData &source,
                 const material::VertexMaterialInputs *inputs,
                 Frames basis,
+                bool refine,
                 std::shared_ptr<const asset::AppearanceData> appearance,
                 std::shared_ptr<const asset::MaterialVertexPreparation> projection)
-                : owner(std::move(owner)), source(&source), inputs(inputs), basis(std::move(basis)),
+                : owner(std::move(owner)), source(&source), inputs(inputs), basis(std::move(basis)), refine(refine),
                   appearance(std::move(appearance)), projection(std::move(projection)) {}
             std::size_t size() const override {
-                return this->source->positions.size();
+                return this->source->positions.size() + (refine ? source->subdivision->positions.size() : 0);
             }
             render::SceneVertex at(std::size_t n) const override {
-                return packed_vertex(*this->source, this->inputs ? *this->inputs : this->empty, this->basis, n);
+                const auto &vertex_inputs = inputs ? *inputs : empty;
+                if (refine && n >= source->positions.size()) {
+                    return subdivision_vertex(*source->subdivision,
+                        std::get<asset::Vec4>(vertex_inputs.colors),
+                        n - source->positions.size());
+                }
+                return packed_vertex(*source, vertex_inputs, basis, n);
             }
 
         private:
@@ -917,6 +937,7 @@ namespace qcodex::preview {
             const asset::MeshData *source;
             const material::VertexMaterialInputs *inputs;
             Frames basis;
+            bool refine;
             std::shared_ptr<const asset::AppearanceData> appearance;
             std::shared_ptr<const asset::MaterialVertexPreparation> projection;
             material::VertexMaterialInputs empty;
@@ -2992,6 +3013,21 @@ namespace qcodex::preview {
                 }
                 PreparedMeshGeometry mesh;
                 mesh.mesh = static_cast<std::uint32_t>(index);
+                const auto *color = std::get_if<asset::Vec4>(&inputs->colors);
+                const bool refine = source.subdivision && source.skin && color && inputs->material_values.empty() &&
+                    inputs->normal_transforms.empty() && inputs->source_buffer.empty() &&
+                    (!inputs->positions || *inputs->positions == source.positions) &&
+                    (inputs->texcoords.empty() ||
+                        (inputs->texcoords.size() == 1 && source.uvs && inputs->texcoords[0] == *source.uvs));
+                if (refine) {
+                    mesh.subdivision = owner
+                        ? std::shared_ptr<const asset::SurfaceSubdivision>(owner, &*source.subdivision)
+                        : std::make_shared<const asset::SurfaceSubdivision>(*source.subdivision);
+                }
+                if (source.skin && (source.skin->frame_rebuild || source.skin->frame_factors || refine)) {
+                    mesh.frame_deformation = owner ? std::shared_ptr<const asset::SkinWeights>(owner, &*source.skin)
+                                                   : std::make_shared<const asset::SkinWeights>(*source.skin);
+                }
                 mesh.material = selected.instance;
                 mesh.material_diagnostic = selected.diagnostic;
                 mesh.material_support = selected.support;
@@ -3021,6 +3057,10 @@ namespace qcodex::preview {
                     mesh.vertices.reserve(source.positions.size());
                 }
                 mesh.direction_flags = std::move(basis.flags);
+                if (refine) {
+                    mesh.direction_flags.resize(source.positions.size() + source.subdivision->positions.size(),
+                        render::direction_normal | render::direction_tangent);
+                }
                 mesh.source_buffer = inputs->source_buffer;
                 mesh.vertex_channels = static_cast<std::uint32_t>(inputs->material_values.size());
                 if (mesh.vertex_channels && source.positions.size() > SIZE_MAX / mesh.vertex_channels) {
@@ -3119,19 +3159,29 @@ namespace qcodex::preview {
                         source,
                         inputs == &empty ? nullptr : inputs,
                         std::move(basis),
+                        refine,
                         materials.appearance,
                         selected.preview_vertex));
+                } else if (refine) {
+                    for (std::size_t i = 0; i < source.subdivision->positions.size(); ++i) {
+                        mesh.vertices.push_back(subdivision_vertex(*source.subdivision, *color, i));
+                    }
                 }
+                const auto &faces = refine ? source.subdivision->triangles : source.triangles;
+                const auto first_vertex = refine ? static_cast<std::uint32_t>(source.positions.size()) : 0u;
                 std::set<std::pair<std::uint32_t, std::uint32_t>> edges;
-                mesh.indices.reserve(source.triangles.size() * 3);
-                for (std::size_t i = 0; i < source.triangles.size(); ++i) {
+                mesh.indices.reserve(faces.size() * 3);
+                for (std::size_t i = 0; i < faces.size(); ++i) {
                     if ((i & 1023) == 0) {
                         if ((cancel).stop_requested()) {
                             operation_failure = diagnostics::cancellation_failure();
                             return false;
                         }
                     }
-                    const auto face = source.triangles[i];
+                    auto face = faces[i];
+                    for (auto &vertex_index : face) {
+                        vertex_index += first_vertex;
+                    }
                     for (auto v : face) {
                         mesh.indices.push_back(v);
                     }

@@ -2,6 +2,9 @@
 // Inspect post-loader field tables. Reference slots classify observed sentinels without reconstructing keys or
 // expanding inline streams.
 #include "record.hpp"
+#include "../native/fastfile/zone/tables.hpp"
+#include "../native/feature_layouts.hpp"
+#include <algorithm>
 #include <format>
 
 namespace qcodex::asset_readers::ff25::catalog_detail {
@@ -182,80 +185,52 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
             return f.ref(24, "ref_slot_with_stream_array", operation_failure);
         }
-        bool cloth(Fields &f, diagnostics::Failure &operation_failure) {
+        bool light(Fields &f, const native::FeatureRecord &layout, diagnostics::Failure &operation_failure) {
             if (!f.header(operation_failure, true)) {
                 return false;
             }
 
-            for (auto at : {8u, 16u, 24u, 32u}) {
+            for (const auto name : {"array_d0", "array_d8"}) {
+                const auto &count = *layout.child(name);
+                if (!f.count(static_cast<std::uint32_t>(count.count_offset),
+                        static_cast<std::uint32_t>(count.count_width),
+                        "array_element_count",
+                        operation_failure)) {
+                    return false;
+                }
+            }
+
+            for (const auto &field : layout.fields) {
+                if (field.action != native::FeatureAction::asset) {
+                    continue;
+                }
+                const auto at = static_cast<std::uint32_t>(field.offset);
+                constexpr auto &types = native::fastfile::zone::native_types;
+                const auto type = std::ranges::find(types, field.kind, &native::fastfile::zone::NativeType::kind);
+                if (!f.ref(at, "typed_reference_slot", operation_failure) ||
+                    !f.dependency(at, std::format("native:25:{:08x}", type->hash), operation_failure, true)) {
+                    return false;
+                }
+            }
+            for (const auto name : {"array_d0", "array_d8"}) {
+                const auto at = static_cast<std::uint32_t>(layout.child(name)->offset);
                 if (!f.ref(at, "ref_slot_with_stream_array", operation_failure)) {
                     return false;
                 }
             }
-            if (!f.ref(0x28, "string_reference_slot", operation_failure)) {
+
+            const auto name_slot = static_cast<std::uint32_t>(layout.child("name")->offset);
+            std::uint64_t name_token;
+            if (!f.number(name_slot, 8, name_token, operation_failure)) {
                 return false;
             }
-
-            if (!f.count(0x5c, 4, "array_count", operation_failure)) {
-                return false;
-            }
-
-            if (!f.count(0x60, 4, "payload_byte_count", operation_failure)) {
-                return false;
-            }
-
-            if (!f.count(0x64, 4, "array_count", operation_failure)) {
-                return false;
-            }
-
-            return f.count(0x68, 4, "array_count", operation_failure);
-        }
-        bool light(Fields &f, diagnostics::Failure &operation_failure) {
-            if (!f.header(operation_failure, true)) {
-                return false;
-            }
-
-            if (!f.count(0x61, 1, "array_element_count", operation_failure)) {
-                return false;
-            }
-
-            if (!f.count(0x62, 1, "array_element_count", operation_failure)) {
-                return false;
-            }
-
-            for (const auto &[at, type] : {std::pair{0x90u, "native:25:b35135fa"},
-                     {0x98u, "native:25:b10e2d1e"},
-                     {0xb0u, "native:25:d2e4d060"},
-                     {0xb8u, "native:25:d2e4d060"},
-                     {0xc0u, "native:25:b35135fa"},
-                     {0xc8u, "native:25:b35135fa"}}) {
-                if (!f.ref(at, "typed_reference_slot", operation_failure)) {
-                    return false;
-                }
-
-                if (!f.dependency(at, type, operation_failure, true)) {
-                    return false;
-                }
-            }
-            if (!f.ref(0xd0, "ref_slot_with_stream_array", operation_failure)) {
-                return false;
-            }
-
-            if (!f.ref(0xd8, "ref_slot_with_stream_array", operation_failure)) {
-                return false;
-            }
-
-            std::uint64_t read_1;
-            if (!f.number(0xe0, 8, read_1, operation_failure)) {
-                return false;
-            }
-            if (read_1) {
+            if (name_token) {
                 f.note("lightstate_e0_unverified_path",
                     qcodex::localization::message(
                         "message.record-fields.the_0xe0_inline_string_path_has_not_been_checked_against_real_samples_only"));
             }
 
-            return f.ref(0xe0, "string_reference_slot", operation_failure);
+            return f.ref(name_slot, "string_reference_slot", operation_failure);
         }
         bool reverb(Fields &f, diagnostics::Failure &operation_failure) {
             if (!f.ref(0x10, "sndasset_reference_slot", operation_failure)) {
@@ -273,83 +248,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
 
             return f.dependency(0x10, "native:25:91df41b0", operation_failure);
-        }
-        bool interaction(Fields &f, diagnostics::Failure &operation_failure) {
-            if (!f.raw(0, 16, "untouched_engine_materialized", operation_failure)) {
-                return false;
-            }
-
-            f.note("name_id_not_resolved",
-                qcodex::localization::message(
-                    "message.record-fields.ai_interaction_0x10_is_a_name_id_resolved_through_the_context_name_table"));
-            std::uint64_t read_1;
-            if (!f.number(0x10, 4, read_1, operation_failure)) {
-                return false;
-            }
-            f.field(0x10, 4, "name_id", std::format("0x{:08x}", read_1));
-            if (!f.ref(0x18, "ref_slot_with_element_array(count=+0x88)", operation_failure)) {
-                return false;
-            }
-
-            if (!f.dependency(0x18, "native:25:c69c1dc6", operation_failure)) {
-                return false;
-            }
-
-            f.note("element_level_dependency",
-                qcodex::localization::message(
-                    "message.record-fields.the_ai_interaction_0x18_xanimset_dependency_is_inside_a_0x48b_element_subrecord_it"));
-            if (!f.ref(0x20, "typed_reference_slot(behaviorsequencer)", operation_failure)) {
-                return false;
-            }
-
-            if (!f.dependency(0x20, "native:25:ef08b4e4", operation_failure)) {
-                return false;
-            }
-
-            for (auto at : {0x28u, 0x38u, 0x48u, 0x58u, 0x68u}) {
-                if (!f.count(at,
-                        4,
-                        std::format("array_count(name_id_array_slot=+0x{:x})", at + 8),
-                        operation_failure,
-                        true)) {
-                    return false;
-                }
-
-                if (!f.ref(at + 8, std::format("ref_slot_with_name_id_array(count=+0x{:x})", at), operation_failure)) {
-                    return false;
-                }
-            }
-            if (!f.count(0x78, 4, "array_count(subrecord_array_slot=+0x80)", operation_failure, true)) {
-                return false;
-            }
-
-            if (!f.ref(0x80, "ref_slot_with_subrecord_array(count=+0x78)", operation_failure)) {
-                return false;
-            }
-
-            if (!f.count(0x88, 4, "array_count(element_array_slot=+0x18,out_of_order)", operation_failure, true)) {
-                return false;
-            }
-
-            std::uint64_t read_2;
-            if (!f.number(0x94, 4, read_2, operation_failure)) {
-                return false;
-            }
-            std::uint64_t read_3;
-            if (!f.number(0x90, 4, read_3, operation_failure)) {
-                return false;
-            }
-            std::uint64_t read_4;
-            if (!f.number(0x8c, 4, read_4, operation_failure)) {
-                return false;
-            }
-            f.field(0x8c, 12, "untouched_gap", std::format("0x{:08x}{:08x}{:08x}", read_2, read_3, read_4));
-            for (const auto &[at, factor] : {std::pair{0x98u, 8}, {0xa0u, 8}, {0xa8u, 16}}) {
-                if (!f.ref(at, std::format("tail_ref_slot(payload=shared_count*{})", factor), operation_failure)) {
-                    return false;
-                }
-            }
-            return f.count(0xb0, 4, "shared_tail_count", operation_failure);
         }
         bool alias(Fields &f, diagnostics::Failure &operation_failure) {
             if (!f.raw(0, 16, "untouched_engine_materialized", operation_failure)) {
@@ -448,24 +346,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
             return f.ref(0x58, "ref_slot_with_element_array(count=+0x4C,bytes=count*32)", operation_failure);
         }
-        bool script(Fields &f, diagnostics::Failure &operation_failure) {
-            if (!f.raw(0, 16, "untouched_engine_materialized", operation_failure)) {
-                return false;
-            }
-
-            if (!f.ref(0x10,
-                    "typed_subrecord_array_slot(elements=0x1EA2A60 0x20B records,stride 16)",
-                    operation_failure)) {
-                return false;
-            }
-
-            f.note("loop_bound_not_in_record",
-                qcodex::localization::message(
-                    "message.record-fields.the_scriptbundle_0x10_array_loop_bound_is_materialized_by_the_engine_in_stream"));
-            return f.dependency(0x10, "native:25:c8f5d7e2", operation_failure);
-        }
     } // namespace
-    bool record_fields(asset::RecordData &data, diagnostics::Failure &operation_failure) {
+    bool record_fields(
+        asset::RecordData &data, diagnostics::Failure &operation_failure, const native::FeatureRecord *layout) {
         if (!data.pool_enum) {
             operation_failure = diagnostics::Failure{"record_size_mismatch",
                 localization::message("message.record-fields.no_original_field_decoder_matches_proven_size_record")};
@@ -487,15 +370,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
             break;
         }
-        case 105: {
-            if (!cloth(f, operation_failure)) {
+        case 146: {
+            if (!layout) {
+                operation_failure = {"record_size_mismatch", "FF25 light state requires its source layout"};
                 return false;
             }
-
-            break;
-        }
-        case 146: {
-            if (!light(f, operation_failure)) {
+            if (!light(f, *layout, operation_failure)) {
                 return false;
             }
 
@@ -514,13 +394,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
             break;
         }
-        case 151: {
-            if (!interaction(f, operation_failure)) {
-                return false;
-            }
-
-            break;
-        }
         case 268: {
             if (!alias(f, operation_failure)) {
                 return false;
@@ -530,13 +403,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         case 71: {
             if (!lua(f, operation_failure)) {
-                return false;
-            }
-
-            break;
-        }
-        case 110: {
-            if (!script(f, operation_failure)) {
                 return false;
             }
 

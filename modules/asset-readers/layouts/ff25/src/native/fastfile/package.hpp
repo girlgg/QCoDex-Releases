@@ -126,6 +126,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const std::deque<LoadedZone> &zones() const {
             return loaded_zones;
         }
+        /// @brief 返回主来源会话使用的冻结布局。
+        const ModelLayouts &model_layouts() const {
+            return *native_zones.front().session->wire_body().model_layouts;
+        }
+        /// @brief 借用原生视图所属会话的布局，失败时报告来源无效。
+        const ModelLayouts *model_layouts(zone::View, diagnostics::Failure &) const;
         bool origin(zone::View, const LoadedZone *&operation_output, diagnostics::Failure &operation_failure) const;
         bool bytes(zone::View, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const;
         bool subview(zone::View,
@@ -226,7 +232,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     /** @brief 统一来源读取入口；缓存只读会话，带冻结目录的请求独占其按需扩展的引用图。 */
     class PackageLoader final {
     public:
-        explicit PackageLoader(std::shared_ptr<cache::ICache> cache, std::filesystem::path request_cache = {});
+        PackageLoader(std::shared_ptr<cache::ICache> cache,
+            std::shared_ptr<const ModelLayouts> layouts,
+            std::filesystem::path request_cache = {});
+        const std::shared_ptr<const ModelLayouts> &model_configuration() const {
+            return model_layouts;
+        }
+        /// @brief 返回安装来源绑定的布局。其共享所有权覆盖原生读取和读取结果的寿命。
+        std::shared_ptr<const ModelLayouts> model_configuration(const source::SourceContext &) const;
         /** @brief 借用本读取器的同步构建协调器；用于相同来源的本地化表加载。 */
         ReadBuilds &read_builds() const {
             return builds;
@@ -250,10 +263,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::shared_ptr<const PackageGraph> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token = {}) const;
+        /// @brief 直接使用本次建库或名称补齐已核验的目录；仅有差量正文时再读取完整输入。
         bool open_names(const source::SourceContext &,
-            const std::filesystem::path &,
-            const std::string &input_identity,
-            std::optional<EmbeddedRegion>,
+            const std::shared_ptr<const RangedSource> &,
             ModelNames &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token) const;
@@ -288,6 +300,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
 
         mutable ReadBuilds builds;
         SourceInputLoader source_inputs;
+        std::shared_ptr<const ModelLayouts> model_layouts;
         zone::DefaultsLoader defaults;
         std::shared_ptr<cache::ICache> cache;
         /// @brief 本地可重建的 FF 请求声明目录；空路径表示此读取器未装配磁盘缓存。

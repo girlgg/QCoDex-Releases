@@ -1,0 +1,259 @@
+# FF24 model loader and raw asset projection. Offsets and extents are bytes.
+
+schema_version = 1
+bone_identifier_width = 4
+shared_external_mask = 1
+
+[struct.XModel]
+size = 232
+child_stream = 15
+read_order = ["name", "ordinary_weight_mask", "scriptable", "skeleton", "physics", "packed_88", "materials", "lods", "array_a0", "material_weights", "record_b0", "image_records", "material_rows", "material_animation", "record_d8", "record_e0"]
+
+[struct.XModel.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+name = { at = 8, width = 8, encoding = "CString token", hexadecimal = true }
+material_surface_count = { at = 0x10, width = 2, encoding = "u16 LE" }
+lod_count = { at = 0x12, width = 1, encoding = "u8" }
+conditional_lod_floor_13 = { at = 0x13, width = 1, encoding = "u8" }
+image_count = { at = 0x16, width = 2, encoding = "u16 LE" }
+count_18 = { at = 0x18, width = 1, encoding = "u8", unknown_use = true }
+flags_20 = { at = 0x20, width = 4, encoding = "u32 LE", hexadecimal = true, unknown_use = true }
+scale_28 = { at = 0x28, width = 4, encoding = "f32 LE" }
+ordinary_weight_mask = { at = 0x68, width = 8, encoding = "bytes token", hexadecimal = true, fixed_count = 1, stride = 32, alignment = 4, presence = false }
+skeleton = { at = 0x70, width = 8, encoding = "skeletal record token", hexadecimal = true, alignment = 8, presence = false }
+physics = { at = 0x78, width = 8, encoding = "record token", hexadecimal = true }
+scriptable = { at = 0x80, width = 8, encoding = "scriptable token", hexadecimal = true, kind = 77 }
+packed_88 = { at = 0x88, width = 8, encoding = "record token", hexadecimal = true }
+materials = { at = 0x90, width = 8, encoding = "material[] token", hexadecimal = true, count = "material_surface_count", stride = 8, alignment = 8, presence = true, kind = 11 }
+lods = { at = 0x98, width = 8, encoding = "LOD[72 B] token", hexadecimal = true, count = "lod_count", alignment = 8, presence = true }
+array_a0 = { at = 0xa0, width = 8, encoding = "array token", hexadecimal = true, count = "count_18", stride = 8, alignment = 4, presence = false }
+material_weights = { at = 0xa8, width = 8, encoding = "f32[] token", hexadecimal = true, count = "material_surface_count", stride = 4, alignment = 4, presence = true }
+record_b0 = { at = 0xb0, width = 8, encoding = "record token", hexadecimal = true }
+image_records = { at = 0xc0, width = 8, encoding = "array token", hexadecimal = true, count = "image_count" }
+material_rows = { at = 0xc8, width = 8, encoding = "record token", hexadecimal = true }
+material_animation = { at = 0xd0, width = 8, encoding = "materialanimation token", hexadecimal = true, kind = 232 }
+record_d8 = { at = 0xd8, width = 8, encoding = "record token", hexadecimal = true, fixed_count = 1, stride = 88, alignment = 4, presence = true }
+record_e0 = { at = 0xe0, width = 8, encoding = "record token", hexadecimal = true }
+
+[struct.XModelLod]
+size = 72
+read_order = ["surface_set"]
+
+[struct.XModelLod.fields]
+surface_set = { at = 0, width = 8, encoding = "xmodelsurfs token", hexadecimal = true, kind = 8 }
+surf = { at = 8, width = 8, encoding = "u64 LE", hexadecimal = true }
+distance_0 = { at = 0x10, width = 4, encoding = "f32 LE" }
+distance_1 = { at = 0x14, width = 4, encoding = "f32 LE" }
+distance_2 = { at = 0x18, width = 4, encoding = "f32 LE" }
+surface_count = { at = 0x1c, width = 2, encoding = "u16 LE" }
+surface_start = { at = 0x1e, width = 2, encoding = "u16 LE" }
+
+[struct.XModelSkeleton]
+size = 128
+read_order = ["indexed_u16", "indexed_12", "indexed_16", "indexed_u32", "record_28", "record_30", "array_38", "array_40", "parents", "local_rotations", "local_translations", "ordinary_u8", "base_mat", "bone_identifiers", "array_78"]
+
+[struct.XModelSkeleton.fields]
+ordinary_bone_count = { at = 0, width = 1, encoding = "u8" }
+root_count = { at = 1, width = 1, encoding = "u8" }
+count_02 = { at = 2, width = 1, encoding = "u8", unknown_use = true }
+count_03 = { at = 3, width = 1, encoding = "u8", unknown_use = true }
+indexed_count = { at = 4, width = 2, encoding = "u16 LE", unknown_use = true }
+extra_bone_count = { at = 6, width = 2, encoding = "u16 LE" }
+indexed_u16 = { at = 8, width = 8, encoding = "u16[] token", hexadecimal = true, count = "indexed_count", stride = 2, alignment = 2 }
+indexed_12 = { at = 0x10, width = 8, encoding = "array token", hexadecimal = true, count = "indexed_count", stride = 12, alignment = 4 }
+indexed_16 = { at = 0x18, width = 8, encoding = "array token", hexadecimal = true, count = "indexed_count", stride = 16, alignment = 4 }
+indexed_u32 = { at = 0x20, width = 8, encoding = "u32[] token", hexadecimal = true, count = "indexed_count", stride = 4, alignment = 4 }
+record_28 = { at = 0x28, width = 8, encoding = "asset token", hexadecimal = true, kind = 102 }
+record_30 = { at = 0x30, width = 8, encoding = "asset token", hexadecimal = true, kind = 103 }
+array_38 = { at = 0x38, width = 8, encoding = "u32[] token", hexadecimal = true, count = "count_02", stride = 4, alignment = 4 }
+array_40 = { at = 0x40, width = 8, encoding = "u32[] token", hexadecimal = true, count = "count_03", stride = 4, alignment = 4 }
+parents = { at = 0x48, width = 8, encoding = "u16[] token", hexadecimal = true, stride = 2, alignment = 2, count_role = "children" }
+local_rotations = { at = 0x50, width = 8, encoding = "array token", hexadecimal = true, stride = 8, alignment = 2, count_role = "children" }
+local_translations = { at = 0x58, width = 8, encoding = "array token", hexadecimal = true, stride = 12, alignment = 4, count_role = "children" }
+ordinary_u8 = { at = 0x60, width = 8, encoding = "u8[] token", hexadecimal = true, count = "ordinary_bone_count", stride = 1, alignment = 1 }
+base_mat = { at = 0x68, width = 8, encoding = "array token", hexadecimal = true, element = "XModelBaseMatrix", alignment = 16, count_role = "total" }
+bone_identifiers = { at = 0x70, width = 8, encoding = "u32[] token", hexadecimal = true, stride = 4, alignment = 4, count_role = "total" }
+array_78 = { at = 0x78, width = 8, encoding = "array token", hexadecimal = true, stride = 28, alignment = 4, count_role = "total" }
+
+[struct.XModelBaseMatrix]
+size = 32
+
+[struct.XModelBaseMatrix.fields]
+rotation_0 = { at = 0, width = 4, encoding = "f32 LE" }
+rotation_1 = { at = 4, width = 4, encoding = "f32 LE" }
+rotation_2 = { at = 8, width = 4, encoding = "f32 LE" }
+rotation_3 = { at = 12, width = 4, encoding = "f32 LE" }
+translation_0 = { at = 16, width = 4, encoding = "f32 LE" }
+translation_1 = { at = 20, width = 4, encoding = "f32 LE" }
+translation_2 = { at = 24, width = 4, encoding = "f32 LE" }
+rotation_factor = { at = 28, width = 4, encoding = "f32 LE" }
+
+[struct.XModelSurfs]
+size = 80
+child_stream = 15
+read_order = ["surfaces", "shared_buffer"]
+
+[struct.XModelSurfs.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+surfaces = { at = 8, width = 8, encoding = "surface array token", hexadecimal = true, count = "surface_count" }
+geometry_stream_key = { at = 0x10, width = 8, encoding = "u64 LE", hexadecimal = true }
+stream_cache_entry_index = { at = 0x18, width = 4, encoding = "u32 LE" }
+stream_cache_archive_slot = { at = 0x1c, width = 2, encoding = "u16 LE" }
+stream_cache_registration_tag = { at = 0x1e, width = 2, encoding = "u16 LE" }
+shared_buffer = { at = 0x20, width = 8, encoding = "buffer token", hexadecimal = true }
+surface_count = { at = 0x28, width = 2, encoding = "u16 LE" }
+alignment_padding_2a = { at = 0x2a, width = 2, encoding = "bytes", padding = true }
+bone_mask_0 = { at = 0x2c, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_1 = { at = 0x30, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_2 = { at = 0x34, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_3 = { at = 0x38, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_4 = { at = 0x3c, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_5 = { at = 0x40, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_6 = { at = 0x44, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_7 = { at = 0x48, width = 4, encoding = "u32 LE", hexadecimal = true }
+alignment_padding_4c = { at = 0x4c, width = 4, encoding = "bytes", padding = true }
+
+# FF24 XModelSurfs child records. 0x03759BF2 reads the low word of the geometry match key.
+[struct.XSurf]
+size = 224
+read_order = ["shared_buffer", "rigid_groups", "subdivision", "rigid_bounds", "blend_shape"]
+
+[struct.XSurf.fields]
+flags = { at = 0, width = 2, encoding = "u16 LE", hexadecimal = true }
+base_triangle_count = { at = 2, width = 2, encoding = "u16 LE" }
+base_cluster_count = { at = 4, width = 2, encoding = "u16 LE" }
+total_cluster_count = { at = 6, width = 2, encoding = "u16 LE" }
+base_vertex_count = { at = 8, width = 4, encoding = "u32 LE" }
+index_byte_count = { at = 12, width = 4, encoding = "u32 LE" }
+rigid_count = { at = 0x12, width = 1, encoding = "u8" }
+subdivision_count = { at = 0x13, width = 1, encoding = "u8" }
+runtime_word_0x14 = { at = 0x14, width = 4, encoding = "u32 LE", hexadecimal = true }
+vertex_count = { at = 0x18, width = 4, encoding = "u32 LE" }
+triangle_count = { at = 0x1c, width = 4, encoding = "u32 LE" }
+geometry_match_word = { at = 0x20, width = 4, encoding = "u32 LE" }
+skin_group_1_vertices = { at = 0x24, width = 2, encoding = "u16 LE" }
+skin_group_2_vertices = { at = 0x26, width = 2, encoding = "u16 LE" }
+skin_group_3_vertices = { at = 0x28, width = 2, encoding = "u16 LE" }
+skin_group_4_vertices = { at = 0x2a, width = 2, encoding = "u16 LE" }
+skin_group_5_vertices = { at = 0x2c, width = 2, encoding = "u16 LE" }
+skin_group_6_vertices = { at = 0x2e, width = 2, encoding = "u16 LE" }
+skin_group_7_vertices = { at = 0x30, width = 2, encoding = "u16 LE" }
+skin_group_8_vertices = { at = 0x32, width = 2, encoding = "u16 LE" }
+skin_byte_count = { at = 0x34, width = 4, encoding = "u32 LE" }
+auxiliary_stream_byte_count = { at = 0x38, width = 4, encoding = "u32 LE" }
+position_scale = { at = 0x3c, width = 4, encoding = "f32 LE" }
+position_offset = { at = 0x40, width = 4, encoding = "u32 LE" }
+uv_offset = { at = 0x44, width = 4, encoding = "u32 LE" }
+frame_offset = { at = 0x48, width = 4, encoding = "u32 LE" }
+cluster_lookup_offset = { at = 0x4c, width = 4, encoding = "u32 LE" }
+cluster_table_offset = { at = 0x50, width = 4, encoding = "u32 LE" }
+index_bits_offset = { at = 0x54, width = 4, encoding = "u32 LE" }
+color_offset = { at = 0x58, width = 4, encoding = "u32 LE" }
+stream_offset_0x5c = { at = 0x5c, width = 4, encoding = "u32 LE", hexadecimal = true }
+stream_offset_0x60 = { at = 0x60, width = 4, encoding = "u32 LE", hexadecimal = true }
+stream_offset_0x64 = { at = 0x64, width = 4, encoding = "u32 LE", hexadecimal = true }
+stream_offset_0x68 = { at = 0x68, width = 4, encoding = "u32 LE", hexadecimal = true }
+skin_offset = { at = 0x6c, width = 4, encoding = "u32 LE" }
+auxiliary_stream_offset = { at = 0x70, width = 4, encoding = "u32 LE", hexadecimal = true }
+alignment_padding_74 = { at = 0x74, width = 4, encoding = "bytes", padding = true }
+shared_buffer = { at = 0x78, width = 8, encoding = "buffer token", hexadecimal = true }
+rigid_groups = { at = 0x80, width = 8, encoding = "array token", hexadecimal = true, count = "rigid_count" }
+subdivision = { at = 0x88, width = 8, encoding = "array token", hexadecimal = true, count = "subdivision_count" }
+bone_mask_0 = { at = 0x90, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_1 = { at = 0x94, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_2 = { at = 0x98, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_3 = { at = 0x9c, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_4 = { at = 0xa0, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_5 = { at = 0xa4, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_6 = { at = 0xa8, width = 4, encoding = "u32 LE", hexadecimal = true }
+bone_mask_7 = { at = 0xac, width = 4, encoding = "u32 LE", hexadecimal = true }
+bounds_center_x = { at = 0xb0, width = 4, encoding = "f32 LE" }
+bounds_center_y = { at = 0xb4, width = 4, encoding = "f32 LE" }
+bounds_center_z = { at = 0xb8, width = 4, encoding = "f32 LE" }
+bounds_half_size_x = { at = 0xbc, width = 4, encoding = "f32 LE" }
+bounds_half_size_y = { at = 0xc0, width = 4, encoding = "f32 LE" }
+bounds_half_size_z = { at = 0xc4, width = 4, encoding = "f32 LE" }
+rigid_bounds = { at = 0xc8, width = 8, encoding = "array token", hexadecimal = true, count = "rigid_count" }
+blend_shape = { at = 0xd0, width = 8, encoding = "descriptor token", hexadecimal = true }
+alignment_padding_d8 = { at = 0xd8, width = 8, encoding = "bytes", padding = true }
+
+[struct.SharedBuffer]
+size = 16
+child_stream = 7
+read_order = ["inline_data"]
+
+[struct.SharedBuffer.fields]
+inline_data = { at = 0, width = 8, encoding = "buffer token", hexadecimal = true, count = "byte_count" }
+byte_count = { at = 8, width = 4, encoding = "u32 LE" }
+flags = { at = 12, width = 1, encoding = "u8", hexadecimal = true }
+alignment_padding = { at = 13, width = 3, encoding = "bytes", padding = true }
+
+[struct.RigidGroup]
+size = 12
+
+[struct.RigidGroup.fields]
+joint = { at = 0, width = 2, encoding = "u16 LE" }
+vertex_count = { at = 2, width = 2, encoding = "u16 LE" }
+triangle_start = { at = 4, width = 2, encoding = "u16 LE" }
+triangle_count = { at = 6, width = 2, encoding = "u16 LE" }
+cluster_start = { at = 8, width = 2, encoding = "u16 LE" }
+cluster_count = { at = 10, width = 2, encoding = "u16 LE" }
+
+[struct.Subdivision]
+size = 112
+child_stream = 14
+read_order = ["facePoints", "edgePoints", "vertexPoints", "normals"]
+
+[struct.Subdivision.fields]
+additional_vertex_count = { at = 0, width = 4, encoding = "u32 LE" }
+base_vertex_count = { at = 4, width = 4, encoding = "u32 LE" }
+additional_triangle_count = { at = 8, width = 4, encoding = "u32 LE" }
+base_triangle_count = { at = 12, width = 4, encoding = "u32 LE" }
+additional_cluster_count = { at = 0x10, width = 2, encoding = "u16 LE" }
+base_cluster_count = { at = 0x12, width = 2, encoding = "u16 LE" }
+face_count = { at = 0x14, width = 4, encoding = "u32 LE" }
+quad_count = { at = 0x18, width = 4, encoding = "u32 LE" }
+face_points_bytes = { at = 0x1c, width = 4, encoding = "u32 LE" }
+edge_count = { at = 0x20, width = 4, encoding = "u32 LE" }
+edge_partition_1_end = { at = 0x24, width = 4, encoding = "u32 LE" }
+edge_partition_2_end = { at = 0x28, width = 4, encoding = "u32 LE" }
+vertex_count = { at = 0x2c, width = 4, encoding = "u32 LE" }
+fixed_vertex_record_count = { at = 0x30, width = 4, encoding = "u32 LE" }
+vertex_points_bytes = { at = 0x34, width = 4, encoding = "u32 LE" }
+normal_count = { at = 0x38, width = 4, encoding = "u32 LE" }
+normals_bytes = { at = 0x3c, width = 4, encoding = "u32 LE" }
+facePoints = { at = 0x40, width = 8, encoding = "data token", hexadecimal = true, count = "face_points_bytes" }
+edgePoints = { at = 0x48, width = 8, encoding = "data token", hexadecimal = true, count = "edge_count" }
+vertexPoints = { at = 0x50, width = 8, encoding = "data token", hexadecimal = true, count = "vertex_points_bytes" }
+normals = { at = 0x58, width = 8, encoding = "data token", hexadecimal = true, count = "normals_bytes" }
+face_points_runtime_handle = { at = 0x60, width = 4, encoding = "u32 LE", hexadecimal = true }
+edge_points_runtime_handle = { at = 0x64, width = 4, encoding = "u32 LE", hexadecimal = true }
+vertex_points_runtime_handle = { at = 0x68, width = 4, encoding = "u32 LE", hexadecimal = true }
+normals_runtime_handle = { at = 0x6c, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.RigidBounds]
+size = 12
+
+[struct.RigidBounds.fields]
+component_0 = { at = 0, width = 2, encoding = "f16 LE" }
+component_1 = { at = 2, width = 2, encoding = "f16 LE" }
+component_2 = { at = 4, width = 2, encoding = "f16 LE" }
+component_3 = { at = 6, width = 2, encoding = "f16 LE" }
+component_4 = { at = 8, width = 2, encoding = "f16 LE" }
+component_5 = { at = 10, width = 2, encoding = "f16 LE" }
+
+[struct.SurfaceBlendShape]
+size = 32
+read_order = ["controls"]
+
+[struct.SurfaceBlendShape.fields]
+controls = { at = 0, width = 8, encoding = "array token", hexadecimal = true, count = "control_count" }
+buffer_offset = { at = 8, width = 4, encoding = "u32 LE" }
+byte_count = { at = 12, width = 4, encoding = "u32 LE" }
+control_count = { at = 0x10, width = 2, encoding = "u16 LE" }
+model_weight_count = { at = 0x12, width = 2, encoding = "u16 LE" }
+vertex_count_0 = { at = 0x14, width = 2, encoding = "u16 LE" }
+vertex_count_1 = { at = 0x16, width = 2, encoding = "u16 LE" }
+vertex_count_2 = { at = 0x18, width = 2, encoding = "u16 LE" }
+control_bound = { at = 0x1a, width = 2, encoding = "u16 LE" }
+alignment_padding = { at = 0x1c, width = 4, encoding = "bytes", padding = true }

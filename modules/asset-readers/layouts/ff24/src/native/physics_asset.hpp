@@ -1,5 +1,6 @@
 #pragma once
 #include "tag0.hpp"
+#include <qcodex/asset_readers/iw_fastfile/physics_asset_layout.hpp>
 #include <qcodex/asset/data.hpp>
 #include <qcodex/asset/physics.hpp>
 
@@ -10,7 +11,8 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
     /** @brief 读取物理系统中已核验的凸体面和刚体参考位置。
      * @note 载荷和反射库由调用方按真实来源读取；结果拥有自身顶点和索引。
      */
-    bool read(ByteSpan payload,
+    bool read(const iw_fastfile::LegacyPhysicsPayloadLayout &layout,
+        ByteSpan payload,
         ByteSpan library,
         const tag0::SourceDocument &reflection,
         asset::ModelPhysics &output,
@@ -18,7 +20,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         std::stop_token stop);
 
     /// @brief 按载荷原生偏移显示 TAG0 块、ITEM、PTCH 与已核验的 DATA 引用槽。
-    asset::DataValue payload_fields(ByteSpan, std::stop_token);
+    asset::DataValue payload_fields(const iw_fastfile::LegacyPhysicsPayloadLayout &, ByteSpan, std::stop_token);
 
     /** @brief 使用实际反射库展开物理资产的全部源 ITEM、结构和引用，不修补源字节。
      * @param[in] library 实际 kind 0 反射库载荷，用于核对已绑定的 TCRF 类型上下文。

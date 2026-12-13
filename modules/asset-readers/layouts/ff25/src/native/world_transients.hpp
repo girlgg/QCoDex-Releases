@@ -5,6 +5,7 @@
 #include <functional>
 
 namespace qcodex::asset_readers::ff25::native {
+    struct FeatureRecord;
     struct TransientFile {
         std::string name;
         std::uint64_t key = 0;
@@ -40,10 +41,15 @@ namespace qcodex::asset_readers::ff25::native {
     };
     /** @brief 分区神经光照网格头中的原回退采样位置及状态表项数。 */
     struct NeuralGridHeader {
-        /// @brief 原网格首字节开启时才有坐标，单位为原 World 单位。
+        /// @brief 原网格作者标志开启时才有坐标，单位为原 World 单位。
         std::optional<std::array<float, 3>> authored_point;
         std::uint32_t state_count = 0;
+        /// @brief 借用当前网格来源核验过的头部声明。
+        const FeatureRecord *layout = nullptr;
     };
+    /// @brief 按视图身份取得网格来源的原生头部声明。
+    const FeatureRecord *neural_grid_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View, diagnostics::Failure &);
     /** @brief 读取光照网格头，独立核验作者位置，状态缓冲缺失不影响该来源记录。 */
     bool read_neural_grid_header(const fastfile::PackageGraph &graph,
         fastfile::zone::View grid,
@@ -70,7 +76,6 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint32_t, std::optional<WorldZoneSource> &operation_output, diagnostics::Failure &operation_failure);
         /** @brief 以 World 的实际分区槽为准，缺少常驻绑定时使用同一原始文件表。 */
         bool resolve(fastfile::zone::View world,
-            std::size_t slot_base,
             std::uint32_t partition,
             WorldZoneSource &,
             diagnostics::Failure &);

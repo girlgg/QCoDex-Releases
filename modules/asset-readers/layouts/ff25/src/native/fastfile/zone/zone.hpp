@@ -21,6 +21,15 @@
 #include <utility>
 #include <tuple>
 
+namespace qcodex::asset_readers::iw_fastfile {
+    struct SourceWord;
+}
+
+namespace qcodex::asset_readers::ff25::native {
+    struct FeatureField;
+    struct FeatureRecord;
+}
+
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     inline constexpr std::uint64_t token_mask = 0x0fffffffffffffff, name_mask = 0x7fffffffffffffff;
     inline constexpr std::uint64_t unnamed_identity = 0x0ea6a6eaed15195b;
@@ -78,7 +87,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             diagnostics::Failure &,
             std::stop_token,
             std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration = {},
-            bool eager_filter = true);
+            bool eager_filter = true,
+            const ModelLayouts *layout = nullptr);
         /// @brief 包括预留精确结果表；发布后查询只替换已有槽位，不增加分配或arena额度。
         std::size_t retained_bytes() const;
 
@@ -120,6 +130,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         techniqueset,
         movie,
         perk,
+        perk_root232,
+        character_root240,
+        camo_root1296,
         weapon_tunables,
         codcaster_data,
         xanimset_parameters,
@@ -447,8 +460,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     struct ObservedStructure {
         View child;
         std::string_view name;
+        /// @brief 非零时，子视图是此步落在父记录内的等宽数组。
+        std::size_t array_stride = 0;
+        std::span<const iw_fastfile::SourceWord> parent_words;
     };
     using ObservedStructures = std::map<View, std::map<std::size_t, ObservedStructure>>;
+    using ObservedLayouts = std::map<View, std::span<const iw_fastfile::SourceWord>>;
 
     struct Storage {
         std::uint64_t owner = 0;
@@ -459,10 +476,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         /// @brief 仅保存目标发生项读取单元成功提交的字段位置和编码。
         ObservedFields observed_fields;
         ObservedStructures observed_structures;
-        /// @brief 记录已核验的 MP WeatherState 根，和相同大小的 SP 布局区分。
-        std::map<View, bool> compact_mp_weather_states;
-        /// @brief 已核验的 TimeLapseSky 根使用重排后的采样和图像表。
-        std::map<View, bool> reordered_timelapse_roots;
+        /// @brief 已读取的结构及其布局字段，借用本会话固定的输入配置。
+        ObservedLayouts observed_layouts;
+        /// @brief 记录已核验的同尺寸候选布局，供当前来源的字段读取消除歧义。
+        std::map<View, bool> configured_record_variants;
         /// @brief 目标读取单元在 stream 11 分配、没有读取盘面字节的范围。
         std::set<std::size_t> observed_initializations;
         std::map<BindingKey, AssetReference> asset_references;
@@ -520,19 +537,18 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::uint64_t &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel = {});
-    bool asset_identity(
-        std::uint32_t kind, ByteSpan header, std::uint64_t &operation_output, diagnostics::Failure &operation_failure);
+    bool asset_identity(std::uint32_t kind,
+        ByteSpan header,
+        const ModelLayouts *layout,
+        std::uint64_t &operation_output,
+        diagnostics::Failure &operation_failure);
     /// @brief 已有原生资产根身份字段位置；无名称的类型返回空值。
-    std::optional<std::size_t> asset_identity_offset(std::uint32_t kind);
+    std::optional<std::size_t> asset_identity_offset(std::uint32_t kind, std::size_t size, const ModelLayouts *);
     std::optional<std::uint32_t> type_kind(std::uint32_t hash);
     std::optional<std::uint32_t> indexed_type_kind(std::uint16_t index);
-    struct StreamingDirectoryLayout {
-        std::size_t file_rows, file_count, asset_rows, asset_count;
-        bool indexed_types;
-    };
-    bool streaming_directory_layout(std::size_t metadata_bytes,
-        StreamingDirectoryLayout &operation_output,
-        diagnostics::Failure &operation_failure);
+    /// @brief 根据真实物化范围选择 StreamingInfo 引用声明中对应的目录记录。
+    const FeatureRecord *streaming_directory_layout(
+        const FeatureField &directory, std::size_t metadata_bytes, diagnostics::Failure &);
     bool supports(std::uint32_t kind);
     /// @brief 原生 dispatcher 确认拒绝作为顶层发生项加载的类型。
     bool rejects_top_level(std::uint32_t kind);
@@ -595,7 +611,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
      * @brief 结构读取实际消费外部资产头时使用的同步回调；类型和 key 来自已访问的原生资产引用。
      * @note 返回字节仅在当前解析调用内借用；提供方请求拥有来源和 lease，不导入共享池或登记顺序。
      */
-    using AssetHeaderReader = std::function<bool(std::uint32_t, std::uint64_t, ByteSpan &, diagnostics::Failure &)>;
+    /// @brief 借用已绑定的资产头及其所属来源的布局，随读取上下文有效。
+    struct AssetHeader {
+        ByteSpan bytes;
+        const ModelLayouts *layouts = nullptr;
+    };
+    using AssetHeaderReader = std::function<bool(std::uint32_t, std::uint64_t, AssetHeader &, diagnostics::Failure &)>;
     class Session {
     public:
         /**
@@ -670,13 +691,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool owns(View view) const {
             return view.owner == this->data.owner;
         }
-        /// @brief 已发布的根是否使用 MP 的紧凑天气状态布局。
-        bool compact_mp_weather_state(View view) const {
-            return data.compact_mp_weather_states.contains(view);
-        }
-        /// @brief 查询已提交的原生读取单元选择的 TimeLapseSky 表顺序。
-        bool reordered_timelapse_root(View view) const {
-            return data.reordered_timelapse_roots.contains(view);
+        /// @brief 查询已提交的原生读取结果是否使用同尺寸候选布局。
+        bool configured_record_variant(View view) const {
+            return data.configured_record_variants.contains(view);
         }
         bool resolve(View,
             std::size_t field,
@@ -731,6 +748,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         bool native_range(View,
             std::optional<std::pair<std::size_t, std::size_t>> &operation_output,
             diagnostics::Failure &operation_failure) const;
+        /// @brief 会话实际解析的有效 FF 正文，在会话存活期间借用。
+        const WireInput &wire_body() const {
+            return input;
+        }
         bool native_edges(View, NativeEdges &operation_output, diagnostics::Failure &operation_failure) const;
 
     private:
@@ -825,7 +846,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             diagnostics::Failure &operation_failure,
             std::uint32_t rva = 0x2327420,
             std::size_t field = 0);
-        bool bytes(View, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const;
+        bool bytes(View,
+            ByteSpan &operation_output,
+            diagnostics::Failure &operation_failure,
+            const ModelLayouts **layout = nullptr) const;
         template<class T>
         /**
          * @brief 从已核验 View 的字节范围读取一个显式 T 字段。
@@ -930,7 +954,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             std::optional<View> &operation_output,
             diagnostics::Failure &operation_failure) const;
         /** @brief 读取结构长度依赖的实际资产头；先保持本地原生登记语义，再解析外部类型引用。 */
-        bool asset_header(View, std::size_t, std::uint32_t, std::uint32_t, ByteSpan &, diagnostics::Failure &) const;
+        bool asset_header(View, std::size_t, std::uint32_t, std::uint32_t, AssetHeader &, diagnostics::Failure &) const;
         bool find_completed(std::uint32_t kind,
             std::uint64_t key,
             std::optional<View> &operation_output,
@@ -1002,7 +1026,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         /// @brief 记录目标发生项本体的原字段，嵌套资产继续由各自读取单元解释。
         void observe_field(View parent, std::size_t offset, ObservedField field) const;
         /// @brief 记录已读取父对象内原位的独立结构，盘面字节由父对象持有。
-        void observe_embedded(View parent, View child, std::string_view name);
+        void observe_embedded(View parent,
+            View child,
+            std::string_view name,
+            std::size_t array_stride = 0,
+            std::span<const iw_fastfile::SourceWord> parent_words = {});
+        /// @brief 在原始资产投影中使用当前读取的布局字段与绑定。
+        void observe_layout(View, std::span<const iw_fastfile::SourceWord>);
         /// @brief 在目标读取单元提交前记录已按本机注册规则核对的根键。
         void observe_root_identity(View root, std::uint32_t kind);
         /// @brief 为当前读取单元已记录的成员标记提供方确认的原名、数量公式与分支。
@@ -1040,6 +1070,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         friend class Session;
         mutable ObservedFields unit_fields;
         ObservedStructures unit_structures;
+        ObservedLayouts unit_layouts;
         std::set<std::size_t> unit_initializations;
         struct PoolGapProof {
             std::size_t gap_count = 0;
@@ -1104,7 +1135,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::uint32_t rva,
         std::optional<View> &operation_output,
         diagnostics::Failure &operation_failure,
-        const Child &child = {});
+        const Child &child = {},
+        std::size_t alignment = 1);
     bool reference_array(Context &,
         View,
         std::size_t at,
@@ -1115,7 +1147,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         const Child &,
         bool size_before_reference,
         std::optional<View> &operation_output,
-        diagnostics::Failure &operation_failure);
+        diagnostics::Failure &operation_failure,
+        std::size_t alignment = 1,
+        bool value_rows = false);
     // For native readers that fetch the count only after the inline-reference gate.
     bool reference_array(Context &,
         View,
@@ -1133,72 +1167,42 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     bool walk_graphics(Context &, diagnostics::Failure &operation_failure);
     bool walk_streaming_info(Context &, diagnostics::Failure &operation_failure);
     bool walk_surfaces(Context &, diagnostics::Failure &operation_failure);
-    bool walk_particles(Context &, diagnostics::Failure &operation_failure);
     bool walk_physics_asset(Context &, diagnostics::Failure &operation_failure);
     /// @brief 物理调试资产的 stream 15 本地记录与缓冲物化。
     bool walk_physics_debug_data(Context &, diagnostics::Failure &operation_failure);
-    bool walk_scriptable(Context &, diagnostics::Failure &operation_failure);
     bool walk_model(Context &, diagnostics::Failure &operation_failure);
     bool models_supports(std::uint32_t kind);
-    bool bones_supports(std::uint32_t kind);
-    bool walk_bones(Context &, diagnostics::Failure &operation_failure);
-    bool effect_inputs_supports(std::uint32_t kind);
-    bool walk_effect_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool walk_vector_field(Context &, diagnostics::Failure &operation_failure);
-    bool auxiliary_supports(std::uint32_t kind);
-    bool animation_inputs_supports(std::uint32_t kind);
-    bool walk_animation_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool registry_structures_supports(std::uint32_t kind);
-    bool walk_registry_structures(Context &, diagnostics::Failure &operation_failure);
-    bool material_inputs_supports(std::uint32_t kind);
-    bool walk_material_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool provider_tail_supports(std::uint32_t kind);
-    bool walk_provider_tail(Context &, diagnostics::Failure &operation_failure);
     bool feature_settings_supports(std::uint32_t kind);
     bool walk_feature_settings(Context &, diagnostics::Failure &operation_failure);
-    bool simple_inputs_supports(std::uint32_t kind);
-    bool walk_simple_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool character_inputs_supports(std::uint32_t kind);
-    bool walk_character_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool vehicle_inputs_supports(std::uint32_t kind);
-    bool walk_vehicle_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool final_prefix_supports(std::uint32_t kind);
-    bool walk_final_prefix(Context &, diagnostics::Failure &operation_failure);
-    bool walk_mayhem(Context &, diagnostics::Failure &operation_failure);
-    bool ai_inputs_supports(std::uint32_t kind);
-    bool walk_ai_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool variant_inputs_supports(std::uint32_t kind);
-    bool walk_variant_inputs(Context &, diagnostics::Failure &operation_failure);
     bool world_inputs_supports(std::uint32_t kind);
     bool walk_world_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool world_water_supports(std::uint32_t kind);
-    bool walk_world_water(Context &, diagnostics::Failure &operation_failure);
-    bool walk_terrain(Context &, diagnostics::Failure &operation_failure);
-    bool map_inputs_supports(std::uint32_t kind);
-    bool walk_map_inputs(Context &, diagnostics::Failure &operation_failure);
-    /// @brief 读取场景灯与粒子灯共有的 +0x18 原始附属块。
-    bool read_light_auxiliary(Context &, View, bool allow_expanded, std::uint32_t reader_rva, diagnostics::Failure &);
-    /// @brief 读取 World 或 ComMap 内 280 字节灯记录的原始引用及附属块。
-    /// @param[in] allow_expanded_auxiliary 调用者已核对该原始布局允许 88 字节附属块。
-    bool read_map_light_record(Context &, View, bool allow_expanded_auxiliary, diagnostics::Failure &);
-    bool vm_world_supports(std::uint32_t kind);
-    bool environment_inputs_supports(std::uint32_t kind);
-    bool walk_environment_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool walk_glass(Context &, diagnostics::Failure &operation_failure);
-    bool walk_vm_world(Context &, diagnostics::Failure &operation_failure);
-    bool legacy_inputs_supports(std::uint32_t kind);
-    bool walk_legacy_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool read_animation_notify(Context &, View, diagnostics::Failure &operation_failure);
-    bool world_prerequisites_supports(std::uint32_t kind);
-    bool walk_world_prerequisites(Context &, diagnostics::Failure &operation_failure);
-    bool misc_inputs_supports(std::uint32_t kind);
-    bool walk_misc_inputs(Context &, diagnostics::Failure &operation_failure);
-    bool walk_auxiliary(Context &, diagnostics::Failure &operation_failure);
     bool read_feature_data_array(Context &, View, diagnostics::Failure &operation_failure);
-    bool weapons_supports(std::uint32_t kind);
-    bool walk_weapons(Context &, diagnostics::Failure &operation_failure);
+    /// @brief 读取已绑定的武器或角色属性数据，沿共享声明保留属性子体分支。
+    bool read_feature_property_array(Context &, View, diagnostics::Failure &);
+    /// @brief 按绑定到当前来源的声明读取指定记录的有序子体。
+    bool read_feature_record(Context &, View, const FeatureRecord &, diagnostics::Failure &);
+    /// @brief 专用遍历在其原生读取顺序中解释指定的配置步骤，step 为已验证的 read_order 索引。
+    bool read_feature_step(Context &, View, const FeatureRecord &, std::size_t step, diagnostics::Failure &);
+    /// @brief 专用遍历复用声明的数组计数与绑定，child 解释已绑定的行。
+    bool read_feature_array(Context &, View, const FeatureField &, const Child &child, diagnostics::Failure &);
+    /// @brief 用来源配置定位内嵌 data 记录，按原生引用读取其有序子体。
+    bool read_feature_data_field(Context &,
+        View,
+        std::size_t offset,
+        std::uint32_t rva,
+        diagnostics::Failure &,
+        std::string_view observed_name = {});
     bool string_field(Context &, View, std::size_t at, std::uint32_t rva, diagnostics::Failure &operation_failure);
     bool read_buffer(Context &, View, diagnostics::Failure &operation_failure);
+    /** @brief 按当前资产布局读取同一种原生缓冲绑定。 */
+    bool read_buffer_at(Context &,
+        View,
+        std::size_t slot,
+        std::size_t size_at,
+        std::size_t flags_at,
+        std::uint32_t inline_mask,
+        diagnostics::Failure &);
+
     struct DirectoryEntry {
         std::uint32_t type_hash = 0;
         std::optional<std::uint64_t> name_key;

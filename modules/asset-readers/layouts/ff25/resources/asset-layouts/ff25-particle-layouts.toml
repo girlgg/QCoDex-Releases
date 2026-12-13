@@ -1,0 +1,779 @@
+# FF25 粒子系统和读取到的子体。表项标签沿用原始值，未知字段保留原始字节。
+# 48 字节组用 0x1df8a10 选择表。标签 74/76 的消费者 0x1e44116 / 0x1e440b6 核对 128/112 字节排列。
+schema_version = 1
+
+[root.58]
+record = "ParticleSystem"
+
+[struct.ParticleDescriptor16]
+size = 16
+read_order = ["rows"]
+[struct.ParticleDescriptor16.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7fbb0, alignment = 1, gated = true, stride = 16, count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleAssetPair58]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair58.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.ParticleAssetPair10]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair10.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.ParticleAssetPair325]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair325.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 325, rva = 0x1e11ad0 }
+
+[struct.ParticleAssetPair342]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair342.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 342, rva = 0x1e5b740 }
+
+[struct.ParticleAssetPair9]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair9.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 9, rva = 0x1e6faf0 }
+
+[struct.ParticleAssetPair8]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair8.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 8, rva = 0x1ddf480 }
+
+[struct.ParticleAssetPair75]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair75.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 75, rva = 0x1e23200 }
+
+[struct.ParticleAssetPair74]
+size = 16
+read_order = ["asset"]
+[struct.ParticleAssetPair74.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 74, rva = 0x1e80fa0 }
+
+[struct.ParticleAssetPairPhysics]
+size = 16
+read_order = ["physics_fx_pipeline", "physics_fx_shape"]
+[struct.ParticleAssetPairPhysics.fields]
+physics_fx_pipeline = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 3, rva = 0x1e8aea0 }
+physics_fx_shape = { at = 8, width = 8, encoding = "asset token", action = "asset", kind = 4, rva = 0x1e8b170 }
+
+[struct.ParticleAssetPairOpaque]
+size = 16
+read_order = []
+[struct.ParticleAssetPairOpaque.fields]
+
+[struct.ParticleModuleLinksOpaque]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinksOpaque.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPairOpaque", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks58]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks58.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair58", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks10]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks10.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair10", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks325]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks325.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair325", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks342]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks342.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair342", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks9]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks9.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair9", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks8]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks8.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair8", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks75]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks75.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair75", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinks74]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinks74.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPair74", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleLinksPhysics]
+size = 16
+read_order = ["asset_rows"]
+[struct.ParticleModuleLinksPhysics.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+asset_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81270, alignment = 1, gated = true, element = "ParticleAssetPairPhysics", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleTag0]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag0.fields]
+descriptors = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e84740, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag2]
+size = 352
+read_order = ["module_links", "descriptors"]
+[struct.ParticleModuleTag2.fields]
+module_links = { at = 8, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+descriptors = { at = 208, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e84c60, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 1, extent_before_reference = true }
+
+[struct.ParticleModuleTag4]
+size = 64
+read_order = ["module_links"]
+[struct.ParticleModuleTag4.fields]
+module_links = { at = 32, encoding = "ParticleModuleLinks10", action = "embedded", record = "ParticleModuleLinks10", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag6]
+size = 128
+read_order = ["descriptors", "module_links"]
+[struct.ParticleModuleTag6.fields]
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e853e0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 4, extent_before_reference = true }
+module_links = { at = 104, encoding = "ParticleModuleLinks342", action = "embedded", record = "ParticleModuleLinks342", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag12]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag12.fields]
+descriptors = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e858a0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 1, extent_before_reference = true }
+
+[struct.ParticleModuleTag17]
+size = 288
+read_order = ["module_links"]
+[struct.ParticleModuleTag17.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinks10", action = "embedded", record = "ParticleModuleLinks10", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag18]
+size = 48
+read_order = ["descriptors", "module_links"]
+[struct.ParticleModuleTag18.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e85d10, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+module_links = { at = 32, encoding = "ParticleModuleLinks9", action = "embedded", record = "ParticleModuleLinks9", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag20]
+size = 32
+read_order = ["module_links"]
+[struct.ParticleModuleTag20.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinks8", action = "embedded", record = "ParticleModuleLinks8", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag23]
+size = 32
+read_order = ["module_links"]
+[struct.ParticleModuleTag23.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinks75", action = "embedded", record = "ParticleModuleLinks75", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag29]
+size = 96
+read_order = ["module_links"]
+[struct.ParticleModuleTag29.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag31]
+size = 32
+read_order = ["module_links"]
+[struct.ParticleModuleTag31.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinksOpaque", action = "embedded", record = "ParticleModuleLinksOpaque", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag32]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag32.fields]
+descriptors = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e86b00, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 1, extent_before_reference = true }
+
+[struct.ParticleModuleTag33]
+size = 96
+read_order = ["descriptors"]
+[struct.ParticleModuleTag33.fields]
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e86d20, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag34]
+size = 96
+read_order = ["descriptors"]
+[struct.ParticleModuleTag34.fields]
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e86f50, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 5, extent_before_reference = true }
+
+[struct.ParticleModuleTag35]
+size = 96
+read_order = ["descriptors"]
+[struct.ParticleModuleTag35.fields]
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e87180, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag38]
+size = 64
+read_order = ["descriptors"]
+[struct.ParticleModuleTag38.fields]
+descriptors = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e877c0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 4, extent_before_reference = true }
+
+[struct.ParticleModuleTag42]
+size = 32
+read_order = ["module_links"]
+[struct.ParticleModuleTag42.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinks74", action = "embedded", record = "ParticleModuleLinks74", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag46]
+size = 96
+read_order = ["descriptors"]
+[struct.ParticleModuleTag46.fields]
+descriptors = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81710, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 8, extent_before_reference = true }
+
+[struct.ParticleModuleTag47]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag47.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81a80, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 4, extent_before_reference = true }
+
+[struct.ParticleModuleTag48]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag48.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e81ca0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 8, extent_before_reference = true }
+
+[struct.ParticleModuleTag50]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag50.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e83b40, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag51]
+size = 64
+read_order = ["descriptors"]
+[struct.ParticleModuleTag51.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e83d60, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 10, extent_before_reference = true }
+
+[struct.ParticleModuleTag53]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag53.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e840c0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag54]
+size = 80
+read_order = ["descriptors"]
+[struct.ParticleModuleTag54.fields]
+descriptors = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e842e0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag56]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag56.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e881a0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag57]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag57.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e883c0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag58]
+size = 32
+read_order = ["module_links"]
+[struct.ParticleModuleTag58.fields]
+module_links = { at = 16, encoding = "ParticleModuleLinksPhysics", action = "embedded", record = "ParticleModuleLinksPhysics", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag60]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag60.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e887c0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag61]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag61.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e88c20, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag62]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag62.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e889f0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag63]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag63.fields]
+descriptors = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e88e40, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag64]
+size = 64
+read_order = ["descriptors"]
+[struct.ParticleModuleTag64.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e89070, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 12, extent_before_reference = true }
+
+[struct.ParticleModuleTag65]
+size = 80
+read_order = ["descriptors"]
+[struct.ParticleModuleTag65.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e89290, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag67]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag67.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e89560, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag68]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag68.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8a220, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag69]
+size = 64
+read_order = ["descriptors"]
+[struct.ParticleModuleTag69.fields]
+descriptors = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8a550, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 7, extent_before_reference = true }
+
+[struct.ParticleModuleTag70]
+size = 32
+read_order = ["descriptors"]
+[struct.ParticleModuleTag70.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8a660, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 2, extent_before_reference = true }
+
+[struct.ParticleModuleTag71]
+size = 80
+read_order = ["descriptors"]
+[struct.ParticleModuleTag71.fields]
+descriptors = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8a440, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleModuleTag72]
+size = 48
+read_order = ["descriptors"]
+[struct.ParticleModuleTag72.fields]
+descriptors = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8a770, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 4, extent_before_reference = true }
+
+[struct.ParticleModuleTag73]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag73.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag74]
+size = 112
+read_order = ["module_links"]
+[struct.ParticleModuleTag74.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag74Alternate]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag74Alternate.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag75]
+size = 112
+read_order = ["module_links"]
+[struct.ParticleModuleTag75.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag76]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag76.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag76Alternate]
+size = 112
+read_order = ["module_links"]
+[struct.ParticleModuleTag76Alternate.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag77]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag77.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag78]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag78.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag79]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag79.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag80]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag80.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleModuleTag81]
+size = 128
+read_order = ["module_links"]
+[struct.ParticleModuleTag81.fields]
+module_links = { at = 80, encoding = "ParticleModuleLinks58", action = "embedded", record = "ParticleModuleLinks58", rva = 0x1e81270 }
+
+[struct.ParticleOpaqueModule16]
+size = 16
+read_order = []
+[struct.ParticleOpaqueModule16.fields]
+
+[struct.ParticleOpaqueModule48]
+size = 48
+read_order = []
+[struct.ParticleOpaqueModule48.fields]
+
+[struct.ParticleOpaqueModule80]
+size = 80
+read_order = []
+[struct.ParticleOpaqueModule80.fields]
+
+[struct.ParticleOpaqueModule32]
+size = 32
+read_order = []
+[struct.ParticleOpaqueModule32.fields]
+
+[struct.ParticleOpaqueModule144]
+size = 144
+read_order = []
+[struct.ParticleOpaqueModule144.fields]
+
+[struct.ParticleModuleTag1]
+size = 144
+read_order = ["first", "second"]
+[struct.ParticleModuleTag1.fields]
+first_count = { at = 120, width = 4, encoding = "i32 LE" }
+second_count = { at = 136, width = 4, encoding = "i32 LE" }
+first = { at = 112, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e84970, alignment = 1, gated = true, stride = 16, count = "first_count", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+second = { at = 128, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e84970, alignment = 1, gated = true, stride = 16, count = "second_count", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleTag28]
+size = 112
+read_order = ["first", "second"]
+[struct.ParticleModuleTag28.fields]
+first_count = { at = 88, width = 4, encoding = "i32 LE" }
+second_count = { at = 104, width = 4, encoding = "i32 LE" }
+first = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e864e0, alignment = 1, gated = true, stride = 16, count = "first_count", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+second = { at = 96, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e864e0, alignment = 1, gated = true, stride = 16, count = "second_count", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleTag5]
+size = 32
+read_order = ["asset"]
+[struct.ParticleModuleTag5.fields]
+asset = { at = 24, width = 8, encoding = "asset token", action = "asset", kind = 325, rva = 0x1e11ad0 }
+
+[struct.ParticleModuleByteBuffers]
+size = 96
+read_order = ["bytes_0", "bytes_1", "bytes_2"]
+[struct.ParticleModuleByteBuffers.fields]
+count_0 = { at = 72, width = 4, encoding = "u32 LE" }
+count_1 = { at = 76, width = 4, encoding = "u32 LE" }
+count_2 = { at = 80, width = 4, encoding = "u32 LE" }
+bytes_0 = { at = 48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_0", count_width = 4, extent_before_reference = true, stream = 3 }
+bytes_1 = { at = 56, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_1", count_width = 4, extent_before_reference = true }
+bytes_2 = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_2", count_width = 4, extent_before_reference = true, stream = 3 }
+
+[struct.ParticleModuleByteBuffersExpanded]
+size = 112
+read_order = ["bytes_0", "bytes_1", "bytes_2"]
+[struct.ParticleModuleByteBuffersExpanded.fields]
+count_0 = { at = 88, width = 4, encoding = "u32 LE" }
+count_1 = { at = 92, width = 4, encoding = "u32 LE" }
+count_2 = { at = 96, width = 4, encoding = "u32 LE" }
+bytes_0 = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_0", count_width = 4, extent_before_reference = true, stream = 3 }
+bytes_1 = { at = 72, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_1", count_width = 4, extent_before_reference = true }
+bytes_2 = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef62e0, alignment = 1, gated = true, stride = 1, count = "count_2", count_width = 4, extent_before_reference = true, stream = 3 }
+
+[struct.ParticleModuleTag16]
+size = 176
+read_order = ["gobo", "auxiliary", "decal", "light_def"]
+[struct.ParticleModuleTag16.fields]
+gobo = { at = 16, width = 8, encoding = "asset token", action = "asset", kind = 309, rva = 0x1e2e6e0 }
+auxiliary = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e87e10, alignment = 1, gated = false, element = "MapLightAuxiliary64", fixed_count = 1, deferred_count = true, wire_element = { wire = "light_auxiliary88", record = "MapLightAuxiliary88" }, value_rows = true }
+decal = { at = 32, width = 8, encoding = "asset token", action = "asset", kind = 171, rva = 0x1dfd150 }
+light_def = { at = 40, width = 8, encoding = "asset token", action = "asset", kind = 43, rva = 0x1e2f6c0 }
+
+[struct.ParticleModuleTag36]
+size = 96
+read_order = ["module_links", "rows", "descriptors"]
+[struct.ParticleModuleTag36.fields]
+count_48 = { at = 72, width = 4, encoding = "u32 LE" }
+module_links = { at = 48, encoding = "ParticleModuleLinks8", action = "embedded", record = "ParticleModuleLinks8", rva = 0x1e81270 }
+rows = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e873b0, alignment = 1, gated = true, stride = 64, count = "count_48", count_width = 4, extent_before_reference = true }
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e873b0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 3, extent_before_reference = true }
+
+[struct.ParticleModuleTag37]
+size = 112
+read_order = ["rows", "descriptors"]
+[struct.ParticleModuleTag37.fields]
+count_48 = { at = 72, width = 4, encoding = "i32 LE" }
+rows = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e875e0, alignment = 1, gated = true, stride = 16, count = "count_48", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+descriptors = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e875e0, alignment = 1, gated = true, element = "ParticleDescriptor16", fixed_count = 6, extent_before_reference = true }
+
+[struct.ParticleTaggedModule]
+size = 32
+read_order = ["module", "keys"]
+[struct.ParticleTaggedModule.fields]
+tag = { at = 18, width = 2, encoding = "u16 LE" }
+key_count = { at = 16, width = 1, encoding = "u8 LE" }
+keys = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e820b0, alignment = 1, gated = true, stride = 10, count = "key_count", count_width = 1, extent_before_reference = true }
+
+[struct.ParticleTaggedModule.fields.module]
+at = 0
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1e821d0
+selector = "tag"
+probe_slot = true
+unknown = { through = 80, except = [14, 15], failure_code = "unimplemented-reader", message = "message.particles.tagged_pointed_serialization_reader_is_not_implemented_in_the_source" }
+alternatives = [
+    { value = 0, record = "ParticleModuleTag0", rva = 0x1e821d0, select_after_binding = true },
+    { value = 1, record = "ParticleModuleTag1", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 2, record = "ParticleModuleTag2", rva = 0x1e821d0, select_after_binding = true },
+    { value = 3, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 4, record = "ParticleModuleTag4", rva = 0x1e821d0, select_after_binding = true },
+    { value = 5, record = "ParticleModuleTag5", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 6, record = "ParticleModuleTag6", rva = 0x1e821d0, select_after_binding = true },
+    { value = 7, record = "ParticleModuleByteBuffers", rva = 0x1ef62e0, select_after_binding = true, choices = [{ wire = "particle_byte_buffers", record = "ParticleModuleByteBuffersExpanded" }] },
+    { value = 8, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 9, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 10, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 11, record = "ParticleOpaqueModule80", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 12, record = "ParticleModuleTag12", rva = 0x1e821d0, select_after_binding = true },
+    { value = 13, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 16, record = "ParticleModuleTag16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 17, record = "ParticleModuleTag17", rva = 0x1e821d0, select_after_binding = true },
+    { value = 18, record = "ParticleModuleTag18", rva = 0x1e821d0, select_after_binding = true },
+    { value = 19, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 20, record = "ParticleModuleTag20", rva = 0x1e821d0, select_after_binding = true },
+    { value = 21, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 22, record = "ParticleOpaqueModule32", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 23, record = "ParticleModuleTag23", rva = 0x1e821d0, select_after_binding = true },
+    { value = 24, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 25, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 26, record = "ParticleOpaqueModule32", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 27, record = "ParticleOpaqueModule32", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 28, record = "ParticleModuleTag28", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 29, record = "ParticleModuleTag29", rva = 0x1e821d0, select_after_binding = true },
+    { value = 30, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 31, record = "ParticleModuleTag31", rva = 0x1e821d0, select_after_binding = true },
+    { value = 32, record = "ParticleModuleTag32", rva = 0x1e821d0, select_after_binding = true },
+    { value = 33, record = "ParticleModuleTag33", rva = 0x1e821d0, select_after_binding = true },
+    { value = 34, record = "ParticleModuleTag34", rva = 0x1e821d0, select_after_binding = true },
+    { value = 35, record = "ParticleModuleTag35", rva = 0x1e821d0, select_after_binding = true },
+    { value = 36, record = "ParticleModuleTag36", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 37, record = "ParticleModuleTag37", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 38, record = "ParticleModuleTag38", rva = 0x1e821d0, select_after_binding = true },
+    { value = 39, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 40, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 41, record = "ParticleOpaqueModule32", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 42, record = "ParticleModuleTag42", rva = 0x1e821d0, select_after_binding = true },
+    { value = 43, record = "ParticleOpaqueModule144", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 44, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 45, record = "ParticleOpaqueModule32", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 46, record = "ParticleModuleTag46", rva = 0x1e821d0, select_after_binding = true },
+    { value = 47, record = "ParticleModuleTag47", rva = 0x1e821d0, select_after_binding = true },
+    { value = 48, record = "ParticleModuleTag48", rva = 0x1e821d0, select_after_binding = true },
+    { value = 49, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 50, record = "ParticleModuleTag50", rva = 0x1e821d0, select_after_binding = true },
+    { value = 51, record = "ParticleModuleTag51", rva = 0x1e821d0, select_after_binding = true },
+    { value = 52, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 53, record = "ParticleModuleTag53", rva = 0x1e821d0, select_after_binding = true },
+    { value = 54, record = "ParticleModuleTag54", rva = 0x1e821d0, select_after_binding = true },
+    { value = 55, record = "ParticleOpaqueModule16", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 56, record = "ParticleModuleTag56", rva = 0x1e821d0, select_after_binding = true },
+    { value = 57, record = "ParticleModuleTag57", rva = 0x1e821d0, select_after_binding = true },
+    { value = 58, record = "ParticleModuleTag58", rva = 0x1e821d0, select_after_binding = true },
+    { value = 59, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 60, record = "ParticleModuleTag60", rva = 0x1e821d0, select_after_binding = true },
+    { value = 61, record = "ParticleModuleTag61", rva = 0x1e821d0, select_after_binding = true },
+    { value = 62, record = "ParticleModuleTag62", rva = 0x1e821d0, select_after_binding = true },
+    { value = 63, record = "ParticleModuleTag63", rva = 0x1e821d0, select_after_binding = true },
+    { value = 64, record = "ParticleModuleTag64", rva = 0x1e821d0, select_after_binding = true },
+    { value = 65, record = "ParticleModuleTag65", rva = 0x1e821d0, select_after_binding = true },
+    { value = 66, record = "ParticleOpaqueModule48", rva = 0x1e821d0, extent_before_reference = false },
+    { value = 67, record = "ParticleModuleTag67", rva = 0x1e821d0, select_after_binding = true },
+    { value = 68, record = "ParticleModuleTag68", rva = 0x1e821d0, select_after_binding = true },
+    { value = 69, record = "ParticleModuleTag69", rva = 0x1e821d0, select_after_binding = true },
+    { value = 70, record = "ParticleModuleTag70", rva = 0x1e821d0, select_after_binding = true },
+    { value = 71, record = "ParticleModuleTag71", rva = 0x1e821d0, select_after_binding = true },
+    { value = 72, record = "ParticleModuleTag72", rva = 0x1e821d0, select_after_binding = true },
+    { value = 73, record = "ParticleModuleTag73", rva = 0x1e821d0, select_after_binding = true },
+    { value = 74, record = "ParticleModuleTag74", rva = 0x1e821d0, select_after_binding = true, choices = [{ wire = "particle_tagged_group48", record = "ParticleModuleTag74Alternate" }, { wire = "particle_tag74_body128", record = "ParticleModuleTag74Alternate" }] },
+    { value = 75, record = "ParticleModuleTag75", rva = 0x1e821d0, select_after_binding = true },
+    { value = 76, record = "ParticleModuleTag76", rva = 0x1e821d0, select_after_binding = true, choices = [{ wire = "particle_tagged_group48", record = "ParticleModuleTag76Alternate" }, { wire = "particle_tag76_body112", record = "ParticleModuleTag76Alternate" }] },
+    { value = 77, record = "ParticleModuleTag77", rva = 0x1e821d0, select_after_binding = true },
+    { value = 78, record = "ParticleModuleTag78", rva = 0x1e821d0, select_after_binding = true },
+    { value = 79, record = "ParticleModuleTag79", rva = 0x1e821d0, select_after_binding = true },
+    { value = 80, record = "ParticleModuleTag80", rva = 0x1e821d0, select_after_binding = true },
+    { value = 81, record = "ParticleModuleTag81", rva = 0x1e821d0, select_after_binding = true }
+]
+
+[struct.ParticleModuleGroupRow]
+size = 16
+read_order = ["modules"]
+[struct.ParticleModuleGroupRow.fields]
+count_08 = { at = 8, width = 4, encoding = "i32 LE" }
+modules = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e845b0, alignment = 1, gated = true, element = "ParticleTaggedModule", count = "count_08", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleModuleGroupPrefix]
+size = 8
+read_order = ["groups"]
+[struct.ParticleModuleGroupPrefix.fields]
+groups = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8ba80, alignment = 1, gated = true, element = "ParticleModuleGroupRow", fixed_count = 3, extent_before_reference = true }
+
+[struct.ParticleModuleGroup]
+size = 32
+read_order = ["group_data"]
+[struct.ParticleModuleGroup.fields]
+group_data = { at = 0, encoding = "ParticleModuleGroupPrefix", action = "embedded", record = "ParticleModuleGroupPrefix", rva = 0x1e8ba80 }
+
+[struct.ParticleModuleGroupExpanded]
+size = 48
+read_order = ["group_data"]
+[struct.ParticleModuleGroupExpanded.fields]
+group_data = { at = 0, encoding = "ParticleModuleGroupPrefix", action = "embedded", record = "ParticleModuleGroupPrefix", rva = 0x1e8ba80 }
+
+[struct.ParticleComponentPrivate]
+size = 112
+read_order = ["rows"]
+[struct.ParticleComponentPrivate.fields]
+count_28 = { at = 40, width = 4, encoding = "i32 LE" }
+rows = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e80310, alignment = 1, gated = true, stride = 16, count = "count_28", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_array_count" }
+
+[struct.ParticleComponent]
+size = 112
+read_order = ["group_count", "index_count", "private_rows", "groups", "keys", "indices"]
+[struct.ParticleComponent.fields]
+key_count = { at = 79, width = 1, encoding = "u8 LE" }
+group_count = { at = 24, width = 4, encoding = "i32 LE", action = "unsupported", rva = 0x1e80080, failure_code = "invalid_input", message = "message.particles.negative_signed_field_array_count", diagnostic_field = "group_count", when = { field = "group_count", mask = 0x80000000, values = [0x80000000] } }
+index_count = { at = 96, width = 4, encoding = "i32 LE", action = "unsupported", rva = 0x1e80080, failure_code = "invalid_input", message = "message.particles.negative_signed_field_array_count", diagnostic_field = "group_count", when = { field = "index_count", mask = 0x80000000, values = [0x80000000] } }
+private_rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e80080, alignment = 1, gated = true, element = "ParticleComponentPrivate", fixed_count = 1, extent_before_reference = true }
+groups = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e80080, alignment = 1, gated = true, element = "ParticleModuleGroup", count = "group_count", count_width = 4, deferred_count = true, signed_count = true, wire_element = { wire = "particle_tagged_group48", record = "ParticleModuleGroupExpanded" } }
+keys = { at = 80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e80080, alignment = 1, gated = true, stride = 10, count = "key_count", count_width = 1, extent_before_reference = true }
+indices = { at = 88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e80080, alignment = 1, gated = false, stride = 4, count = "index_count", count_width = 4, extent_before_reference = true }
+
+[struct.ParticleBlobValue16]
+size = 16
+read_order = []
+[struct.ParticleBlobValue16.fields]
+
+[struct.ParticleBlobValue32]
+size = 32
+read_order = []
+[struct.ParticleBlobValue32.fields]
+
+[struct.ParticleBlob]
+size = 24
+read_order = ["rows"]
+[struct.ParticleBlob.fields]
+count_08 = { at = 8, width = 8, encoding = "u64 LE" }
+type = { at = 16, width = 1, encoding = "u8 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb4b20, alignment = 1, gated = false, element = "ParticleBlobValue16", count = "count_08", count_width = 8, extent_before_reference = true, value_rows = true, when = { field = "type", values = [1, 2] }, alternative_element = { record = "ParticleBlobValue32", when = { field = "type", values = [2] } }, count_overflow_message = "message.particles.serialized_array_count_overflows_byte_size" }
+
+[struct.ParticleBlobReference]
+size = 8
+read_order = ["blob"]
+[struct.ParticleBlobReference.fields]
+blob = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb4c80, alignment = 1, gated = false, element = "ParticleBlob", fixed_count = 1, extent_before_reference = true }
+
+[struct.ParticleTextReference]
+size = 8
+read_order = ["text"]
+[struct.ParticleTextReference.fields]
+text = { at = 0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1e07a10 }
+
+[struct.ParticleKeyedArrays]
+size = 32
+read_order = ["keys", "text", "blobs"]
+[struct.ParticleKeyedArrays.fields]
+count_0 = { at = 24, width = 2, encoding = "u16 LE" }
+count_1 = { at = 26, width = 2, encoding = "u16 LE" }
+count_2 = { at = 28, width = 2, encoding = "u16 LE" }
+keys = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb5440, alignment = 1, gated = false, stride = 4, count = "count_0", count_width = 2, extent_before_reference = true }
+text = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb5440, alignment = 1, gated = false, element = "ParticleTextReference", count = "count_1", count_width = 2, extent_before_reference = true }
+blobs = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb5440, alignment = 1, gated = false, element = "ParticleBlobReference", count = "count_2", count_width = 2, extent_before_reference = true }
+
+[struct.ParticleSecondaryArrays]
+size = 24
+read_order = ["rows_0", "rows_1"]
+[struct.ParticleSecondaryArrays.fields]
+count_0 = { at = 16, width = 1, encoding = "u8 LE" }
+count_1 = { at = 17, width = 1, encoding = "u8 LE" }
+rows_0 = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb5240, alignment = 1, gated = false, stride = 4, count = "count_0", count_width = 1, extent_before_reference = true }
+rows_1 = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb5240, alignment = 1, gated = false, stride = 4, count = "count_1", count_width = 1, extent_before_reference = true }
+
+[struct.ParticleComplexRow]
+size = 96
+read_order = ["data", "rows_20", "rows_28", "secondary"]
+[struct.ParticleComplexRow.fields]
+count_30 = { at = 48, width = 2, encoding = "u16 LE" }
+count_32 = { at = 50, width = 2, encoding = "u16 LE" }
+data = { at = 0, encoding = "ParticleKeyedArrays", action = "embedded", record = "ParticleKeyedArrays", rva = 0x1eb50c0 }
+rows_20 = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb50c0, alignment = 1, gated = false, stride = 4, count = "count_30", count_width = 2, extent_before_reference = true }
+rows_28 = { at = 40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb50c0, alignment = 1, gated = false, stride = 2, count = "count_32", count_width = 2, extent_before_reference = true }
+secondary = { at = 64, encoding = "ParticleSecondaryArrays", action = "embedded", record = "ParticleSecondaryArrays", rva = 0x1e8c2b0 }
+
+[struct.ParticleTail]
+size = 48
+read_order = ["rows_00", "rows_08", "rows_10", "rows_18", "complex_rows"]
+[struct.ParticleTail.fields]
+count_20 = { at = 32, width = 1, encoding = "u8 LE" }
+count_21 = { at = 33, width = 1, encoding = "u8 LE" }
+count_24 = { at = 36, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8c2b0, alignment = 1, gated = false, stride = 2, count = "count_20", count_width = 1, extent_before_reference = true }
+rows_08 = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8c2b0, alignment = 1, gated = false, stride = 2, count = "count_21", count_width = 1, extent_before_reference = true }
+rows_10 = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8c2b0, alignment = 1, gated = false, stride = 2, count = "count_20", count_width = 1, extent_before_reference = true }
+rows_18 = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8c2b0, alignment = 1, gated = false, stride = 2, count = "count_21", count_width = 1, extent_before_reference = true }
+complex_rows = { at = 40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8c2b0, alignment = 1, gated = false, element = "ParticleComplexRow", count = "count_24", count_width = 1, extent_before_reference = true }
+
+[struct.ParticleTransportScriptWord]
+size = 4
+read_order = ["script"]
+[struct.ParticleTransportScriptWord.fields]
+script = { at = 0, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ParticleSystem]
+size = 128
+child_stream = 15
+read_order = ["components", "scripts", "tail"]
+[struct.ParticleSystem.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "hash u64 LE" }
+component_count = { at = 20, width = 4, encoding = "i32 LE" }
+script_count = { at = 62, width = 2, encoding = "u16 LE" }
+components = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8be30, alignment = 1, gated = true, element = "ParticleComponent", count = "component_count", count_width = 4, extent_before_reference = true, signed_count = true, eager_count = true, signed_count_message = "message.particles.negative_signed_component_array_count" }
+scripts = { at = 64, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e8be30, alignment = 1, gated = true, element = "ParticleTransportScriptWord", count = "script_count", count_width = 2, extent_before_reference = true }
+tail = { at = 80, encoding = "ParticleTail", action = "embedded", record = "ParticleTail", rva = 0x1e8be30 }

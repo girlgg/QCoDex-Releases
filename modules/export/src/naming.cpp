@@ -54,4 +54,15 @@ namespace qcodex::exporting {
         }
         return detail::safe_name(result, operation_output, operation_failure);
     }
+    std::string primary_filename(std::string_view stem, std::string_view extension, std::string_view suffix) {
+        std::string filename(stem);
+        filename.append(suffix);
+        filename.push_back('.');
+        filename.append(extension);
+        return filename;
+    }
+
+    std::string model_lod_suffix(std::uint32_t lod, std::size_t lod_count) {
+        return lod_count > 1 ? "_lod" + std::to_string(lod) : std::string{};
+    }
 } // namespace qcodex::exporting

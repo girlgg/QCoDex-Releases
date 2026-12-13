@@ -43,8 +43,9 @@ namespace qcodex::asset_readers::ff24::native {
         std::vector<SunShadowStreamRoot> &output,
         diagnostics::Failure &failure);
 
-    /// @brief 从 World 的 112 字节阴影头计算源地图单位到 UV 与原轴向深度的仿射投影。
-    bool sun_shadow_projection(ByteSpan header,
+    /// @brief 从 World 的来源布局和阴影头计算源地图单位到 UV 与原轴向深度的仿射投影。
+    bool sun_shadow_projection(const iw_fastfile::RecordLayout &layout,
+        ByteSpan header,
         std::array<std::array<float, 4>, 3> &projection,
         float &span,
         diagnostics::Failure &failure);

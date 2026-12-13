@@ -4,6 +4,7 @@
 #include <qcodex/measurement/scope.hpp>
 #include "../catalog/occurrence.hpp"
 #include "../name_exchange_rules.hpp"
+#include "../native/model_record.hpp"
 #include <qcodex/io/path.hpp>
 #include <charconv>
 #include <format>
@@ -16,14 +17,42 @@ namespace qcodex::asset_readers::ff25::characters {
         namespace c = composition;
         namespace ff = native::fastfile;
         constexpr std::uint64_t mask = 0x7fffffffffffffff;
-        constexpr std::array<c::CharacterSlot, 6> slots = {c::CharacterSlot::head,
-            c::CharacterSlot::head_frontend,
-            c::CharacterSlot::body,
-            c::CharacterSlot::body_frontend,
-            c::CharacterSlot::viewhands,
-            c::CharacterSlot::viewlegs};
+        constexpr std::pair<c::CharacterSlot, std::string_view> slots[] = {{c::CharacterSlot::head, "head"},
+            {c::CharacterSlot::head_frontend, "head_frontend"},
+            {c::CharacterSlot::body, "body"},
+            {c::CharacterSlot::body_frontend, "body_frontend"},
+            {c::CharacterSlot::viewhands, "viewhands"},
+            {c::CharacterSlot::viewlegs, "viewlegs"}};
         diagnostics::Failure failure(const char *code, localization::Text message) {
             return {code, std::move(message)};
+        }
+        /// @brief 借用发生项所属来源核验过的 Operator 或 OperatorSkin 布局。
+        const native::FeatureRecord *operator_layout(
+            const ff::PackageGraph &graph, ff::zone::View view, std::uint32_t kind, diagnostics::Failure &issue) {
+            const auto *profile = graph.model_layouts(view, issue);
+            if (!profile) {
+                return nullptr;
+            }
+            if (!profile->feature_failure.code.empty()) {
+                issue = profile->feature_failure;
+                return nullptr;
+            }
+            const auto *layout = profile->features.root_for_extent(kind, view.size);
+            if (!layout) {
+                issue = failure("occurrence_mismatch",
+                    localization::message(kind == 212
+                            ? "message.characters.operatorskin_materialized_object_length_mismatch"
+                            : "message.characters.operator_materialized_object_length_mismatch"));
+            }
+            return layout;
+        }
+        /// @brief 从已绑定的皮肤读取名称表键，采用皮肤所属来源的布局。
+        bool skin_label_key(
+            const ff::PackageGraph &graph, ff::zone::View view, std::uint64_t &key, diagnostics::Failure &failure) {
+            const auto *layout = operator_layout(graph, view, 212, failure);
+            ff::ByteSpan bytes;
+            return layout && graph.bytes(view, bytes, failure) &&
+                ff::u64(bytes, layout->wire.at("label_key"), key, failure);
         }
         void publish(c::CharacterSkin &skin) {
             const auto component = [&](c::CharacterSlot slot) -> const c::CharacterComponent * {
@@ -72,10 +101,8 @@ namespace qcodex::asset_readers::ff25::characters {
             if (!graph.bytes(view, bytes, operation_failure)) {
                 return false;
             }
-            if (bytes.size() != 200 && bytes.size() != 216) {
-                operation_failure = failure("occurrence_mismatch",
-                    qcodex::localization::message(
-                        "message.characters.operatorskin_materialized_object_length_mismatch"));
+            const auto *layout = operator_layout(graph, view, 212, operation_failure);
+            if (!layout) {
                 return false;
             }
             std::set<std::uint64_t> keys;
@@ -99,7 +126,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 return false;
             }
             std::uint64_t read_1;
-            if (!ff::u64(bytes, 0x20, read_1, operation_failure)) {
+            if (!ff::u64(bytes, layout->wire.at("registered_asset_key"), read_1, operation_failure)) {
                 return false;
             }
             const auto self = read_1, key = keys.empty() ? self : *keys.begin();
@@ -112,7 +139,7 @@ namespace qcodex::asset_readers::ff25::characters {
             c::CharacterSkin out;
             out.identity = std::format("{:016x}", key & mask);
             std::uint64_t read_2;
-            if (!ff::u64(bytes, 0x28, read_2, operation_failure)) {
+            if (!ff::u64(bytes, layout->wire.at("label_key"), read_2, operation_failure)) {
                 return false;
             }
             out.names = labels.lookup(read_2, out.identity);
@@ -123,14 +150,14 @@ namespace qcodex::asset_readers::ff25::characters {
                 operation_output = std::move(out);
                 return true;
             }
-            for (std::size_t n = 0; n < slots.size(); ++n) {
-                const auto offset = 0x30 + n * 8;
+            for (const auto &[slot, field] : slots) {
+                const auto offset = layout->wire.at(field);
                 std::uint64_t raw;
                 if (!ff::u64(bytes, offset, raw, operation_failure)) {
                     return false;
                 }
                 c::CharacterComponent part;
-                part.slot = slots[n];
+                part.slot = slot;
                 part.provenance = std::format("operatorskin(212) +0x{:02x}", offset);
                 if (raw) {
                     part.reference = raw & mask;
@@ -200,7 +227,7 @@ namespace qcodex::asset_readers::ff25::characters {
             return true;
         }
         /**
-         * @brief 从 Character61 的固定脚本字段读取头身及可选第三模型，保留别名选择的真实缺口。
+         * @brief 从角色来源布局的脚本字段读取头身及可选第三模型，保留未证实的别名选择。
          * @note MP 2D4DD80 / SP 2D13200 按 68/70/78 三字段输出；SP 4453680 把第三键
          *       与前两键同样解析为模型，并以空挂接标识追加到模型数组。来源键不作为运行时指针。
          */
@@ -219,8 +246,10 @@ namespace qcodex::asset_readers::ff25::characters {
             if (!graph.bytes(header, bytes, failure) || !graph.origin(header, owner, failure)) {
                 return false;
             }
-            if (bytes.size() != 232) {
-                failure = {"occurrence_mismatch", "Character61 root is not 232 bytes"};
+            const auto &layout = owner->session->wire_body().model_layouts->features;
+            const auto *root = layout.root_for_extent(record.kind, bytes.size());
+            if (!root) {
+                failure = {"occurrence_mismatch", "Character61 root differs from the source layout"};
                 return false;
             }
             c::Character character;
@@ -231,9 +260,10 @@ namespace qcodex::asset_readers::ff25::characters {
             c::CharacterSkin skin;
             skin.identity = character.identity;
             skin.default_for_gender = true;
-            for (const auto [slot, offset] : {std::pair{c::CharacterSlot::head, 0x70u},
-                     std::pair{c::CharacterSlot::body, 0x68u},
-                     std::pair{c::CharacterSlot::auxiliary, 0x78u}}) {
+            for (const auto [slot, field_name] : {std::pair{c::CharacterSlot::head, "head_script"},
+                     std::pair{c::CharacterSlot::body, "body_script"},
+                     std::pair{c::CharacterSlot::auxiliary, "auxiliary_script"}}) {
+                const auto offset = root->wire.at(field_name);
                 c::CharacterComponent part;
                 part.slot = slot;
                 part.provenance = std::format("character(61):{}+0x{:02x} script source", character.identity, offset);
@@ -246,7 +276,8 @@ namespace qcodex::asset_readers::ff25::characters {
                 const auto source = field->second;
                 if (!source) {
                     std::uint64_t auxiliary_alias = 0;
-                    if (slot == c::CharacterSlot::auxiliary && !ff::u64(bytes, 0xe0, auxiliary_alias, failure)) {
+                    if (slot == c::CharacterSlot::auxiliary &&
+                        !ff::u64(bytes, root->wire.at("auxiliary_alias"), auxiliary_alias, failure)) {
                         return false;
                     }
                     if (slot == c::CharacterSlot::auxiliary && auxiliary_alias == 0) {
@@ -299,18 +330,27 @@ namespace qcodex::asset_readers::ff25::characters {
         if (!graph.bytes(*record->header, bytes, failure)) {
             return false;
         }
-        if ((record->kind == 211 && bytes.size() != 224 && bytes.size() != 232) ||
-            (record->kind == 61 && bytes.size() != 232)) {
-            failure = {"occurrence_mismatch", "Character internal-name root length differs"};
-            return false;
+        if (record->kind == 61) {
+            const auto *layouts = graph.model_layouts(*record->header, failure);
+            if (!layouts) {
+                return false;
+            }
+            if (!layouts->features.root_for_extent(record->kind, bytes.size())) {
+                failure = {"occurrence_mismatch", "Character internal-name root length differs from its source layout"};
+                return false;
+            }
         }
         std::string value = std::format("{:016x}", *record->name_key & mask);
         if (record->kind == 211) {
+            const auto *layout = operator_layout(graph, *record->header, 211, failure);
+            if (!layout) {
+                return false;
+            }
             std::vector<asset::DataDiagnostic> diagnostics;
             std::optional<std::string> codename;
             if (!label(graph,
                     *record->header,
-                    0x48,
+                    layout->child("codename")->offset,
                     localization::message("message.characters.code_name"),
                     diagnostics,
                     codename,
@@ -357,12 +397,12 @@ namespace qcodex::asset_readers::ff25::characters {
                 if (!graph.bytes(header, body, operation_failure)) {
                     return false;
                 }
-                if (body.size() != 224 && body.size() != 232) {
-                    operation_failure = failure("occurrence_mismatch",
-                        qcodex::localization::message(
-                            "message.characters.operator_materialized_object_length_mismatch"));
+                const auto *layout = operator_layout(graph, header, 211, operation_failure);
+                if (!layout) {
                     return false;
                 }
+                const auto &skin_array = *layout->child("skins");
+                const auto &skin_slot = *skin_array.element->child("skin");
                 if (!record.name_key) {
                     operation_failure = failure("semantic_unknown",
                         qcodex::localization::message("message.characters.operator_registration_key_not_recovered"));
@@ -374,7 +414,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 std::optional<std::string> read_1;
                 if (!label(graph,
                         header,
-                        0x48,
+                        layout->child("codename")->offset,
                         qcodex::localization::message("message.characters.code_name"),
                         character.diagnostics,
                         read_1,
@@ -385,7 +425,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 std::optional<std::string> read_2;
                 if (!label(graph,
                         header,
-                        0x68,
+                        layout->child("gender")->offset,
                         qcodex::localization::message("message.characters.gender"),
                         character.diagnostics,
                         read_2,
@@ -394,12 +434,12 @@ namespace qcodex::asset_readers::ff25::characters {
                 }
                 character.gender = read_2;
                 std::uint64_t read_3;
-                if (!ff::u64(body, 0x28, read_3, operation_failure)) {
+                if (!ff::u64(body, skin_array.count_offset, read_3, operation_failure)) {
                     return false;
                 }
                 const auto raw_count = std::bit_cast<std::int64_t>(read_3);
                 std::uint64_t default_key;
-                if (!ff::u64(body, 0x10, default_key, operation_failure)) {
+                if (!ff::u64(body, layout->wire.at("default_skin_key"), default_key, operation_failure)) {
                     return false;
                 }
                 const auto folded_default = default_key & mask;
@@ -422,7 +462,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 }
                 if (count) {
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> selection;
-                    if (!graph.resolve(header, 0x30, selection, operation_failure)) {
+                    if (!graph.resolve(header, skin_array.offset, selection, operation_failure)) {
                         return false;
                     }
                     if (!selection) {
@@ -432,7 +472,7 @@ namespace qcodex::asset_readers::ff25::characters {
                         return false;
                     }
                     qcodex::asset_readers::ff25::native::fastfile::zone::View read_4;
-                    if (!graph.subview(*selection, 0, count * 8, read_4, operation_failure)) {
+                    if (!graph.subview(*selection, 0, count * skin_array.stride, read_4, operation_failure)) {
                         return false;
                     }
                     if (qcodex::asset_readers::ff25::native::fastfile::ByteSpan validated_bytes;
@@ -446,7 +486,11 @@ namespace qcodex::asset_readers::ff25::characters {
                         }
 
                         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_6;
-                        if (!graph.asset_field(*selection, n * 8, 212, read_6, operation_failure)) {
+                        if (!graph.asset_field(*selection,
+                                n * skin_array.stride + skin_slot.offset,
+                                skin_slot.kind,
+                                read_6,
+                                operation_failure)) {
                             return false;
                         }
                         if (const auto target = read_6) {
@@ -474,7 +518,7 @@ namespace qcodex::asset_readers::ff25::characters {
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
                     diagnostics::Failure default_failure;
                     c::CharacterSkin default_skin;
-                    if (graph.assets_by_name(212, default_key, target, default_failure) && target &&
+                    if (graph.assets_by_name(skin_slot.kind, default_key, target, default_failure) && target &&
                         skin(graph, *target, {}, folded_default, labels, default_skin, default_failure, names_only)) {
                         character.skins.push_back(std::move(default_skin));
                     } else {
@@ -492,7 +536,7 @@ namespace qcodex::asset_readers::ff25::characters {
                 // +0x08 is accepted only when it exactly identifies one skin in this
                 // operator's declared selection array. Do not interpret +0x60.
                 std::uint64_t read_8;
-                if (!ff::u64(body, 0x08, read_8, operation_failure)) {
+                if (!ff::u64(body, layout->wire.at("current_skin_key"), read_8, operation_failure)) {
                     return false;
                 }
                 const auto selected = std::format("{:016x}", read_8 & mask);
@@ -715,14 +759,20 @@ namespace qcodex::asset_readers::ff25::characters {
         if (!graph.bytes(header, bytes, operation_failure)) {
             return false;
         }
+        const auto *layout = operator_layout(graph, header, 211, operation_failure);
+        if (!layout) {
+            return false;
+        }
+        const auto &skin_array = *layout->child("skins");
+        const auto &skin_slot = *skin_array.element->child("skin");
         std::uint64_t read_1;
-        if (!ff::u64(bytes, 0x28, read_1, operation_failure)) {
+        if (!ff::u64(bytes, skin_array.count_offset, read_1, operation_failure)) {
             return false;
         }
         const auto count = std::bit_cast<std::int64_t>(read_1);
         if (count > 0 && count <= 64) {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_5;
-            if (!graph.resolve(header, 0x30, read_5, operation_failure)) {
+            if (!graph.resolve(header, skin_array.offset, read_5, operation_failure)) {
                 return false;
             }
             if (const auto array = read_5) {
@@ -733,16 +783,16 @@ namespace qcodex::asset_readers::ff25::characters {
                     }
 
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_4;
-                    if (!graph.asset_field(*array, static_cast<std::size_t>(n) * 8, 212, read_4, operation_failure)) {
+                    if (!graph.asset_field(*array,
+                            static_cast<std::size_t>(n) * skin_array.stride + skin_slot.offset,
+                            skin_slot.kind,
+                            read_4,
+                            operation_failure)) {
                         return false;
                     }
                     if (const auto target = read_4) {
-                        qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_2;
-                        if (!graph.bytes(*target, read_2, operation_failure)) {
-                            return false;
-                        }
                         std::uint64_t read_3;
-                        if (!ff::u64(read_2, 0x28, read_3, operation_failure)) {
+                        if (!skin_label_key(graph, *target, read_3, operation_failure)) {
                             return false;
                         }
                         out.push_back(read_3);
@@ -752,20 +802,16 @@ namespace qcodex::asset_readers::ff25::characters {
 
         } else if (count == 0) {
             std::uint64_t read_8;
-            if (!ff::u64(bytes, 0x10, read_8, operation_failure)) {
+            if (!ff::u64(bytes, layout->wire.at("default_skin_key"), read_8, operation_failure)) {
                 return false;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_9;
-            if (!graph.assets_by_name(212, read_8, read_9, operation_failure)) {
+            if (!graph.assets_by_name(skin_slot.kind, read_8, read_9, operation_failure)) {
                 return false;
             }
             if (const auto target = read_9) {
-                qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_6;
-                if (!graph.bytes(*target, read_6, operation_failure)) {
-                    return false;
-                }
                 std::uint64_t read_7;
-                if (!ff::u64(read_6, 0x28, read_7, operation_failure)) {
+                if (!skin_label_key(graph, *target, read_7, operation_failure)) {
                     return false;
                 }
                 out.push_back(read_7);

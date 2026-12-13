@@ -1,69 +1,122 @@
 #pragma once
 
 #include <qcodex/asset_readers/iw_fastfile/model_data.hpp>
+#include <qcodex/asset_readers/iw_fastfile/record_layout.hpp>
+#include <array>
 
 namespace qcodex::asset_readers::ff24::native::model_record {
-    /// @brief 由原生模型读取器及原始资产页共享的根、LOD 和骨架布局。
-    inline constexpr std::size_t root_size = 232, lod_size = 72, skeletal_size = 128;
-    inline constexpr std::size_t materials = 144, lods = 152, skeletal_slot = 112;
-    inline constexpr std::size_t parents = 72, identifiers = 112, identifier_width = 4;
-    using iw_fastfile::SourceWord;
-    inline constexpr SourceWord model_layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
-        {"name", 8, 8, "CString token", true},
-        {"material_surface_count", 16, 2, "u16 LE"},
-        {"lod_count", 18, 1, "u8"},
-        {"conditional_lod_floor_13", 0x13, 1, "u8"},
-        {"image_count", 0x16, 2, "u16 LE"},
-        {"count_18", 0x18, 1, "u8", false, false, true},
-        {"flags_20", 0x20, 4, "u32 LE", true, false, true},
-        {"scale_28", 0x28, 4, "f32 LE"},
-        {"ordinary_weight_mask", 0x68, 8, "bytes token", true},
-        {"skeleton", skeletal_slot, 8, "skeletal record token", true},
-        {"physics", 0x78, 8, "record token", true},
-        {"scriptable", 0x80, 8, "scriptable token", true},
-        {"packed_88", 0x88, 8, "record token", true},
-        {"materials", materials, 8, "material[] token", true},
-        {"lods", lods, 8, "LOD[72 B] token", true},
-        {"array_a0", 0xa0, 8, "array token", true},
-        {"material_weights", 0xa8, 8, "f32[] token", true},
-        {"record_b0", 0xb0, 8, "record token", true},
-        {"image_records", 0xc0, 8, "array token", true},
-        {"material_rows", 0xc8, 8, "record token", true},
-        {"material_animation", 0xd0, 8, "materialanimation token", true},
-        {"record_d8", 0xd8, 8, "record token", true},
-        {"record_e0", 0xe0, 8, "record token", true}};
-    inline constexpr SourceWord model_lod_layout[] = {{"surface_set", 0, 8, "xmodelsurfs token", true},
-        {"surf", 8, 8, "u64 LE", true},
-        {"distance_0", 16, 4, "f32 LE"},
-        {"distance_1", 20, 4, "f32 LE"},
-        {"distance_2", 24, 4, "f32 LE"},
-        {"surface_count", 28, 2, "u16 LE"},
-        {"surface_start", 30, 2, "u16 LE"}};
-    inline constexpr SourceWord skeletal_layout[] = {{"ordinary_bone_count", 0, 1, "u8"},
-        {"root_count", 1, 1, "u8"},
-        {"count_02", 2, 1, "u8", false, false, true},
-        {"count_03", 3, 1, "u8", false, false, true},
-        {"indexed_count", 4, 2, "u16 LE", false, false, true},
-        {"extra_bone_count", 6, 2, "u16 LE"},
-        {"parents", parents, 8, "u16[] token", true},
-        {"local_rotations", 80, 8, "array token", true},
-        {"local_translations", 88, 8, "array token", true},
-        {"base_mat", 104, 8, "array token", true},
-        {"bone_identifiers", identifiers, 8, "u32[] token", true}};
-    inline constexpr iw_fastfile::ModelDataLayout layout{model_layout,
-        model_lod_layout,
-        skeletal_layout,
+    enum class ModelChild {
+        name,
+        ordinary_weight_mask,
+        scriptable,
+        skeleton,
+        physics,
+        packed_88,
         materials,
         lods,
-        skeletal_slot,
-        parents,
-        identifiers,
-        80,
-        88,
-        104,
-        11,
-        8,
-        identifier_width,
-        0xa8,
-        true};
+        array_a0,
+        material_weights,
+        record_b0,
+        image_records,
+        material_rows,
+        material_animation,
+        record_d8,
+        record_e0
+    };
+
+    inline constexpr std::string_view model_children[] = {"name",
+        "ordinary_weight_mask",
+        "scriptable",
+        "skeleton",
+        "physics",
+        "packed_88",
+        "materials",
+        "lods",
+        "array_a0",
+        "material_weights",
+        "record_b0",
+        "image_records",
+        "material_rows",
+        "material_animation",
+        "record_d8",
+        "record_e0"};
+    inline constexpr std::string_view lod_children[] = {"surface_set"};
+    inline constexpr std::string_view skeletal_children[] = {"indexed_u16",
+        "indexed_12",
+        "indexed_16",
+        "indexed_u32",
+        "record_28",
+        "record_30",
+        "array_38",
+        "array_40",
+        "parents",
+        "local_rotations",
+        "local_translations",
+        "ordinary_u8",
+        "base_mat",
+        "bone_identifiers",
+        "array_78"};
+    inline constexpr std::string_view surface_set_children[] = {"surfaces", "shared_buffer"};
+    inline constexpr std::string_view surface_children[] = {
+        "shared_buffer", "rigid_groups", "subdivision", "rigid_bounds", "blend_shape"};
+    inline constexpr std::string_view subdivision_children[] = {"facePoints", "edgePoints", "vertexPoints", "normals"};
+    inline constexpr std::array<std::string_view, 8> skin_counts = {"skin_group_1_vertices",
+        "skin_group_2_vertices",
+        "skin_group_3_vertices",
+        "skin_group_4_vertices",
+        "skin_group_5_vertices",
+        "skin_group_6_vertices",
+        "skin_group_7_vertices",
+        "skin_group_8_vertices"};
+    inline constexpr std::array<std::string_view, 6> geometry_streams = {"position_offset",
+        "uv_offset",
+        "frame_offset",
+        "cluster_lookup_offset",
+        "cluster_table_offset",
+        "index_bits_offset"};
+    inline constexpr std::array<std::string_view, 6> extra_streams = {"stream_offset_0x5c",
+        "stream_offset_0x60",
+        "stream_offset_0x64",
+        "stream_offset_0x68",
+        "skin_offset",
+        "auxiliary_stream_offset"};
+    inline constexpr std::array<std::string_view, 3> bounds_center = {
+        "bounds_center_x", "bounds_center_y", "bounds_center_z"};
+    inline constexpr std::array<std::string_view, 3> bounds_extent = {
+        "bounds_half_size_x", "bounds_half_size_y", "bounds_half_size_z"};
+    inline constexpr std::array<std::string_view, 3> blend_vertex_counts = {
+        "vertex_count_0", "vertex_count_1", "vertex_count_2"};
+
+    /// @brief 模型资产根或骨架的阵列、嵌套记录或资产槽。
+    struct ChildLayout {
+        enum class Count {
+            field,
+            fixed,
+            children,
+            total
+        };
+        Count count = Count::fixed;
+        std::size_t stride = 0, alignment_mask = 0, count_width = 0, fixed_count = 0;
+        std::optional<std::uint32_t> kind;
+        bool presence = false;
+    };
+
+    /// @brief FF24 模型读取及原始页共用的根、LOD、骨架和表面集布局。
+    struct Layouts {
+        iw_fastfile::RecordLayout model, lod, skeletal, base_matrix, surface_set;
+        iw_fastfile::RecordLayout surface, buffer, rigid, subdivision, rigid_bounds, blend;
+        iw_fastfile::ModelDataLayout projection{};
+        std::map<std::string, ChildLayout, std::less<>> model_assets, skeleton_assets;
+        std::uint32_t lod_surface_kind = 0;
+        /// @brief 查找经过装入校验的骨架子体。
+        const ChildLayout &skeleton_child(std::string_view field) const {
+            return skeleton_assets.find(field)->second;
+        }
+        /// @brief 查找经过装入校验的模型子体。
+        const ChildLayout &model_child(std::string_view field) const {
+            return model_assets.find(field)->second;
+        }
+        std::size_t identifier_width = 0;
+        std::uint8_t shared_external_mask = 0;
+    };
 }

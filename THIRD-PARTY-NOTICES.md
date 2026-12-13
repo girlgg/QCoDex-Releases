@@ -4,7 +4,8 @@ QCoDex uses third-party software and an embedded environment image. Original not
 
 | Component | Version or identification | Terms and notices |
 | --- | --- | --- |
-| Qt | 6.12.0 shared libraries, QML modules and plugins | LGPLv3 and component-specific terms; `licenses/qt/` |
+| Dear ImGui docking / SDL3 | Fixed source archives; see `app/desktop/thirdparty/source.json` | Original terms; `licenses/desktop/` |
+| CPython | Fixed embedded distribution; see `app/python/thirdparty/source.json` | Original terms; `licenses/python/` |
 | Microsoft Visual C++ runtime | x64 MSVC v145 redistributable DLLs | Microsoft terms; `licenses/msvc/` |
 | DirectXShaderCompiler | v1.9.2609 | Microsoft, MIT and LLVM notices; `licenses/dxc/` |
 | Autodesk FBX SDK | 2020.3.7, with SDK-supplied static dependencies | Original SDK agreement and Autodesk statement; `licenses/fbxsdk/` |
@@ -27,10 +28,6 @@ QCoDex uses third-party software and an embedded environment image. Original not
 | NVIDIA OptiX / CUDA headers | 9.1.0 / 13.0.96 API headers used at build time | Original terms in `licenses/denoise/`; execution uses the system NVIDIA driver |
 | Studio Small 09 | Sergej Majboroda / Poly Haven, embedded 1k HDR | CC0; `licenses/environment/` |
 
-## Qt
-
-The portable package uses shared Qt 6.12.0 libraries. Original component license texts are preserved under `licenses/qt/` in the package.
-
 ## Distribution scope
 
-Build instructions list the [externally supplied SDK and archive inputs](docs/dependency-deployment.md#外部-sdk-与归档). The RenderDoc SDK header and replay adapter notices are retained in `licenses/renderdoc/`; Tracy client terms are in `licenses/tracy/`.
+Fixed dependency archives and their notices are described in [dependency setup](docs/dependency-deployment.md). The RenderDoc SDK header and replay adapter notices are retained in `licenses/renderdoc/`; Tracy client terms are in `licenses/tracy/`.

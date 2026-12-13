@@ -1,3 +1,4 @@
+#include "../native/model_record.hpp"
 #include "parse_audit.hpp"
 #include "../native/models.hpp"
 #include "../native/images.hpp"
@@ -85,11 +86,6 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         const auto &session = *primary.session;
         asset::SourceParseAudit result;
         static_cast<asset::SourceReceipt &>(result) = primary.source;
-        for (std::size_t n = 1; n < graph->zones().size(); ++n) {
-            const auto &source = graph->zones()[n].source;
-            result.components.insert(result.components.end(), source.components.begin(), source.components.end());
-            result.membership.insert(result.membership.end(), source.membership.begin(), source.membership.end());
-        }
         result.lease = graph->source_lease();
         auto &audit = result.audit;
         audit.declared = session.directory_records().size();
@@ -202,6 +198,25 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     at != storage.asset_references.end() && at->first < hi;
                     ++at) {
                     if (at->second.unresolved) {
+                        const auto kind = at->second.kind;
+                        if ((record.kind == 8 && (kind == 73 || kind == 221)) || (record.kind == 61 && kind == 375)) {
+                            std::optional<ff::zone::View> target;
+                            const auto offset = at->first.second - header.offset;
+                            if (!graph->asset_field(header, offset, kind, target, structure_failure)) {
+                                // 单文件检查可以没有完整目录，此时仍按未决引用隔离，不能中断整份报告。
+                                const auto &code = structure_failure.code;
+                                if (code == "dependency_index_pending" || code == "dependency_index_incomplete" ||
+                                    code == "ambiguous_dependency" || code == "ambiguous_asset") {
+                                    structure_failure = {"dependency_unresolved", structure_failure.message};
+                                }
+                                return false;
+                            }
+                            if (target) {
+                                ++row.values[target->owner == header.owner ? "resolved_local_references"
+                                                                          : "resolved_external_references"];
+                                continue;
+                            }
+                        }
                         structure_failure =
                             diagnostics::Failure{at->second.unresolved->code, at->second.unresolved->message};
                         return false;
@@ -466,9 +481,28 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             return false;
                         }
                         if (record.type_hash == 0x74aaf39d) {
-                            row.values["spawn_rows_72"] = ff::zone::decode<std::uint16_t>(root.subspan(8, 2));
+                            const auto *profile = graph->model_layouts(header, content_failure);
+                            if (!profile) {
+                                return false;
+                            }
+                            const auto &table = *profile->features.roots.at(record.kind).fallback->child("spawn_table");
+                            const auto &rows = *table.element->child("spawns");
+                            row.values["spawn_rows_72"] = ff::zone::decode<std::uint16_t>(
+                                root.subspan(table.offset + rows.count_offset, rows.count_width));
                         } else if (record.type_hash == 0x8569688d) {
-                            row.values["partition_rows_12"] = ff::zone::decode<std::uint32_t>(root.subspan(0x20, 4));
+                            const auto *profile = graph->model_layouts(header, content_failure);
+                            if (!profile) {
+                                return false;
+                            }
+                            const auto *layout = profile->features.root_for_extent(record.kind, root.size());
+                            if (!layout) {
+                                content_failure = {"unsupported_layout", "Map entities partition has no source layout"};
+                                return false;
+                            }
+                            const auto &data = *layout->child("data");
+                            const auto &rows = *data.element->child("leading_00");
+                            row.values["partition_rows_12"] = ff::zone::decode<std::uint32_t>(
+                                root.subspan(data.offset + rows.count_offset, rows.count_width));
                         }
                     } else if (record.kind == 63 || record.kind == 64 || record.kind == 65 || record.kind == 71) {
                         row.status = "raw_only";
@@ -477,34 +511,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         if (!graph->bytes(header, h, content_failure)) {
                             return false;
                         }
-                        const auto slot = record.kind == 71 ? 0x40u : record.kind == 63 ? 0x18u : 0x10u;
+                        const auto *layouts = graph->model_layouts(header, content_failure);
+                        if (!layouts) {
+                            return false;
+                        }
+                        std::size_t slot;
                         std::uint64_t size = 0;
                         if (record.kind == 71) {
-                            std::uint32_t read_3;
-                            if (!ff::u32(h, 0x3c, read_3, content_failure)) {
+                            const auto *layout = layouts->features.root_for_extent(record.kind, h.size());
+                            if (!layout) {
+                                content_failure = {"unsupported_layout", "LuaFile has no source layout"};
                                 return false;
                             }
-                            size = read_3;
+                            const auto &bytes = *layout->child("bytes");
+                            slot = bytes.offset;
+                            size = ff::zone::decode<std::uint32_t>(h.subspan(bytes.count_offset, bytes.count_width));
                         } else if (record.kind == 63) {
+                            const auto &layout = layouts->rawfile;
+                            slot = layout.at("buffer");
                             std::uint32_t compressed;
-                            if (!ff::u32(h, 0xc, compressed, content_failure)) {
+                            if (!ff::u32(h, layout.at("packed_length"), compressed, content_failure)) {
                                 return false;
                             }
                             if (compressed) {
                                 size = compressed;
                             } else {
-                                std::uint32_t read_4;
-                                if (!ff::u32(h, 0x10, read_4, content_failure)) {
+                                std::uint32_t plain;
+                                if (!ff::u32(h, layout.at("plain_length"), plain, content_failure)) {
                                     return false;
                                 }
-                                size = std::uint64_t(read_4) + 1;
+                                size = std::uint64_t(plain) + layouts->rawfile_plain_suffix;
                             }
                         } else {
-                            std::uint32_t read_5;
-                            if (!ff::u32(h, 8, read_5, content_failure)) {
+                            const auto &bytes = layouts->array_roots.at(record.kind).arrays.front();
+                            slot = bytes.slot;
+                            std::uint32_t count;
+                            if (!ff::u32(h, bytes.count_at, count, content_failure)) {
                                 return false;
                             }
-                            size = read_5;
+                            size = std::uint64_t(count) * bytes.stride;
                         }
                         if (size) {
                             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> payload;
@@ -549,6 +594,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             decoded.emplace(key, row);
             audit.records.push_back(std::move(row));
+        }
+        // 字段核验可以按需打开外部定义，收齐实际参与核验的来源。
+        for (std::size_t n = 1; n < graph->zones().size(); ++n) {
+            const auto &source = graph->zones()[n].source;
+            result.components.insert(result.components.end(), source.components.begin(), source.components.end());
+            result.membership.insert(result.membership.end(), source.membership.begin(), source.membership.end());
         }
         if (streams) {
             const auto local = streams->leases();

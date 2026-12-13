@@ -3,8 +3,10 @@
 #include "serialization/content.hpp"
 #include "streams.hpp"
 #include "shader_evidence.hpp"
+#include "shader_layouts.hpp"
 #include <functional>
 #include <map>
+#include <tuple>
 namespace qcodex::asset_readers::ff24::native {
     bool shader_dxbc_chunks(
         ByteSpan, std::vector<std::string> &operation_output, diagnostics::Failure &operation_failure, std::stop_token);
@@ -18,21 +20,28 @@ namespace qcodex::asset_readers::ff24::native {
             bool retain,
             ShaderRead &operation_output,
             diagnostics::Failure &operation_failure);
-        bool read_source(ByteSpan header,
+        bool read_source(const ShaderLayouts &,
+            ByteSpan header,
             std::optional<ByteSpan> resident,
             ShaderRead &operation_output,
             diagnostics::Failure &operation_failure);
 
     private:
-        bool external(
-            std::uint64_t, std::uint32_t, ShaderRead &operation_output, diagnostics::Failure &operation_failure);
-        bool program(Bytes,
+        bool external(const ShaderLayouts &,
+            std::uint64_t,
+            std::uint32_t,
+            ShaderRead &operation_output,
+            diagnostics::Failure &operation_failure);
+        bool program(const ShaderLayouts &,
+            Bytes,
             std::uint32_t,
             const std::string &,
             ShaderRead &operation_output,
             diagnostics::Failure &operation_failure);
         Fetch fetch;
         std::stop_token cancel;
-        std::map<std::pair<std::uint64_t, std::uint32_t>, ShaderRead> external_records;
+        /// @brief 外部记录的复用身份包含实际包装头的读取坐标。
+        std::map<std::tuple<std::uint64_t, std::uint32_t, std::size_t, std::size_t, std::size_t>, ShaderRead>
+            external_records;
     };
 } // namespace qcodex::asset_readers::ff24::native

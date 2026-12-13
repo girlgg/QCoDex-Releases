@@ -92,13 +92,16 @@ namespace qcodex::preview {
         }
         const auto &ref = origin->asset;
         std::shared_ptr<const asset::SourceRecord> source;
-        if (!catalog_service.record_shared(installation, ref, source, operation_failure, stop)) {
+        if (!catalog_service.record_shared(
+                installation, ref, source, operation_failure, stop, request.original_asset)) {
             return false;
         }
         if (data_view) {
-            if (!source->data) {
-                operation_failure = source->data_failure.value_or(diagnostics::Failure{
-                    "unsupported_layout", "No structured fields were read for the selected asset"});
+            if (!source->data && (!request.original_asset || (!source->body && source->record.bytes.empty()))) {
+                operation_failure = source->data_failure.value_or(diagnostics::Failure{"unsupported_layout",
+                    request.original_asset
+                        ? qcodex::localization::message("ui.DataPreview.no_readable_data")
+                        : qcodex::localization::Text{"No structured fields were read for the selected asset"}});
                 return false;
             }
             snapshot.source = std::move(source);

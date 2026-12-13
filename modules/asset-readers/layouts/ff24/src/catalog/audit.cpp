@@ -10,7 +10,9 @@
 #include "../native/model_audit.hpp"
 #include "../native/model_geometry.hpp"
 #include "../native/physics_library.hpp"
+#include "../native/serialization/structured_layouts.hpp"
 #include "../native/xanim.hpp"
+#include "../native/xanim_layout.hpp"
 #include <qcodex/catalog/contracts.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/io/path.hpp>
@@ -109,33 +111,41 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::ParseAuditRecord &record,
             diagnostics::Failure &failure) {
             native::ByteSpan fields;
-            if (!memory.bytes(header, 208, fields, failure)) {
+            const auto &layout = memory.animation_layout().root;
+            if (!memory.bytes(header, layout.size, fields, failure)) {
                 return false;
             }
-            for (const auto offset : {0x40u, 0xb8u, 0xbcu, 0xc0u}) {
+            for (const auto offset : {layout.count_at("frame_indices"),
+                     layout.count_at("channel_bitmap"),
+                     layout.at("bitmap_bit_count"),
+                     layout.at("stream_flags_word")}) {
                 std::uint32_t value;
                 if (!native::u32(fields, offset, value, failure)) {
                     return false;
                 }
                 record.values[std::format("native_u32_0x{:02x}", offset)] = value;
             }
-            for (const auto offset : {0x56u, 0x58u, 0x5au, 0x76u}) {
+            for (const auto offset : {layout.at("numframes"),
+                     layout.at("channel_count"),
+                     layout.at("mapping_count"),
+                     layout.count_at("secondary_identifiers")}) {
                 std::uint16_t value;
                 if (!native::model_geometry::u16(fields, offset, value, failure)) {
                     return false;
                 }
                 record.values[std::format("native_u16_0x{:02x}", offset)] = value;
             }
-            for (std::size_t index = 0; index < 9; ++index) {
-                const auto offset = 0x5e + index * 2;
+            for (const auto field : native::xanim_layout::channel_classes) {
+                const auto offset = layout.at(field);
                 std::uint16_t count;
                 if (!native::model_geometry::u16(fields, offset, count, failure)) {
                     return false;
                 }
                 record.values[std::format("native_curve_partition_0x{:02x}", offset)] = count;
             }
-            record.values["native_u8_0x5c"] = fields[0x5c];
-            record.values["native_u8_0xac"] = fields[0xac];
+            for (const auto offset : {layout.at("byte_5c"), layout.count_at("stream_records")}) {
+                record.values[std::format("native_u8_0x{:02x}", offset)] = fields[offset];
+            }
             return true;
         }
 
@@ -226,117 +236,155 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::ParseAuditRecord &record,
             diagnostics::Failure &failure) {
             if (kind == 56) {
+                const auto &root = *memory.root_layout(kind).structured;
+                const auto count_a_at = root.layout.at("count_a");
+                const auto count_b_at = root.layout.at("count_b");
+                const auto token_at = root.layout.at("class_label");
                 native::ByteSpan fields;
                 std::uint16_t count_a, count_b;
                 std::uint32_t token;
-                if (!memory.bytes(header, types[kind].size, fields, failure) ||
-                    !native::model_geometry::u16(fields, 24, count_a, failure) ||
-                    !native::model_geometry::u16(fields, 26, count_b, failure) ||
-                    !native::u32(fields, 20, token, failure)) {
+                if (!memory.bytes(header, root.layout.size, fields, failure) ||
+                    !native::model_geometry::u16(fields, count_a_at, count_a, failure) ||
+                    !native::model_geometry::u16(fields, count_b_at, count_b, failure) ||
+                    !native::u32(fields, token_at, token, failure)) {
                     return false;
                 }
-                record.values["native_countA_u16_0x18"] = count_a;
-                record.values["native_countB_u16_0x1a"] = count_b;
-                record.values["native_token_u32_0x14"] = token;
+                record.values[std::format("native_countA_u16_0x{:02x}", count_a_at)] = count_a;
+                record.values[std::format("native_countB_u16_0x{:02x}", count_b_at)] = count_b;
+                record.values[std::format("native_token_u32_0x{:02x}", token_at)] = token;
+                const auto &descriptor_slot = *root.child("descriptor");
                 std::optional<std::size_t> descriptor;
-                if (!memory.resolve(header + 8, 24, descriptor, failure)) {
+                if (!memory.resolve(header + descriptor_slot.offset, descriptor_slot.stride, descriptor, failure)) {
                     return false;
                 }
-                record.values["native_descriptor_0x08_declared"] = descriptor.has_value();
+                record.values[std::format("native_descriptor_0x{:02x}_declared", descriptor_slot.offset)] =
+                    descriptor.has_value();
                 if (descriptor) {
+                    const auto &layout = *descriptor_slot.element;
+                    const auto &states = *layout.child("states");
+                    const auto &aliases = *layout.child("aliases");
+                    const auto descriptor_token = layout.layout.at("descriptor_label");
                     std::uint16_t first_count, second_count;
-                    if (!memory.bytes(*descriptor, 24, fields, failure) ||
-                        !native::model_geometry::u16(fields, 4, first_count, failure) ||
-                        !native::model_geometry::u16(fields, 6, second_count, failure) ||
-                        !native::u32(fields, 0, token, failure)) {
+                    if (!memory.bytes(*descriptor, layout.layout.size, fields, failure) ||
+                        !native::model_geometry::u16(fields, states.count_offset, first_count, failure) ||
+                        !native::model_geometry::u16(fields, aliases.count_offset, second_count, failure) ||
+                        !native::u32(fields, descriptor_token, token, failure)) {
                         return false;
                     }
-                    record.values["native_descriptor_token_u32_0x00"] = token;
-                    record.values["native_descriptor_rows48_u16_0x04"] = first_count;
-                    record.values["native_descriptor_rows48_u16_0x06"] = second_count;
+                    record.values[std::format("native_descriptor_token_u32_0x{:02x}", descriptor_token)] = token;
+                    record.values[std::format(
+                        "native_descriptor_rows{}_u16_0x{:02x}", states.stride, states.count_offset)] = first_count;
+                    record.values[std::format(
+                        "native_descriptor_rows{}_u16_0x{:02x}", aliases.stride, aliases.count_offset)] = second_count;
                 }
             } else if (kind == 225) {
                 native::ByteSpan fields;
                 std::uint32_t selector;
-                if (!memory.bytes(header, types[kind].size, fields, failure) ||
+                if (!memory.bytes(header, memory.root_layout(kind).size, fields, failure) ||
                     !native::u32(fields, 8, selector, failure)) {
                     return false;
                 }
                 record.values["native_node_selector_u32_0x08"] = selector;
             } else if (kind == 60) {
+                const auto &layout = *memory.root_layout(kind).structured;
+                const auto &models = *layout.child("world_models");
+                const auto blueprint_selector = layout.layout.at("blueprint_selector");
+                const auto runtime_mode_selector = layout.layout.at("runtime_mode_selector");
                 native::ByteSpan fields;
                 std::uint32_t count;
-                if (!memory.bytes(header, types[kind].size, fields, failure) ||
-                    !native::u32(fields, 0x174, count, failure)) {
+                if (!memory.bytes(header, layout.layout.size, fields, failure) ||
+                    !native::u32(fields, models.count_offset, count, failure)) {
                     return false;
                 }
-                record.values["native_selector_0x34"] = fields[0x34];
-                record.values["native_selector_0x170"] = fields[0x170];
-                record.values["native_model_rows_0x174"] = count;
+                record.values[std::format("native_selector_0x{:x}", blueprint_selector)] = fields[blueprint_selector];
+                record.values[std::format("native_selector_0x{:x}", runtime_mode_selector)] =
+                    fields[runtime_mode_selector];
+                record.values[std::format("native_model_rows_0x{:x}", models.count_offset)] = count;
             } else if (kind == 65) {
+                const auto &layout = *memory.root_layout(kind).structured;
+                const auto &array = *layout.child("groups");
+                const auto &embedded = *layout.child("inline_group");
+                const auto &group_layout = *array.element;
+                const auto group_key = group_layout.layout.at("key");
+                const auto &characters_array = *group_layout.child("characters");
+                const auto &distribution = *group_layout.child("distribution");
+                const auto distribution_count = group_layout.layout.at("distribution_count");
                 native::ByteSpan fields;
                 std::uint32_t count;
-                if (!memory.bytes(header, types[kind].size, fields, failure) ||
-                    !native::u32(fields, 192, count, failure)) {
+                if (!memory.bytes(header, layout.layout.size, fields, failure) ||
+                    !native::u32(fields, array.count_offset, count, failure)) {
                     return false;
                 }
                 if (count > 100000) {
                     failure = {"resource_limit", "AIType65 group array exceeds 100000 original rows"};
                     return false;
                 }
-                record.values["native_group_count_u32_0xc0"] = count;
+                record.values[std::format("native_group_count_u32_0x{:02x}", array.count_offset)] = count;
                 std::optional<std::size_t> groups;
-                if (!memory.resolve(header + 232, std::size_t(count) * 32, groups, failure)) {
+                if (!memory.resolve(header + array.offset, std::size_t(count) * array.stride, groups, failure)) {
                     return false;
                 }
-                record.values["native_group_storage_0xe8_present"] = groups.has_value();
+                record.values[std::format("native_group_storage_0x{:02x}_present", array.offset)] = groups.has_value();
                 const auto group = [&](std::size_t at, std::string_view prefix) {
                     native::ByteSpan data;
-                    std::uint32_t key, characters, cdf_count;
-                    if (!memory.bytes(at, 32, data, failure) || !native::u32(data, 0, key, failure) ||
-                        !native::u32(data, 4, characters, failure) || !native::u32(data, 16, cdf_count, failure)) {
+                    std::uint32_t key, characters, cdf_count, extent;
+                    if (!memory.bytes(at, group_layout.layout.size, data, failure) ||
+                        !native::u32(data, group_key, key, failure) ||
+                        !native::u32(data, characters_array.count_offset, characters, failure) ||
+                        !native::u32(data, distribution_count, cdf_count, failure) ||
+                        !native::u32(data, distribution.count_offset, extent, failure)) {
                         return false;
                     }
                     std::optional<std::size_t> cdf;
-                    if (!memory.resolve(at + 24, std::size_t(characters) * 4, cdf, failure)) {
+                    if (!memory.resolve(
+                            at + distribution.offset, std::size_t(extent) * distribution.stride, cdf, failure)) {
                         return false;
                     }
-                    record.values[std::format("{}_key_u32_0x00", prefix)] = key;
-                    record.values[std::format("{}_characters_u32_0x04", prefix)] = characters;
-                    record.values[std::format("{}_cdf_count_u32_0x10", prefix)] = cdf_count;
-                    record.values[std::format("{}_cdf_storage_0x18_present", prefix)] = cdf.has_value();
+                    record.values[std::format("{}_key_u32_0x{:02x}", prefix, group_key)] = key;
+                    record.values[std::format("{}_characters_u32_0x{:02x}", prefix, characters_array.count_offset)] =
+                        characters;
+                    record.values[std::format("{}_cdf_count_u32_0x{:02x}", prefix, distribution_count)] = cdf_count;
+                    record.values[std::format("{}_cdf_storage_0x{:02x}_present", prefix, distribution.offset)] =
+                        cdf.has_value();
                     record.values["native_character_groups_observed"] += 1;
                     record.values["native_character_groups_cdf_enabled"] += cdf.has_value() && cdf_count != 0;
                     return true;
                 };
-                if (!group(header + 200, "native_inline_group_0xc8")) {
+                if (!group(header + embedded.offset, std::format("native_inline_group_0x{:02x}", embedded.offset))) {
                     return false;
                 }
                 for (std::uint32_t index = 0; groups && index < count; ++index) {
-                    if (!group(*groups + std::size_t(index) * 32, std::format("native_array_group[{}]", index))) {
+                    if (!group(*groups + std::size_t(index) * array.stride,
+                            std::format("native_array_group[{}]", index))) {
                         return false;
                     }
                 }
             } else if (kind == 164) {
                 native::ByteSpan fields;
-                if (!memory.bytes(header, types[kind].size, fields, failure)) {
+                const auto &layout = memory.root_layout(kind).structured->layout;
+                if (!memory.bytes(header, layout.size, fields, failure)) {
                     return false;
                 }
-                record.values["native_selector_0x131"] = fields[0x131];
+                const auto offset = layout.at("runtime_mode_selector");
+                record.values[std::format("native_selector_0x{:x}", offset)] = fields[offset];
             } else if (kind == 61) {
+                const auto &weapon = *memory.root_layout(kind).structured;
+                const auto &field = *weapon.child("definition");
+                const auto &layout = field.element->layout;
                 std::optional<std::size_t> definition;
-                if (!memory.resolve(header + 32, 16472, definition, failure)) {
+                if (!memory.resolve(header + field.offset, layout.size, definition, failure)) {
                     return false;
                 }
                 record.values["weapon_definition_declared"] = definition.has_value();
                 if (definition) {
-                    native::ByteSpan fields;
-                    if (!memory.bytes(*definition + 0x2b94, 3, fields, failure)) {
-                        return false;
+                    for (const auto name : {"selector_2b94", "selector_2b95", "selector_2b96"}) {
+                        const auto offset = layout.at(name);
+                        native::ByteSpan wire;
+                        if (!memory.bytes(*definition + offset, 1, wire, failure)) {
+                            return false;
+                        }
+                        record.values[std::format("native_WeaponDef_selector_0x{:x}", offset)] = wire.front();
                     }
-                    record.values["native_WeaponDef_selector_0x2b94"] = fields[0];
-                    record.values["native_WeaponDef_selector_0x2b95"] = fields[1];
-                    record.values["native_WeaponDef_selector_0x2b96"] = fields[2];
                 }
             }
             return true;
@@ -705,7 +753,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             row.values["native_key_known"] = indexed_asset.key.has_value();
             row.type_id = std::format("native:24:{:08x}", kind);
             row.structure_verified = indexed_asset.walked;
-            row.header_bytes = indexed_asset.walked && kind < types.size() ? types[kind].size : 0;
+            row.header_bytes =
+                indexed_asset.walked && kind < types.size() ? indexed->source->input->layouts->roots[kind].size : 0;
             if (indexed_asset.origin) {
                 row.values["header_body_origin"] = *indexed_asset.origin;
             }
@@ -733,8 +782,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 diagnostics::Failure content_failure;
                 const bool read = [&] {
                     if (!memory ||
-                        !memory->resolve_asset(
-                            memory->table + ordinal * 16 + 8, kind, types[kind].size, header, content_failure)) {
+                        !memory->resolve_asset(memory->table + ordinal * 16 + 8,
+                            kind,
+                            memory->root_layout(kind).size,
+                            header,
+                            content_failure)) {
                         return false;
                     }
                     if (!header) {
@@ -915,7 +967,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         row.values["reference_only"] = row.native_key >> 63;
                         if (kind == 47 || kind == 48) {
                             native::ByteSpan root;
-                            if (!memory->bytes(*header, types[kind].size, root, content_failure)) {
+                            if (!memory->bytes(*header, memory->root_layout(kind).size, root, content_failure)) {
                                 return false;
                             }
                             if (kind == 47) {

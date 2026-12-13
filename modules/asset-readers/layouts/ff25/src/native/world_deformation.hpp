@@ -1,5 +1,6 @@
 #pragma once
 #include "instance_pose.hpp"
+#include "feature_layouts.hpp"
 
 namespace qcodex::asset_readers::ff25::native {
     namespace spline_source {
@@ -12,11 +13,15 @@ namespace qcodex::asset_readers::ff25::native {
         /** @brief 由真实 spline producer 生成的参考帧；原 source_mesh 只证明输入，不冒充变形输出。
          * @note generated_qtangents 是有序 binary32 参考算法的实际输出，不是原 GPU 当前页观测。
          */
-        struct Snapshot {
+        struct SnapshotV2 {
             serialization::Binary source_mesh;
             instance_pose::SplinePlacement source;
             std::vector<std::uint32_t> generated_qtangents;
             std::optional<MaterialReference> material_reference;
+        };
+        struct Snapshot : SnapshotV2 {
+            /// @brief 非归档默认的样条盘面定义由实际源生成并保留。
+            std::optional<SplineRecipe> recipe;
         };
         /** @brief 只解码真实 schema2 曲线来源；旧 schema1 不授予新帧资格。 */
         bool read(const asset::ProviderPayload &, Snapshot &, diagnostics::Failure &);
@@ -31,6 +36,7 @@ namespace qcodex::asset_readers::ff25::native {
      * @note 不重建逐帧风动、相机最小线宽或地面变形；调用方须保留这些未验收分支。
      */
     bool procedural_rest_geometry(const instance_pose::ProceduralPlacement &source,
+        const FeatureRecord &layout,
         asset::MeshData &mesh,
         diagnostics::Failure &failure,
         std::stop_token stop);
@@ -45,5 +51,6 @@ namespace qcodex::asset_readers::ff25::native {
         asset::MeshData &mesh,
         diagnostics::Failure &failure,
         std::stop_token stop,
-        bool packed_frame_reference = false);
+        bool packed_frame_reference = false,
+        const SplineRecipe *recipe = nullptr);
 }

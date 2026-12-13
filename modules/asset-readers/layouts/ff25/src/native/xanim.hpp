@@ -2,14 +2,14 @@
 #include <qcodex/diagnostics/failure.hpp>
 #include "fastfile/package.hpp"
 #include "images.hpp"
+#include "xanim_layout.hpp"
 #include <qcodex/asset/animation.hpp>
 namespace qcodex::asset_readers::ff25::native {
     namespace xanim {
-        /** @brief 以旋转、平移分组和声明总骨数核验 144B 根的标量布局。
-         * @param[out] shift 成功时为紧凑布局的 0 或扩展布局的 4，描述符仍从 +0x48 开始。
-         * @return 只有唯一布局或两布局已解释字段完全相同时成功。
+        /** @brief 按旋转和平移分组核对总骨数，选出有效的根标量布局。
+         * @param[out] variant 成功时为紧凑或扩展声明的下标。
          */
-        bool header_layout(fastfile::ByteSpan, std::size_t &shift, diagnostics::Failure &);
+        bool header_layout(const AnimationLayout &, fastfile::ByteSpan, std::size_t &variant, diagnostics::Failure &);
     }
     bool read_animation(const fastfile::PackageGraph &,
         fastfile::zone::View,

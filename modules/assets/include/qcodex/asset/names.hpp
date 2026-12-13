@@ -7,6 +7,10 @@
 #include <qcodex/diagnostics/failure.hpp>
 
 namespace qcodex::asset {
+    /** @brief 组装与地图的唯一名称目标，完成数包括已复用和已判定失败的目标。 */
+    struct DisplayNameCounts {
+        std::uint64_t assembly = 0, assembly_total = 0, maps = 0, map_total = 0;
+    };
     /**
      * @brief 规范化的名称域、原始键、位宽及词库可求解性。
      */

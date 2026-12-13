@@ -62,9 +62,7 @@ namespace qcodex::exporting {
         png,
         dds
     };
-    /**
-     * @brief 模型原始导出的比例、LOD 和纹理参数。
-     */
+    /** @brief 模型原始导出的比例、LOD、参考姿态选项和纹理参数。 */
     struct ModelConfiguration {
         bool values(SettingsValue &operation_output, diagnostics::Failure &operation_failure) const;
         float scale = 1;
@@ -74,7 +72,7 @@ namespace qcodex::exporting {
         TextureFormat texture_format = TextureFormat::png;
         ImageConfiguration image;
         bool allow_missing_textures = false;
-        /// @brief 将变形受限或目标无法表达算法的网格作为无蒙皮参考几何导出，并报告实际限制。
+        /// @brief FBX / glTF 可将无法准确变形的曲面写为无蒙皮参考几何。
         bool allow_reference_pose = false;
         /// @brief 模型依赖的完整来源选择；不按名称或候选顺序隐式消歧。
         std::vector<asset::AssetRef> dependency_selections;

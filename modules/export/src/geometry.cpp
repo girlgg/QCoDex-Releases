@@ -49,15 +49,26 @@ namespace qcodex::exporting::detail {
         if (skin.reference_pose_only) {
             return skin.reference_pose_only;
         }
-        if (skin.weight_blend) {
+        if (skin.frame_rebuild) {
+            return asset::DeformationRestriction{
+                "unsupported_skinning_export", "Native post-skin tangent frame reconstruction"};
+        }
+        if (skin.frame_factors) {
             return asset::DeformationRestriction{"unsupported_skinning_export",
-                "Per-vertex weight-blend positions and quaternion frames cannot be represented by the current "
-                "model exporters. The official Blender CAST plugin only supports mesh-level linear/quaternion "
-                "skinning (sm); neither preserves this algorithm. Explicit reference-pose export is available."};
+                skin.weight_blend ? "Native weight-blend with tangent frame factors"
+                                  : "Native dual-quaternion deformation factors"};
+        }
+        if (skin.weight_blend) {
+            return asset::DeformationRestriction{
+                "unsupported_skinning_export", localization::message("message.model.native_weight_blend_deformation")};
+        }
+        if (skin.dual_quaternion) {
+            return asset::DeformationRestriction{"unsupported_skinning_export", "Native dual-quaternion skinning"};
         }
         return {};
     }
-    bool require_exportable_model(const asset::SourceModel &source, diagnostics::Failure &operation_failure) {
+    bool require_exportable_model(
+        const asset::SourceModel &source, diagnostics::Failure &operation_failure, ModelSkinning skinning) {
         if (!source.model.validate(operation_failure)) {
             return false;
         }
@@ -67,9 +78,10 @@ namespace qcodex::exporting::detail {
                 qcodex::localization::message("message.geometry.the_model_has_no_exportable_geometry")};
             return false;
         }
-        for (const auto &mesh : source.model.meshes) {
-            if (mesh.skin) {
-                if (const auto restriction = skin_export_restriction(*mesh.skin)) {
+        if (skinning == ModelSkinning::supported) {
+            for (const auto &mesh : source.model.meshes) {
+                const auto restriction = mesh.skin ? skin_export_restriction(*mesh.skin) : std::nullopt;
+                if (restriction) {
                     operation_failure = {restriction->reason, restriction->message};
                     return false;
                 }

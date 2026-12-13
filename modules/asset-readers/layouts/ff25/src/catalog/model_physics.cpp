@@ -1,6 +1,7 @@
 #include "model_physics.hpp"
 #include "occurrence.hpp"
 #include "../native/physics_asset.hpp"
+#include "../native/model_record.hpp"
 #include <qcodex/asset_readers/iw_fastfile/structured_data.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/io/path.hpp>
@@ -93,13 +94,24 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::ModelPhysics &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
-        ff::ByteSpan root;
-        if (!bytes_at(graph, header, 0, 120, root, failure)) {
+        const ff::LoadedZone *owner;
+        if (!graph.origin(header, owner, failure)) {
             return false;
         }
-        const auto size = data_word(root.subspan(48, 4));
+        const auto &configuration = *owner->session->wire_body().model_layouts;
+        if (!configuration.physics_asset_failure.code.empty()) {
+            failure = configuration.physics_asset_failure;
+            return false;
+        }
+        const auto &layouts = configuration.physics_asset;
+        const auto &payload_layout = layouts.array("payload");
+        ff::ByteSpan root;
+        if (!bytes_at(graph, header, 0, layouts.root.size, root, failure)) {
+            return false;
+        }
+        const auto size = data_word(root.subspan(*payload_layout.count_at, 4));
         std::optional<View> payload;
-        if (!graph.resolve(header, 8, payload, failure)) {
+        if (!graph.resolve(header, payload_layout.slot, payload, failure)) {
             return false;
         }
         if (!payload || !size) {
@@ -109,8 +121,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         ff::ByteSpan bytes;
         return bytes_at(graph, *payload, 0, size, bytes, failure) &&
             native::read_physics_asset(bytes,
-                static_cast<std::uint32_t>(data_word(root.subspan(52, 4))),
-                static_cast<std::uint32_t>(data_word(root.subspan(56, 4))),
+                configuration.physics_tag0,
+                static_cast<std::uint32_t>(data_word(root.subspan(*layouts.array("array_18").count_at, 4))),
+                static_cast<std::uint32_t>(data_word(root.subspan(*layouts.array("array_10").count_at, 4))),
                 output,
                 failure,
                 stop);
@@ -124,20 +137,32 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         std::shared_ptr<const asset::ModelPhysics> &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
+        const ff::LoadedZone *owner;
+        if (!graph.origin(model, owner, failure)) {
+            return false;
+        }
+        const auto &layouts = *owner->session->wire_body().model_layouts;
+        if (!layouts.physics_asset_failure.code.empty()) {
+            failure = layouts.physics_asset_failure;
+            return false;
+        }
         std::optional<View> descriptor;
-        if (!graph.resolve(model, 104, descriptor, failure)) {
+        if (!graph.resolve(model, layouts.model.at("physics"), descriptor, failure)) {
             return false;
         }
         if (!descriptor) {
             return true;
         }
-        ff::ByteSpan selector;
-        if (!bytes_at(graph, *descriptor, 1, 1, selector, failure)) {
+        const auto &collision = layouts.physics_asset.model_collision;
+        ff::ByteSpan bytes;
+        if (!bytes_at(graph, *descriptor, 0, collision.record.size, bytes, failure)) {
             return false;
         }
-        const bool ragdoll = selector.front() == 4;
+        const auto selector = bytes[collision.record.at("selector")];
+        const bool ragdoll = selector == collision.ragdoll_selector;
         std::optional<View> target;
-        if (!graph.asset_field(*descriptor, 8, ragdoll ? 134 : 2, target, failure)) {
+        if (!graph.asset_field(
+                *descriptor, collision.record.at("source"), collision.source_kind(selector), target, failure)) {
             return false;
         }
         if (!target) {
@@ -146,7 +171,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         const auto read = [&](View view, asset::ModelPhysics &physics, diagnostics::Failure &issue) {
             std::optional<asset::AssetRef> ref;
-            if (!occurrence_ref(graph, view, 2, 0xfc868746, references, ref, issue)) {
+            if (!occurrence_ref(graph, view, collision.physics_kind, 0xfc868746, references, ref, issue)) {
                 return false;
             }
             if (!ref) {
@@ -169,10 +194,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
         } else {
             std::optional<asset::AssetRef> relation;
-            if (!occurrence_ref(graph, *target, 134, 0x43378c48, references, relation, failure)) {
+            if (!occurrence_ref(graph, *target, collision.ragdoll_kind, 0x43378c48, references, relation, failure)) {
                 return false;
             }
-            if (!relation || (target->size != 432 && target->size != 360)) {
+            const ff::LoadedZone *ragdoll_owner;
+            if (!graph.origin(*target, ragdoll_owner, failure)) {
+                return false;
+            }
+            const auto &profile = *ragdoll_owner->session->wire_body().model_layouts;
+            if (!profile.physics_asset_failure.code.empty()) {
+                failure = profile.physics_asset_failure;
+                return false;
+            }
+            const auto &ragdoll_layout = profile.physics_asset.ragdoll;
+            const auto *record = target->size == ragdoll_layout.extended.size ? &ragdoll_layout.extended
+                : target->size == ragdoll_layout.compact_bound_size           ? &ragdoll_layout.root
+                                                                              : nullptr;
+            if (!relation || !record) {
                 failure = {"unbound_collision_source", "Ragdoll source or its collision slots are unverified"};
                 return false;
             }
@@ -180,14 +218,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 asset::ModelPhysics physics;
                 bool matches_skeleton;
             };
-            const std::size_t start = target->size == 432 ? 344 : 272;
             std::vector<Candidate> candidates;
             std::optional<diagnostics::Failure> source_failure;
-            for (const auto slot : {start, start + 8}) {
+            for (const auto field : {"collision_a", "collision_b"}) {
                 std::optional<View> child;
                 diagnostics::Failure issue;
                 asset::ModelPhysics candidate;
-                if (!graph.asset_field(*target, slot, 2, child, issue) || (child && !read(*child, candidate, issue))) {
+                if (!graph.asset_field(
+                        *target, record->at(field), profile.physics_asset.model_collision.physics_kind, child, issue) ||
+                    (child && !read(*child, candidate, issue))) {
                     if (issue.kind == diagnostics::FailureKind::cancelled || issue.code == "source_changed") {
                         failure = std::move(issue);
                         return false;
@@ -241,6 +280,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             physics = std::move(selected->physics);
             retain(receipt, *relation);
+            physics.ragdoll = std::move(relation);
         }
         retain(receipt, physics.source);
         output = std::make_shared<const asset::ModelPhysics>(std::move(physics));

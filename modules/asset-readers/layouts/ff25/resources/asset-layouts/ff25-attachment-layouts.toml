@@ -1,0 +1,1673 @@
+# FF25 Attachment 五种根以及原生字节标签的载荷表。
+# MP 0x1c86f60 在 1784 字节根插入标签 0x0d 并替换若干已核验范围。
+# SP 2552 字节根有独立分派表。未翻译的标签及活动描述符保留原诊断。
+schema_version = 1
+
+[struct.AttachmentBody1ddd4a0]
+size = 24
+read_order = ["asset_00"]
+[struct.AttachmentBody1ddd4a0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1ddd540 }
+
+[struct.AttachmentBody1dde1b0]
+size = 16
+read_order = ["asset_00"]
+[struct.AttachmentBody1dde1b0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1ddd540 }
+
+[struct.AttachmentBody1dda890]
+size = 16
+read_order = ["asset_00"]
+[struct.AttachmentBody1dda890.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x1dda930 }
+
+[struct.AttachmentBody1dddb20]
+size = 56
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18"]
+[struct.AttachmentBody1dddb20.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+
+[struct.AttachmentBody1ddbc30]
+size = 72
+read_order = ["asset_18", "asset_20", "asset_28", "text_30", "ref_38"]
+[struct.AttachmentBody1ddbc30.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+text_30 = { at = 0x30, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ddbc30 }
+ref_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponImageGroup", alignment = 1, gated = false, rva = 0x1ddbc30 }
+
+[struct.AttachmentBody1ddca00]
+size = 112
+read_order = ["asset_00", "asset_08", "asset_10", "text_18", "ref_20", "asset_40", "asset_48", "asset_50", "asset_58"]
+[struct.AttachmentBody1ddca00.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ddca00 }
+ref_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponImageGroup", alignment = 1, gated = false, rva = 0x1ddca00 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentBody1de06e0]
+size = 208
+read_order = ["asset_00"]
+[struct.AttachmentBody1de06e0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.AttachmentBody1de0db0]
+size = 16
+read_order = ["asset_00"]
+[struct.AttachmentBody1de0db0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 57, rva = 0x1de0e50 }
+
+[struct.AttachmentBody1dd9bb0]
+size = 3668
+read_order = ["script_00", "script_20", "script_40", "script_60", "script_80", "script_a0", "script_c0", "script_e0", "script_100", "script_120", "script_140", "script_160", "script_180", "script_1a0", "script_1c0", "script_1e0", "script_200", "script_220", "script_240", "script_260", "script_280", "script_2a0", "script_2c0", "script_2e0", "script_300", "script_320", "script_340", "script_360", "script_380", "script_3a0", "script_3c0", "script_3e0", "script_400", "script_420", "script_440", "script_460", "script_480", "script_4a0", "script_4c0", "script_4e0", "script_500", "script_520", "script_540", "script_560", "script_580", "script_5a0", "script_5c0", "script_5e0", "script_600", "script_620", "script_640", "script_660", "script_680", "script_6a0", "script_6c0", "script_6e0", "script_700", "script_720", "script_740", "script_760", "script_780", "script_7a0", "script_7c0", "script_7e0", "script_800", "script_820", "script_840", "script_860", "script_880", "script_8a0", "script_8c0", "script_8e0", "script_900", "script_920", "script_940", "script_960", "script_980", "script_9a0", "script_9c0", "script_9e0", "script_a00", "script_a20", "script_a40", "script_a60", "script_a80", "script_aa0", "script_ac0", "script_ae0", "script_b00", "script_b20", "script_b40", "script_b60", "script_b80", "script_ba0", "script_bc0", "script_be0", "script_c00", "script_c20", "script_c40", "script_c60", "script_c80", "script_ca0", "script_cc0", "script_ce0", "script_d00", "script_d20", "script_d40", "script_d60", "script_d80", "script_da0", "script_dc0", "script_de0", "script_e00", "script_e20"]
+[struct.AttachmentBody1dd9bb0.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_20 = { at = 0x20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_40 = { at = 0x40, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_60 = { at = 0x60, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_80 = { at = 0x80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a0 = { at = 0xa0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c0 = { at = 0xc0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_e0 = { at = 0xe0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_100 = { at = 0x100, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_120 = { at = 0x120, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_140 = { at = 0x140, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_160 = { at = 0x160, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_180 = { at = 0x180, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_1a0 = { at = 0x1a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_1c0 = { at = 0x1c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_1e0 = { at = 0x1e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_200 = { at = 0x200, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_220 = { at = 0x220, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_240 = { at = 0x240, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_260 = { at = 0x260, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_280 = { at = 0x280, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a0 = { at = 0x2a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2c0 = { at = 0x2c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2e0 = { at = 0x2e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_300 = { at = 0x300, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_320 = { at = 0x320, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_340 = { at = 0x340, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_360 = { at = 0x360, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_380 = { at = 0x380, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a0 = { at = 0x3a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3c0 = { at = 0x3c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3e0 = { at = 0x3e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_400 = { at = 0x400, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_420 = { at = 0x420, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_440 = { at = 0x440, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_460 = { at = 0x460, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_480 = { at = 0x480, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4a0 = { at = 0x4a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4c0 = { at = 0x4c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4e0 = { at = 0x4e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_500 = { at = 0x500, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_520 = { at = 0x520, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_540 = { at = 0x540, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_560 = { at = 0x560, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_580 = { at = 0x580, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_5a0 = { at = 0x5a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_5c0 = { at = 0x5c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_5e0 = { at = 0x5e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_600 = { at = 0x600, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_620 = { at = 0x620, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_640 = { at = 0x640, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_660 = { at = 0x660, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_680 = { at = 0x680, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_6a0 = { at = 0x6a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_6c0 = { at = 0x6c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_6e0 = { at = 0x6e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_700 = { at = 0x700, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_720 = { at = 0x720, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_740 = { at = 0x740, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_760 = { at = 0x760, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_780 = { at = 0x780, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_7a0 = { at = 0x7a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_7c0 = { at = 0x7c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_7e0 = { at = 0x7e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_800 = { at = 0x800, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_820 = { at = 0x820, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_840 = { at = 0x840, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_860 = { at = 0x860, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_880 = { at = 0x880, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_8a0 = { at = 0x8a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_8c0 = { at = 0x8c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_8e0 = { at = 0x8e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_900 = { at = 0x900, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_920 = { at = 0x920, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_940 = { at = 0x940, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_960 = { at = 0x960, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_980 = { at = 0x980, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_9a0 = { at = 0x9a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_9c0 = { at = 0x9c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_9e0 = { at = 0x9e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a00 = { at = 0xa00, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a20 = { at = 0xa20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a40 = { at = 0xa40, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a60 = { at = 0xa60, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a80 = { at = 0xa80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_aa0 = { at = 0xaa0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_ac0 = { at = 0xac0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_ae0 = { at = 0xae0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b00 = { at = 0xb00, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b20 = { at = 0xb20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b40 = { at = 0xb40, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b60 = { at = 0xb60, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b80 = { at = 0xb80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_ba0 = { at = 0xba0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_bc0 = { at = 0xbc0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_be0 = { at = 0xbe0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c00 = { at = 0xc00, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c20 = { at = 0xc20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c40 = { at = 0xc40, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c60 = { at = 0xc60, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_c80 = { at = 0xc80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_ca0 = { at = 0xca0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_cc0 = { at = 0xcc0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_ce0 = { at = 0xce0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_d00 = { at = 0xd00, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_d20 = { at = 0xd20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_d40 = { at = 0xd40, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_d60 = { at = 0xd60, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_d80 = { at = 0xd80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_da0 = { at = 0xda0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_dc0 = { at = 0xdc0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_de0 = { at = 0xde0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_e00 = { at = 0xe00, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_e20 = { at = 0xe20, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.AttachmentBody1de39a0]
+size = 144
+read_order = ["asset_70", "asset_78", "asset_80", "asset_88"]
+[struct.AttachmentBody1de39a0.fields]
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentBody1dd9180]
+size = 208
+read_order = ["body_00", "asset_80", "asset_88", "asset_90", "asset_98", "asset_a0"]
+[struct.AttachmentBody1dd9180.fields]
+body_00 = { at = 0x0, encoding = "embedded record", action = "embedded", record = "WeaponLegacyMaterialAndImageInputs", rva = 0x1dd9180 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentBody1de0b10]
+size = 16
+read_order = ["asset_00"]
+[struct.AttachmentBody1de0b10.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+
+[struct.AttachmentBody1de12f0]
+size = 96
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_38", "asset_40", "asset_48", "asset_50"]
+[struct.AttachmentBody1de12f0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.AttachmentBody1ddfe00]
+size = 32
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18"]
+[struct.AttachmentBody1ddfe00.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x1ddb5c0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x1ddb5c0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 138, rva = 0x1ddfec0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 138, rva = 0x1ddfec0 }
+
+[struct.AttachmentBody1ddf310]
+size = 408
+read_order = ["asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_70", "asset_30", "asset_88", "asset_90", "asset_98", "asset_a0", "asset_78", "asset_80"]
+[struct.AttachmentBody1ddf310.fields]
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1ddf750 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1ddf750 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.AttachmentBody1ddb450]
+size = 256
+read_order = ["asset_70", "asset_78", "asset_80", "asset_88", "asset_e8", "asset_f0"]
+[struct.AttachmentBody1ddb450.fields]
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 85, rva = 0x1ddb5c0 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.AttachmentBody1de3a70]
+size = 80
+read_order = ["ref_00"]
+[struct.AttachmentBody1de3a70.fields]
+ref_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponTunableHeaderArray", alignment = 1, gated = false, rva = 0x1de3a70 }
+
+[struct.AttachmentBody1de3bf0]
+size = 248
+read_order = ["asset_00", "asset_08"]
+[struct.AttachmentBody1de3bf0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+
+[struct.AttachmentBody1de3ca0]
+size = 176
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30"]
+[struct.AttachmentBody1de3ca0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentBody1ddc0f0]
+size = 136
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_70", "asset_78", "asset_80"]
+[struct.AttachmentBody1ddc0f0.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+
+[struct.AttachmentBody1de4010]
+size = 472
+read_order = ["asset_00", "asset_08", "asset_98", "asset_a0"]
+[struct.AttachmentBody1de4010.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+
+[struct.AttachmentMaterialInputs]
+size = 112
+read_order = ["asset_00", "asset_08", "asset_10", "text_18", "ref_20", "asset_40", "asset_48", "asset_50", "asset_58"]
+[struct.AttachmentMaterialInputs.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e44ab0 }
+ref_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponImageDescriptor", alignment = 1, gated = false, rva = 0x1e43df0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+
+[struct.AttachmentImageMaterialInputs]
+size = 96
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_38", "asset_40", "asset_48", "asset_50"]
+[struct.AttachmentImageMaterialInputs.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+
+[struct.AttachmentBody1ddf310Expanded]
+size = 456
+read_order = ["asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_70", "asset_30", "asset_88", "asset_90", "asset_98", "asset_a0", "asset_78", "asset_80"]
+[struct.AttachmentBody1ddf310Expanded.fields]
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1ddf750 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 193, rva = 0x1ddf750 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.AttachmentBody1de3ca0Expanded]
+size = 184
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30"]
+[struct.AttachmentBody1de3ca0Expanded.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentSpMaterialInputs]
+size = 112
+read_order = ["descriptor", "asset_00", "asset_08", "asset_10", "text_18", "asset_40", "asset_48", "asset_50", "asset_58"]
+[struct.AttachmentSpMaterialInputs.fields]
+descriptor = { at = 0x20, width = 8, encoding = "FastFile token", action = "unsupported", rva = 0x1d722c6, when = { field = "descriptor", values = [0], invert = true }, message = "message.attachments.inline_scalar_descriptor_reader_unavailable" }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 10, rva = 0x1e292d0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e44ab0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+
+[struct.AttachmentRaw12]
+size = 12
+read_order = []
+[struct.AttachmentRaw12.fields]
+
+[struct.AttachmentRaw1]
+size = 1
+read_order = []
+[struct.AttachmentRaw1.fields]
+
+[struct.AttachmentRaw16]
+size = 16
+read_order = []
+[struct.AttachmentRaw16.fields]
+
+[struct.AttachmentRaw4]
+size = 4
+read_order = []
+[struct.AttachmentRaw4.fields]
+
+[struct.AttachmentRaw312]
+size = 312
+read_order = []
+[struct.AttachmentRaw312.fields]
+
+[struct.AttachmentRaw68]
+size = 68
+read_order = []
+[struct.AttachmentRaw68.fields]
+
+[struct.AttachmentRaw20]
+size = 20
+read_order = []
+[struct.AttachmentRaw20.fields]
+
+[struct.AttachmentRaw6]
+size = 6
+read_order = []
+[struct.AttachmentRaw6.fields]
+
+[struct.AttachmentRaw32]
+size = 32
+read_order = []
+[struct.AttachmentRaw32.fields]
+
+[struct.AttachmentRaw36]
+size = 36
+read_order = []
+[struct.AttachmentRaw36.fields]
+
+[struct.AttachmentRaw52]
+size = 52
+read_order = []
+[struct.AttachmentRaw52.fields]
+
+[struct.AttachmentRaw1232]
+size = 1232
+read_order = []
+[struct.AttachmentRaw1232.fields]
+
+[struct.AttachmentRaw364]
+size = 364
+read_order = []
+[struct.AttachmentRaw364.fields]
+
+[struct.AttachmentRaw8]
+size = 8
+read_order = []
+[struct.AttachmentRaw8.fields]
+
+[struct.AttachmentRaw124]
+size = 124
+read_order = []
+[struct.AttachmentRaw124.fields]
+
+[struct.AttachmentRaw24]
+size = 24
+read_order = []
+[struct.AttachmentRaw24.fields]
+
+[struct.AttachmentRaw160]
+size = 160
+read_order = []
+[struct.AttachmentRaw160.fields]
+
+[struct.AttachmentRaw168]
+size = 168
+read_order = []
+[struct.AttachmentRaw168.fields]
+
+[struct.AttachmentRaw64]
+size = 64
+read_order = []
+[struct.AttachmentRaw64.fields]
+
+[struct.AttachmentRaw872]
+size = 872
+read_order = []
+[struct.AttachmentRaw872.fields]
+
+[struct.AttachmentRaw284]
+size = 284
+read_order = []
+[struct.AttachmentRaw284.fields]
+
+[struct.AttachmentRaw148]
+size = 148
+read_order = []
+[struct.AttachmentRaw148.fields]
+
+[struct.AttachmentRaw84]
+size = 84
+read_order = []
+[struct.AttachmentRaw84.fields]
+
+[struct.AttachmentRaw28]
+size = 28
+read_order = []
+[struct.AttachmentRaw28.fields]
+
+[struct.AttachmentRaw552]
+size = 552
+read_order = []
+[struct.AttachmentRaw552.fields]
+
+[struct.AttachmentRaw40]
+size = 40
+read_order = []
+[struct.AttachmentRaw40.fields]
+
+[struct.AttachmentRaw476]
+size = 476
+read_order = []
+[struct.AttachmentRaw476.fields]
+
+[struct.AttachmentRaw212]
+size = 212
+read_order = []
+[struct.AttachmentRaw212.fields]
+
+[struct.AttachmentRaw392]
+size = 392
+read_order = []
+[struct.AttachmentRaw392.fields]
+
+[struct.AttachmentRaw1076]
+size = 1076
+read_order = []
+[struct.AttachmentRaw1076.fields]
+
+[struct.AttachmentRaw2]
+size = 2
+read_order = []
+[struct.AttachmentRaw2.fields]
+
+[struct.AttachmentRaw60]
+size = 60
+read_order = []
+[struct.AttachmentRaw60.fields]
+
+[struct.AttachmentRaw188]
+size = 188
+read_order = []
+[struct.AttachmentRaw188.fields]
+
+[struct.AttachmentRaw56]
+size = 56
+read_order = []
+[struct.AttachmentRaw56.fields]
+
+[struct.AttachmentRaw336]
+size = 336
+read_order = []
+[struct.AttachmentRaw336.fields]
+
+[struct.AttachmentRaw180]
+size = 180
+read_order = []
+[struct.AttachmentRaw180.fields]
+
+[struct.AttachmentRaw200]
+size = 200
+read_order = []
+[struct.AttachmentRaw200.fields]
+
+[struct.AttachmentRaw176]
+size = 176
+read_order = []
+[struct.AttachmentRaw176.fields]
+
+[struct.AttachmentRaw128]
+size = 128
+read_order = []
+[struct.AttachmentRaw128.fields]
+
+[struct.AttachmentRaw76]
+size = 76
+read_order = []
+[struct.AttachmentRaw76.fields]
+
+[struct.AttachmentRaw1524]
+size = 1524
+read_order = []
+[struct.AttachmentRaw1524.fields]
+
+[struct.AttachmentRaw112]
+size = 112
+read_order = []
+[struct.AttachmentRaw112.fields]
+
+[struct.AttachmentRaw1132]
+size = 1132
+read_order = []
+[struct.AttachmentRaw1132.fields]
+
+[struct.AttachmentRaw240]
+size = 240
+read_order = []
+[struct.AttachmentRaw240.fields]
+
+[struct.AttachmentRaw816]
+size = 816
+read_order = []
+[struct.AttachmentRaw816.fields]
+
+[struct.AttachmentRaw216]
+size = 216
+read_order = []
+[struct.AttachmentRaw216.fields]
+
+[struct.AttachmentRaw528]
+size = 528
+read_order = []
+[struct.AttachmentRaw528.fields]
+
+[struct.AttachmentRaw288]
+size = 288
+read_order = []
+[struct.AttachmentRaw288.fields]
+
+[struct.AttachmentRaw44]
+size = 44
+read_order = []
+[struct.AttachmentRaw44.fields]
+
+[struct.AttachmentRaw320]
+size = 320
+read_order = []
+[struct.AttachmentRaw320.fields]
+
+[struct.AttachmentRaw72]
+size = 72
+read_order = []
+[struct.AttachmentRaw72.fields]
+
+[struct.AttachmentLegacyUnion]
+size = 16
+read_order = ["payload"]
+[struct.AttachmentLegacyUnion.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+
+[struct.AttachmentLegacyUnion.fields.payload]
+at = 8
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1de1e90
+selector = "tag"
+probe_slot = true
+alternatives = [
+    { values = [0x00, 0x09, 0x2e, 0x33, 0x39, 0x3e, 0x55, 0x61, 0x62, 0x76, 0x8d, 0xa1], record = "AttachmentRaw12", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x01, 0x02, 0x0a, 0x0c, 0x0d, 0x17, 0x18, 0x26, 0x44, 0x5f, 0x8b, 0x98, 0x99, 0x9c, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff], record = "AttachmentRaw1", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x03, 0x10, 0x23, 0x2b, 0x2c, 0x30, 0x31, 0x36, 0x37, 0x53, 0x96, 0x9e, 0xa5, 0xba], record = "AttachmentRaw16", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x04, record = "AttachmentBody1ddd4a0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x05, record = "AttachmentBody1dde1b0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x06, 0x24, 0x25, 0x40, 0x41], record = "AttachmentRaw4", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x07, record = "AttachmentBody1dda890", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x08, record = "AttachmentBody1dddb20", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x0b, record = "AttachmentRaw312", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x0e, record = "AttachmentRaw68", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x0f, 0x29, 0x2a, 0x5c, 0x5e, 0x60, 0x68, 0x72, 0x8e, 0x8f, 0xa9], record = "AttachmentRaw20", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x11, 0x1e], record = "AttachmentRaw6", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x12, record = "AttachmentBody1ddbc30", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x13, 0x15, 0x3c, 0x3d, 0x48, 0x4a, 0x50, 0x67, 0x9b, 0xb9, 0xc9], record = "AttachmentRaw32", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x14, record = "AttachmentBody1ddca00", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x16, 0x91, 0xa7], record = "AttachmentRaw36", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x19, record = "AttachmentBody1de06e0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x1a, record = "AttachmentBody1de0db0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x1b, 0x2f, 0x35, 0x63, 0x69, 0x6b, 0x6d, 0x6f], record = "AttachmentRaw52", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x1c, record = "AttachmentRaw1232", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x1d, record = "AttachmentRaw364", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x1f, 0x22, 0x3f, 0x71, 0x75, 0x90, 0xae, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8], record = "AttachmentRaw8", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x20, 0xab], record = "AttachmentRaw124", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x21, 0x45, 0x46, 0x97, 0xa4, 0xad], record = "AttachmentRaw24", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x27, 0x28, 0xa3], record = "AttachmentRaw160", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x2d, record = "AttachmentRaw168", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x32, 0x38], record = "AttachmentRaw64", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x34, record = "AttachmentBody1dd9bb0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x3a, record = "AttachmentRaw872", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x3b, record = "AttachmentRaw284", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x42, 0x43], record = "AttachmentBody1de39a0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x47, record = "AttachmentRaw148", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x49, 0x4b], record = "AttachmentRaw84", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x4c, 0x4d], record = "AttachmentRaw28", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x4e, record = "AttachmentRaw552", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x4f, 0x52, 0x54, 0x9a, 0xac], record = "AttachmentRaw40", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x51, record = "AttachmentRaw476", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x56, record = "AttachmentBody1dd9180", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x57, record = "AttachmentBody1de0b10", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x58, record = "AttachmentBody1de12f0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x59, record = "AttachmentBody1ddfe00", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x5a, record = "AttachmentRaw212", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x5b, record = "AttachmentBody1ddf310", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x5d, record = "AttachmentBody1ddb450", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x64, record = "AttachmentRaw392", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x65, record = "AttachmentRaw1076", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x66, 0x9d], record = "AttachmentRaw2", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x6a, 0x6c, 0x6e, 0x70], record = "AttachmentRaw60", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x73, record = "AttachmentRaw188", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x74, record = "AttachmentBody1de3a70", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x77, record = "AttachmentBody1de3bf0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89], record = "AttachmentBody1de3ca0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x8a, record = "AttachmentBody1ddc0f0", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x8c, record = "AttachmentRaw56", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x92, record = "AttachmentRaw336", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x93, record = "AttachmentRaw180", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0x94, 0xb2], record = "AttachmentRaw200", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x95, record = "AttachmentRaw176", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0x9f, record = "AttachmentRaw128", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xa0, record = "AttachmentRaw76", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xa2, record = "AttachmentBody1de4010", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xa6, record = "AttachmentRaw1524", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xa8, record = "AttachmentRaw112", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xaa, record = "AttachmentRaw1132", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0xaf, 0xb0], record = "AttachmentRaw240", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xb1, record = "AttachmentRaw816", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { values = [0xb3, 0xb4], record = "AttachmentRaw216", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xb5, record = "AttachmentRaw528", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xb6, record = "AttachmentRaw288", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xb7, record = "AttachmentRaw44", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xb8, record = "AttachmentRaw320", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+    { value = 0xca, record = "AttachmentRaw72", rva = 0x1de1e90, gated = false, extent_before_reference = false },
+]
+
+[struct.AttachmentRaw88]
+size = 88
+read_order = []
+[struct.AttachmentRaw88.fields]
+
+[struct.AttachmentRaw888]
+size = 888
+read_order = []
+[struct.AttachmentRaw888.fields]
+
+[struct.AttachmentRaw1208]
+size = 1208
+read_order = []
+[struct.AttachmentRaw1208.fields]
+
+[struct.AttachmentRaw1652]
+size = 1652
+read_order = []
+[struct.AttachmentRaw1652.fields]
+
+[struct.AttachmentRaw1548]
+size = 1548
+read_order = []
+[struct.AttachmentRaw1548.fields]
+
+[struct.AttachmentCompactUnion]
+size = 16
+read_order = ["payload"]
+[struct.AttachmentCompactUnion.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+
+[struct.AttachmentCompactUnion.fields.payload]
+at = 8
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1e4a860
+selector = "tag"
+probe_slot = true
+alternatives = [
+    { values = [0x00, 0x23, 0x47, 0x48, 0x9a, 0xa7, 0xb0], record = "AttachmentRaw24", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x01, 0x02, 0x0a, 0x0c, 0x0d, 0x17, 0x18, 0x28, 0x46, 0x61, 0x8e, 0x9b, 0x9c, 0x9f, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff], record = "AttachmentRaw1", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x03, 0x10, 0x25, 0x2d, 0x2e, 0x32, 0x33, 0x38, 0x39, 0x55, 0x99, 0xa1, 0xa8, 0xbd], record = "AttachmentRaw16", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x04, record = "AttachmentBody1ddd4a0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x05, record = "AttachmentBody1dde1b0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x06, 0x26, 0x27, 0x42, 0x43], record = "AttachmentRaw4", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x07, record = "AttachmentBody1dda890", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x08, record = "AttachmentBody1dddb20", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x09, 0x21, 0x22, 0x30, 0x35, 0x3b, 0x40, 0x57, 0x63, 0x64, 0x6a, 0x79, 0x90, 0xa4], record = "AttachmentRaw12", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x0b, record = "AttachmentRaw312", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x0e, 0xa3], record = "AttachmentRaw76", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x0f, 0x2b, 0x2c, 0x5e, 0x60, 0x62, 0x6b, 0x75, 0x91, 0x92, 0xac], record = "AttachmentRaw20", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x11, 0x1e], record = "AttachmentRaw6", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x12, record = "AttachmentBody1ddbc30", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x13, 0x15, 0x3e, 0x3f, 0x4a, 0x4c, 0x52, 0x69, 0x9e, 0xbc, 0xcc], record = "AttachmentRaw32", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x14, record = "AttachmentMaterialInputs", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x16, 0x94, 0xaa], record = "AttachmentRaw36", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x19, record = "AttachmentBody1de06e0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1a, record = "AttachmentBody1de0db0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x1b, 0x31, 0x37, 0x65, 0x6c, 0x6e, 0x70, 0x72], record = "AttachmentRaw52", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1c, record = "AttachmentRaw1232", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1d, record = "AttachmentRaw364", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x1f, 0x24, 0x41, 0x74, 0x78, 0x93, 0xb1, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb], record = "AttachmentRaw8", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x20, 0xae], record = "AttachmentRaw124", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x29, 0x2a, 0xa6], record = "AttachmentRaw160", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x2f, record = "AttachmentRaw168", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x34, 0x3a], record = "AttachmentRaw64", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x36, record = "AttachmentBody1dd9bb0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x3c, record = "AttachmentRaw888", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x3d, record = "AttachmentRaw284", rva = 0x1e4a860, gated = false, extent_before_reference = false, choices = [{ wire = "attachment_root1776", record = "AttachmentRaw288" }] },
+    { values = [0x44, 0x45], record = "AttachmentBody1de39a0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x49, record = "AttachmentRaw148", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x4b, 0x4d], record = "AttachmentRaw84", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x4e, 0x4f], record = "AttachmentRaw28", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x50, record = "AttachmentRaw552", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x51, 0x54, 0x56, 0x9d, 0xaf], record = "AttachmentRaw40", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x53, record = "AttachmentRaw476", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x58, record = "AttachmentBody1dd9180", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x59, record = "AttachmentBody1de0b10", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5a, record = "AttachmentImageMaterialInputs", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5b, record = "AttachmentBody1ddfe00", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5c, record = "AttachmentRaw212", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5d, record = "AttachmentBody1ddf310", rva = 0x1e4a860, gated = false, extent_before_reference = false, choices = [{ wire = "attachment_root1776", record = "AttachmentBody1ddf310Expanded" }] },
+    { value = 0x5f, record = "AttachmentBody1ddb450", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x66, record = "AttachmentRaw392", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x67, record = "AttachmentRaw1076", rva = 0x1e4a860, gated = false, extent_before_reference = false, choices = [{ wire = "attachment_root1776", record = "AttachmentRaw1208" }] },
+    { values = [0x68, 0xa0], record = "AttachmentRaw2", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x6d, 0x6f, 0x71, 0x73], record = "AttachmentRaw60", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x76, record = "AttachmentRaw188", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x77, record = "AttachmentBody1de3a70", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x7a, record = "AttachmentBody1de3bf0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c], record = "AttachmentBody1de3ca0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x8d, record = "AttachmentBody1ddc0f0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x8f, record = "AttachmentRaw56", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x95, record = "AttachmentRaw336", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x96, record = "AttachmentRaw180", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x97, 0xb5], record = "AttachmentRaw200", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x98, record = "AttachmentRaw176", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xa2, record = "AttachmentRaw128", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xa5, record = "AttachmentBody1de4010", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xa9, record = "AttachmentRaw1524", rva = 0x1e4a860, gated = false, extent_before_reference = false, choices = [{ wire = "attachment_root1776", record = "AttachmentRaw1652" }] },
+    { value = 0xab, record = "AttachmentRaw112", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xad, record = "AttachmentRaw1548", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0xb2, 0xb3], record = "AttachmentRaw240", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xb4, record = "AttachmentRaw816", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0xb6, 0xb7], record = "AttachmentRaw216", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xb8, record = "AttachmentRaw528", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xb9, record = "AttachmentRaw288", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xba, record = "AttachmentRaw44", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xbb, record = "AttachmentRaw320", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xcd, record = "AttachmentRaw88", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+]
+
+[struct.AttachmentRaw3668]
+size = 3668
+read_order = []
+[struct.AttachmentRaw3668.fields]
+
+[struct.AttachmentRaw908]
+size = 908
+read_order = []
+[struct.AttachmentRaw908.fields]
+
+[struct.AttachmentRaw1716]
+size = 1716
+read_order = []
+[struct.AttachmentRaw1716.fields]
+
+[struct.AttachmentRaw1600]
+size = 1600
+read_order = []
+[struct.AttachmentRaw1600.fields]
+
+[struct.AttachmentRaw164]
+size = 164
+read_order = []
+[struct.AttachmentRaw164.fields]
+
+[struct.Attachment1784Union]
+size = 16
+read_order = ["payload"]
+[struct.Attachment1784Union.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+
+[struct.Attachment1784Union.fields.payload]
+at = 8
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1e4a860
+selector = "tag"
+probe_slot = true
+alternatives = [
+    { values = [0x00, 0x24, 0x48, 0x49, 0x9b, 0xa8, 0xb1], record = "AttachmentRaw24", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x01, 0x02, 0x0a, 0x0c, 0x0e, 0x18, 0x19, 0x29, 0x47, 0x62, 0x8f, 0x9c, 0x9d, 0xa0, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff], record = "AttachmentRaw1", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x03, 0x11, 0x26, 0x2e, 0x2f, 0x33, 0x34, 0x39, 0x3a, 0x56, 0x9a, 0xa2, 0xa9, 0xbe], record = "AttachmentRaw16", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x04, record = "AttachmentBody1ddd4a0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x05, record = "AttachmentBody1dde1b0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x06, 0x27, 0x28, 0x43, 0x44], record = "AttachmentRaw4", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x07, record = "AttachmentBody1dda890", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x08, record = "AttachmentBody1dddb20", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x09, 0x22, 0x23, 0x31, 0x36, 0x3c, 0x41, 0x58, 0x64, 0x65, 0x6b, 0x7a, 0x91, 0xa5], record = "AttachmentRaw12", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x0b, record = "AttachmentRaw312", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x0d, record = "AttachmentRaw72", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { values = [0x0f, 0xa4], record = "AttachmentRaw76", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x10, 0x2c, 0x2d, 0x5f, 0x61, 0x63, 0x6c, 0x76, 0x92, 0x93, 0xad], record = "AttachmentRaw20", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x12, 0x1f], record = "AttachmentRaw6", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x13, record = "AttachmentBody1ddbc30", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x14, 0x16, 0x3f, 0x40, 0x4b, 0x4d, 0x53, 0x6a, 0x9f, 0xbd, 0xcd], record = "AttachmentRaw32", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x15, record = "AttachmentMaterialInputs", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x17, 0x95, 0xab], record = "AttachmentRaw36", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1a, record = "AttachmentBody1de06e0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1b, record = "AttachmentBody1de0db0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x1c, 0x32, 0x38, 0x66, 0x6d, 0x6f, 0x71, 0x73], record = "AttachmentRaw52", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1d, record = "AttachmentRaw1232", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x1e, record = "AttachmentRaw364", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x20, 0x25, 0x42, 0x75, 0x79, 0x94, 0xb2, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca, 0xcb, 0xcc], record = "AttachmentRaw8", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x21, record = "AttachmentRaw124", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x2a, 0x2b, 0xa7], record = "AttachmentRaw160", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x30, record = "AttachmentRaw168", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x35, 0x3b], record = "AttachmentRaw64", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x37, record = "AttachmentRaw3668", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { value = 0x3d, record = "AttachmentRaw908", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { value = 0x3e, record = "AttachmentRaw288", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { values = [0x45, 0x46], record = "AttachmentBody1de39a0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x4a, record = "AttachmentRaw148", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x4c, 0x4e], record = "AttachmentRaw84", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x4f, 0x50], record = "AttachmentRaw28", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x51, record = "AttachmentRaw552", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x52, 0x55, 0x57, 0x9e, 0xb0], record = "AttachmentRaw40", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x54, record = "AttachmentRaw476", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x59, record = "AttachmentBody1dd9180", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5a, record = "AttachmentBody1de0b10", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5b, record = "AttachmentImageMaterialInputs", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5c, record = "AttachmentBody1ddfe00", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5d, record = "AttachmentRaw212", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x5e, record = "AttachmentBody1ddf310Expanded", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x60, record = "AttachmentBody1ddb450", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x67, record = "AttachmentRaw392", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x68, record = "AttachmentRaw1208", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { values = [0x69, 0xa1], record = "AttachmentRaw2", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x6e, 0x70, 0x72, 0x74], record = "AttachmentRaw60", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x77, record = "AttachmentRaw188", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x78, record = "AttachmentBody1de3a70", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x7b, record = "AttachmentBody1de3bf0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b, 0x8c, 0x8d], record = "AttachmentBody1de3ca0Expanded", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x8e, record = "AttachmentBody1ddc0f0", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x90, record = "AttachmentRaw56", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x96, record = "AttachmentRaw336", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x97, record = "AttachmentRaw180", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0x98, 0xb6], record = "AttachmentRaw200", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0x99, record = "AttachmentRaw176", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xa3, record = "AttachmentRaw128", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xa6, record = "AttachmentBody1de4010", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xaa, record = "AttachmentRaw1716", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { value = 0xac, record = "AttachmentRaw112", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xae, record = "AttachmentRaw1600", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { value = 0xaf, record = "AttachmentRaw164", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { values = [0xb3, 0xb4], record = "AttachmentRaw240", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xb5, record = "AttachmentRaw816", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { values = [0xb7, 0xb8], record = "AttachmentRaw240", rva = 0x1c86f60, gated = false, extent_before_reference = false },
+    { value = 0xb9, record = "AttachmentRaw528", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xba, record = "AttachmentRaw288", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xbb, record = "AttachmentRaw44", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xbc, record = "AttachmentRaw320", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+    { value = 0xce, record = "AttachmentRaw88", rva = 0x1e4a860, gated = false, extent_before_reference = false },
+]
+
+[struct.AttachmentSpScalarUnion]
+size = 16
+read_order = ["payload"]
+[struct.AttachmentSpScalarUnion.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+
+[struct.AttachmentSpScalarUnion.fields.payload]
+at = 8
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1e4a860
+selector = "tag"
+probe_slot = true
+unknown = { through = 255, at_selector_field = true, rva = 0x1d77ec0, format_selector_hex = true, message = "message.attachments.inline_scalar_tag_reader_unavailable" }
+alternatives = [
+    { values = [0x00, 0x22, 0x46, 0x47, 0x99, 0xa6, 0xaf], record = "AttachmentRaw24", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x01, 0x02, 0x0a, 0x0c, 0x0d, 0x17, 0x18, 0x27, 0x45, 0x60, 0x8d, 0x9a, 0x9b, 0x9e, 0xcd, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0, 0xe1, 0xe2, 0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff], record = "AttachmentRaw1", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x03, 0x10, 0x24, 0x2c, 0x2d, 0x31, 0x32, 0x37, 0x38, 0x54, 0x98, 0xa0, 0xa7, 0xbc], record = "AttachmentRaw16", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x04, record = "AttachmentBody1ddd4a0", rva = 0x1d7859a, gated = false, extent_before_reference = false },
+    { values = [0x06, 0x25, 0x26, 0x41, 0x42], record = "AttachmentRaw4", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x07, record = "AttachmentBody1dda890", rva = 0x1d786a4, gated = false, extent_before_reference = false },
+    { values = [0x09, 0x21, 0x2f, 0x34, 0x3a, 0x3f, 0x56, 0x62, 0x63, 0x69, 0x78, 0x8f, 0xa3], record = "AttachmentRaw12", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x0b, record = "AttachmentRaw312", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x0e, 0xa2], record = "AttachmentRaw76", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x0f, 0x2a, 0x2b, 0x5d, 0x5f, 0x61, 0x6a, 0x74, 0x90, 0x91, 0xab], record = "AttachmentRaw20", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x11, 0x1e], record = "AttachmentRaw6", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x13, 0x15, 0x3d, 0x3e, 0x49, 0x4b, 0x51, 0x68, 0x9d, 0xbb, 0xcb], record = "AttachmentRaw32", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x14, record = "AttachmentSpMaterialInputs", rva = 0x1d787b2, gated = false, extent_before_reference = false },
+    { values = [0x16, 0x93, 0xa9], record = "AttachmentRaw36", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x1b, 0x30, 0x36, 0x64, 0x6b, 0x6d, 0x6f, 0x71], record = "AttachmentRaw52", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x1c, record = "AttachmentRaw1232", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x1d, record = "AttachmentRaw364", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x1f, 0x23, 0x40, 0x73, 0x77, 0x92, 0xb0, 0xbd, 0xbe, 0xbf, 0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7, 0xc8, 0xc9, 0xca], record = "AttachmentRaw8", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x20, 0xad], record = "AttachmentRaw124", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x28, 0x29, 0xa5], record = "AttachmentRaw160", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x2e, record = "AttachmentRaw168", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x33, 0x39], record = "AttachmentRaw64", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x3b, record = "AttachmentRaw888", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x3c, record = "AttachmentRaw284", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x48, record = "AttachmentRaw148", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x4a, 0x4c], record = "AttachmentRaw84", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x4d, 0x4e], record = "AttachmentRaw28", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x4f, record = "AttachmentRaw552", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x50, 0x53, 0x55, 0x9c, 0xae], record = "AttachmentRaw40", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x52, record = "AttachmentRaw476", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x57, record = "AttachmentBody1dd9180", rva = 0x1d78ef8, gated = false, extent_before_reference = false },
+    { value = 0x58, record = "AttachmentBody1de0b10", rva = 0x1d78334, gated = false, extent_before_reference = false },
+    { value = 0x5b, record = "AttachmentRaw212", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x65, record = "AttachmentRaw392", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x66, record = "AttachmentRaw1076", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x67, 0x9f], record = "AttachmentRaw2", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x6c, 0x6e, 0x70, 0x72], record = "AttachmentRaw60", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x75, record = "AttachmentRaw188", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x8b], record = "AttachmentBody1de3ca0", rva = 0x1d78933, gated = false, extent_before_reference = false },
+    { value = 0x8e, record = "AttachmentRaw56", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x94, record = "AttachmentRaw336", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x95, record = "AttachmentRaw180", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0x96, 0xb4], record = "AttachmentRaw200", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0x97, record = "AttachmentRaw176", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xa1, record = "AttachmentRaw128", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xa4, record = "AttachmentBody1de4010", rva = 0x1d793bc, gated = false, extent_before_reference = false },
+    { value = 0xa8, record = "AttachmentRaw1524", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xaa, record = "AttachmentRaw112", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xac, record = "AttachmentRaw1548", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0xb1, 0xb2], record = "AttachmentRaw240", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xb3, record = "AttachmentRaw816", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { values = [0xb5, 0xb6], record = "AttachmentRaw216", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xb7, record = "AttachmentRaw528", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xb8, record = "AttachmentRaw288", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xb9, record = "AttachmentRaw44", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xba, record = "AttachmentRaw320", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+    { value = 0xcc, record = "AttachmentRaw88", rva = 0x1d77ec0, gated = false, extent_before_reference = false },
+]
+
+[struct.AttachmentOverrideArray]
+size = 16
+read_order = ["rows_00"]
+[struct.AttachmentOverrideArray.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de4a00, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "BlueprintOverrideSlotLegacy" }
+
+[struct.AttachmentLegacyTextPair]
+size = 16
+read_order = ["text_00", "text_08"]
+[struct.AttachmentLegacyTextPair.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de66b0 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de66b0 }
+
+[struct.AttachmentLegacyScalarArray]
+size = 64
+read_order = ["rows_00", "rows_08", "rows_10"]
+[struct.AttachmentLegacyScalarArray.fields]
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f024e0, alignment = 1, gated = true, count = "count_34", count_width = 4, stride = 4 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f024e0, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4 }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f024e0, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4 }
+
+[struct.AttachmentLegacyIndices]
+size = 16
+read_order = ["rows_08"]
+[struct.AttachmentLegacyIndices.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de61d0, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 8 }
+
+[struct.AttachmentLegacyPairArray]
+size = 24
+read_order = ["attachments", "indices"]
+[struct.AttachmentLegacyPairArray.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+attachments = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de60a0, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "WeaponLegacyAttachmentSlot" }
+indices = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de5f90, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "AttachmentLegacyIndices" }
+
+[struct.AttachmentLegacyPairRow]
+size = 24
+read_order = ["asset_08", "asset_10"]
+[struct.AttachmentLegacyPairRow.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+
+[struct.AttachmentLegacyTypedRow]
+size = 304
+read_order = ["script_10", "script_14", "asset_00", "asset_08"]
+[struct.AttachmentLegacyTypedRow.fields]
+script_10 = { at = 0x10, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_14 = { at = 0x14, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1dce540 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.AttachmentLegacyAsset98Slot]
+size = 8
+read_order = ["asset_00"]
+[struct.AttachmentLegacyAsset98Slot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1de5980 }
+
+[struct.Attachment]
+size = 2544
+child_stream = 15
+read_order = ["text_248", "script_668", "script_66c", "body_30", "asset_240", "asset_100", "asset_108", "asset_110", "rows_278", "rows_280", "rows_288", "script_290", "script_294", "script_298", "script_29c", "script_2a0", "script_2a4", "script_2a8", "script_2ac", "script_2b0", "script_2b4", "script_2b8", "script_2bc", "script_2c0", "script_2c4", "script_2c8", "script_2cc", "script_2d0", "script_2d4", "script_2d8", "script_2dc", "ref_2e0", "rows_2e8", "rows_2f0", "rows_2f8", "script_680", "script_684", "script_688", "rows_690", "asset_250", "asset_258", "rows_300", "rows_308", "ref_620", "default_override", "asset_630", "asset_638", "asset_640", "asset_648", "asset_650", "asset_310", "asset_318", "ref_328", "body_338", "body_378", "body_3c0", "body_400", "body_448", "body_488", "body_4d0", "body_510", "ref_550", "asset_558", "text_560", "text_568", "text_570", "text_578", "asset_580", "asset_588", "rows_590", "asset_618", "asset_658", "rows_8f8", "rows_918"]
+[struct.Attachment.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_248 = { at = 0x248, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efa450 }
+script_668 = { at = 0x668, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_66c = { at = 0x66c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+body_30 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "AttachmentOverrideArray", rva = 0x1efa450 }
+asset_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1de6910 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1de6b70 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1de6b70 }
+count_89f = { at = 0x89f, width = 1, encoding = "u8 LE" }
+rows_278 = { at = 0x278, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_89f", count_width = 1, element = "WeaponScriptWord" }
+count_8a0 = { at = 0x8a0, width = 1, encoding = "u8 LE" }
+rows_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8a0", count_width = 1, element = "WeaponScriptWord" }
+count_8a1 = { at = 0x8a1, width = 1, encoding = "u8 LE" }
+rows_288 = { at = 0x288, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8a1", count_width = 1, element = "WeaponScriptWord" }
+script_290 = { at = 0x290, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_294 = { at = 0x294, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_298 = { at = 0x298, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_29c = { at = 0x29c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a0 = { at = 0x2a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a4 = { at = 0x2a4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a8 = { at = 0x2a8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2ac = { at = 0x2ac, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b0 = { at = 0x2b0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b4 = { at = 0x2b4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b8 = { at = 0x2b8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2bc = { at = 0x2bc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2c0 = { at = 0x2c0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2c4 = { at = 0x2c4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2c8 = { at = 0x2c8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2cc = { at = 0x2cc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2d0 = { at = 0x2d0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2d4 = { at = 0x2d4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2d8 = { at = 0x2d8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2dc = { at = 0x2dc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+ref_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 20, element = "AttachmentLegacyTextPair", alignment = 1, gated = true, rva = 0x1efa450 }
+count_8a4 = { at = 0x8a4, width = 1, encoding = "u8 LE" }
+rows_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8a4", count_width = 1, stride = 8 }
+count_8a5 = { at = 0x8a5, width = 1, encoding = "u8 LE" }
+rows_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8a5", count_width = 1, stride = 8 }
+count_8a6 = { at = 0x8a6, width = 1, encoding = "u8 LE" }
+rows_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8a6", count_width = 1, stride = 8 }
+script_680 = { at = 0x680, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_684 = { at = 0x684, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_688 = { at = 0x688, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_698 = { at = 0x698, width = 1, encoding = "u8 LE" }
+rows_690 = { at = 0x690, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_698", count_width = 1, element = "AttachmentLegacyPairRow" }
+asset_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+count_898 = { at = 0x898, width = 2, encoding = "u16 LE" }
+rows_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_898", count_width = 2, element = "AttachmentLegacyAsset98Slot" }
+count_89a = { at = 0x89a, width = 2, encoding = "u16 LE" }
+rows_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_89a", count_width = 2, element = "AttachmentLegacyAsset98Slot" }
+ref_620 = { at = 0x620, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentLegacyPairArray", alignment = 1, gated = false, rva = 0x1efa450 }
+asset_630 = { at = 0x630, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_638 = { at = 0x638, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_640 = { at = 0x640, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_648 = { at = 0x648, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_650 = { at = 0x650, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1dc8ce0 }
+asset_318 = { at = 0x318, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1dc8ce0 }
+ref_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "WeaponScriptRow", alignment = 1, gated = true, rva = 0x1efa450 }
+body_338 = { at = 0x338, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_378 = { at = 0x378, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_3c0 = { at = 0x3c0, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_400 = { at = 0x400, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_448 = { at = 0x448, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_488 = { at = 0x488, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_4d0 = { at = 0x4d0, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+body_510 = { at = 0x510, encoding = "embedded record", action = "embedded", record = "AttachmentLegacyScalarArray", rva = 0x1efa450 }
+ref_550 = { at = 0x550, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "AttachmentLegacyTypedRow", alignment = 1, gated = true, rva = 0x1efa450 }
+asset_558 = { at = 0x558, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1de5720 }
+text_560 = { at = 0x560, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efa450 }
+text_568 = { at = 0x568, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efa450 }
+text_570 = { at = 0x570, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efa450 }
+text_578 = { at = 0x578, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efa450 }
+asset_580 = { at = 0x580, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_588 = { at = 0x588, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+count_8da = { at = 0x8da, width = 1, encoding = "u8 LE" }
+rows_590 = { at = 0x590, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8da", count_width = 1, stride = 16 }
+asset_618 = { at = 0x618, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1dc3710 }
+asset_658 = { at = 0x658, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1de5be0 }
+count_8f6 = { at = 0x8f6, width = 1, encoding = "u8 LE" }
+rows_8f8 = { at = 0x8f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = true, count = "count_8f6", count_width = 1, stride = 8 }
+count_911 = { at = 0x911, width = 1, encoding = "u8 LE" }
+rows_918 = { at = 0x918, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efa450, alignment = 1, gated = false, count = "count_911", count_width = 1, element = "AttachmentLegacyUnion" }
+world_model = { at = 0x260, width = 8, encoding = "FastFile token" }
+secondary_model = { at = 0x268, width = 8, encoding = "FastFile token" }
+model_choice = { at = 0x270, width = 8, encoding = "FastFile token" }
+default_override = { at = 0x628, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+mount_tag = { at = 0x6a0, width = 8, encoding = "FastFile token" }
+secondary_mount_tag = { at = 0x6a8, width = 8, encoding = "FastFile token" }
+selection_flags = { at = 0x8eb, width = 1, encoding = "u8" }
+
+[struct.AttachmentTextPair]
+size = 16
+read_order = ["text_00", "text_08"]
+[struct.AttachmentTextPair.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4f2b0 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4f2b0 }
+
+[struct.AttachmentPairRow]
+size = 24
+read_order = ["asset_08", "asset_10"]
+[struct.AttachmentPairRow.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+
+[struct.AttachmentRawIndices]
+size = 16
+read_order = ["rows_08"]
+[struct.AttachmentRawIndices.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4edb0, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 8 }
+
+[struct.AttachmentPairArray]
+size = 24
+read_order = ["attachments", "indices"]
+[struct.AttachmentPairArray.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+attachments = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4ec70, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "WeaponAttachmentSlot" }
+indices = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4eb50, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "AttachmentRawIndices" }
+
+[struct.AttachmentScalarArray]
+size = 64
+read_order = ["values_0", "values_8", "values_16"]
+[struct.AttachmentScalarArray.fields]
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+values_0 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f7bc10, alignment = 1, gated = true, count = "count_34", count_width = 4, stride = 4 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+values_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f7bc10, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4 }
+values_16 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f7bc10, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4 }
+
+[struct.AttachmentScalarBlock]
+size = 544
+read_order = ["rows_8", "rows_48", "rows_90", "rows_d0", "rows_118", "rows_158", "rows_1a0", "rows_1e0"]
+[struct.AttachmentScalarBlock.fields]
+rows_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_48 = { at = 0x48, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_90 = { at = 0x90, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_d0 = { at = 0xd0, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_118 = { at = 0x118, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_158 = { at = 0x158, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_1a0 = { at = 0x1a0, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+rows_1e0 = { at = 0x1e0, encoding = "embedded record", action = "embedded", record = "AttachmentScalarArray", rva = 0x1f7bc10 }
+
+[struct.AttachmentScriptBlock]
+size = 1216
+read_order = ["rows"]
+[struct.AttachmentScriptBlock.fields]
+rows = { at = 0x0, encoding = "inline array", action = "inline_array", record = "WeaponScriptRow", fixed_count = 38, rva = 0x1f73860 }
+
+[struct.AttachmentTypedRow]
+size = 304
+read_order = ["script_10", "script_14", "asset_00", "asset_08"]
+[struct.AttachmentTypedRow.fields]
+script_10 = { at = 0x10, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_14 = { at = 0x14, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1e36960 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+
+[struct.AttachmentTypedRowExpanded]
+size = 312
+read_order = ["script_10", "script_14", "asset_00", "asset_08"]
+[struct.AttachmentTypedRowExpanded.fields]
+script_10 = { at = 0x10, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_14 = { at = 0x14, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1e36960 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+
+[struct.AttachmentTypedRow1784]
+size = 312
+read_order = ["asset_00", "asset_08"]
+[struct.AttachmentTypedRow1784.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 86, rva = 0x1e36960 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+
+[struct.AttachmentOverrideSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.AttachmentOverrideSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 158, rva = 0x1e4d770 }
+
+[struct.AttachmentAsset98Slot]
+size = 8
+read_order = ["asset_00"]
+[struct.AttachmentAsset98Slot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1e4e510 }
+
+[struct.AttachmentCompact]
+size = 2032
+child_stream = 15
+read_order = ["text_318", "script_5ec", "script_5f0", "rows_108", "asset_310", "asset_1d8", "asset_1e0", "asset_1e8", "rows_358", "rows_360", "rows_368", "script_370", "script_374", "script_378", "script_37c", "script_380", "script_384", "script_388", "script_38c", "script_390", "script_394", "script_398", "script_39c", "script_3a0", "script_3a4", "script_3a8", "script_3ac", "script_3b0", "script_3b4", "script_3b8", "script_3bc", "ref_3c0", "rows_3c8", "rows_3d0", "rows_3d8", "script_604", "script_608", "script_60c", "rows_578", "asset_320", "asset_328", "rows_3e0", "rows_3e8", "ref_4e0", "default_override", "asset_4f0", "asset_4f8", "asset_500", "asset_508", "asset_510", "asset_3f0", "asset_3f8", "ref_400", "ref_408", "ref_410", "asset_418", "text_420", "text_428", "text_430", "text_438", "asset_440", "asset_448", "rows_450", "asset_4d8", "asset_518", "rows_590", "rows_30"]
+[struct.AttachmentCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_318 = { at = 0x318, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f73860 }
+script_5ec = { at = 0x5ec, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_5f0 = { at = 0x5f0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_110 = { at = 0x110, width = 4, encoding = "u32 LE" }
+rows_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d570, alignment = 1, gated = true, count = "count_110", count_width = 4, element = "AttachmentOverrideSlot" }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_1d8 = { at = 0x1d8, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1e4f530 }
+asset_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+count_787 = { at = 0x787, width = 1, encoding = "u8 LE" }
+rows_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_787", count_width = 1, element = "WeaponScriptWord" }
+count_788 = { at = 0x788, width = 1, encoding = "u8 LE" }
+rows_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_788", count_width = 1, element = "WeaponScriptWord" }
+count_789 = { at = 0x789, width = 1, encoding = "u8 LE" }
+rows_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_789", count_width = 1, element = "WeaponScriptWord" }
+script_370 = { at = 0x370, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_374 = { at = 0x374, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_378 = { at = 0x378, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_37c = { at = 0x37c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_380 = { at = 0x380, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_384 = { at = 0x384, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_388 = { at = 0x388, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_38c = { at = 0x38c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_390 = { at = 0x390, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_394 = { at = 0x394, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_398 = { at = 0x398, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_39c = { at = 0x39c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a0 = { at = 0x3a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a4 = { at = 0x3a4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a8 = { at = 0x3a8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3ac = { at = 0x3ac, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b0 = { at = 0x3b0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b4 = { at = 0x3b4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b8 = { at = 0x3b8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3bc = { at = 0x3bc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+ref_3c0 = { at = 0x3c0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 20, element = "AttachmentTextPair", alignment = 1, gated = true, rva = 0x1e4f2b0 }
+count_78c = { at = 0x78c, width = 1, encoding = "u8 LE" }
+rows_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_78c", count_width = 1, stride = 8 }
+count_78d = { at = 0x78d, width = 1, encoding = "u8 LE" }
+rows_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_78d", count_width = 1, stride = 8 }
+count_78e = { at = 0x78e, width = 1, encoding = "u8 LE" }
+rows_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_78e", count_width = 1, stride = 8 }
+script_604 = { at = 0x604, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_608 = { at = 0x608, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_60c = { at = 0x60c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_7e4 = { at = 0x7e4, width = 1, encoding = "u8 LE" }
+rows_578 = { at = 0x578, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_7e4", count_width = 1, element = "AttachmentPairRow" }
+asset_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+asset_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+count_780 = { at = 0x780, width = 2, encoding = "u16 LE" }
+rows_3e0 = { at = 0x3e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_780", count_width = 2, element = "AttachmentAsset98Slot" }
+count_782 = { at = 0x782, width = 2, encoding = "u16 LE" }
+rows_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_782", count_width = 2, element = "AttachmentAsset98Slot" }
+ref_4e0 = { at = 0x4e0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentPairArray", alignment = 1, gated = false, rva = 0x1e4eb50 }
+asset_4f0 = { at = 0x4f0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_4f8 = { at = 0x4f8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_500 = { at = 0x500, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_508 = { at = 0x508, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_510 = { at = 0x510, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f0 = { at = 0x3f0, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+asset_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+ref_400 = { at = 0x400, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScriptBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+ref_408 = { at = 0x408, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScalarBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+ref_410 = { at = 0x410, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "AttachmentTypedRow", alignment = 1, gated = true, rva = 0x1f73860 }
+asset_418 = { at = 0x418, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1e4e2a0 }
+text_420 = { at = 0x420, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_428 = { at = 0x428, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_430 = { at = 0x430, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_438 = { at = 0x438, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+asset_440 = { at = 0x440, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_448 = { at = 0x448, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_7bf = { at = 0x7bf, width = 1, encoding = "u8 LE" }
+rows_450 = { at = 0x450, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_7bf", count_width = 1, stride = 16 }
+asset_4d8 = { at = 0x4d8, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1e2b270 }
+asset_518 = { at = 0x518, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1e4e780 }
+count_7d7 = { at = 0x7d7, width = 1, encoding = "u8 LE" }
+rows_590 = { at = 0x590, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_7d7", count_width = 1, stride = 8 }
+count_7e1 = { at = 0x7e1, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4a860, alignment = 1, gated = false, count = "count_7e1", count_width = 1, element = "AttachmentCompactUnion" }
+world_model = { at = 0x330, width = 8, encoding = "FastFile token" }
+secondary_model = { at = 0x338, width = 8, encoding = "FastFile token" }
+model_choice = { at = 0x340, width = 8, encoding = "FastFile token" }
+default_override = { at = 0x4e8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+mount_tag = { at = 0x580, width = 8, encoding = "FastFile token" }
+secondary_mount_tag = { at = 0x588, width = 8, encoding = "FastFile token" }
+
+[struct.Attachment1776]
+size = 1776
+child_stream = 15
+read_order = ["text_210", "script_4ec", "script_4f0", "rows_108", "asset_208", "asset_1a8", "asset_1b0", "asset_1b8", "rows_250", "rows_258", "rows_260", "script_268", "script_26c", "script_270", "script_274", "script_278", "script_27c", "script_280", "script_284", "script_288", "script_28c", "script_290", "script_294", "script_298", "script_29c", "script_2a0", "script_2a4", "script_2a8", "script_2ac", "script_2b0", "script_2b4", "ref_2b8", "rows_2c0", "rows_2c8", "rows_2d0", "script_504", "script_508", "script_50c", "rows_478", "asset_218", "asset_220", "rows_2d8", "rows_2e0", "ref_3d8", "default_override", "asset_3e8", "asset_3f0", "asset_3f8", "asset_400", "asset_408", "asset_2e8", "asset_2f0", "ref_2f8", "ref_300", "ref_308", "asset_310", "text_318", "text_320", "text_328", "text_330", "asset_338", "asset_340", "rows_348", "asset_3d0", "asset_410", "rows_490", "rows_30"]
+[struct.Attachment1776.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_210 = { at = 0x210, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f73860 }
+script_4ec = { at = 0x4ec, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4f0 = { at = 0x4f0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_110 = { at = 0x110, width = 4, encoding = "u32 LE" }
+rows_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d570, alignment = 1, gated = true, count = "count_110", count_width = 4, element = "AttachmentOverrideSlot" }
+asset_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1e4f530 }
+asset_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+count_68b = { at = 0x68b, width = 1, encoding = "u8 LE" }
+rows_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_68b", count_width = 1, element = "WeaponScriptWord" }
+count_68c = { at = 0x68c, width = 1, encoding = "u8 LE" }
+rows_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_68c", count_width = 1, element = "WeaponScriptWord" }
+count_68d = { at = 0x68d, width = 1, encoding = "u8 LE" }
+rows_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_68d", count_width = 1, element = "WeaponScriptWord" }
+script_268 = { at = 0x268, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_26c = { at = 0x26c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_270 = { at = 0x270, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_274 = { at = 0x274, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_278 = { at = 0x278, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_27c = { at = 0x27c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_280 = { at = 0x280, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_284 = { at = 0x284, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_288 = { at = 0x288, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_28c = { at = 0x28c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_290 = { at = 0x290, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_294 = { at = 0x294, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_298 = { at = 0x298, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_29c = { at = 0x29c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a0 = { at = 0x2a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a4 = { at = 0x2a4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a8 = { at = 0x2a8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2ac = { at = 0x2ac, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b0 = { at = 0x2b0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b4 = { at = 0x2b4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+ref_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 20, element = "AttachmentTextPair", alignment = 1, gated = true, rva = 0x1e4f2b0 }
+count_690 = { at = 0x690, width = 1, encoding = "u8 LE" }
+rows_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_690", count_width = 1, stride = 8 }
+count_691 = { at = 0x691, width = 1, encoding = "u8 LE" }
+rows_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_691", count_width = 1, stride = 8 }
+count_692 = { at = 0x692, width = 1, encoding = "u8 LE" }
+rows_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_692", count_width = 1, stride = 8 }
+script_504 = { at = 0x504, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_508 = { at = 0x508, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_50c = { at = 0x50c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_6e8 = { at = 0x6e8, width = 1, encoding = "u8 LE" }
+rows_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6e8", count_width = 1, element = "AttachmentPairRow" }
+asset_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+asset_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+count_684 = { at = 0x684, width = 2, encoding = "u16 LE" }
+rows_2d8 = { at = 0x2d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_684", count_width = 2, element = "AttachmentAsset98Slot" }
+count_686 = { at = 0x686, width = 2, encoding = "u16 LE" }
+rows_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_686", count_width = 2, element = "AttachmentAsset98Slot" }
+ref_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentPairArray", alignment = 1, gated = false, rva = 0x1e4eb50 }
+asset_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f0 = { at = 0x3f0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_400 = { at = 0x400, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_408 = { at = 0x408, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+asset_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+ref_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScriptBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+ref_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScalarBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+ref_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "AttachmentTypedRowExpanded", alignment = 1, gated = true, rva = 0x1f73860 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1e4e2a0 }
+text_318 = { at = 0x318, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_320 = { at = 0x320, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_328 = { at = 0x328, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_330 = { at = 0x330, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+asset_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_6c3 = { at = 0x6c3, width = 1, encoding = "u8 LE" }
+rows_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6c3", count_width = 1, stride = 16 }
+asset_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1e2b270 }
+asset_410 = { at = 0x410, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1e4e780 }
+count_6db = { at = 0x6db, width = 1, encoding = "u8 LE" }
+rows_490 = { at = 0x490, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6db", count_width = 1, stride = 8 }
+count_6e5 = { at = 0x6e5, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4a860, alignment = 1, gated = false, count = "count_6e5", count_width = 1, element = "AttachmentCompactUnion" }
+world_model = { at = 0x228, width = 8, encoding = "FastFile token" }
+secondary_model = { at = 0x230, width = 8, encoding = "FastFile token" }
+model_choice = { at = 0x238, width = 8, encoding = "FastFile token" }
+default_override = { at = 0x3e0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+mount_tag = { at = 0x480, width = 8, encoding = "FastFile token" }
+secondary_mount_tag = { at = 0x488, width = 8, encoding = "FastFile token" }
+dual_wield = { at = 0x6a5, width = 1, encoding = "u8" }
+
+[struct.Attachment1784]
+size = 1784
+child_stream = 15
+read_order = ["text_210", "script_4dc", "script_4e0", "rows_108", "asset_208", "asset_1a8", "asset_1b0", "asset_1b8", "rows_250", "rows_258", "rows_260", "script_268", "script_26c", "script_270", "script_274", "script_278", "script_27c", "script_280", "script_284", "script_288", "script_28c", "script_290", "script_294", "script_298", "script_29c", "script_2a0", "script_2a4", "script_2a8", "script_2ac", "script_2b0", "script_2b4", "ref_2b8", "rows_2c0", "rows_2c8", "rows_2d0", "script_4f4", "script_4f8", "script_4fc", "rows_468", "asset_218", "asset_220", "rows_2d8", "rows_2e0", "ref_3d8", "default_override", "asset_3e8", "asset_3f0", "asset_3f8", "asset_400", "asset_408", "asset_2e8", "asset_2f0", "ref_2f8", "ref_300", "ref_308", "asset_310", "text_318", "text_320", "text_328", "text_330", "asset_338", "asset_340", "rows_348", "asset_3d0", "asset_410", "rows_480", "rows_30"]
+[struct.Attachment1784.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_210 = { at = 0x210, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f73860 }
+script_4dc = { at = 0x4dc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4e0 = { at = 0x4e0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_110 = { at = 0x110, width = 4, encoding = "u32 LE" }
+rows_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d570, alignment = 1, gated = true, count = "count_110", count_width = 4, element = "AttachmentOverrideSlot" }
+asset_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1e4f530 }
+asset_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+count_68f = { at = 0x68f, width = 1, encoding = "u8 LE" }
+rows_250 = { at = 0x250, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_68f", count_width = 1, element = "WeaponScriptWord" }
+count_690 = { at = 0x690, width = 1, encoding = "u8 LE" }
+rows_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_690", count_width = 1, element = "WeaponScriptWord" }
+count_691 = { at = 0x691, width = 1, encoding = "u8 LE" }
+rows_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_691", count_width = 1, element = "WeaponScriptWord" }
+script_268 = { at = 0x268, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_26c = { at = 0x26c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_270 = { at = 0x270, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_274 = { at = 0x274, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_278 = { at = 0x278, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_27c = { at = 0x27c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_280 = { at = 0x280, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_284 = { at = 0x284, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_288 = { at = 0x288, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_28c = { at = 0x28c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_290 = { at = 0x290, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_294 = { at = 0x294, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_298 = { at = 0x298, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_29c = { at = 0x29c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a0 = { at = 0x2a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a4 = { at = 0x2a4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2a8 = { at = 0x2a8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2ac = { at = 0x2ac, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b0 = { at = 0x2b0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_2b4 = { at = 0x2b4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+ref_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 20, element = "AttachmentTextPair", alignment = 1, gated = true, rva = 0x1e4f2b0 }
+count_694 = { at = 0x694, width = 1, encoding = "u8 LE" }
+rows_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_694", count_width = 1, stride = 8 }
+count_695 = { at = 0x695, width = 1, encoding = "u8 LE" }
+rows_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_695", count_width = 1, stride = 8 }
+count_696 = { at = 0x696, width = 1, encoding = "u8 LE" }
+rows_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_696", count_width = 1, stride = 8 }
+script_4f4 = { at = 0x4f4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4f8 = { at = 0x4f8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4fc = { at = 0x4fc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_6ec = { at = 0x6ec, width = 1, encoding = "u8 LE" }
+rows_468 = { at = 0x468, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6ec", count_width = 1, element = "AttachmentPairRow" }
+asset_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+asset_220 = { at = 0x220, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+count_688 = { at = 0x688, width = 2, encoding = "u16 LE" }
+rows_2d8 = { at = 0x2d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_688", count_width = 2, element = "AttachmentAsset98Slot" }
+count_68a = { at = 0x68a, width = 2, encoding = "u16 LE" }
+rows_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_68a", count_width = 2, element = "AttachmentAsset98Slot" }
+ref_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentPairArray", alignment = 1, gated = false, rva = 0x1e4eb50 }
+asset_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f0 = { at = 0x3f0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_400 = { at = 0x400, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_408 = { at = 0x408, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_2e8 = { at = 0x2e8, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+asset_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+ref_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 1216, alignment = 1, gated = true, rva = 0x1f73860 }
+ref_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScalarBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+ref_308 = { at = 0x308, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "AttachmentTypedRow1784", alignment = 1, gated = true, rva = 0x1f73860 }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1e4e2a0 }
+text_318 = { at = 0x318, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_320 = { at = 0x320, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_328 = { at = 0x328, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_330 = { at = 0x330, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+asset_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_6c7 = { at = 0x6c7, width = 1, encoding = "u8 LE" }
+rows_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6c7", count_width = 1, stride = 16 }
+asset_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1e2b270 }
+asset_410 = { at = 0x410, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1e4e780 }
+count_6df = { at = 0x6df, width = 1, encoding = "u8 LE" }
+rows_480 = { at = 0x480, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_6df", count_width = 1, stride = 8 }
+count_6e9 = { at = 0x6e9, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4a860, alignment = 1, gated = false, count = "count_6e9", count_width = 1, element = "Attachment1784Union" }
+world_model = { at = 0x228, width = 8, encoding = "FastFile token" }
+secondary_model = { at = 0x230, width = 8, encoding = "FastFile token" }
+model_choice = { at = 0x238, width = 8, encoding = "FastFile token" }
+default_override = { at = 0x3e0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+mount_tag = { at = 0x470, width = 8, encoding = "FastFile token" }
+secondary_mount_tag = { at = 0x478, width = 8, encoding = "FastFile token" }
+
+[struct.AttachmentInlineScalar]
+size = 2552
+child_stream = 15
+read_order = ["text_318", "script_804", "script_808", "rows_108", "asset_310", "asset_1d8", "asset_1e0", "asset_1e8", "rows_358", "rows_360", "rows_368", "script_370", "script_374", "script_378", "script_37c", "script_380", "script_384", "script_388", "script_38c", "script_390", "script_394", "script_398", "script_39c", "script_3a0", "script_3a4", "script_3a8", "script_3ac", "script_3b0", "script_3b4", "script_3b8", "script_3bc", "ref_3c0", "rows_3c8", "rows_3d0", "rows_3d8", "script_81c", "script_820", "script_824", "rows_790", "asset_320", "asset_328", "rows_3e0", "rows_3e8", "ref_6f8", "default_override", "asset_708", "asset_710", "asset_718", "asset_720", "asset_728", "asset_3f0", "asset_3f8", "ref_400", "body_408", "ref_628", "asset_630", "text_638", "text_640", "text_648", "text_650", "asset_658", "asset_660", "rows_668", "asset_6f0", "asset_730", "rows_7a8", "rows_30"]
+[struct.AttachmentInlineScalar.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_318 = { at = 0x318, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f73860 }
+script_804 = { at = 0x804, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_808 = { at = 0x808, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_110 = { at = 0x110, width = 4, encoding = "u32 LE" }
+rows_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d570, alignment = 1, gated = true, count = "count_110", count_width = 4, element = "AttachmentOverrideSlot" }
+asset_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_1d8 = { at = 0x1d8, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1e4f530 }
+asset_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+count_993 = { at = 0x993, width = 1, encoding = "u8 LE" }
+rows_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_993", count_width = 1, element = "WeaponScriptWord" }
+count_994 = { at = 0x994, width = 1, encoding = "u8 LE" }
+rows_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_994", count_width = 1, element = "WeaponScriptWord" }
+count_995 = { at = 0x995, width = 1, encoding = "u8 LE" }
+rows_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_995", count_width = 1, element = "WeaponScriptWord" }
+script_370 = { at = 0x370, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_374 = { at = 0x374, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_378 = { at = 0x378, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_37c = { at = 0x37c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_380 = { at = 0x380, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_384 = { at = 0x384, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_388 = { at = 0x388, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_38c = { at = 0x38c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_390 = { at = 0x390, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_394 = { at = 0x394, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_398 = { at = 0x398, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_39c = { at = 0x39c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a0 = { at = 0x3a0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a4 = { at = 0x3a4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3a8 = { at = 0x3a8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3ac = { at = 0x3ac, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b0 = { at = 0x3b0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b4 = { at = 0x3b4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3b8 = { at = 0x3b8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_3bc = { at = 0x3bc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+ref_3c0 = { at = 0x3c0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 20, element = "AttachmentTextPair", alignment = 1, gated = true, rva = 0x1e4f2b0 }
+count_998 = { at = 0x998, width = 1, encoding = "u8 LE" }
+rows_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_998", count_width = 1, stride = 8 }
+count_999 = { at = 0x999, width = 1, encoding = "u8 LE" }
+rows_3d0 = { at = 0x3d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_999", count_width = 1, stride = 8 }
+count_99a = { at = 0x99a, width = 1, encoding = "u8 LE" }
+rows_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_99a", count_width = 1, stride = 8 }
+script_81c = { at = 0x81c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_820 = { at = 0x820, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_824 = { at = 0x824, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_9ef = { at = 0x9ef, width = 1, encoding = "u8 LE" }
+rows_790 = { at = 0x790, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_9ef", count_width = 1, element = "AttachmentPairRow" }
+asset_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+asset_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }
+count_98c = { at = 0x98c, width = 2, encoding = "u16 LE" }
+rows_3e0 = { at = 0x3e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_98c", count_width = 2, element = "AttachmentAsset98Slot" }
+count_98e = { at = 0x98e, width = 2, encoding = "u16 LE" }
+rows_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_98e", count_width = 2, element = "AttachmentAsset98Slot" }
+ref_6f8 = { at = 0x6f8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentPairArray", alignment = 1, gated = false, rva = 0x1e4eb50 }
+asset_708 = { at = 0x708, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_710 = { at = 0x710, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_718 = { at = 0x718, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_720 = { at = 0x720, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_728 = { at = 0x728, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+asset_3f0 = { at = 0x3f0, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+asset_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "asset", kind = 124, rva = 0x1e30d20 }
+ref_400 = { at = 0x400, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "AttachmentScriptBlock", alignment = 1, gated = true, rva = 0x1f73860 }
+body_408 = { at = 0x408, encoding = "embedded record", action = "embedded", record = "AttachmentScalarBlock", rva = 0x1f73860 }
+ref_628 = { at = 0x628, width = 8, encoding = "FastFile token", action = "array", fixed_count = 38, element = "AttachmentTypedRow", alignment = 1, gated = true, rva = 0x1f73860 }
+asset_630 = { at = 0x630, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1e4e2a0 }
+text_638 = { at = 0x638, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_640 = { at = 0x640, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_648 = { at = 0x648, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+text_650 = { at = 0x650, width = 8, encoding = "CString token", action = "cstring", rva = 0x2590170 }
+asset_658 = { at = 0x658, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_660 = { at = 0x660, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_9cb = { at = 0x9cb, width = 1, encoding = "u8 LE" }
+rows_668 = { at = 0x668, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_9cb", count_width = 1, stride = 16 }
+asset_6f0 = { at = 0x6f0, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1e2b270 }
+asset_730 = { at = 0x730, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1e4e780 }
+count_9e2 = { at = 0x9e2, width = 1, encoding = "u8 LE" }
+rows_7a8 = { at = 0x7a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f73860, alignment = 1, gated = true, count = "count_9e2", count_width = 1, stride = 8 }
+count_9ec = { at = 0x9ec, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4a860, alignment = 1, gated = false, count = "count_9ec", count_width = 1, element = "AttachmentSpScalarUnion" }
+world_model = { at = 0x330, width = 8, encoding = "FastFile token" }
+secondary_model = { at = 0x338, width = 8, encoding = "FastFile token" }
+model_choice = { at = 0x340, width = 8, encoding = "FastFile token" }
+default_override = { at = 0x700, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+mount_tag = { at = 0x798, width = 8, encoding = "FastFile token" }
+secondary_mount_tag = { at = 0x7a0, width = 8, encoding = "FastFile token" }
+
+[root."56"]
+record = "Attachment"
+alternatives = [{ wire = "compact_attachment", also = ["attachment_root1784"], record = "Attachment1784" }, { wire = "compact_attachment", also = ["attachment_root1776"], record = "Attachment1776" }, { wire = "compact_attachment", also = ["attachment_inline_scalars"], record = "AttachmentInlineScalar" }, { wire = "compact_attachment", record = "AttachmentCompact" }]

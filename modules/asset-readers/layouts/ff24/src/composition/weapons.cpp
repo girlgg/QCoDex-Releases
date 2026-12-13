@@ -2,6 +2,8 @@
 #include <qcodex/localization/message.hpp>
 // Use declared blueprint ownership, VM/WM preference and ordinal-zero attachment configuration.
 #include "roster.hpp"
+#include "../native/model_record.hpp"
+#include "../native/serialization/structured_layouts.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/serialization/json.hpp>
@@ -13,6 +15,39 @@
 namespace qcodex::asset_readers::ff24::roster {
     namespace {
         using namespace composition;
+
+        struct WeaponModelSlot {
+            std::size_t offset;
+            std::uint32_t kind;
+        };
+
+        /** @brief 取得当前 WeaponDef 声明中指定视角的基础模型槽。 */
+        WeaponModelSlot weapon_model_slot(const native::serialization::StructuredRecord &definition, bool viewmodel) {
+            const auto &models = *definition.child("base_models");
+            const auto &slot = *models.element->child("asset");
+            const auto index = definition.constants.find(viewmodel ? "view_model_index" : "world_model_index")->second;
+            return {models.offset + index * models.stride + slot.offset, slot.kind};
+        }
+
+        /** @brief 解析武器蓝图内嵌数组中该装备槽的真实 typed 引用。 */
+        bool blueprint_part(const Memory &records,
+            std::size_t blueprint,
+            std::string_view name,
+            std::size_t index,
+            std::optional<std::size_t> &output,
+            diagnostics::Failure &failure) {
+            const auto &array = *records.root_layout(163).structured->child(name);
+            if (index >= *array.fixed_count) {
+                output.reset();
+                return true;
+            }
+            const auto &slot = array.element->fields.front();
+            return records.resolve_asset(blueprint + array.offset + index * array.stride + slot.offset,
+                slot.kind,
+                records.root_layout(slot.kind).size,
+                output,
+                failure);
+        }
         struct Selection {
             const catalog_detail::LoadedSource &source;
             const Models &models;
@@ -89,17 +124,32 @@ namespace qcodex::asset_readers::ff24::roster {
             std::array<std::vector<std::size_t>, 17> &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
+            const auto &layout = *records.root_layout(61).structured;
+            const auto &candidate_groups = *layout.child("candidate_groups");
+            const auto &equipment_groups = *layout.child("equipment_groups");
+            const auto &candidate_field = *candidate_groups.element->child("attachments");
+            const auto &equipment_field = *equipment_groups.element->child("attachments");
+            const auto &slot = *candidate_field.element->child("asset");
+            const auto &attachment_type = records.root_layout(slot.kind);
             std::array<std::vector<std::size_t>, 17> result;
-            for (std::size_t category = 0; category < 17; ++category) {
+            for (std::size_t category = 0; category < result.size(); ++category) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
                 native::ByteSpan candidate_bytes, equipment_bytes;
                 std::uint32_t candidate_count, equipment_count;
-                if (!records.bytes(root + 88 + category * 16, 4, candidate_bytes, failure) ||
+                const auto candidate_group = root + candidate_groups.offset + category * candidate_groups.stride;
+                const auto equipment_group = root + equipment_groups.offset + category * equipment_groups.stride;
+                if (!records.bytes(candidate_group + candidate_field.count_offset,
+                        candidate_field.count_width,
+                        candidate_bytes,
+                        failure) ||
                     !native::u32(candidate_bytes, 0, candidate_count, failure) ||
-                    !records.bytes(root + 704 + category * 16, 4, equipment_bytes, failure) ||
+                    !records.bytes(equipment_group + equipment_field.count_offset,
+                        equipment_field.count_width,
+                        equipment_bytes,
+                        failure) ||
                     !native::u32(equipment_bytes, 0, equipment_count, failure)) {
                     return false;
                 }
@@ -108,10 +158,14 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<std::size_t> candidates, equipment;
-                if (!records.resolve(
-                        root + 96 + category * 16, std::size_t(candidate_count) * 8, candidates, failure) ||
-                    !records.resolve(
-                        root + 712 + category * 16, std::size_t(equipment_count) * 8, equipment, failure)) {
+                if (!records.resolve(candidate_group + candidate_field.offset,
+                        std::size_t(candidate_count) * candidate_field.stride,
+                        candidates,
+                        failure) ||
+                    !records.resolve(equipment_group + equipment_field.offset,
+                        std::size_t(equipment_count) * equipment_field.stride,
+                        equipment,
+                        failure)) {
                     return false;
                 }
                 if (!candidates || !equipment) {
@@ -120,7 +174,11 @@ namespace qcodex::asset_readers::ff24::roster {
                 // 原消费者以u16循环计数；普通类别重复匹配时后写覆盖，类别16累积bit。
                 for (std::size_t index = 0; index < std::uint16_t(equipment_count); ++index) {
                     std::optional<std::size_t> declared;
-                    if (!records.resolve_asset(*equipment + index * 8, 60, 2632, declared, failure)) {
+                    if (!records.resolve_asset(*equipment + index * equipment_field.stride + slot.offset,
+                            slot.kind,
+                            attachment_type.size,
+                            declared,
+                            failure)) {
                         return false;
                     }
                     if (!declared) {
@@ -129,7 +187,11 @@ namespace qcodex::asset_readers::ff24::roster {
                     for (std::size_t candidate_index = 0; candidate_index < std::uint16_t(candidate_count);
                         ++candidate_index) {
                         std::optional<std::size_t> candidate;
-                        if (!records.resolve_asset(*candidates + candidate_index * 8, 60, 2632, candidate, failure)) {
+                        if (!records.resolve_asset(*candidates + candidate_index * candidate_field.stride + slot.offset,
+                                slot.kind,
+                                attachment_type.size,
+                                candidate,
+                                failure)) {
                             return false;
                         }
                         if (candidate != declared) {
@@ -162,16 +224,24 @@ namespace qcodex::asset_readers::ff24::roster {
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
             std::string choice_source = {}) {
+            const auto &type = records.root_layout(60);
+            const auto &layout = *type.structured;
+            const auto &table = *layout.child("blueprints");
+            const auto &blueprint_slot = *table.element->child("asset");
+            const auto &world_models = *layout.child("world_models");
+            const auto &view_models = *layout.child("view_models");
+            const auto mount_offset = layout.layout.at("mount_name");
+            const auto runtime_mode = layout.layout.at("runtime_mode_selector");
             std::uint64_t owner;
             if (!key(records, at, 60, owner, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff24::native::ByteSpan header;
-            if (!records.bytes(at, 2632, header, operation_failure)) {
+            if (!records.bytes(at, layout.layout.size, header, operation_failure)) {
                 return false;
             }
             std::uint32_t count;
-            if (!native::u32(header, 0x174, count, operation_failure)) {
+            if (!native::u32(header, world_models.count_offset, count, operation_failure)) {
                 return false;
             }
             if (count > 256) {
@@ -184,8 +254,8 @@ namespace qcodex::asset_readers::ff24::roster {
             const auto unresolved_mode = [&](std::string branch) -> bool {
                 std::uint32_t mount;
                 std::optional<std::string> name;
-                if (!native::u32(header, 0x278, mount, operation_failure) ||
-                    !direct_name(records, at + 8, name, operation_failure)) {
+                if (!native::u32(header, mount_offset, mount, operation_failure) ||
+                    !direct_name(records, at + *type.name_offset, name, operation_failure)) {
                     return false;
                 }
                 WeaponComponent part;
@@ -200,9 +270,13 @@ namespace qcodex::asset_readers::ff24::roster {
                 return true;
             };
             // 原生63f8220：+0x34非零且variant code非零时走typed164；否则按原数组索引。
-            if (override_at && header[0x34]) {
+            if (override_at && header[layout.layout.at("blueprint_selector")]) {
+                const auto &blueprint_layout = *records.root_layout(blueprint_slot.kind).structured;
+                const auto &view = *blueprint_layout.child("view_model");
+                const auto &world = *blueprint_layout.child("world_model");
+                const auto model_size = records.root_layout(view.kind).size;
                 std::uint32_t variants;
-                if (!native::u32(header, 0x30, variants, operation_failure)) {
+                if (!native::u32(header, table.count_offset, variants, operation_failure)) {
                     return false;
                 }
                 if (variants > 10000) {
@@ -211,11 +285,12 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<std::size_t> array;
-                if (!records.resolve(at + 0x38, std::size_t(variants) * 8, array, operation_failure)) {
+                if (!records.resolve(
+                        at + table.offset, std::size_t(variants) * table.stride, array, operation_failure)) {
                     return false;
                 }
                 std::uint64_t blueprint_key;
-                if (!key(records, *override_at, 164, blueprint_key, operation_failure)) {
+                if (!key(records, *override_at, blueprint_slot.kind, blueprint_key, operation_failure)) {
                     return false;
                 }
                 bool owned = false;
@@ -227,13 +302,17 @@ namespace qcodex::asset_readers::ff24::roster {
                         }
 
                         std::optional<std::size_t> item;
-                        if (!records.resolve_asset(*array + i * 8, 164, 360, item, operation_failure)) {
+                        if (!records.resolve_asset(*array + i * table.stride + blueprint_slot.offset,
+                                blueprint_slot.kind,
+                                blueprint_layout.layout.size,
+                                item,
+                                operation_failure)) {
                             return false;
                         }
                         bool condition_read_2 = static_cast<bool>(item);
                         if (condition_read_2) {
                             std::uint64_t read_1;
-                            if (!key(records, *item, 164, read_1, operation_failure)) {
+                            if (!key(records, *item, blueprint_slot.kind, read_1, operation_failure)) {
                                 return false;
                             }
                             condition_read_2 = static_cast<bool>(read_1 == blueprint_key);
@@ -252,31 +331,38 @@ namespace qcodex::asset_readers::ff24::roster {
                 }
                 if (selection.viewmodel) {
                     native::ByteSpan blueprint;
-                    if (!records.bytes(*override_at, 360, blueprint, operation_failure)) {
+                    if (!records.bytes(*override_at, blueprint_layout.layout.size, blueprint, operation_failure)) {
                         return false;
                     }
-                    if (blueprint[0x131]) {
+                    const auto mode = blueprint_layout.layout.at("runtime_mode_selector");
+                    if (blueprint[mode]) {
                         std::optional<std::size_t> view_model, world_model;
-                        if (!records.resolve_asset(*override_at + 40, 9, 232, view_model, operation_failure) ||
-                            !records.resolve_asset(*override_at + 16, 9, 232, world_model, operation_failure)) {
+                        if (!records.resolve_asset(
+                                *override_at + view.offset, view.kind, model_size, view_model, operation_failure) ||
+                            !records.resolve_asset(
+                                *override_at + world.offset, world.kind, model_size, world_model, operation_failure)) {
                             return false;
                         }
                         if (view_model != world_model) {
-                            return unresolved_mode("attachmentblueprint(164)+0x131;native-63f8220:runtime-mode");
+                            return unresolved_mode(
+                                std::format("attachmentblueprint(164)+0x{:x};native-63f8220:runtime-mode", mode));
                         }
                     }
                 }
-                const auto offset = selection.viewmodel ? 0x28 : 0x10;
+                const auto &model = selection.viewmodel ? view : world;
                 std::optional<std::size_t> read_3;
-                if (!records.resolve_asset(*override_at + offset, 9, 232, read_3, operation_failure)) {
+                if (!records.resolve_asset(
+                        *override_at + model.offset, model.kind, model_size, read_3, operation_failure)) {
                     return false;
                 }
                 selected = std::move(read_3);
-                field = selection.viewmodel ? "attachmentblueprint(164)+0x28" : "attachmentblueprint(164)+0x10";
+                field = std::format("attachmentblueprint(164)+0x{:x}", model.offset);
             } else if (count) {
+                const auto &models = selection.viewmodel ? view_models : world_models;
+                const auto &model_slot = *models.element->child("asset");
                 std::optional<std::size_t> array;
                 if (!records.resolve(
-                        at + (selection.viewmodel ? 0x180 : 0x178), std::size_t(count) * 8, array, operation_failure)) {
+                        at + models.offset, std::size_t(count) * models.stride, array, operation_failure)) {
                     return false;
                 }
                 if (!array) {
@@ -285,30 +371,49 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<std::size_t> read_4;
-                if (!records.resolve_asset(*array, 9, 232, read_4, operation_failure)) {
+                if (!records.resolve_asset(*array + model_slot.offset,
+                        model_slot.kind,
+                        records.root_layout(model_slot.kind).size,
+                        read_4,
+                        operation_failure)) {
                     return false;
                 }
                 selected = std::move(read_4);
-                field = selection.viewmodel ? "attachment(60)+0x180[0]" : "attachment(60)+0x178[0]";
-                if (selection.viewmodel && header[0x170]) {
+                field = std::format("attachment(60)+0x{:x}[0]", models.offset);
+                if (selection.viewmodel && header[runtime_mode]) {
+                    const auto &world_slot = *world_models.element->child("asset");
                     std::optional<std::size_t> world_array, world_model;
-                    if (!records.resolve(at + 0x178, std::size_t(count) * 8, world_array, operation_failure) ||
-                        (world_array && !records.resolve_asset(*world_array, 9, 232, world_model, operation_failure))) {
+                    if (!records.resolve(at + world_models.offset,
+                            std::size_t(count) * world_models.stride,
+                            world_array,
+                            operation_failure) ||
+                        (world_array &&
+                            !records.resolve_asset(*world_array + world_slot.offset,
+                                world_slot.kind,
+                                records.root_layout(world_slot.kind).size,
+                                world_model,
+                                operation_failure))) {
                         return false;
                     }
                     if (selected != world_model) {
-                        return unresolved_mode("attachment(60)+0x170;native-63f8220:runtime-mode");
+                        return unresolved_mode(
+                            std::format("attachment(60)+0x{:x};native-63f8220:runtime-mode", runtime_mode));
                     }
                 }
             }
             if (selected) {
                 std::uint32_t read_5;
-                if (!native::u32(header, 0x278, read_5, operation_failure)) {
+                if (!native::u32(header, mount_offset, read_5, operation_failure)) {
                     return false;
                 }
                 if (!selection.add(*selected,
                         WeaponPartSlot::attachment,
-                        std::format("{},owner={:016x},slot={},mount=+0x278{}", field, owner, slot, choice_source),
+                        std::format("{},owner={:016x},slot={},mount=+0x{:x}{}",
+                            field,
+                            owner,
+                            slot,
+                            mount_offset,
+                            choice_source),
                         read_5,
                         operation_failure)) {
                     return false;
@@ -326,6 +431,17 @@ namespace qcodex::asset_readers::ff24::roster {
             std::stop_token stop,
             std::span<const asset::AssetRef> frozen_models) {
             const auto &records = loaded.records;
+            const auto &type = records.root_layout(61);
+            const auto &layout = *type.structured;
+            const auto &definition_field = *layout.child("definition");
+            const auto &variants = *layout.child("variants");
+            const auto &blueprints = *variants.element->child("blueprints");
+            const auto &blueprint_slot = *blueprints.element->child("blueprint");
+            const auto &candidates = *layout.child("candidate_groups");
+            const auto &candidate_table = *candidates.element->child("attachments");
+            const auto &candidate_slot = *candidate_table.element->child("asset");
+            const std::array bases{weapon_model_slot(*definition_field.element, true),
+                weapon_model_slot(*definition_field.element, false)};
             qcodex::asset_readers::ff24::roster::Names local_names;
             if (!prepared_names && !Names::open(records, local_names, operation_failure, stop)) {
                 return false;
@@ -346,7 +462,7 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 qcodex::asset_readers::ff24::native::ByteSpan read_1;
-                if (!records.bytes(at, 8, read_1, operation_failure)) {
+                if (!records.bytes(at + *type.key_offset, 8, read_1, operation_failure)) {
                     return false;
                 }
                 std::uint64_t read_2;
@@ -361,18 +477,27 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<std::string> name;
-                if (!direct_name(records, at + 8, name, operation_failure)) {
+                if (!direct_name(records, at + *type.name_offset, name, operation_failure)) {
                     return false;
                 }
                 std::optional<std::size_t> definition;
-                if (!records.resolve(at + 0x20, 0x4058, definition, operation_failure)) {
+                if (!records.resolve(at + definition_field.offset,
+                        definition_field.element->layout.size,
+                        definition,
+                        operation_failure)) {
                     return false;
                 }
                 std::array<std::optional<std::size_t>, 2> base_models;
                 if (definition) {
-                    if (!records.resolve_asset(*definition + 8, 9, 232, base_models[0], operation_failure) ||
-                        !records.resolve_asset(*definition + 56, 9, 232, base_models[1], operation_failure)) {
-                        return false;
+                    for (std::size_t index = 0; index < bases.size(); ++index) {
+                        const auto &slot = bases[index];
+                        if (!records.resolve_asset(*definition + slot.offset,
+                                slot.kind,
+                                records.root_layout(slot.kind).size,
+                                base_models[index],
+                                operation_failure)) {
+                            return false;
+                        }
                     }
                 }
                 Weapon weapon;
@@ -380,7 +505,10 @@ namespace qcodex::asset_readers::ff24::roster {
                 weapon.family = std::format("{:016x}", identity);
                 weapon.display_name = name;
                 qcodex::asset_readers::ff24::native::ByteSpan read_5;
-                if (!records.bytes(at + 0x3d0, 4, read_5, operation_failure)) {
+                if (!records.bytes(at + variants.offset + blueprints.count_offset,
+                        blueprints.count_width,
+                        read_5,
+                        operation_failure)) {
                     return false;
                 }
                 std::uint32_t count;
@@ -393,7 +521,10 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<std::size_t> array;
-                if (!records.resolve(at + 0x3d8, std::size_t(count) * 8, array, operation_failure)) {
+                if (!records.resolve(at + variants.offset + blueprints.offset,
+                        std::size_t(count) * blueprints.stride,
+                        array,
+                        operation_failure)) {
                     return false;
                 }
                 if (count && !array) {
@@ -423,8 +554,8 @@ namespace qcodex::asset_readers::ff24::roster {
                 for (const auto &mode : modes) {
                     const auto base = mode.base;
                     const bool viewmodel = mode.viewmodel;
-                    const std::string base_field =
-                        viewmodel ? "WeaponDef+0x08;model:view" : "WeaponDef+0x38;model:world";
+                    const auto base_field = std::format(
+                        "WeaponDef+0x{:02x};model:{}", bases[viewmodel ? 0 : 1].offset, viewmodel ? "view" : "world");
                     std::set<std::uint64_t> seen;
                     for (std::size_t i = 0; i < count; ++i) {
                         if ((stop).stop_requested()) {
@@ -433,14 +564,18 @@ namespace qcodex::asset_readers::ff24::roster {
                         }
 
                         std::optional<std::size_t> bp;
-                        if (!records.resolve_asset(*array + i * 8, 163, 488, bp, operation_failure)) {
+                        if (!records.resolve_asset(*array + i * blueprints.stride + blueprint_slot.offset,
+                                blueprint_slot.kind,
+                                records.root_layout(blueprint_slot.kind).size,
+                                bp,
+                                operation_failure)) {
                             return false;
                         }
                         if (!bp) {
                             continue;
                         }
                         std::uint64_t bpkey;
-                        if (!key(records, *bp, 163, bpkey, operation_failure)) {
+                        if (!key(records, *bp, blueprint_slot.kind, bpkey, operation_failure)) {
                             return false;
                         }
                         if (!seen.insert(bpkey).second) {
@@ -466,12 +601,12 @@ namespace qcodex::asset_readers::ff24::roster {
                         for (const std::size_t slot :
                             {0u, 5u, 10u, 12u, 14u, 13u, 16u, 9u, 8u, 7u, 6u, 11u, 4u, 3u, 2u, 1u, 15u}) {
                             std::optional<std::size_t> part;
-                            if (!records.resolve_asset(*bp + 0x28 + slot * 8, 60, 2632, part, operation_failure)) {
+                            if (!blueprint_part(records, *bp, "attachments", slot, part, operation_failure)) {
                                 return false;
                             }
                             std::optional<std::size_t> override_at;
-                            if (!records.resolve_asset(
-                                    *bp + 0xb0 + slot * 8, 164, 360, override_at, operation_failure)) {
+                            if (!blueprint_part(
+                                    records, *bp, "attachment_blueprints", slot, override_at, operation_failure)) {
                                 return false;
                             }
                             if (part) {
@@ -486,7 +621,8 @@ namespace qcodex::asset_readers::ff24::roster {
                     if (base) {
                         WeaponAppearance appearance;
                         qcodex::asset_readers::ff24::native::ByteSpan read_6;
-                        if (!records.bytes(at + 0x18, 8, read_6, operation_failure)) {
+                        if (!records.bytes(
+                                at + layout.layout.at("zero_configuration_key"), 8, read_6, operation_failure)) {
                             return false;
                         }
                         std::uint64_t read_7;
@@ -509,10 +645,13 @@ namespace qcodex::asset_readers::ff24::roster {
                         }
 
                         qcodex::asset_readers::ff24::native::ByteSpan header;
-                        if (!records.bytes(*base, 232, header, operation_failure)) {
+                        const auto &model = records.model_layouts().model;
+                        if (!records.bytes(*base, model.size, header, operation_failure)) {
                             return false;
                         }
-                        if ((std::uint16_t(header[16]) | (std::uint16_t(header[17]) << 8)) == 0) {
+                        const auto surface_count = model.at("material_surface_count");
+                        if ((std::uint16_t(header[surface_count]) | (std::uint16_t(header[surface_count + 1]) << 8)) ==
+                            0) {
                             selection.value.parts[0].diagnostic = asset::DataDiagnostic{"no_geometry_declared",
                                 qcodex::localization::message(
                                     "Native zero configuration declares a reference skeleton without geometry; attachment choices require native configuration inputs")};
@@ -536,14 +675,21 @@ namespace qcodex::asset_readers::ff24::roster {
                         for (const std::size_t category :
                             {0u, 5u, 10u, 12u, 14u, 13u, 16u, 9u, 8u, 7u, 6u, 11u, 4u, 3u, 2u, 1u, 15u}) {
                             for (const auto index : equipment[category]) {
-                                std::optional<std::size_t> candidates, selected_attachment;
-                                if (!records.resolve(
-                                        at + 96 + category * 16, (index + 1) * 8, candidates, operation_failure) ||
-                                    !candidates ||
+                                const auto group = at + candidates.offset + category * candidates.stride;
+                                std::optional<std::size_t> attachments, selected_attachment;
+                                if (!records.resolve(group + candidate_table.offset,
+                                        (index + 1) * candidate_table.stride,
+                                        attachments,
+                                        operation_failure) ||
+                                    !attachments ||
                                     !records.resolve_asset(
-                                        *candidates + index * 8, 60, 2632, selected_attachment, operation_failure) ||
+                                        *attachments + index * candidate_table.stride + candidate_slot.offset,
+                                        candidate_slot.kind,
+                                        records.root_layout(candidate_slot.kind).size,
+                                        selected_attachment,
+                                        operation_failure) ||
                                     !selected_attachment) {
-                                    if (!candidates || !selected_attachment) {
+                                    if (!attachments || !selected_attachment) {
                                         operation_failure = {
                                             "invalid_content", "FF24 mapped native equipment candidate is missing"};
                                     }
@@ -627,6 +773,14 @@ namespace qcodex::asset_readers::ff24::roster {
             return false;
         }
         const auto &records = loaded.records;
+        const auto &layout = *records.root_layout(61).structured;
+        const auto &definition_field = *layout.child("definition");
+        const auto &variants = *layout.child("variants");
+        const auto &blueprints = *variants.element->child("blueprints");
+        const auto &blueprint_slot = *blueprints.element->child("blueprint");
+        const auto &candidate_groups = *layout.child("candidate_groups");
+        const auto &candidate_table = *candidate_groups.element->child("attachments");
+        const auto &candidate_slot = *candidate_table.element->child("asset");
         std::uint64_t weapon_key;
         if (!key(records, root, 61, weapon_key, failure)) {
             return false;
@@ -651,9 +805,13 @@ namespace qcodex::asset_readers::ff24::roster {
             native::ByteSpan count_bytes;
             std::uint32_t blueprint_count;
             std::optional<std::size_t> blueprint_array;
-            if (!records.bytes(root + 976, 4, count_bytes, failure) ||
+            if (!records.bytes(
+                    root + variants.offset + blueprints.count_offset, blueprints.count_width, count_bytes, failure) ||
                 !native::u32(count_bytes, 0, blueprint_count, failure) ||
-                !records.resolve(root + 984, std::size_t(blueprint_count) * 8, blueprint_array, failure)) {
+                !records.resolve(root + variants.offset + blueprints.offset,
+                    std::size_t(blueprint_count) * blueprints.stride,
+                    blueprint_array,
+                    failure)) {
                 return false;
             }
             if (blueprint_count > 10000) {
@@ -666,14 +824,18 @@ namespace qcodex::asset_readers::ff24::roster {
             }
             for (std::size_t index = 0; index < blueprint_count; ++index) {
                 std::optional<std::size_t> candidate;
-                if (!records.resolve_asset(*blueprint_array + index * 8, 163, 488, candidate, failure)) {
+                if (!records.resolve_asset(*blueprint_array + index * blueprints.stride + blueprint_slot.offset,
+                        blueprint_slot.kind,
+                        records.root_layout(blueprint_slot.kind).size,
+                        candidate,
+                        failure)) {
                     return false;
                 }
                 if (!candidate) {
                     continue;
                 }
                 std::uint64_t candidate_key;
-                if (!key(records, *candidate, 163, candidate_key, failure)) {
+                if (!key(records, *candidate, blueprint_slot.kind, candidate_key, failure)) {
                     return false;
                 }
                 if (selection_identity == prefix + std::format("163:{:016x}", candidate_key)) {
@@ -692,7 +854,7 @@ namespace qcodex::asset_readers::ff24::roster {
         } else if (!native_equipment) {
             native::ByteSpan raw_default;
             std::uint64_t default_key;
-            if (!records.bytes(root + 24, 8, raw_default, failure) ||
+            if (!records.bytes(root + layout.layout.at("zero_configuration_key"), 8, raw_default, failure) ||
                 !native::u64(raw_default, 0, default_key, failure)) {
                 return false;
             }
@@ -702,26 +864,36 @@ namespace qcodex::asset_readers::ff24::roster {
             }
         }
         std::optional<std::size_t> definition, base_model;
-        if (!records.resolve(root + 32, 16472, definition, failure) || !definition) {
+        if (!records.resolve(
+                root + definition_field.offset, definition_field.element->layout.size, definition, failure) ||
+            !definition) {
             if (!definition) {
                 failure = {"missing_definition", "FF24 weapon has no native WeaponDef"};
             }
             return false;
         }
         bool viewmodel = requested_viewmodel.value_or(true);
-        if (!records.resolve_asset(*definition + (viewmodel ? 8 : 56), 9, 232, base_model, failure)) {
+        auto model = weapon_model_slot(*definition_field.element, viewmodel);
+        if (!records.resolve_asset(
+                *definition + model.offset, model.kind, records.root_layout(model.kind).size, base_model, failure)) {
             return false;
         }
         if (!requested_viewmodel && !base_model) {
             viewmodel = false;
-            if (!records.resolve_asset(*definition + 56, 9, 232, base_model, failure)) {
+            model = weapon_model_slot(*definition_field.element, viewmodel);
+            if (!records.resolve_asset(*definition + model.offset,
+                    model.kind,
+                    records.root_layout(model.kind).size,
+                    base_model,
+                    failure)) {
                 return false;
             }
         }
         if (!base_model) {
             failure = {"missing_definition",
-                requested_viewmodel ? (viewmodel ? "FF24 selected view-model mode has no WeaponDef+8 model"
-                                                 : "FF24 selected world-model mode has no WeaponDef+56 model")
+                requested_viewmodel ? std::format("FF24 selected {}-model mode has no WeaponDef+{} model",
+                                          viewmodel ? "view" : "world",
+                                          model.offset)
                                     : "FF24 weapon has no declared VM or WM base model"};
             return false;
         }
@@ -760,7 +932,7 @@ namespace qcodex::asset_readers::ff24::roster {
                 WeaponPartSlot::weapon_right,
                 std::format("weapon(61):{:016x}.WeaponDef+0x{:02x};model:{};{}",
                     weapon_key,
-                    viewmodel ? 8 : 56,
+                    model.offset,
                     viewmodel ? "view" : "world",
                     blueprint              ? "native-blueprint"
                         : native_equipment ? "native-equipment-2a39560"
@@ -776,8 +948,9 @@ namespace qcodex::asset_readers::ff24::roster {
         }
         if (blueprint) {
             for (std::size_t category = 0; category < 17; ++category) {
-                if (!records.resolve_asset(*blueprint + 40 + category * 8, 60, 2632, initial[category], failure) ||
-                    !records.resolve_asset(*blueprint + 176 + category * 8, 164, 360, overrides[category], failure)) {
+                if (!blueprint_part(records, *blueprint, "attachments", category, initial[category], failure) ||
+                    !blueprint_part(
+                        records, *blueprint, "attachment_blueprints", category, overrides[category], failure)) {
                     return false;
                 }
             }
@@ -821,7 +994,9 @@ namespace qcodex::asset_readers::ff24::roster {
             native::ByteSpan count_bytes;
             std::uint32_t count;
             std::optional<std::size_t> array;
-            if (!records.bytes(root + 88 + category * 16, 4, count_bytes, failure) ||
+            const auto group = root + candidate_groups.offset + category * candidate_groups.stride;
+            if (!records.bytes(
+                    group + candidate_table.count_offset, candidate_table.count_width, count_bytes, failure) ||
                 !native::u32(count_bytes, 0, count, failure)) {
                 return false;
             }
@@ -829,7 +1004,8 @@ namespace qcodex::asset_readers::ff24::roster {
                 failure = {"resource_limit", "FF24 attachment candidate table exceeds 65536 entries"};
                 return false;
             }
-            if (!records.resolve(root + 96 + category * 16, std::size_t(count) * 8, array, failure)) {
+            if (!records.resolve(
+                    group + candidate_table.offset, std::size_t(count) * candidate_table.stride, array, failure)) {
                 return false;
             }
             if (count && !array) {
@@ -845,7 +1021,11 @@ namespace qcodex::asset_readers::ff24::roster {
                 return false;
             }
             for (std::size_t index = 0; index < length; ++index) {
-                if (!records.resolve_asset(*array + index * 8, 60, 2632, candidates[index], failure)) {
+                if (!records.resolve_asset(*array + index * candidate_table.stride + candidate_slot.offset,
+                        candidate_slot.kind,
+                        records.root_layout(candidate_slot.kind).size,
+                        candidates[index],
+                        failure)) {
                     return false;
                 }
                 if (candidates[index] && initial[category]) {

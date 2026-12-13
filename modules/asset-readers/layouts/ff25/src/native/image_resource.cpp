@@ -19,6 +19,7 @@ namespace qcodex::asset_readers::ff25::native::storage {
         ImageIdentity identity;
         std::string source_path, input_sha256, reader_revision;
         bool patched = false;
+        std::optional<ImageCoordinates> source_layout;
     };
 }
 template<> struct glz::meta<qcodex::asset_readers::ff25::native::storage::ImageSnapshot> {
@@ -38,9 +39,11 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::storage::ImageS
         "reader_revision",
         &T::reader_revision,
         "patched",
-        &T::patched);
+        &T::patched,
+        "source_layout",
+        &T::source_layout);
     static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "source_path" && key != "patched";
+        return key != "source_path" && key != "patched" && key != "source_layout";
     }
 };
 namespace qcodex::asset_readers::ff25::native {
@@ -166,8 +169,10 @@ namespace qcodex::asset_readers::ff25::native {
         if (!read_image_snapshot(payload, snapshot, failure)) {
             return false;
         }
-        output = {
-            std::move(snapshot.header.bytes), std::move(snapshot.streams.bytes), std::move(snapshot.resident.bytes)};
+        output = {std::move(snapshot.header.bytes),
+            std::move(snapshot.streams.bytes),
+            std::move(snapshot.resident.bytes),
+            std::move(snapshot.source_layout)};
         return true;
     }
 
@@ -189,7 +194,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::move(path),
             source.input_sha256,
             source.reader_revision,
-            source.patched};
+            source.patched,
+            std::move(input.source_layout)};
         std::string wire;
         if (const auto error = glz::write_cbor(snapshot, wire)) {
             failure = {"invalid_image_resource", glz::format_error(error, wire)};
@@ -231,17 +237,11 @@ namespace qcodex::asset_readers::ff25::native {
                     "message.image-resource.image_snapshot_belongs_to_a_different_source_reader")};
             return false;
         }
-        ImageInput input{
-            std::move(snapshot.header.bytes), std::move(snapshot.streams.bytes), std::move(snapshot.resident.bytes)};
-        if (input.header.size() != 64 ||
-            std::any_of(input.header.begin() + 8,
-                input.header.begin() + 16,
-                [](auto value) {
-            return value != 0;
-        }) ||
-            std::any_of(input.header.begin() + 48, input.header.begin() + 64, [](auto value) {
-            return value != 0;
-        })) {
+        ImageInput input{std::move(snapshot.header.bytes),
+            std::move(snapshot.streams.bytes),
+            std::move(snapshot.resident.bytes),
+            std::move(snapshot.source_layout)};
+        if (!input.source_slots_are_clear()) {
             operation_failure = diagnostics::Failure{"invalid_image_resource",
                 qcodex::localization::message("message.image-resource.retained_image_has_unclean_object_references")};
             return false;

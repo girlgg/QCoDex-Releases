@@ -127,6 +127,7 @@ namespace qcodex::cli {
         std::filesystem::path script, output;
         int width = 1360, height = 860;
         double pixel_ratio = 1;
+        bool automation = false;
     };
 
     /**
@@ -141,6 +142,7 @@ namespace qcodex::cli {
         capabilities,
         domains,
         desktop,
+        mcp_attach,
         probe_source,
         inspect_source,
         localize,

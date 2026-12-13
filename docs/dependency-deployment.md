@@ -1,58 +1,30 @@
 # 依赖与部署
 
-固定依赖的 SHA-256 清单和许可位于所属模块 `thirdparty/`。构建使用仓库中随附的依赖、已安装的 FBX SDK 和本地 NVIDIA 归档。CMake 离线校验固定输入，并将归档解包到当前构建目录。
+固定依赖归档、SHA-256 清单和许可位于所属模块 `thirdparty/`。CMake 离线校验并解包到当前构建目录；删除构建目录后可从仓库重建，无需另装 FBX SDK 或 Vulkan SDK。
 
 | 依赖 | 集成方式 |
 | --- | --- |
-| FBX SDK 2020.3.7 | 预先安装 Autodesk 的 VS 2022 版本。固定静态 SDK 经独立桥接 DLL 使用，许可部署到 `licenses/fbxsdk` |
+| FBX SDK 2020.3.7 | 固定静态 SDK 经独立桥接 DLL 使用，许可部署到 licenses/fbxsdk |
 | Opus / FLAC / minimp3 | 固定源码，仅构建产品使用的编解码库；minimp3 单头文件校验 SHA-256 后离线编译 |
-| Vulkan-Headers、DXC、SPIRV-Tools / Headers | 固定归档；Qt 与原生渲染共用 Vulkan 头，部署 dxcompiler.dll；ShaderCompiler 的工具链身份由这些固定归档及 Reflect 来源清单在 CMake 配置时生成 |
+| Vulkan-Headers、DXC、SPIRV-Tools / Headers | 固定归档；共享产品 Vulkan 头，部署 dxcompiler.dll；ShaderCompiler 的工具链身份由这些固定归档及 Reflect 来源清单在 CMake 配置时生成 |
 | LZ4 1.10.0 | `libraries/compression/thirdparty/lz4/` 固定官方源码与 BSD-2-Clause 许可；离线核验 SHA-256，使用 `LZ4_decompress_safe` 解 raw block |
-| Oodle 8 x64 | Windows 便携包将 `oo2core_8_win64.dll` 放在两个 EXE 所在目录。自行构建时，读取 Oodle 压缩的来源需要在同一位置提供合法取得的运行库 |
+| Oodle 8 x64 | `libraries/compression/` 管理固定 EXE 同目录 `oo2core_8_win64.dll` 的共享持有、导出及文件 lease；两个 EXE 从同一份 bundled DLL 部署，不搜索游戏目录 |
 | Glaze 9.1.0 | 固定官方源码归档、MIT；`libraries/serialization/` 提供 `QCoDex::Glaze` 与小型 `QCoDex::Serialization` 辅助，结构映射归实际读写模块，要求 C++23 与 MSVC `/Zc:preprocessor` |
 | OpenCV 4.13.0 | 固定官方源码归档、Apache-2.0；仅静态 core / imgproc / imgcodecs，使用归档内 libpng 1.6.53 / zlib 1.3.1，不启用测试、示例、GUI、视频、DNN、CUDA、OpenCL、IPP 或内部线程 |
-| OIDN 2.5.1 / OptiX 9.1.0 / CUDA headers 13.0.96 | OIDN 使用随源码提供的官方 Windows GPU 归档。OptiX / CUDA 由构建者准备固定归档，编译时使用 API 头，运行时加载系统 NVIDIA 驱动。许可、通告和来源清单部署到 `licenses/denoise/` |
-| Qt 6.12.0 | 独立 Vulkan kit，需预先准备 |
-
-## 外部 SDK 与归档
-
-| 构建参数 | 路径 |
-| --- | --- |
-| `-FbxSdkRoot` | [Autodesk FBX SDK 2020.3.7（Windows VS 2022）](https://damassets.autodesk.net/content/dam/autodesk/www/files/fbx202037_fbxsdk_vs2022_win.exe) 的安装根目录，包含 `include/` 和 `lib/` |
-| `-OptixArchive` | [OptiX 9.1.0 固定提交的 TAR.GZ](https://codeload.github.com/NVIDIA/optix-dev/tar.gz/f1f6dd803f3159992d248178f6e09421c6eb8b6d) |
-| `-CudaArchive` | [CUDA CUDART 13.0.96 Windows x64 ZIP](https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-13.0.96-archive.zip) |
-
-直接配置 CMake 时，使用 `QCODEX_FBX_SDK_ROOT`、`QCODEX_OPTIX_ARCHIVE` 和 `QCODEX_CUDA_ARCHIVE`。版本和哈希分别记录在 [FBX 清单](../libraries/fbx/thirdparty/manifest.json)和 [降噪依赖清单](../libraries/render/thirdparty/denoise/source.json)。
-
-## Qt 准备
-
-将 `cmake/dependencies.json` 所列五个官方源码归档放到同一目录，然后在仓库根执行：
-
-```powershell
-pwsh -File scripts/prepare-qt.ps1 -ArchiveRoot <归档目录> -Configuration Release
-```
-
-Debug 改用对应配置。源码写入 `out/dependencies/qt-sources/`，kit 写入 `out/dependencies/qt-vulkan/<配置>/`；不修改外部源码或安装。已有 kit 可用 build.ps1 的 `-QtRoot`、`QCODEX_QT_ROOT` 或 `CMAKE_PREFIX_PATH` 选择，须满足版本、Vulkan 与通告检查。
-
-`out/dependencies/qt-vulkan/<配置>/` 和 `out/dependencies/linguist/` 是构建依赖。Qt / Linguist 的临时编译目录放在 `.local/tasks/prepare-qt/<配置>/`、`.local/tasks/prepare-linguist/`，成功安装后自动清理，删除失败时尝试转移到 `.local/tasks/deferred-cleanup/`，供后续清理。构建失败时保留工作目录供定位。
-
-`out/build/<配置>/` 保留当前产品和增量构建缓存；其中 EXE 同级的 `config/`、`data/` 是实际配置和运行数据，清理构建产物前须单独保留，不能将整个 `out/` 视为临时目录删除。历史捕获、扫描及性能测量的可重建大文件由所属任务在结束时清理，必要验收证据与研究结论分别保留。
-
-Qt Linguist 的 lrelease / lupdate 由 kit 或独立工具前缀提供。已有 kit 缺少工具时，使用 `scripts/prepare-linguist.ps1 -Archive <官方 qttools 6.12.0 归档> -QtRoot <kit>` 离线核验并只构建这两个目标，输出到 `out/dependencies/linguist`。使用已有的独立工具时，向 `scripts/build.ps1` 传入 `-LinguistRoot <工具前缀>`，该前缀下的 `bin/` 包含两个程序。固定归档 SHA-256 见 `cmake/dependencies.json`。TS 经标准 lrelease 编译并嵌入双 EXE，翻译维护动作与增量构建见[国际化](localization.md)。
-
-已有 kit 只补通告时运行 `scripts/qt/prepare-notices.ps1 -QtSourceRoot <源码目录> -QtRoot <kit目录>`。
+| OIDN 2.5.1 / OptiX 9.1.0 / CUDA headers 13.0.96 | Render 私有固定归档；OIDN 使用官方 Windows GPU 二进制，OptiX / CUDA 仅私有 API 头并动态加载系统 NVIDIA driver，不要求用户安装 SDK；官方许可证、第三方通告和来源清单部署到 licenses/denoise/ |
+| Dear ImGui docking、SDL3 | `app/desktop/thirdparty/` 固定源码归档及 SHA-256 清单。静态链接，随产品部署许可 |
 
 ## 部署
 
-每次构建都生成 GUI `QCoDex.exe` 与 Console `QCoDex-Cmd.exe`，复用同一组启动和业务对象。桌面链接后用当前 kit 的 windeployqt 部署共享运行库和 QML 模块，IDE 与脚本共用此步骤。构建 `qcodex_cmd` 目标也会先准备 GUI 和完整部署目录。OIDN 的全部依赖 DLL 随双 EXE 部署；发布时保留 OpenImageDenoise 与设备后端 DLL。OptiX 仍需实际兼容的 NVIDIA 驱动及 Vulkan / CUDA 同 UUID 设备，不能只凭头文件存在宣称可用。
+每次构建都生成 GUI `QCoDex.exe` 与 Console `QCoDex-Cmd.exe`，复用同一组启动和业务对象。桌面依赖随 CMake 构建，两个入口共享同一部署目录。构建 `qcodex_cmd` 目标也会先准备 GUI 和完整部署目录。OIDN 的全部依赖 DLL 随双 EXE 部署；发布时保留 OpenImageDenoise 与设备后端 DLL。OptiX 仍需实际兼容的 NVIDIA 驱动及 Vulkan / CUDA 同 UUID 设备，不能只凭头文件存在宣称可用。
 
-`licenses/` 保存原始许可、来源清单及 Qt 补丁配方，关于页从本地读取；内置环境图的 CC0 来源保存在 `licenses/environment/NOTICE.txt`。Opus 与 minimp3 的许可及来源清单位于 `licenses/audio/`，FLAC 的 `COPYING.Xiph` 及来源清单位于 `licenses/export/`。
+`licenses/` 保存原始许可、来源清单。桌面许可位于 `licenses/desktop/`，关于页面可打开本地许可目录；内置环境图的 CC0 来源保存在 `licenses/environment/NOTICE.txt`。Opus 与 minimp3 的许可及来源清单位于 `licenses/audio/`，FLAC 的 `COPYING.Xiph` 及来源清单位于 `licenses/export/`。
 
 构建输出末尾会列出独立更新器的路径。默认 Release 路径是 `out/build/windows-release/portable-tools/QCoDex-Updater.exe`，开发用 GUI 与 Console 位于同一个构建目录的 `bin/`。构建 Release 后运行 `pwsh -File scripts/package-portable.ps1`。它从实际构建的双 EXE 读取并核对产品版本，生成 `out/releases/<版本>/QCoDex-<版本>-windows-x64.zip` 和用于发布说明的 SHA-256 输出。正式发布使用 `v<版本>` 标签，在 `girlgg/QCoDex-Releases` 上传 ZIP。用 GitHub Release 资产的 `digest` 字段校验用户下载和应用内下载。
 
-便携包根保留 `QCoDex.exe` 与 `QCoDex-Cmd.exe` 两个固定入口，由 `active-version` 选择 `versions/<版本>/` 内完整的双 EXE、运行库、Qt 插件与 QML、`diagnostics/renderdoc-replay.py` 和许可。更新器位于 `versions/<版本>/QCoDex-Updater.exe`。包内 `package-manifest.json` 记录版本、布局格式和每个程序文件的 SHA-256。打包从 Visual Studio x64 Redist 补齐应用本地 CRT。随包分发的是产品和运行库，用户 `config/`、`data/`、调试符号、导入库、历史 EXE、`qmltooling/`、安装器及未使用的 `dxil.dll` 属于包外。配置和默认数据均以便携根为基准。
+便携包根保留 `QCoDex.exe` 与 `QCoDex-Cmd.exe` 两个固定入口，由 `active-version` 选择 `versions/<版本>/` 内完整的双 EXE、运行库、`diagnostics/renderdoc-replay.py` 和许可。更新器位于 `versions/<版本>/QCoDex-Updater.exe`。包内 `package-manifest.json` 记录版本、布局格式和每个程序文件的 SHA-256。打包从 Visual Studio x64 Redist 补齐应用本地 CRT。固定 CPython 解释器 DLL 随 EXE 部署，标准库和扩展位于 `python/`，许可与输入清单位于 `licenses/python/`。随包分发的是产品和运行库，用户 `config/`、`data/`、调试符号、导入库、历史 EXE、安装器及未使用的 `dxil.dll` 属于包外。配置和默认数据均以便携根为基准。
 
-打包后从 ZIP 独立解压，校验文件哈希、PE 依赖、CLI 和可见桌面启动 / 退出。首个支持更新的版本需要解压到新目录后迁入兼容的数据。之后通过「帮助 → 检查更新」下载或选择官方 ZIP，再点击「退出并更新」。安装暂存和恢复记录位于便携根的 `updates/`。Windows 11 自带的 `tar.exe` 用于解压已校验包。产品通过带继承句柄的会话启动更新器。更新器等待 GUI 与 CLI 归还安装使用权，备份配置与数据库，试启动新版，工作区初始化后才切换 `active-version`。失败时用事务记录恢复升级前的数据与入口。升级启动器或 ZIP 布局协议时发布新的完整便携包。
+打包后从 ZIP 独立解压，校验文件哈希、PE 依赖、CLI 和可见桌面启动 / 退出。首个支持更新的版本需要解压到新目录后迁入兼容的数据。之后通过「窗口 → 检查更新」下载或选择官方 ZIP，再点击「退出并更新」。安装暂存和恢复记录位于便携根的 `updates/`。Windows 11 自带的 `tar.exe` 用于解压已校验包。产品通过带继承句柄的会话启动更新器。更新器等待 GUI 与 CLI 归还安装使用权，备份配置与数据库，试启动新版，工作区初始化后才切换 `active-version`。失败时用事务记录恢复升级前的数据与入口。升级启动器或 ZIP 布局协议时发布新的完整便携包。
 
 `qcodex-fbx.dll` 单独使用与固定 Release SDK 一致的 `/MD` 和 `_ITERATOR_DEBUG_LEVEL=0`，仅私有链接 SDK 及其第三方依赖，不链接 Localization、JSON 或 Diagnostics。应用及普通静态库保留各自 Debug CRT 配置。跨 DLL 仅传借用 UTF-8 字符串、指针 / 数量描述、诊断码和回调；对象在 DLL 内创建与销毁，创建失败详情复制到调用方提供的固定缓冲区。正常 SDK 失败返回操作来源和可用的原始 status，由导出适配本地化；非预期异常不跨 ABI，`noexcept` 交给进程故障处理。双 EXE 仍使用同一桥接 DLL 和许可部署。
 
@@ -64,7 +36,7 @@ Glaze 直接读取 Settings 的六种 v1 配置文档，保留原键名与 schem
 
 `libraries/serialization` 管理固定 Glaze 归档及严格 JSON 输入、整数 token 和控制字符转义选项，不拥有业务 schema。HTTP 预算账本和续传区间、名称元数据和 CLI session 使用普通声明结构直接解析；预算账本的未知扩展保留原始 JSON，整数不经浮点转换。ShaderCompiler 使用普通记录与明确 SPIR-V 字节容器直接读写 CBOR。FF24 材质程序选择直接消费读取器已核验的原生配置，不再经过通用动态事实路由器。提供方的图像私有载荷同样直接使用带字节容器的 CBOR 记录，来源核验仍由读取器执行。
 
-JSON 与私有 CBOR 均通过 `libraries/serialization` 的固定 Glaze 依赖读写。已知协议使用所属模块的普通记录和有限结构映射；实际配置语言使用 Glaze 原生值。CBOR 明确区分数值数组和原始 byte string，整数保留完整有符号 / 无符号 64 位范围。Qt 反射值留在 Desktop 的真实界面边界，不经另一种 DOM 转换。适配使用普通 Failure。
+JSON 与私有 CBOR 均通过 `libraries/serialization` 的固定 Glaze 依赖读写。已知协议使用所属模块的普通记录和有限结构映射；实际配置语言使用 Glaze 原生值。CBOR 明确区分数值数组和原始 byte string，整数保留完整有符号 / 无符号 64 位范围。桌面脚本通过 Glaze 解析到固定操作及实际业务值。适配使用普通 Failure。
 
 Image 的公开 SurfaceView / PixelBuffer 不暴露 OpenCV。OpenCV 借用调用期间有效的紧密缓冲；仅需要转换时分配，完整成功后更新输出。RGBA8 / Gray8 PNG 通过明确 RGBA→BGRA 重排编码，保留 Alpha；原始高位深、符号、浮点、sRGB 标记和 BC / DXGI 布局仍由专用适配保留，整数显示的全范围映射和特殊浮点 / 打包格式保留专用数值适配，避免 convertTo 的舍入、符号或通道约定差异；曝光与色调映射只作用于显式显示请求的 RGB。导出仍独立读取原始来源。
 

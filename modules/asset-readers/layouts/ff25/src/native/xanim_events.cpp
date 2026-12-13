@@ -4,23 +4,30 @@
 #include <algorithm>
 
 namespace qcodex::asset_readers::ff25::native::xanim {
-    bool region(
-        Reader s, const Header &h, Diagnostics &d, Region &operation_output, diagnostics::Failure &operation_failure) {
+    bool region(Reader s,
+        const AnimationPayloadLayout &layout,
+        const Header &h,
+        Diagnostics &d,
+        Region &operation_output,
+        diagnostics::Failure &operation_failure) {
         Region out;
-        if (!s.has(8, 4)) {
+        const auto translation_slot = layout.header.at("translation_ranges");
+        if (!s.has(translation_slot, sizeof(std::uint32_t))) {
             diag(d, "region08_absent", qcodex::localization::message("message.xanim-events.slot_0x08_region_missing"));
             operation_output = std::move(out);
             return true;
         }
-        const auto base = s.offset(8);
+        const auto base = s.offset(translation_slot);
         const auto window_count = std::size_t(h.counts[5]) + h.counts[6];
         const auto translation_count = std::size_t(h.counts[7]);
         if (!base && (window_count || translation_count)) {
             diag(d, "region08_absent", qcodex::localization::message("message.xanim-events.slot_0x08_region_missing"));
         }
         std::size_t off = base.value_or(0);
+        const auto min_offset = layout.translation_range.at("minimum");
+        const auto scale_offset = layout.translation_range.at("scale");
         for (std::size_t n = 0; base && n < window_count; ++n) {
-            if (!s.has(off, 24)) {
+            if (!s.has(off, layout.translation_range.size)) {
                 diag(d,
                     "payload_truncated",
                     qcodex::localization::message("message.xanim-events.translation_mins_scale_out_of_bounds"));
@@ -29,43 +36,44 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             a::Vec3 minimum{}, scale{};
             for (std::size_t c = 0; c < 3; ++c) {
                 float read_1;
-                if (!s.read<float>(off + c * 4, read_1, operation_failure)) {
+                if (!s.read<float>(off + min_offset + c * sizeof(float), read_1, operation_failure)) {
                     return false;
                 }
                 minimum[c] = read_1;
                 float read_2;
-                if (!s.read<float>(off + 12 + c * 4, read_2, operation_failure)) {
+                if (!s.read<float>(off + scale_offset + c * sizeof(float), read_2, operation_failure)) {
                     return false;
                 }
                 scale[c] = read_2;
             }
             out.windows.emplace_back(minimum, scale);
-            off += 24;
+            off += layout.translation_range.size;
         }
+        const auto coordinates = layout.static_translation.at("coordinates");
         for (std::size_t n = 0; base && n < translation_count; ++n) {
-            if (!s.has(off, 12)) {
+            if (!s.has(off, layout.static_translation.size)) {
                 diag(d,
                     "payload_truncated",
                     qcodex::localization::message("message.xanim-events.trans_static_floats_out_of_bounds"));
                 break;
             }
             float read_3;
-            if (!s.read<float>(off, read_3, operation_failure)) {
+            if (!s.read<float>(off + coordinates, read_3, operation_failure)) {
                 return false;
             }
             float read_4;
-            if (!s.read<float>(off + 4, read_4, operation_failure)) {
+            if (!s.read<float>(off + coordinates + sizeof(float), read_4, operation_failure)) {
                 return false;
             }
             float read_5;
-            if (!s.read<float>(off + 8, read_5, operation_failure)) {
+            if (!s.read<float>(off + coordinates + 2 * sizeof(float), read_5, operation_failure)) {
                 return false;
             }
             out.translations.push_back({read_3, read_4, read_5});
-            off += 12;
+            off += layout.static_translation.size;
         }
         const auto direct = static_cast<std::uint16_t>(std::accumulate(h.counts.begin(), h.counts.begin() + 5, 0u));
-        const auto stored = s.offset(0x34, true);
+        const auto stored = s.offset(layout.header.at("bone_hashes"), true);
         if (direct && (stored || base)) {
             if (!stored) {
                 diag(d,
@@ -75,9 +83,11 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             }
             const auto hashes = stored.value_or(off);
             const auto table_size = std::size_t(direct) * sizeof(std::uint64_t);
-            const auto events = s.offset(0x40, true);
+            const auto events = s.offset(layout.header.at("events"), true);
             // +0x34 独立定位骨骼键表；仅有旋转的手指姿态可省略 +0x08 浮点区。
-            const bool aligned = hashes % 8 == 0 && (base ? hashes >= off && hashes - off <= 7 : hashes >= 0xa0);
+            const auto alignment = layout.bone_hash_alignment;
+            const bool aligned = hashes % alignment == 0 &&
+                (base ? hashes >= off && hashes - off < alignment : hashes >= layout.header.size);
             out.explicit_hash_table = stored && aligned &&
                 s.has(hashes, table_size) && (!events || (*events >= hashes && *events - hashes >= table_size));
             if (!base && !out.explicit_hash_table) {
@@ -163,53 +173,60 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         }
     } // namespace
     bool events(Reader s,
+        const AnimationPayloadLayout &layout,
         const Header &h,
         Diagnostics &d,
         std::vector<a::AnimEvent> &operation_output,
         diagnostics::Failure &operation_failure) {
         std::vector<a::AnimEvent> out;
-        const auto base = s.offset(0x40, true);
+        const auto base = s.offset(layout.header.at("events"), true);
         if (!base) {
             operation_output = std::move(out);
             return true;
         }
-        const auto rows = s.get<std::uint16_t>(0x58);
-        const auto second = s.offset(0x50, true);
-        const auto count = second ? s.get<std::uint16_t>(0x5a) : 0;
+        const auto rows = s.get<std::uint16_t>(layout.header.at("event_count"));
+        const auto second = s.offset(layout.header.at("event_parameters"), true);
+        const auto count = second ? s.get<std::uint16_t>(layout.header.at("event_parameter_count")) : 0;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> table;
+        const auto kind_offset = layout.parameter.at("kind");
+        const auto value_offset = layout.parameter.at("value");
         for (std::size_t n = 0; n < count; ++n) {
-            const auto off = *second + n * 16;
-            if (!s.has(off, 16)) {
+            const auto off = *second + n * layout.parameter.size;
+            if (!s.has(off, layout.parameter.size)) {
                 diag(d,
                     "payload_truncated",
                     qcodex::localization::message("message.xanim-events.second_table_entry_out_of_bounds"));
                 continue;
             }
             std::uint64_t read_1;
-            if (!s.read<std::uint64_t>(off, read_1, operation_failure)) {
+            if (!s.read<std::uint64_t>(off + kind_offset, read_1, operation_failure)) {
                 return false;
             }
             std::uint64_t read_2;
-            if (!s.read<std::uint64_t>(off + 8, read_2, operation_failure)) {
+            if (!s.read<std::uint64_t>(off + value_offset, read_2, operation_failure)) {
                 return false;
             }
             table.emplace_back(read_1, read_2);
         }
+        const auto identifier = layout.event.at("identifier_word");
+        const auto normalized_time = layout.event.at("normalized_time");
+        const auto parameter = layout.event.at("parameter");
+        const auto type_word = layout.event.at("type_word");
         for (std::size_t n = 0; n < rows; ++n) {
-            const auto off = *base + n * 16;
-            if (!s.has(off, 4)) {
+            const auto off = *base + n * layout.event.size;
+            if (!s.has(off + identifier, sizeof(std::uint32_t))) {
                 diag(d,
                     "payload_truncated",
                     qcodex::localization::message("message.xanim-events.event_row_out_of_bounds"));
                 break;
             }
             std::uint32_t id;
-            if (!s.read<std::uint32_t>(off, id, operation_failure)) {
+            if (!s.read<std::uint32_t>(off + identifier, id, operation_failure)) {
                 return false;
             }
-            const auto norm = s.get<float>(off + 4);
-            const auto param = s.get<std::uint16_t>(off + 12);
-            const auto type = s.get<std::uint16_t>(off + 14);
+            const auto norm = s.get<float>(off + normalized_time);
+            const auto param = s.get<std::uint16_t>(off + parameter);
+            const auto type = s.get<std::uint16_t>(off + type_word);
             a::AnimEvent e;
             e.classification = classification(type);
             if (e.classification == a::AnimEventClass::unknown) {
@@ -267,6 +284,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         return true;
     }
     bool static_tail(Reader s,
+        const AnimationPayloadLayout &layout,
         const Header &h,
         const Walk &walk,
         const Region &region,
@@ -278,7 +296,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             operation_output = std::move(out);
             return true;
         }
-        const auto event = s.offset(0x40, true);
+        const auto event = s.offset(layout.header.at("events"), true);
         if (!event) {
             diag(d,
                 "nf0_tail",
@@ -287,7 +305,8 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             return true;
         }
         auto base = (std::max)(walk.end, region.end);
-        base += (8 - base % 8) % 8;
+        const auto alignment = layout.bone_hash_alignment;
+        base += (alignment - base % alignment) % alignment;
         const auto count = (*event > base ? *event - base : 0) / 8;
         const auto want = static_cast<std::uint16_t>(h.counts[7] + h.counts[8]);
         if (count != want) {
@@ -308,7 +327,9 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             }
             out.push_back(read_1);
         }
-        if (((*event + 47) & ~std::size_t(15)) != s.bytes.size()) {
+        const auto end = *event + layout.event.size + layout.static_trailing_bytes;
+        const auto end_alignment = layout.static_end_alignment;
+        if (((end + end_alignment - 1) & ~(end_alignment - 1)) != s.bytes.size()) {
             diag(d,
                 "nf0_tail",
                 qcodex::localization::message(
@@ -318,42 +339,42 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         return true;
     }
     bool tracks(Reader s,
+        const AnimationPayloadLayout &layout,
         const Header &h,
         Diagnostics &d,
         std::optional<Track> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        const auto base = s.offset(0x80, true);
+        const auto base = s.offset(layout.header.at("track_header"), true);
         if (!base) {
             operation_output = std::optional<Track>{};
             return true;
         }
-        if (!s.has(0x84, 12)) {
-            operation_output = std::optional<Track>{};
-            return true;
-        }
         std::uint32_t read_1;
-        if (!s.read<std::uint32_t>(0x84, read_1, operation_failure)) {
+        if (!s.read<std::uint32_t>(layout.header.at("track_bone_order"), read_1, operation_failure)) {
             return false;
         }
         const auto order = std::size_t(read_1);
         std::uint32_t read_2;
-        if (!s.read<std::uint32_t>(0x88, read_2, operation_failure)) {
+        if (!s.read<std::uint32_t>(layout.header.at("track_scale_bias"), read_2, operation_failure)) {
             return false;
         }
         const auto sb_base = std::size_t(read_2);
         std::uint32_t read_3;
-        if (!s.read<std::uint32_t>(0x8c, read_3, operation_failure)) {
+        if (!s.read<std::uint32_t>(layout.header.at("track_values"), read_3, operation_failure)) {
             return false;
         }
         const auto table = std::size_t(read_3);
+        const Reader track_header{
+            s.has(*base, 0) ? s.bytes.subspan(*base, std::min(layout.track.size, s.bytes.size() - *base)) : Span{}};
+        const auto segments = layout.track.at("segments");
         std::array<std::uint16_t, 9> c{};
-        for (std::size_t n = 0; n < 9; ++n) {
-            c[n] = s.get<std::uint16_t>(*base + 0x18 + n * 2);
+        for (std::size_t n = 0; n < c.size(); ++n) {
+            c[n] = track_header.get<std::uint16_t>(segments + n * sizeof(std::uint16_t));
         }
-        const auto total = s.get<std::uint16_t>(*base + 0x2a);
-        const auto aux = s.get<std::uint16_t>(*base + 0x2c);
-        const auto stride = std::size_t(s.get<std::uint16_t>(*base + 0x2e));
+        const auto total = track_header.get<std::uint16_t>(layout.track.at("total"));
+        const auto aux = track_header.get<std::uint16_t>(layout.track.at("scale_bias_count"));
+        const auto stride = std::size_t(track_header.get<std::uint16_t>(layout.track.at("stride")));
         if (total != c[8]) {
             diag(d,
                 "track_total",

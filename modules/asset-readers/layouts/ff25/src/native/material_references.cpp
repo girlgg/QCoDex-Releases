@@ -5,6 +5,34 @@
 #include <algorithm>
 
 namespace qcodex::asset_readers::ff25::native {
+    bool MaterialReader::bind_image_references(
+        const std::function<bool(View, std::optional<asset::AssetRef> &, diagnostics::Failure &)> &lookup,
+        std::vector<asset::AssetRef> &dependencies,
+        diagnostics::Failure &failure) {
+        for (const auto &[view, index] : images) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            std::optional<asset::AssetRef> reference;
+            diagnostics::Failure unavailable;
+            if (!lookup(view, reference, unavailable)) {
+                if (unavailable.kind == diagnostics::FailureKind::cancelled || unavailable.code == "source_changed") {
+                    failure = std::move(unavailable);
+                    return false;
+                }
+                continue;
+            }
+            if (reference) {
+                result.images[index].source_asset_id = reference->asset_id;
+                if (std::ranges::find(dependencies, *reference) == dependencies.end()) {
+                    dependencies.push_back(std::move(*reference));
+                }
+            }
+        }
+        return true;
+    }
+
     bool MaterialReader::references(const asset::AssetRef &root,
         std::uint64_t ordinal_base,
         std::string part,

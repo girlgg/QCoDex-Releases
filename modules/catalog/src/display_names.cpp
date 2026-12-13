@@ -73,8 +73,9 @@ namespace qcodex::catalog {
                     description->second.display_name_domains.end()) {
                 continue;
             }
-            const auto &reader = description->second.display_name_reader_revision;
-            if (!reader.empty() && (!context.text_encoding.empty() || group.name_reader != reader)) {
+            const auto reader =
+                detail::display_reader_revision(context, description->second.display_name_reader_revision);
+            if (!reader.empty() && (!detail::persist_display_names(context) || group.name_reader != reader)) {
                 pending.insert(path);
             } else {
                 verified += group.assets;
@@ -169,9 +170,11 @@ namespace qcodex::catalog {
                     }
                     description = descriptions.emplace(member, std::move(value)).first;
                 }
-                const auto &reader = description->second.display_name_reader_revision;
+                const auto reader =
+                    detail::display_reader_revision(context, description->second.display_name_reader_revision);
                 const std::lock_guard lock(state->mutex);
-                const auto memory = state->display_names->find(target.asset.asset_id + ":" + context.text_encoding);
+                const auto memory =
+                    state->display_names->find(target.asset.asset_id + ":" + detail::text_encoding_key(context));
                 if (memory != state->display_names->end() && memory->second.entry.asset == target.asset &&
                     memory->second.reader_revision == reader &&
                     memory->second.inputs.catalog_revision == version.catalog_revision &&
@@ -195,14 +198,18 @@ namespace qcodex::catalog {
                         cached.unavailable += untranslated;
                         outcomes->emplace(target.asset.asset_id, DisplayNameOutcome{{}, untranslated, {}});
                     }
-                } else if (context.text_encoding.empty() && found->second.first->reader_revision == reader) {
-                    ++cached.reused;
+                } else if (detail::persist_display_names(context) && found->second.first->reader_revision == reader) {
                     const bool untranslated =
                         std::ranges::none_of(found->second.first->asset.names, [](const auto &name) {
                         return name.language == "zh-CN" || name.language == "en-US";
                     });
-                    cached.unavailable += untranslated;
-                    outcomes->emplace(target.asset.asset_id, DisplayNameOutcome{{}, untranslated, {}});
+                    // 未找到语言记录不能证明候选集合永远为空；新补入语言包后必须重新定位。
+                    if (untranslated) {
+                        result.push_back(target);
+                    } else {
+                        ++cached.reused;
+                        outcomes->emplace(target.asset.asset_id, DisplayNameOutcome{{}, false, {}});
+                    }
                 } else {
                     result.push_back(target);
                 }
@@ -309,6 +316,7 @@ namespace qcodex::catalog {
             };
             if (inserted) {
                 catalog::CatalogQuery query;
+                query.references_only = true;
                 query.source_directory = lookup.directory;
                 query.type_ids = std::move(types);
                 query.name_key = catalog::NameKeyFilter{lookup.domain, lookup.key, lookup.bit_width};
@@ -419,15 +427,17 @@ namespace qcodex::catalog {
                 description = descriptions.emplace(entry_member, std::move(value)).first;
             }
             const auto &entry_description = description->second;
-            readers.emplace(entry.asset.asset_id, entry_description.display_name_reader_revision);
+            const auto reader_revision =
+                detail::display_reader_revision(context, entry_description.display_name_reader_revision);
+            readers.emplace(entry.asset.asset_id, reader_revision);
             database::NameUpdate update{stored.id, stored.locator};
             const bool publish_internal = (!entry.read_error || entry.internal_name_verified) &&
                 (!entry.read_error || entry.read_error->code != "source_changed") && !entry.names.internal_name.empty();
-            if (context.text_encoding.empty() && publish_internal) {
+            if (detail::persist_display_names(context) && publish_internal) {
                 update.replace_languages = {"x-qcodex-internal"};
                 update.names.push_back({"x-qcodex-internal", entry.names.internal_name, "direct", ""});
             }
-            if (context.text_encoding.empty()) {
+            if (detail::persist_display_names(context)) {
                 update.replace_languages.insert(update.replace_languages.end(), {"zh-CN", "en-US", "und"});
                 if (entry.names.chinese) {
                     update.names.push_back({"zh-CN", entry.names.chinese->text, "direct", ""});
@@ -439,7 +449,7 @@ namespace qcodex::catalog {
                     update.names.push_back({"und", text.text, "direct", ""});
                 }
             }
-            if (context.text_encoding.empty()) {
+            if (detail::persist_display_names(context)) {
                 update.display_details.emplace();
                 const auto add_text = [&](std::string language, const asset::DisplayNameText &text) {
                     std::string relative;
@@ -482,8 +492,8 @@ namespace qcodex::catalog {
                 add_error("zh-CN", entry.names.chinese_error);
                 add_error("en-US", entry.names.english_error);
             }
-            if (context.text_encoding.empty() && !entry.read_error) {
-                update.reader_revision = entry_description.display_name_reader_revision;
+            if (detail::persist_display_names(context) && !entry.read_error) {
+                update.reader_revision = reader_revision;
                 update.shared_inputs = common_inputs;
                 std::string relative;
                 if (!relative_input(entry.asset.source_path, relative)) {
@@ -520,7 +530,7 @@ namespace qcodex::catalog {
             bool memory_changed = false, values_changed = false;
             for (const auto &entry : names.entries) {
                 if (!entry.read_error || entry.reusable_failure) {
-                    const auto key = entry.asset.asset_id + ":" + context.text_encoding;
+                    const auto key = entry.asset.asset_id + ":" + detail::text_encoding_key(context);
                     const auto old = state->display_names->find(key);
                     const auto reader =
                         readers.contains(entry.asset.asset_id) ? readers.at(entry.asset.asset_id) : std::string{};
@@ -664,7 +674,9 @@ namespace qcodex::catalog {
                 std::string source;
                 diagnostics::Failure failure;
                 io::encode_path(value.source, source, failure);
-                progress({value.phase, source, completed, total});
+                // 提供方只读取未命中的目标，复用和已判定失败的目标已计入 completed。
+                const auto read = std::min<std::uint64_t>(value.completed, total - completed);
+                progress({value.phase, source, completed + read, total});
             }
         };
         bool read;

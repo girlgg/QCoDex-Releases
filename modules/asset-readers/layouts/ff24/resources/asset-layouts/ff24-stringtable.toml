@@ -1,0 +1,47 @@
+# FF24 root 0x03B11560 / 0x03B11690, column reader 0x03B11910.
+schema_version = 1
+column_alignment = 8
+auxiliary_stride = 8
+auxiliary_alignment = 8
+index_stride = 2
+index_alignment = 2
+display_indices = "indices_1"
+
+# Unlisted tags use CString slots in the native walk. Their display semantics are unverified.
+[value]
+1 = { stride = 8, encoding = "cstring" }
+2 = { stride = 8, encoding = "i64" }
+3 = { stride = 4, encoding = "f32" }
+4 = { stride = 1, encoding = "bool" }
+5 = { stride = 8, encoding = "symbol" }
+6 = { stride = 8, encoding = "symbol" }
+7 = { stride = 8, encoding = "symbol" }
+8 = { stride = 4, encoding = "symbol" }
+9 = { stride = 8, encoding = "cstring" }
+10 = { stride = 8, encoding = "cstring" }
+
+[struct.StringTable]
+size = 40
+child_stream = 15
+read_order = ["columns", "auxiliary"]
+
+[struct.StringTable.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+column_count = { at = 8, width = 4, encoding = "i32 LE" }
+row_count = { at = 12, width = 4, encoding = "u32 LE" }
+auxiliary_count = { at = 16, width = 4, encoding = "i32 LE" }
+columns = { at = 24, width = 8, encoding = "column[] token", hexadecimal = true, count = "column_count" }
+auxiliary = { at = 32, width = 8, encoding = "array token", hexadecimal = true, count = "auxiliary_count" }
+
+[struct.StringTableColumn]
+size = 40
+read_order = ["indices_0", "indices_1", "indices_2", "values"]
+
+[struct.StringTableColumn.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+value_count = { at = 2, width = 2, encoding = "u16 LE" }
+index_count = { at = 4, width = 2, encoding = "u16 LE" }
+indices_0 = { at = 8, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+indices_1 = { at = 16, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+indices_2 = { at = 24, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+values = { at = 32, width = 8, encoding = "value[] token", hexadecimal = true, count = "value_count" }

@@ -8,13 +8,6 @@ namespace qcodex::asset_readers::ff25 {
     std::unique_ptr<asset::ISourceDisplayNamesReader> open_composition_names(const source::SourceContext &,
         const native::fastfile::PackageLoader &,
         const std::shared_ptr<cache::ICache> &,
-        std::shared_ptr<const native::fastfile::PackageGraph> prepared = {});
-    bool composition_display_names(const source::SourceContext &,
-        std::span<const asset::DisplayNameTarget>,
-        const catalog::IReferences &,
-        const native::fastfile::PackageLoader &,
-        const std::shared_ptr<cache::ICache> &,
-        asset::SourceDisplayNames &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::shared_ptr<const native::fastfile::PackageGraph> prepared = {},
+        std::shared_ptr<catalog_detail::LocalizationCache> languages = {});
 } // namespace qcodex::asset_readers::ff25

@@ -18,7 +18,7 @@ bool accepted = request->ProcessRequest();
 
 请求提交前在同一拥有线程设置 URL、方法、头、body、超时、响应上限、文件与回调。提交冻结参数及委托副本；之后 Set 方法拒绝修改。委托引用不得与提交并发修改，捕获对象的线程和寿命遵循[Delegates 契约](delegates.md)。异步完成和进度默认在后台工作执行；同步入口默认在调用线程通知，无法接受的首次提交也在提交线程通知。`CancelRequest()` 可跨线程请求取消；已完成的文件发布不被迟到取消伪装为回滚。
 
-`SetCallbackThread(CallbackThread::main)` 明确选择主线程投递，Desktop 装配 Qt 排队投递能力，库不依赖 Qt。没有装配时首次提交失败。同步传输不等待投递后的通知，调用者必须为排队回调选择合适的弱绑定/捕获寿命。关闭 HTTP 必须由拥有线程执行，不能从 HTTP 工作或其内联回调里等待自身退出。原生 WinHTTP 锁中不调用业务回调；关闭请求后等待 HANDLE_CLOSING，才释放读缓冲和回调状态。
+`SetCallbackThread(CallbackThread::main)` 明确选择主线程投递，Desktop 装配 SDL 主线程排队投递。没有装配时首次提交失败。同步传输不等待投递后的通知，调用者必须为排队回调选择合适的弱绑定/捕获寿命。关闭 HTTP 必须由拥有线程执行，不能从 HTTP 工作或其内联回调里等待自身退出。原生 WinHTTP 锁中不调用业务回调；关闭请求后等待 HANDLE_CLOSING，才释放读缓冲和回调状态。
 
 默认内存响应上限 512 MiB，`SetResponseSizeLimit` 设置当前业务的接收上限，超限失败且不交付部分内容。`Timeouts` 分别设置连接、发送与响应头阶段、每次读取超时，单位毫秒；默认各 30 秒。限速等待不消耗读取超时。诊断包含失败 API、原生错误和实际配置超时。内存请求的 GET / HEAD / OPTIONS / PUT / DELETE 瞬时传输失败最多重试两次，文件请求自动重试 GET / HEAD；POST 等非幂等方法不自动重试，HTTP 错误状态不自动重试。所有实际接收的重试/失败字节均计费。
 
@@ -26,11 +26,11 @@ bool accepted = request->ProcessRequest();
 
 临时文件为目标旁 `.http-part`、`.http-state`，文件锁为 `.http-lock`。状态保存 URL、表示身份、总长度和有效区间；区间数据 FlushFileBuffers 后原子更新状态，崩溃后只复用已确认区间。相同目标串行接收，分段共享物理网络并发准入和带宽令牌。所有分段在一个 Jobs 工作中重叠执行原生异步 IO，不创建子线程池或等待子 Job。完成后原子替换目标；业务仍须核验哈希、来源与发布身份。词库使用文件接收，再执行 Git blob 身份核验；CDN 原生布局和解码继续属于 asset-readers。
 
-配置沿用 EXE 同级 `config/downloads.json` 的既有格式和 `automatic_images` / `concurrency` / `speed_limit_mib`。其中 automatic_images 仍为业务策略。可选 `proxy_mode` 为 `system`（默认）、`direct` 或 `manual`；手动地址使用 `proxy_address`，绕过列表为 `proxy_bypass`。旧配置缺少新增代理项时采用系统代理。网络并发 1..32，与 Jobs 的整个资源准备通道限额分开。配置变更由 HTTP 模块处理，新会话替换不销毁在途请求仍使用的会话。
+配置沿用 EXE 同级 `config/downloads.json` 的既有格式和 `automatic_images` / `concurrency` / `speed_limit_mib`。其中 automatic_images 仍为业务策略。可选 `proxy_mode` 为 `system`（默认）、`direct` 或 `manual`。手动地址使用 `proxy_address`，手动模式的请求统一走此代理。系统模式采用 Windows 的代理设置。读取旧配置时忽略 `proxy_bypass`，保存时省略该字段。网络并发 1..32，与 Jobs 的整个资源准备通道限额分开。配置变更由 HTTP 模块处理，新会话替换不销毁在途请求仍使用的会话。
 
 累计 20 GiB 预算继续使用原数据目录 `downloads/budget.json`、`budget.lock` 及 `qcodex.download-budget/1` schema，不清零、不使业务缓存失效。每个物理请求先并发预留接收上限，再结算实际接收量；失败、取消及重复区间照实计费。结算失败作为请求失败报告，并保留完整预留；崩溃遗留而无法核实的预留继续占用预算，不自动清空。固定依赖准备脚本沿用相同账本协议。
 
-桌面“设置 → 下载”编辑代理草稿，点击“应用代理”统一校验并生效，再原子保存。保存失败不会撤销已生效配置，可点击“重试保存”。手动代理格式为 `主机:端口`，IPv6 为 `[地址]:端口`；`127.0.0.1:7890` 仅为示例，实际端口由代理软件决定。首版使用 WinHTTP HTTP 代理承载 HTTP/HTTPS，不支持 SOCKS5 或地址内凭据。高级绕过列表使用分号分隔，支持 WinHTTP 通配符与 `<local>`。CLI 和业务请求共用同一配置。
+桌面“设置 → 下载”编辑代理草稿，点击“应用代理”统一校验并生效，再原子保存。保存失败不会撤销已生效配置，可点击“重试保存”。手动代理格式为 `主机:端口`，IPv6 为 `[地址]:端口`。`127.0.0.1:7890` 仅为示例，实际端口由代理软件决定。使用 WinHTTP HTTP 代理承载 HTTP/HTTPS，不支持 SOCKS5 或地址内凭据。CLI 和业务请求共用同一配置。
 
 “测试连接”仅在用户点击时向 GitHub API 和实际词库下载域名 raw.githubusercontent.com 发出 HEAD 请求，显示耗时、HTTP 状态和失败原因；使用当前生效配置，未应用草稿时禁用。403/407/429 等状态不表示可以下载，HEAD 成功也不保证后续资源内容或权限始终有效。测试不获取词库或大文件，仍使用原累计下载预算。
 

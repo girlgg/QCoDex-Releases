@@ -1,4 +1,5 @@
 #pragma once
+#include "image_layout.hpp"
 #include <qcodex/diagnostics/failure.hpp>
 #include "streams.hpp"
 #include "fastfile/package.hpp"
@@ -10,6 +11,12 @@ namespace qcodex::asset_readers::ff25::native {
 
     struct ImageInput {
         fastfile::Bytes header, streams, resident;
+        /// @brief 新快照冻结来源布局，旧快照沿用原先的固定坐标。
+        std::optional<ImageCoordinates> source_layout;
+
+        const ImageCoordinates &layout() const;
+        /// @brief 材质快照仅保存已清理原生引用槽的头与独立字节载荷。
+        bool source_slots_are_clear() const;
     };
     bool image_input(const fastfile::PackageGraph &,
         fastfile::zone::View,

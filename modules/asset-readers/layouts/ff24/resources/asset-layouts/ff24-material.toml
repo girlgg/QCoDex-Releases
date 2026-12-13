@@ -1,0 +1,47 @@
+# Material wire body and the typed-slot discriminator from 03af53b0.
+schema_version = 1
+decal_selector = 0x00800000
+image_binding_alignment = 1
+image_alignment = 8
+constant_index_alignment = 1
+constant_value_alignment = 4
+
+[struct.Material]
+size = 120
+child_stream = 15
+read_order = ["technique", "image_bindings", "images", "constant_indices", "values"]
+
+[struct.Material.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+technique_selector = { at = 16, width = 4, encoding = "u32 LE", hexadecimal = true }
+binding_count = { at = 24, width = 1, encoding = "u8" }
+constant_index_count = { at = 25, width = 1, encoding = "u8" }
+image_count = { at = 27, width = 1, encoding = "u8" }
+value_count = { at = 28, width = 1, encoding = "u8" }
+technique = { at = 32, width = 8, encoding = "asset token", hexadecimal = true }
+image_bindings = { at = 40, width = 8, encoding = "binding[] token", hexadecimal = true, count = "binding_count" }
+images = { at = 48, width = 8, encoding = "image[] token", hexadecimal = true, count = "image_count" }
+constant_indices = { at = 56, width = 8, encoding = "index[] token", hexadecimal = true, count = "constant_index_count" }
+values = { at = 64, width = 8, encoding = "record[] token", hexadecimal = true, count = "value_count" }
+descriptor_index = { at = 108, width = 4, encoding = "u32 LE" }
+
+[struct.ImageBinding]
+size = 2
+[struct.ImageBinding.fields]
+binding_key = { at = 0, width = 1, encoding = "u8" }
+image_slot_index = { at = 1, width = 1, encoding = "u8" }
+
+[struct.ImageReference]
+size = 8
+[struct.ImageReference.fields]
+asset = { at = 0, width = 8, encoding = "image token", hexadecimal = true }
+
+[struct.ConstantIndex]
+size = 2
+[struct.ConstantIndex.fields]
+index = { at = 0, width = 2, encoding = "u16 LE" }
+
+[struct.ConstantValue]
+size = 16
+[struct.ConstantValue.fields]
+value = { at = 0, width = 16, encoding = "bytes", unknown_use = true }

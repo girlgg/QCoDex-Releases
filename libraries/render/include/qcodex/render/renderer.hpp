@@ -60,6 +60,12 @@ namespace qcodex::render {
         std::optional<std::span<const MapRegionalRainVolume>> map_regional_rain;
         /// @brief 材质预览的时间轴采样，单位秒。
         double material_time_seconds = 0;
+        /// @brief 骨骼原始零基索引。即使关闭整架显示也可单独定位。
+        std::optional<std::uint32_t> selected_bone;
+        /// @brief 普通可见骨骼的不透明度，范围 [0, 1]。
+        float bone_opacity = .2F;
+        /// @brief 隐藏表面，仅绘制参考姿态的物理几何。
+        bool collision_only = false;
     };
     /**
      * @brief 渲染网格引用的缓冲区键、放置绑定及顶点 / 索引数量。
@@ -111,6 +117,8 @@ namespace qcodex::render {
         bool has_environment = false;
         std::string output, frame_uniform, lights_buffer, exposure_buffer, joints_buffer, skeleton_joints_buffer,
             skeleton_bones_buffer;
+        /// @brief 存在附加帧 pass 时供它判断本帧有无动画姿态。
+        std::string skin_frame_control;
         /// @brief 有值时每次录制同步当前帧到独立四采样相机 UBO，路径主帧仍为单采样。
         std::string camera_composition_frame_uniform;
         std::vector<SceneDrawBinding> draw_uniforms;
@@ -138,6 +146,7 @@ namespace qcodex::render {
         bool has_environment = false, ready = false;
         std::string output, frame_uniform, lights_buffer, exposure_buffer, joints_buffer, skeleton_joints_buffer,
             skeleton_bones_buffer;
+        std::string skin_frame_control;
         /// @brief 有值时每次录制同步当前帧到独立四采样相机 UBO，路径主帧仍为单采样。
         std::string camera_composition_frame_uniform;
         std::vector<SceneDrawBinding> draw_uniforms;
@@ -162,9 +171,8 @@ namespace qcodex::render {
         std::uint32_t history_display_flags = 0;
         std::vector<VkCommandBuffer> recorded_commands;
         VisibilityCache visibility, ray_visibility;
-        std::vector<MeshViewState> sorted_states;
         std::vector<MeshViewState> pose_states;
-        std::optional<VisibilityView> sorted_view;
+        std::uint64_t sorted_visibility_revision = 0;
         std::optional<VisibilityView> fixed_visibility;
         std::shared_ptr<const MapReflectionLighting> map_reflection_lighting;
         std::string map_reflection_buffer;

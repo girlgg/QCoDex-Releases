@@ -19,7 +19,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::SourceDisplayNames &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token,
-            const catalog::IReferences *) const;
+            const catalog::IReferences *,
+            LocalizationCache &) const;
 
     private:
         const native::fastfile::PackageLoader &packages;

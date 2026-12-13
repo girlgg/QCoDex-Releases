@@ -1,6 +1,7 @@
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/localization/message.hpp>
 #include "names.hpp"
+#include "../native/text_layout.hpp"
 #include "source_input.hpp"
 #include "../native/fastfile.hpp"
 #include "../native/serialization/content.hpp"
@@ -71,6 +72,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (last && !native::serialization::read(reader, directory, *last, records, failure, cancel)) {
             return false;
         }
+        const auto &layout = reader->text_layouts().localize;
         const auto descriptor = description();
         asset::SourceLocalization result;
         result.identity = descriptor.identity;
@@ -100,7 +102,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::LocalizedEntry entry;
             entry.ordinal = n;
             std::optional<std::size_t> root;
-            if (!records.resolve_asset(records.table + n * 16 + 8, 59, 16, root, failure)) {
+            if (!records.resolve_asset(records.table + n * 16 + 8, 59, layout.size, root, failure)) {
                 return false;
             }
             if (!root) {
@@ -109,13 +111,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             native::ByteSpan header;
             std::uint64_t key;
-            if (!records.bytes(*root, 16, header, failure) || !native::u64(header, 0, key, failure)) {
+            if (!records.bytes(*root, layout.size, header, failure) ||
+                !native::u64(header, layout.at("registered_asset_key"), key, failure)) {
                 return false;
             }
             entry.key = key & 0x7fffffffffffffffull;
             entry.registered_key = key;
             std::optional<std::size_t> text;
-            if (!records.resolve(*root + 8, 1, text, failure)) {
+            if (!records.resolve(*root + layout.at("value"), 1, text, failure)) {
                 return false;
             }
             if (key >> 63) {

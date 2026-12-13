@@ -26,5 +26,7 @@ namespace qcodex::asset {
         std::vector<CollisionConstraint> constraints;
         /// @brief 列主序，从碰撞坐标到模型参考坐标；无值时尚无叠加定位依据。
         std::optional<std::array<float, 16>> model_from_physics;
+        /// @brief 间接绑定时实际经过的 Ragdoll 发生项，直接引用时为空。
+        std::optional<AssetRef> ragdoll;
     };
 }

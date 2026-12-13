@@ -250,7 +250,7 @@ namespace qcodex::preview {
         auto status = Status::ready;
         if (snapshot.view_id == "builtin.view.data") {
             const auto *record = std::get_if<std::shared_ptr<const asset::SourceRecord>>(&snapshot.source);
-            if (record && (*record)->data_partial) {
+            if (record && ((*record)->data_partial || (snapshot.request.original_asset && !(*record)->data))) {
                 status = Status::partial;
             }
         }

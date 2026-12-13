@@ -734,9 +734,9 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         const auto &header = record.header;
-        for (std::size_t n = 7; n <= 10; ++n) {
+        for (const auto offset : std::span{model_geometry::snapshot_layout(record).extra_streams}.first<4>()) {
             std::uint32_t read_3;
-            if (!u32(header, 0x40 + n * 4, read_3, operation_failure)) {
+            if (!u32(header, offset, read_3, operation_failure)) {
                 return false;
             }
             if (read_3 != UINT32_MAX) {
@@ -800,15 +800,19 @@ namespace qcodex::asset_readers::ff24::native {
         }
         const auto &source = *snapshot.world_surface_source;
         const auto &buffer = *snapshot.buffer_source;
+        const auto &layout = model_geometry::snapshot_layout(snapshot);
         if (source.policy != world_smodel_source_reference_policy || source.world != *reference->source ||
             source.rows.empty() || source.model_source.empty() || source.model_revision.empty() ||
-            source.model_key.size() != 16 || buffer.decoded_sha256.size() != 64 || buffer.info.size() != 16 ||
-            snapshot.header.size() != 224 || !snapshot.colors.empty()) {
+            source.model_key.size() != 16 || buffer.decoded_sha256.size() != 64 ||
+            buffer.info.size() != layout.buffer_size || snapshot.header.size() != layout.surface_size ||
+            !snapshot.colors.empty()) {
             return unavailable("complete WorldRef, file model/header identity and original buffer provenance differ");
         }
         std::uint32_t vertices, colour_offset, packed_offset, buffer_bytes;
-        if (!u32(snapshot.header, 0x18, vertices, failure) || !u32(snapshot.header, 0x58, colour_offset, failure) ||
-            !u32(snapshot.header, 0x40, packed_offset, failure) || !u32(buffer.info, 8, buffer_bytes, failure)) {
+        if (!u32(snapshot.header, layout.vertices, vertices, failure) ||
+            !u32(snapshot.header, layout.color_offset, colour_offset, failure) ||
+            !u32(snapshot.header, layout.position_offset, packed_offset, failure) ||
+            !u32(buffer.info, layout.buffer_bytes, buffer_bytes, failure)) {
             return false;
         }
         if (vertices != mesh.positions.size() || colour_offset != UINT32_MAX ||
@@ -832,15 +836,15 @@ namespace qcodex::asset_readers::ff24::native {
         }
         std::array<float, 4> bounds;
         float new_scale;
-        if (!model_geometry::f32(snapshot.header, 0x3c, new_scale, failure)) {
+        if (!model_geometry::f32(snapshot.header, layout.position_scale, new_scale, failure)) {
             return false;
         }
         std::array<float, 3> extents;
         for (std::size_t lane = 0; lane < 3; ++lane) {
             float centre;
             if (!model_geometry::f32(row.data, lane * 4, bounds[lane], failure) ||
-                !model_geometry::f32(snapshot.header, 0xb0 + lane * 4, centre, failure) ||
-                !model_geometry::f32(snapshot.header, 0xbc + lane * 4, extents[lane], failure)) {
+                !model_geometry::f32(snapshot.header, layout.bounds_center[lane], centre, failure) ||
+                !model_geometry::f32(snapshot.header, layout.bounds_extent[lane], extents[lane], failure)) {
                 return false;
             }
             const float expected = new_scale > 0 ? 0.f : centre;
@@ -899,27 +903,27 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         WorldMeshSnapshot snapshot;
-        constexpr glz::opts options{.format = glz::CBOR, .error_on_unknown_keys = false, .error_on_missing_keys = true};
-        const auto error = glz::read<options>(snapshot, mesh.payload.bytes);
-        if (error || error.count != mesh.payload.bytes.size() || snapshot.surface.size() != 40 ||
-            snapshot.ugb.size() != 128 || snapshot.material_policy != world_material_reference_policy ||
-            !snapshot.layer_source || *snapshot.layer_source != *world_reference->source ||
-            (has_vertex_colour && !snapshot.ugb52_colour) || !snapshot.ugb68_normal1 ||
-            (expected_layers == 3 && !snapshot.ugb72_normal2)) {
+        WorldMeshLayout layout;
+        if (!read_world_mesh_snapshot(mesh.payload, snapshot, layout) ||
+            snapshot.material_policy != world_material_reference_policy || !snapshot.layer_source ||
+            *snapshot.layer_source != *world_reference->source || (has_vertex_colour && !snapshot.ugb52_colour) ||
+            !snapshot.ugb68_normal1 || (expected_layers == 3 && !snapshot.ugb72_normal2)) {
             operation_failure = {"required_input_missing",
                 "native_world_layer_present_streams: full World identity and original NF68, required NF72 and source COLOR52 planes must be retained; old snapshots, missing streams and unrelated policies do not supply defaults"};
             return false;
         }
         std::uint32_t vertices, layers, source_class, colour_offset, normal1_offset, normal2_offset = 0;
-        if (!u32(snapshot.ugb, 32, vertices, operation_failure) || !u32(snapshot.ugb, 28, layers, operation_failure) ||
-            !u32(snapshot.ugb, 20, source_class, operation_failure) ||
-            !u32(snapshot.ugb, 52, colour_offset, operation_failure) ||
-            !u32(snapshot.ugb, 68, normal1_offset, operation_failure) ||
-            (expected_layers == 3 && !u32(snapshot.ugb, 72, normal2_offset, operation_failure))) {
+        std::uint16_t surface_vertices;
+        if (!u32(snapshot.ugb, layout.draw_vertices, vertices, operation_failure) ||
+            !u32(snapshot.ugb, layout.layer_count, layers, operation_failure) ||
+            !u32(snapshot.ugb, layout.stream_source, source_class, operation_failure) ||
+            !u32(snapshot.ugb, layout.colour, colour_offset, operation_failure) ||
+            !u32(snapshot.ugb, layout.normal1, normal1_offset, operation_failure) ||
+            (expected_layers == 3 && !u32(snapshot.ugb, layout.normal2, normal2_offset, operation_failure)) ||
+            !model_geometry::u16(snapshot.surface, layout.surface_vertices, surface_vertices, operation_failure)) {
             return false;
         }
-        const auto surface_vertices = std::uint32_t(snapshot.surface[24]) | (std::uint32_t(snapshot.surface[25]) << 8u);
-        if (source_class != UINT16_MAX || (has_vertex_colour ? !colour_offset : colour_offset != 0) ||
+        if (source_class != layout.file_stream_source || (has_vertex_colour ? !colour_offset : colour_offset != 0) ||
             !normal1_offset || (expected_layers == 3 && !normal2_offset) || layers != expected_layers || !vertices ||
             vertices != surface_vertices || vertices != mesh.positions.size() || mesh.uvs->size() != vertices ||
             mesh.normals->size() != vertices || mesh.tangents->size() != vertices ||
@@ -1022,9 +1026,10 @@ namespace qcodex::asset_readers::ff24::native {
             return reject(
                 "the own marker and complete original10109 vertex frame plane are required; old Source31 position permission does not supply them");
         }
+        const auto &layout = model_geometry::snapshot_layout(source);
         std::uint32_t frame_offset, buffer_bytes;
-        if (!u32(source.header, 0x48, frame_offset, failure) ||
-            !u32(source.buffer_source->info, 8, buffer_bytes, failure)) {
+        if (!u32(source.header, layout.frame_offset, frame_offset, failure) ||
+            !u32(source.buffer_source->info, layout.buffer_bytes, buffer_bytes, failure)) {
             return false;
         }
         if (frame_offset > buffer_bytes || source.packed_frames->size() > buffer_bytes - frame_offset) {
@@ -1098,23 +1103,23 @@ namespace qcodex::asset_readers::ff24::native {
                 continue;
             }
             const auto &payload = placement.payload;
-            if (payload.provider_id != "native" || payload.format != "ff24.placement" || payload.version != 1) {
+            if (payload.provider_id != "native" || payload.format != "ff24.placement" ||
+                (payload.version != 1 && payload.version != 2)) {
                 return reject("the selected placement lacks its original FF24 file payload");
             }
             WorldPlacementSnapshot pose;
-            constexpr glz::opts options{
-                .format = glz::CBOR, .error_on_unknown_keys = true, .error_on_missing_keys = true};
-            const auto error = glz::read<options>(pose, payload.bytes);
-            if (error || error.count != payload.bytes.size() || !pose.file_reference || pose.collection.size() != 16 ||
-                pose.pose.size() != 24 || pose.file_reference->policy != world_file_pose_reference_policy ||
+            WorldPlacementLayout layout;
+            if (!read_world_placement(payload, pose, layout) || !pose.file_reference ||
+                pose.file_reference->policy != world_file_pose_reference_policy ||
                 pose.file_reference->world != *reference.source ||
                 pose.instance_index >= pose.file_reference->instance_count) {
-                return reject("the complete original24B pose, collection and new same-World permission are required");
+                return reject("the complete file pose, collection and same-World permission are required");
             }
             std::uint16_t model_table;
             std::uint32_t first, count;
-            if (!model_geometry::u16(pose.collection, 8, model_table, failure) ||
-                !u32(pose.collection, 0, first, failure) || !u32(pose.collection, 4, count, failure)) {
+            if (!model_geometry::u16(pose.collection, layout.model_index, model_table, failure) ||
+                !u32(pose.collection, layout.first_instance, first, failure) ||
+                !u32(pose.collection, layout.instance_count, count, failure)) {
                 return false;
             }
             if (model_table != pose.file_reference->model_table || first > pose.file_reference->instance_count ||
@@ -1126,7 +1131,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject("original collection index and model-table/LOD/Surface ownership differ");
             }
             asset::SceneTransform expected;
-            if (!world_file_pose(pose.pose, expected, failure)) {
+            if (!world_file_pose(pose.pose, layout, expected, failure)) {
                 return false;
             }
             if (expected != placement.transform) {
@@ -1136,7 +1141,7 @@ namespace qcodex::asset_readers::ff24::native {
             float norm = 0;
             for (std::size_t lane = 0; lane < 4; ++lane) {
                 std::uint16_t word;
-                if (!model_geometry::u16(pose.pose, 12 + lane * 2, word, failure)) {
+                if (!model_geometry::u16(pose.pose, layout.quaternion + lane * 2, word, failure)) {
                     return false;
                 }
                 q_words[lane] = float(word);
@@ -1151,7 +1156,7 @@ namespace qcodex::asset_readers::ff24::native {
                 norm += q * q;
             }
             std::uint16_t scale;
-            if (!model_geometry::u16(pose.pose, 20, scale, failure)) {
+            if (!model_geometry::u16(pose.pose, layout.scale, scale, failure)) {
                 return false;
             }
             // 当前已证文件域的归一化不会改变q；其它文件pose留明确输入门，不近似套用。
@@ -1186,7 +1191,10 @@ namespace qcodex::asset_readers::ff24::native {
         const diagnostics::Failure &missing_colour,
         const diagnostics::Failure &nonunit_colour) {
         std::uint32_t colour_offset;
-        if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+        if (!u32(source.header,
+                model_geometry::snapshot_layout(source).color_offset,
+                colour_offset,
+                operation_failure)) {
             return false;
         }
         if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1307,7 +1315,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (source.world_material_policy != world_material_reference_policy || !source.buffer_source ||
@@ -1338,7 +1349,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (source.world_material_policy != world_material_reference_policy || !source.buffer_source ||
@@ -1370,7 +1384,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1420,7 +1437,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World976C Surface lacks its independent World policy, complete matching WorldRef or original buffer/Source31 row provenance"};
                 return false;
             }
-            for (const auto offset : {0x64u, 0x68u, 0x6cu, 0x70u}) {
+            for (const auto offset : std::span{model_geometry::snapshot_layout(source).extra_streams}.last<4>()) {
                 std::uint32_t original;
                 if (!u32(source.header, offset, original, operation_failure)) {
                     return false;
@@ -1498,7 +1515,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1550,7 +1570,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1586,7 +1609,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1638,7 +1664,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1674,7 +1703,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1726,7 +1758,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1778,7 +1813,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1829,7 +1867,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1881,7 +1922,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -1930,7 +1974,10 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+            if (!u32(source.header,
+                    model_geometry::snapshot_layout(source).color_offset,
+                    colour_offset,
+                    operation_failure)) {
                 return false;
             }
             if (colour_offset == UINT32_MAX && source.colors.empty() &&
@@ -2013,7 +2060,10 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 if (admission.program == "world95e_intrinsic_reference") {
                     std::uint32_t colour_offset;
-                    if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+                    if (!u32(source.header,
+                            model_geometry::snapshot_layout(source).color_offset,
+                            colour_offset,
+                            operation_failure)) {
                         return false;
                     }
                     if (!world_reference || !world_reference->source ||
@@ -2033,7 +2083,10 @@ namespace qcodex::asset_readers::ff24::native {
                 // 不将其当作原生 World 页表、当前 draw 或量化上传的恢复。
                 if (layered) {
                     std::uint32_t colour_offset;
-                    if (!u32(source.header, 0x58, colour_offset, operation_failure)) {
+                    if (!u32(source.header,
+                            model_geometry::snapshot_layout(source).color_offset,
+                            colour_offset,
+                            operation_failure)) {
                         return false;
                     }
                     if (source.world_vertex_material_policy != world_absent_colour_reference_policy ||
@@ -2073,28 +2126,26 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             WorldMeshSnapshot snapshot;
-            constexpr glz::opts options{
-                .format = glz::CBOR, .error_on_unknown_keys = false, .error_on_missing_keys = true};
-            const auto error = glz::read<options>(snapshot, mesh.payload.bytes);
-            if (error || error.count != mesh.payload.bytes.size() || snapshot.surface.size() != 40 ||
-                snapshot.ugb.size() != 128 || snapshot.material_policy != world_material_reference_policy) {
+            WorldMeshLayout layout;
+            if (!read_world_mesh_snapshot(mesh.payload, snapshot, layout) ||
+                snapshot.material_policy != world_material_reference_policy) {
                 operation_failure = {"required_input_missing",
-                    "World local actual geometry lacks its frozen World reference policy or original40B surface/128B UGB declaration"};
+                    "World local actual geometry lacks its frozen World reference policy or source surface and UGB declaration"};
                 return false;
             }
             if (admission.program == "world_2b24_reference" || admission.program == "world_f4a8_reference" ||
                 admission.program == "world_432d_reference") {
                 std::uint32_t source_class, primary_layers, colour_offset, normal1_offset, normal2_offset;
-                if (!u32(snapshot.ugb, 20, source_class, operation_failure) ||
-                    !u32(snapshot.ugb, 28, primary_layers, operation_failure) ||
-                    !u32(snapshot.ugb, 52, colour_offset, operation_failure) ||
-                    !u32(snapshot.ugb, 68, normal1_offset, operation_failure) ||
-                    !u32(snapshot.ugb, 72, normal2_offset, operation_failure)) {
+                if (!u32(snapshot.ugb, layout.stream_source, source_class, operation_failure) ||
+                    !u32(snapshot.ugb, layout.layer_count, primary_layers, operation_failure) ||
+                    !u32(snapshot.ugb, layout.colour, colour_offset, operation_failure) ||
+                    !u32(snapshot.ugb, layout.normal1, normal1_offset, operation_failure) ||
+                    !u32(snapshot.ugb, layout.normal2, normal2_offset, operation_failure)) {
                     return false;
                 }
                 if (!world_reference || world_reference->policy != world_material_reference_policy ||
                     !world_reference->source || !snapshot.layer_source ||
-                    *snapshot.layer_source != *world_reference->source || source_class != UINT16_MAX ||
+                    *snapshot.layer_source != *world_reference->source || source_class != layout.file_stream_source ||
                     primary_layers != 1 || colour_offset || normal1_offset || normal2_offset) {
                     operation_failure = {"required_input_missing",
                         admission.program == "world_2b24_reference"
@@ -2106,12 +2157,12 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
             std::uint32_t vertices, layers;
-            if (!u32(snapshot.ugb, 32, vertices, operation_failure) ||
-                !u32(snapshot.ugb, 28, layers, operation_failure)) {
+            std::uint16_t surface_vertices;
+            if (!u32(snapshot.ugb, layout.draw_vertices, vertices, operation_failure) ||
+                !u32(snapshot.ugb, layout.layer_count, layers, operation_failure) ||
+                !model_geometry::u16(snapshot.surface, layout.surface_vertices, surface_vertices, operation_failure)) {
                 return false;
             }
-            const auto surface_vertices =
-                std::uint32_t(snapshot.surface[24]) | (std::uint32_t(snapshot.surface[25]) << 8u);
             if (!vertices || surface_vertices != vertices || vertices != mesh.positions.size() || !layers ||
                 layers > snapshot.uv_layers.size() / 8u / vertices ||
                 snapshot.uv_layers.size() != std::size_t(vertices) * layers * 8u || mesh.uvs->size() != vertices) {
@@ -2219,7 +2270,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
         const auto &header = record.header;
         std::uint32_t read_21;
-        if (!u32(header, 0x58, read_21, operation_failure)) {
+        if (!u32(header, model_geometry::snapshot_layout(record).color_offset, read_21, operation_failure)) {
             return false;
         }
         if (read_21 == UINT32_MAX) {

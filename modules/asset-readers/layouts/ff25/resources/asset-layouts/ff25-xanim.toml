@@ -1,0 +1,189 @@
+# Root and child loads confirmed at 01f1b4d0, 01f1b770 and 01e07020.
+schema_version = 1
+compact_scalar_base = 0x10
+expanded_scalar_base = 0x14
+resident_stream_mask = 0x80000000
+
+[payload]
+compact_frame_maximum = 255
+inline_key_limit = 64
+multistream_key_minimum = 3
+directory_page_frames = 256
+channel_alignment = 4
+frame_table_alignment = 2
+bone_hash_alignment = 8
+static_end_alignment = 16
+static_trailing_bytes = 16
+
+[struct.XAnim]
+size = 144
+child_stream = 15
+read_order = ["identifier_words", "records_60", "stream_records", "animation_payload", "auxiliary_78", "materials"]
+
+[struct.XAnim.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+slot_08 = { at = 8, width = 8, encoding = "serialized slot", hexadecimal = true }
+identifier_words = { at = 0x48, width = 8, encoding = "u32[] token", hexadecimal = true, count = "identifier_count" }
+identifier_count = { at = 0x50, width = 2, encoding = "u16 LE" }
+stream_count = { at = 0x52, width = 1, encoding = "u8" }
+record_60_count = { at = 0x5c, width = 1, encoding = "u8" }
+records_60 = { at = 0x60, width = 8, encoding = "record[16 B] token", hexadecimal = true, count = "record_60_count" }
+stream_records = { at = 0x68, width = 8, encoding = "record[24 B] token", hexadecimal = true, count = "stream_count" }
+animation_payload = { at = 0x70, width = 8, encoding = "xanimpayload token", hexadecimal = true }
+auxiliary_78 = { at = 0x78, width = 8, encoding = "record[72 B] token", hexadecimal = true }
+materials = { at = 0x80, width = 8, encoding = "material[] token", hexadecimal = true, count = "material_count" }
+material_count = { at = 0x88, width = 1, encoding = "u8" }
+
+# Both scalar placements share these field offsets relative to their own base.
+[struct.XAnimScalars]
+size = 0x30
+
+[struct.XAnimScalars.fields]
+wide_frame_words = { at = 0, width = 4, encoding = "u32 LE" }
+framerate = { at = 4, width = 4, encoding = "f32 LE" }
+seconds_reciprocal = { at = 8, width = 4, encoding = "f32 LE" }
+narrow_frame_bytes = { at = 12, width = 2, encoding = "u16 LE" }
+numframes = { at = 0x16, width = 2, encoding = "u16 LE" }
+channel_count_class_0 = { at = 0x1c, width = 2, encoding = "u16 LE" }
+channel_count_class_1 = { at = 0x1e, width = 2, encoding = "u16 LE" }
+channel_count_class_2 = { at = 0x20, width = 2, encoding = "u16 LE" }
+channel_count_class_3 = { at = 0x22, width = 2, encoding = "u16 LE" }
+channel_count_class_4 = { at = 0x24, width = 2, encoding = "u16 LE" }
+channel_count_class_5 = { at = 0x26, width = 2, encoding = "u16 LE" }
+channel_count_class_6 = { at = 0x28, width = 2, encoding = "u16 LE" }
+channel_count_class_7 = { at = 0x2a, width = 2, encoding = "u16 LE" }
+channel_count_class_8 = { at = 0x2c, width = 2, encoding = "u16 LE" }
+declared_bone_count = { at = 0x2e, width = 2, encoding = "u16 LE" }
+
+[struct.Identifier]
+size = 4
+[struct.Identifier.fields]
+source_low_word = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.Event]
+size = 16
+read_order = ["entries"]
+[struct.Event.fields]
+source_low_word = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+entry_count = { at = 4, width = 4, encoding = "u32 LE" }
+entries = { at = 8, width = 8, encoding = "record[8 B] token", hexadecimal = true, count = "entry_count" }
+
+[struct.EventParameter]
+size = 8
+[struct.EventParameter.fields]
+source_low_word = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+word_04 = { at = 4, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.Stream]
+size = 24
+[struct.Stream.fields]
+resident_slot = { at = 0, width = 8, encoding = "serialized slot", hexadecimal = true }
+source_word_08 = { at = 8, width = 8, encoding = "resource key or resident span", hexadecimal = true }
+declared_size = { at = 16, width = 4, encoding = "u32 LE" }
+metadata_14 = { at = 20, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.Auxiliary]
+size = 72
+read_order = ["array_10", "array_18", "array_20", "array_28"]
+[struct.Auxiliary.fields]
+entry_count = { at = 8, width = 4, encoding = "u32 LE" }
+array_10 = { at = 16, width = 8, encoding = "u32[] token", hexadecimal = true, count = "entry_count" }
+array_18 = { at = 24, width = 8, encoding = "u64[] token", hexadecimal = true, count = "entry_count" }
+array_20 = { at = 32, width = 8, encoding = "record[12 B] token", hexadecimal = true, count = "entry_count" }
+array_28 = { at = 40, width = 8, encoding = "record[12 B] token", hexadecimal = true, count = "entry_count" }
+
+[struct.AuxiliaryU32]
+size = 4
+[struct.AuxiliaryU32.fields]
+word = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.AuxiliaryU64]
+size = 8
+[struct.AuxiliaryU64.fields]
+word = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+
+[struct.AuxiliaryRow]
+size = 12
+[struct.AuxiliaryRow.fields]
+word_00 = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+word_04 = { at = 4, width = 4, encoding = "u32 LE", hexadecimal = true }
+word_08 = { at = 8, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.MaterialReference]
+size = 8
+[struct.MaterialReference.fields]
+asset = { at = 0, width = 8, encoding = "material token", hexadecimal = true }
+
+# Decoded stream zero advertises relative offsets into the animation payload.
+[struct.AnimationStreamHeader]
+size = 0xa0
+[struct.AnimationStreamHeader.fields]
+narrow_frames = { at = 0, width = 4, encoding = "u32 LE" }
+channels = { at = 4, width = 4, encoding = "u32 LE" }
+translation_ranges = { at = 8, width = 4, encoding = "u32 LE" }
+rotation_pools = { at = 0x0c, width = 16, encoding = "u32[4] LE" }
+translation_pools = { at = 0x1c, width = 16, encoding = "u32[4] LE" }
+bone_hashes = { at = 0x34, width = 4, encoding = "u32 LE" }
+wide_frames = { at = 0x38, width = 4, encoding = "u32 LE" }
+wide_frames_alternative = { at = 0x3c, width = 4, encoding = "u32 LE" }
+events = { at = 0x40, width = 4, encoding = "u32 LE" }
+event_parameters = { at = 0x50, width = 4, encoding = "u32 LE" }
+event_count = { at = 0x58, width = 2, encoding = "u16 LE" }
+event_parameter_count = { at = 0x5a, width = 2, encoding = "u16 LE" }
+track_header = { at = 0x80, width = 4, encoding = "u32 LE" }
+track_bone_order = { at = 0x84, width = 4, encoding = "u32 LE" }
+track_scale_bias = { at = 0x88, width = 4, encoding = "u32 LE" }
+track_values = { at = 0x8c, width = 4, encoding = "u32 LE" }
+
+[struct.TranslationRange]
+size = 24
+[struct.TranslationRange.fields]
+minimum = { at = 0, width = 12, encoding = "f32[3] LE" }
+scale = { at = 12, width = 12, encoding = "f32[3] LE" }
+
+[struct.StaticTranslation]
+size = 12
+[struct.StaticTranslation.fields]
+coordinates = { at = 0, width = 12, encoding = "f32[3] LE" }
+
+[struct.StreamEvent]
+size = 16
+[struct.StreamEvent.fields]
+identifier_word = { at = 0, width = 4, encoding = "u32 LE" }
+normalized_time = { at = 4, width = 4, encoding = "f32 LE" }
+parameter = { at = 12, width = 2, encoding = "u16 LE" }
+type_word = { at = 14, width = 2, encoding = "u16 LE" }
+
+[struct.StreamEventParameter]
+size = 16
+[struct.StreamEventParameter.fields]
+kind = { at = 0, width = 8, encoding = "u64 LE" }
+value = { at = 8, width = 8, encoding = "u64 LE" }
+
+[struct.TrackHeader]
+size = 48
+[struct.TrackHeader.fields]
+segments = { at = 0x18, width = 18, encoding = "u16[9] LE" }
+total = { at = 0x2a, width = 2, encoding = "u16 LE" }
+scale_bias_count = { at = 0x2c, width = 2, encoding = "u16 LE" }
+stride = { at = 0x2e, width = 2, encoding = "u16 LE" }
+
+[struct.RotationPair]
+size = 4
+[struct.RotationPair.fields]
+values = { at = 0, width = 4, encoding = "i16[2] LE" }
+
+[struct.RotationQuaternion]
+size = 8
+[struct.RotationQuaternion.fields]
+values = { at = 0, width = 8, encoding = "i16[4] LE" }
+
+[struct.QuantizedTranslation8]
+size = 3
+[struct.QuantizedTranslation8.fields]
+values = { at = 0, width = 3, encoding = "u8[3]" }
+
+[struct.QuantizedTranslation16]
+size = 6
+[struct.QuantizedTranslation16.fields]
+values = { at = 0, width = 6, encoding = "u16[3] LE" }

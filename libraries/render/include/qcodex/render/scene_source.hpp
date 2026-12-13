@@ -11,6 +11,7 @@ namespace qcodex::render {
         composite,
         display,
         ray_deform,
+        skin_frame_deformation,
         deferred_lighting,
         path_trace,
         path_screen_trace,

@@ -1,0 +1,212 @@
+# Native PhysicsFXPipeline and PhysicsFXShape serialization.
+schema_version = 1
+integrators = ["BasicIntegrator", "LinAngDampingIntegrator", "VectorFieldInteractor", "FakeDrag"]
+shape_sound_target = 200
+shape_payload_alignment = 16
+
+# Shape flags and DATA selectors follow the provider's original type registry.
+shape_flag_names = [
+    "IS_CONVEX_SHAPE",
+    "IS_CONVEX_POLYTOPE_SHAPE",
+    "IS_COMPOSITE_SHAPE",
+    "IS_HEIGHT_FIELD_SHAPE",
+    "USE_SINGLE_POINT_MANIFOLD",
+    "IS_INTERIOR_TRIANGLE",
+    "SUPPORTS_COLLISIONS_WITH_INTERIOR_TRIANGLES",
+    "USE_NORMAL_TO_FIND_SUPPORT_PLANE",
+    "",
+    "IS_TRIANGLE_OR_QUAD_SHAPE",
+    "IS_QUAD_SHAPE",
+    "IS_SDF_EDGE_COLLISION_ENABLED",
+    "USER_FLAG_0",
+    "USER_FLAG_1",
+    "USER_FLAG_2",
+    "HAS_SURFACE_VELOCITY",
+]
+mass_property_key = 0xf100
+cylinder_segment_mask = 0xc0ffffff
+box_translation_marker = 0x3f000000
+box_translation_flags = 0x1f
+
+[shape_kinds]
+convex = { code = 0, tag0_name = "hknpConvexShape", label = "Convex" }
+cylinder = { code = 3, tag0_name = "hknpCylinderShape", label = "Cylinder" }
+box = { code = 5, tag0_name = "hknpBoxShape", label = "Box" }
+
+[struct.PhysicsFxPipeline]
+size = 56
+child_stream = 15
+[struct.PhysicsFxPipeline.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+particle_capacity = { at = 8, width = 4, encoding = "i32 LE" }
+friction = { at = 12, width = 4, encoding = "f32 LE" }
+restitution = { at = 16, width = 4, encoding = "f32 LE" }
+particle_particle_collider_enabled = { at = 20, width = 1, encoding = "u8" }
+use_custom_body_contact_report_threshold = { at = 21, width = 1, encoding = "u8" }
+padding_16 = { at = 22, width = 2, encoding = "bytes", padding = true }
+body_contact_report_threshold = { at = 24, width = 4, encoding = "f32 LE" }
+suppress_rotational_state = { at = 28, width = 1, encoding = "u8" }
+padding_1d = { at = 29, width = 3, encoding = "bytes", padding = true }
+integrator = { at = 32, width = 4, encoding = "u32 LE" }
+axis_linear_damping = { at = 36, width = 4, encoding = "f32 LE" }
+linear_damping = { at = 40, width = 4, encoding = "f32 LE" }
+angular_damping = { at = 44, width = 4, encoding = "f32 LE" }
+angular_coupling = { at = 48, width = 4, encoding = "f32 LE" }
+angular_coupling_speed_cap = { at = 52, width = 4, encoding = "f32 LE" }
+
+[struct.PhysicsFxShape]
+size = 88
+child_stream = 15
+read_order = ["tag0_payload", "materialsfxtable"]
+[struct.PhysicsFxShape.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+payload_bytes = { at = 8, width = 4, encoding = "u32 LE" }
+padding_c = { at = 12, width = 4, encoding = "bytes", padding = true }
+tag0_payload = { at = 16, width = 8, encoding = "TAG0 token", count = "payload_bytes", hexadecimal = true }
+shape_tuple_cache = { at = 24, width = 8, encoding = "runtime slot", hexadecimal = true }
+sound_alias_key = { at = 32, width = 8, encoding = "u64 LE", hexadecimal = true }
+materialsfxtable = { at = 40, width = 8, encoding = "materialsfxtable token", hexadecimal = true }
+event_impulse_min = { at = 48, width = 4, encoding = "f32 LE" }
+event_impulse_max = { at = 52, width = 4, encoding = "f32 LE" }
+pitch_multiplier_min = { at = 56, width = 4, encoding = "f32 LE" }
+pitch_multiplier_max = { at = 60, width = 4, encoding = "f32 LE" }
+event_min_interval_ms = { at = 64, width = 4, encoding = "i32 LE" }
+event_trigger_count_limit = { at = 68, width = 4, encoding = "i32 LE" }
+drag_axis_x = { at = 72, width = 4, encoding = "f32 LE" }
+drag_axis_y = { at = 76, width = 4, encoding = "f32 LE" }
+drag_axis_z = { at = 80, width = 4, encoding = "f32 LE" }
+drag_axis_weight = { at = 84, width = 4, encoding = "f32 LE" }
+
+# TAG0 DATA shape descriptors and relative records.
+[struct.RelativeArray32]
+size = 8
+[struct.RelativeArray32.fields]
+displacement = { at = 0, width = 4, encoding = "i32 LE" }
+count = { at = 4, width = 4, encoding = "u32 LE" }
+
+[struct.RelativeArray64]
+size = 16
+[struct.RelativeArray64.fields]
+displacement = { at = 0, width = 8, encoding = "i64 LE" }
+count = { at = 8, width = 4, encoding = "u32 LE" }
+capacityAndFlags = { at = 12, width = 4, encoding = "u32 LE" }
+
+[struct.ShapeHull]
+size = 48
+[struct.ShapeHull.fields]
+vertices = { at = 0, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+planes = { at = 8, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+faces = { at = 16, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+indices = { at = 24, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+faceLinks = { at = 32, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+vertexEdges = { at = 40, record = "RelativeArray32", encoding = "rel32 + count · DATA" }
+
+[struct.ShapeObject]
+size = 120
+[struct.ShapeObject.fields]
+vptr = { at = 0, width = 8, encoding = "u64 LE · DATA", hexadecimal = true }
+sizeAndFlags = { at = 8, width = 8, encoding = "u64 LE · DATA" }
+refCount = { at = 16, width = 8, encoding = "u64 LE · DATA" }
+type = { at = 24, width = 1, encoding = "u8 · DATA" }
+dispatchType = { at = 25, width = 1, encoding = "u8 · DATA" }
+flags = { at = 26, width = 2, encoding = "u16 LE · DATA", hexadecimal = true }
+numShapeKeyBits = { at = 28, width = 1, encoding = "u8 · DATA" }
+padding_1d = { at = 29, width = 3, encoding = "bytes", padding = true }
+convexRadius = { at = 32, width = 4, encoding = "f32 LE · DATA" }
+padding_24 = { at = 36, width = 4, encoding = "bytes", padding = true }
+userData = { at = 40, width = 8, encoding = "u64 LE · DATA" }
+properties = { at = 48, record = "RelativeArray64", encoding = "rel64 + count + capacityAndFlags · DATA" }
+hull = { at = 64, record = "ShapeHull", encoding = "convex hull" }
+maxAllowedPenetration = { at = 112, width = 2, encoding = "hkHalf16 · DATA" }
+padding_72 = { at = 114, width = 6, encoding = "bytes", padding = true }
+
+[struct.Cylinder]
+size = 160
+[struct.Cylinder.fields]
+a = { at = 128, width = 12, encoding = "vec3 f32 LE · DATA" }
+cylinderRadius = { at = 140, width = 4, encoding = "f32 LE · DATA" }
+b = { at = 144, width = 12, encoding = "vec3 f32 LE · DATA" }
+radialSegmentCount = { at = 156, width = 4, encoding = "b.w · packed u32 LE · DATA" }
+padding_78 = { at = 120, width = 8, encoding = "bytes", padding = true }
+
+[struct.Box]
+size = 192
+[struct.Box.fields]
+axis0 = { at = 128, width = 12, encoding = "vec3 f32 LE · DATA" }
+axis1 = { at = 144, width = 12, encoding = "vec3 f32 LE · DATA" }
+axis2 = { at = 160, width = 12, encoding = "vec3 f32 LE · DATA" }
+halfExtent0 = { at = 140, width = 4, encoding = "f32 LE · DATA" }
+halfExtent1 = { at = 156, width = 4, encoding = "f32 LE · DATA" }
+halfExtent2 = { at = 172, width = 4, encoding = "f32 LE · DATA" }
+center = { at = 176, width = 12, encoding = "vec3 f32 LE · DATA" }
+translation_w = { at = 188, width = 4, encoding = "u32 LE · DATA" }
+padding_78 = { at = 120, width = 8, encoding = "bytes", padding = true }
+
+[struct.ShapeVertex]
+size = 12
+[struct.ShapeVertex.fields]
+x = { at = 0, width = 4, encoding = "f32 LE · DATA" }
+y = { at = 4, width = 4, encoding = "f32 LE · DATA" }
+z = { at = 8, width = 4, encoding = "f32 LE · DATA" }
+
+[struct.ShapePlane]
+size = 16
+[struct.ShapePlane.fields]
+x = { at = 0, width = 4, encoding = "f32 LE · DATA" }
+y = { at = 4, width = 4, encoding = "f32 LE · DATA" }
+z = { at = 8, width = 4, encoding = "f32 LE · DATA" }
+w = { at = 12, width = 4, encoding = "f32 LE · DATA" }
+
+[struct.ShapeFace]
+size = 4
+[struct.ShapeFace.fields]
+firstIndex = { at = 0, width = 2, encoding = "u16 LE · DATA" }
+numIndices = { at = 2, width = 1, encoding = "u8 · DATA" }
+minHalfAngle = { at = 3, width = 1, encoding = "u8 → rad · DATA" }
+
+[struct.ShapeIndex]
+size = 1
+[struct.ShapeIndex.fields]
+vertexIndex = { at = 0, width = 1, encoding = "u8 · DATA" }
+
+[struct.ShapeEdge]
+size = 4
+[struct.ShapeEdge.fields]
+faceIndex = { at = 0, width = 2, encoding = "u16 LE · DATA" }
+edgeIndex = { at = 2, width = 1, encoding = "u8 · DATA" }
+padding = { at = 3, width = 1, encoding = "bytes", padding = true }
+
+[struct.ShapeRelativeSlot]
+size = 8
+[struct.ShapeRelativeSlot.fields]
+displacement = { at = 0, width = 8, encoding = "i64 LE · DATA" }
+
+[struct.ShapeScale]
+size = 4
+[struct.ShapeScale.fields]
+value = { at = 0, width = 4, encoding = "f32 LE · DATA" }
+
+[struct.ShapeProperty]
+size = 32
+[struct.ShapeProperty.fields]
+propertyKey = { at = 24, width = 2, encoding = "u16 LE · DATA", hexadecimal = true }
+
+[struct.ShapeMassProperty]
+size = 64
+[struct.ShapeMassProperty.fields]
+vptr = { at = 0, width = 8, encoding = "u64 LE · DATA", hexadecimal = true }
+sizeAndFlags = { at = 8, width = 8, encoding = "u64 LE · DATA" }
+refCount = { at = 16, width = 8, encoding = "u64 LE · DATA" }
+propertyKey = { at = 24, width = 2, encoding = "u16 LE · DATA", hexadecimal = true }
+padding_1a = { at = 26, width = 6, encoding = "bytes", padding = true }
+centerOfMass = { at = 32, width = 8, encoding = "hkPackedVector3 · DATA" }
+inertia = { at = 40, width = 8, encoding = "hkPackedVector3 · DATA" }
+majorAxisSpace = { at = 48, width = 8, encoding = "u16[4] · DATA" }
+mass = { at = 56, width = 4, encoding = "f32 LE" }
+volume = { at = 60, width = 4, encoding = "f32 LE" }
+
+[struct.ShapeArrayPair]
+size = 32
+[struct.ShapeArrayPair.fields]
+shapes = { at = 0, record = "RelativeArray64", encoding = "relative shape array" }
+scales = { at = 16, record = "RelativeArray64", encoding = "relative scale array" }

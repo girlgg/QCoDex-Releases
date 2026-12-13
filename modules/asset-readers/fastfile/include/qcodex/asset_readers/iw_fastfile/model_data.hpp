@@ -15,6 +15,10 @@ namespace qcodex::asset_readers::iw_fastfile {
         std::size_t identifier_width;
         std::optional<std::size_t> material_weights;
         bool base_mat_factor;
+        std::optional<std::size_t> physics_slot, collision_dependencies;
+        std::span<const SourceWord> collision, collision_dependency;
+        std::span<const SourceWord> base_mat_words;
+        std::size_t material_offset = 0;
     };
 
     /// @brief 从实际记录的原生读取访问构造字段树。未解释的范围保留原字节。
@@ -30,6 +34,8 @@ namespace qcodex::asset_readers::iw_fastfile {
             translation,
             base_mat,
             weight,
+            collision,
+            collision_dependency,
             other
         };
 
@@ -49,14 +55,17 @@ namespace qcodex::asset_readers::iw_fastfile {
             }
             using Kind = ModelFieldRead::Kind;
             if (row == Row::material) {
-                return reference(reader, 0, raw, layout.material_kind, output, failure);
+                if (layout.material_offset == 0 && raw.size() == sizeof(std::uint64_t)) {
+                    return reference(reader, layout.material_offset, raw, layout.material_kind, output, failure);
+                }
+                row = Row::other;
             }
             const auto observed = reader.source.model_reads(reader.base, raw.size());
             if (row == Row::root && observed.empty()) {
                 failure = {"input_missing", "The native reader did not publish XModel field observations"};
                 return false;
             }
-            const auto declared = words(row);
+            const auto declared = words(reader, row);
             std::vector<SourceWord> fields(declared.begin(), declared.end());
             std::deque<std::string> names;
             std::size_t end = 0;
@@ -112,7 +121,12 @@ namespace qcodex::asset_readers::iw_fastfile {
             return true;
         }
 
-        std::span<const SourceWord> words(Row row) const {
+        std::span<const SourceWord> words(const Reader &reader, Row row) const {
+            if constexpr (requires { reader.source.model_words(reader.base); }) {
+                if (row == Row::other) {
+                    return reader.source.model_words(reader.base);
+                }
+            }
             static constexpr SourceWord parent[] = {{"parent_delta", 0, 2, "u16 LE"}};
             static constexpr SourceWord id32[] = {{"identifier", 0, 4, "u32 LE", true}};
             static constexpr SourceWord id64[] = {{"identifier", 0, 8, "u64 LE", true}};
@@ -148,10 +162,17 @@ namespace qcodex::asset_readers::iw_fastfile {
             case Row::translation:
                 return translation;
             case Row::base_mat:
+                if (!layout.base_mat_words.empty()) {
+                    return layout.base_mat_words;
+                }
                 return std::span(base_mat).first(
                     layout.base_mat_factor ? std::size(base_mat) : std::size(base_mat) - 1);
             case Row::weight:
                 return weight;
+            case Row::collision:
+                return layout.collision;
+            case Row::collision_dependency:
+                return layout.collision_dependency;
             default:
                 return {};
             }
@@ -171,6 +192,9 @@ namespace qcodex::asset_readers::iw_fastfile {
                 if (layout.material_weights == offset) {
                     return Row::weight;
                 }
+                if (layout.physics_slot == offset) {
+                    return Row::collision;
+                }
             } else if (row == Row::skeleton) {
                 if (offset == layout.parents) {
                     return Row::parent;
@@ -187,6 +211,8 @@ namespace qcodex::asset_readers::iw_fastfile {
                 if (offset == layout.base_mat) {
                     return Row::base_mat;
                 }
+            } else if (row == Row::collision && layout.collision_dependencies == offset) {
+                return Row::collision_dependency;
             }
             return Row::other;
         }
@@ -222,7 +248,8 @@ namespace qcodex::asset_readers::iw_fastfile {
                     std::string_view(name) == "Original byte range" ? "ui.DataPreview.original_byte_range" : ""}};
                 slot.navigation_field = 0;
             };
-            if (row == Row::other && size && reader.source.model_reads(*bound, size).empty()) {
+            if (row == Row::other && size && words(child_reader, row).empty() &&
+                reader.source.model_reads(*bound, size).empty()) {
                 asset::DataEncoding encoding{
                     0, std::format("{} B × {}", read.stride, read.count), {}, reader.source.position(*bound)};
                 decltype(encoding.read_page) read_page;

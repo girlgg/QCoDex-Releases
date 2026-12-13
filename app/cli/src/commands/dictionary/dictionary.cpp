@@ -15,7 +15,8 @@ namespace qcodex::cli {
         auto &d = result.dictionary();
         const auto command = args.front();
         bool limit_seen = false;
-        d.operation = command == "names-import-csv" ? DictionaryOperation::import_csv
+        const bool import_directory = command == "names-import" || command == "names-import-csv";
+        d.operation = import_directory ? DictionaryOperation::import_directory
             : command == "names-sync"               ? DictionaryOperation::sync
             : command == "names-query"              ? DictionaryOperation::query
             : command == "names-lookup"             ? DictionaryOperation::lookup
@@ -44,7 +45,7 @@ namespace qcodex::cli {
                 d.query.domain = value;
                 continue;
             }
-            if (option == "--directory" && d.operation == DictionaryOperation::import_csv && d.directory.empty()) {
+            if (option == "--directory" && import_directory && d.directory.empty()) {
                 std::filesystem::path path_value;
                 if (diagnostics::Failure path_failure; !io::decode_path(value, path_value, path_failure)) {
                     return CommandLine{Command::invalid, path_failure.message};
@@ -64,7 +65,7 @@ namespace qcodex::cli {
                 (d.operation == DictionaryOperation::add_source || d.operation == DictionaryOperation::update_source) &&
                 d.branch.empty()) {
                 d.branch = value;
-            } else if (option == "--commit" && d.operation == DictionaryOperation::import_csv && d.commit.empty()) {
+            } else if (option == "--commit" && import_directory && d.commit.empty()) {
                 d.commit = value;
             } else if (option == "--name" && d.operation == DictionaryOperation::choose && !d.choice &&
                 !d.restore_default) {
@@ -104,9 +105,9 @@ namespace qcodex::cli {
                     qcodex::localization::message("message.dictionary.unknown_or_repeated_dictionary_option")};
             }
         }
-        if (d.operation == DictionaryOperation::import_csv && (d.directory.empty() || d.commit.empty())) {
+        if (import_directory && (d.directory.empty() || d.commit.empty())) {
             return CommandLine{Command::invalid,
-                qcodex::localization::message("message.dictionary.names_import_csv_requires_directory_and_commit")};
+                qcodex::localization::message("message.dictionary.names_import_requires_directory_and_commit")};
         }
 
         if ((d.operation == DictionaryOperation::select_source || d.operation == DictionaryOperation::update_source ||

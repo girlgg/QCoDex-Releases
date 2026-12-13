@@ -1,5 +1,6 @@
 #pragma once
 #include "native_data.hpp"
+#include "physics_asset_layout.hpp"
 #include <algorithm>
 #include <format>
 #include <limits>
@@ -121,37 +122,42 @@ namespace qcodex::asset_readers::iw_fastfile {
         return true;
     };
 
-    /// @brief 两种原生布局均读取 32 B 效果记录中的计数、数组槽和两个效果槽。
+    /// @brief 读取两种来源的效果计数与引用，行坐标取自原生遍历使用的布局。
     template<class Access, class View>
     bool physics_effect_record(const Access &access,
         View row,
         std::span<const std::uint8_t> bytes,
+        const PhysicsAssetLayouts &layouts,
         asset::DataValue &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
-        constexpr SourceWord layout[] = {{"count", 0, 4, "i32 LE"},
-            {"effects", 8, 8, "effect[] token", true},
-            {"effect_10", 16, 8, "effect token", true},
-            {"effect_18", 24, 8, "effect token", true}};
-        auto fields = physics_fields(bytes, layout);
+        const auto &layout = layouts.effect;
+        const auto &array = layouts.effect_array;
+        auto fields = physics_fields(bytes, layout.words);
         locate_fields(fields, access.position(row));
         const auto effect =
             [&](View slot, std::span<const std::uint8_t> raw, asset::DataValue &value, diagnostics::Failure &issue) {
             return access.effect_reference(slot, raw, value, issue);
         };
+        const auto array_effect =
+            [&](View element, std::span<const std::uint8_t> raw, asset::DataValue &value, diagnostics::Failure &issue) {
+            const auto offset = array.row->at("asset");
+            return effect(access.at(element, offset, 8), raw.subspan(offset, 8), value, issue);
+        };
         if (!physics_array(access,
                 row,
-                physics_slot(fields, 8),
-                physics_i32(bytes, 0),
-                8,
+                physics_slot(fields, array.slot),
+                physics_i32(bytes, *array.count_at),
+                array.row->size,
                 "effect token",
-                effect,
+                array_effect,
                 failure,
                 stop,
-                {.count_offset = 0, .count_width = 4})) {
+                {.count_offset = *array.count_at, .count_width = 4, .alignment = array.alignment})) {
             return false;
         }
-        for (const std::size_t offset : {16, 24}) {
+        for (const auto name : {"effect_10", "effect_18"}) {
+            const auto offset = layout.at(name);
             auto &slot = physics_slot(fields, offset);
             const auto wire = bytes.subspan(offset, 8);
             asset::DataValue value;

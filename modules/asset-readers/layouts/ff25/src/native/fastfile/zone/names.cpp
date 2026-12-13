@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "zone.hpp"
+#include "../../model_record.hpp"
 #include "../../../name_exchange_rules.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
@@ -110,28 +111,134 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         operation_output = hash.key();
         return true;
     }
-    std::optional<std::size_t> asset_identity_offset(std::uint32_t kind) {
+    std::optional<std::size_t> asset_identity_offset(std::uint32_t kind, std::size_t size, const ModelLayouts *layout) {
         if ((kind >= 15 && kind <= 25) || kind == UINT32_MAX) {
             return {};
         }
-        return (kind == 81 || kind == 212 || kind == 337 || kind == 388) ? 0x20
-            : (kind == 136 || kind == 145)                               ? 0x18
-            : kind == 158                                                ? 0x40
-                                                                         : 0;
+        if (layout && layout->feature_failure.code.empty()) {
+            if (const auto *record = layout->features.root_for_extent(kind, size)) {
+                return record->wire.at("registered_asset_key");
+            }
+            if (const auto found = layout->features.roots.find(kind); found != layout->features.roots.end()) {
+                const auto &root = found->second;
+                const auto offset = root.fallback->wire.at("registered_asset_key");
+                const auto same_key = [offset](const FeatureRecord &record) {
+                    return record.wire.at("registered_asset_key") == offset;
+                };
+                if (std::ranges::all_of(root.alternatives,
+                        [&](const auto &branch) {
+                    return same_key(*branch.record);
+                }) &&
+                    (!root.pool_choice || same_key(*root.pool_choice->candidate)) &&
+                    (!root.slot_choice || same_key(*root.slot_choice->candidate))) {
+                    return offset;
+                }
+                return {};
+            }
+        }
+        if (layout) {
+            const iw_fastfile::RecordLayout *record = nullptr;
+            switch (kind) {
+            case 0:
+            case 1: {
+                record = &layout->physics_events.root;
+                break;
+            }
+            case 2: {
+                record = &layout->physics_asset.root;
+                break;
+            }
+            case 3: {
+                record = &layout->physics_fx.pipeline;
+                break;
+            }
+            case 4: {
+                record = &layout->physics_fx.shape;
+                break;
+            }
+            case 5: {
+                record = &layout->physics_debug.root;
+                break;
+            }
+            case 6: {
+                record = &layout->animation.root;
+                break;
+            }
+            case 7: {
+                record = &layout->surface_set;
+                break;
+            }
+            case 8: {
+                record = &layout->model;
+                break;
+            }
+            case 10: {
+                record = layout->material.for_size(size);
+                break;
+            }
+            case 11: {
+                record = &layout->techset.compute;
+                break;
+            }
+            case 12: {
+                record = &layout->techset.library;
+                break;
+            }
+            case 13: {
+                record = layout->techset.root_for_size(size);
+                break;
+            }
+            case 14: {
+                record = &layout->image.root;
+                break;
+            }
+            case 63: {
+                record = &layout->rawfile;
+                break;
+            }
+            case 66: {
+                record = &layout->string_table;
+                break;
+            }
+            case 134: {
+                const auto &ragdoll = layout->physics_asset.ragdoll;
+                record = size == ragdoll.extended.size ? &ragdoll.extended : &ragdoll.root;
+                break;
+            }
+            case 186: {
+                record = &layout->sound.root;
+                break;
+            }
+            default: {
+                break;
+            }
+            }
+            if (record) {
+                if (const auto field = record->fields.find("registered_asset_key");
+                    field != record->fields.end() && field->second.width == sizeof(std::uint64_t)) {
+                    return field->second.offset;
+                }
+            }
+        }
+        return 0;
     }
-    bool asset_identity(
-        std::uint32_t kind, ByteSpan header, std::uint64_t &operation_output, diagnostics::Failure &operation_failure) {
+    bool asset_identity(std::uint32_t kind,
+        ByteSpan header,
+        const ModelLayouts *layout,
+        std::uint64_t &operation_output,
+        diagnostics::Failure &operation_failure) {
         if (kind >= 15 && kind <= 25) {
             operation_output = unnamed_identity;
             return true;
         }
-        const auto at = asset_identity_offset(kind).value_or(0);
-        if (at > header.size() || 8 > header.size() - at) {
+        const auto at =
+            kind == UINT32_MAX ? std::optional<std::size_t>{0} : asset_identity_offset(kind, header.size(), layout);
+        if (!at || *at > header.size() || 8 > header.size() - *at) {
             operation_failure = diagnostics::Failure{"invalid_input",
                 qcodex::localization::message("message.names.asset_identity_field_exceeds_materialized_header")};
             return false;
         }
-        operation_output = decode<std::uint64_t>(header.subspan(at, 8));
+        operation_output = decode<std::uint64_t>(header.subspan(*at, 8));
         return true;
     }
 } // namespace qcodex::asset_readers::ff25::native::fastfile::zone

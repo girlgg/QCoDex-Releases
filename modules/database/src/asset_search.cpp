@@ -150,9 +150,14 @@ END;
         }
     }
 
-    bool rebuild_asset_search(Connection &db, diagnostics::Failure &failure) {
+    bool rebuild_asset_search(Connection &db, diagnostics::Failure &failure, const IndexObserver &observe) {
         QCODEX_MEASURE_SCOPE(Database::BuildSearchIndex);
-        return db.execute(R"sql(
+        if (observe) {
+            observe(IndexStep::search_texts);
+        }
+        {
+            QCODEX_MEASURE_SCOPE(Database::CollectSearchTexts);
+            if (!db.execute(R"sql(
 UPDATE asset_search_state SET ready=0 WHERE id=1;
 DELETE FROM asset_search_texts;
 WITH keys AS MATERIALIZED (
@@ -169,6 +174,16 @@ INSERT INTO asset_search_texts(text,refs)
    CROSS JOIN dictionary_variants v ON v.source_id=s.id AND v.key_domain=k.key_domain AND v.name_key=k.name_key
    GROUP BY v.name
  ) GROUP BY text;
+)sql",
+                    failure)) {
+                return false;
+            }
+        }
+        if (observe) {
+            observe(IndexStep::full_text);
+        }
+        QCODEX_MEASURE_SCOPE(Database::RebuildFullText);
+        return db.execute(R"sql(
 INSERT INTO asset_search(asset_search) VALUES('rebuild');
 UPDATE asset_search_state SET ready=1 WHERE id=1;
 )sql",
@@ -234,16 +249,21 @@ UPDATE asset_search_state SET ready=1 WHERE id=1;
 CREATE TABLE IF NOT EXISTS asset_search_state(id INTEGER PRIMARY KEY CHECK(id=1),format INTEGER NOT NULL,ready INTEGER NOT NULL CHECK(ready IN (0,1)),variant_updates INTEGER NOT NULL DEFAULT 1 CHECK(variant_updates IN (0,1)));
 CREATE TABLE IF NOT EXISTS asset_search_texts(id INTEGER PRIMARY KEY,text TEXT NOT NULL UNIQUE,refs INTEGER NOT NULL CHECK(refs>=0));
 CREATE VIRTUAL TABLE IF NOT EXISTS asset_search USING fts5(text,content='asset_search_texts',content_rowid='id',tokenize='trigram',detail=none,columnsize=0);
-CREATE INDEX IF NOT EXISTS dictionary_text_lookup ON dictionary_entries(name,source_id,key_domain,name_key);
 CREATE INDEX IF NOT EXISTS dictionary_variant_text_lookup ON dictionary_variants(name,source_id,key_domain,name_key);
 CREATE INDEX IF NOT EXISTS asset_name_text_lookup ON asset_names(name,asset_id);
 )sql") + "INSERT OR IGNORE INTO asset_search_state(id,format,ready) VALUES(1," +
             std::to_string(search_format) + ",0);";
-        if (!db.execute(schema.c_str(), failure) || !create_search_triggers(db, failure) ||
-            (rebuild && !rebuild_asset_search(db, failure))) {
+        if (!db.execute(schema.c_str(), failure) || !create_dictionary_text_lookup(db, failure) ||
+            !create_search_triggers(db, failure) || (rebuild && !rebuild_asset_search(db, failure))) {
             return false;
         }
         return transaction.commit(failure);
+    }
+
+    bool create_dictionary_text_lookup(Connection &db, diagnostics::Failure &failure) {
+        return db.execute(
+            "CREATE INDEX IF NOT EXISTS dictionary_text_lookup ON dictionary_entries(name,source_id,key_domain,name_key)",
+            failure);
     }
 
     bool begin_dictionary_search_delta(Connection &db, diagnostics::Failure &failure) {
@@ -381,7 +401,7 @@ DROP TABLE temp.dictionary_search_delta;
         QCODEX_MEASURE_SCOPE(Database::SearchDictionaryKeys);
         Query resolve, insert;
         if (!resolve.prepare(db,
-                "SELECT " + std::string(resolved_name_expression) +
+                "SELECT " + effective_name_expression() +
                     " AS resolved_name FROM effective_dictionary WHERE source_id=?1 AND key_domain=?2 AND name_key=?3 HAVING resolved_name LIKE ?4 ESCAPE '\\'",
                 failure) ||
             !insert.prepare(db,

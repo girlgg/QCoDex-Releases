@@ -1278,7 +1278,8 @@ namespace qcodex::asset_readers::frostbite {
             entries.summary = asset::DataSymbol{count, {}};
             entries.deferred_array =
                 std::make_shared<const asset::DataValue::DeferredArray>(asset::DataValue::DeferredArray{count,
-                    [source, lease, depot, table_at, count](asset::DataValue &output, diagnostics::Failure &failure) {
+                    [source, lease, depot, table_at, count](
+                        asset::DataValue &output, diagnostics::Failure &failure, std::stop_token stop) {
                 if (!lease->verify(failure)) {
                     return false;
                 }
@@ -1286,6 +1287,10 @@ namespace qcodex::asset_readers::frostbite {
                 asset::DataValue::Array elements;
                 elements.reserve(count);
                 for (std::size_t n = 0; n < count; ++n) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
                     const auto at = table_at + n * 16;
                     DepotEntry native;
                     if (!depot.entry(n, native, failure)) {
@@ -1299,7 +1304,12 @@ namespace qcodex::asset_readers::frostbite {
                     parameters.summary = asset::DataSymbol{parameter_count, {}};
                     parameters.deferred_array = std::make_shared<const asset::DataValue::DeferredArray>(
                         asset::DataValue::DeferredArray{parameter_count,
-                            [source, lease, payload, length](asset::DataValue &output, diagnostics::Failure &failure) {
+                            [source, lease, payload, length](
+                                asset::DataValue &output, diagnostics::Failure &failure, std::stop_token stop) {
+                        if (stop.stop_requested()) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
                         return parameter_fields(source, lease, payload, length, output, failure);
                     }});
                     asset::DataValue entry;
@@ -1688,9 +1698,12 @@ namespace qcodex::asset_readers::frostbite {
         return true;
     }
 
-    bool read_record(
-        ContentRead &read, const asset::AssetRef &ref, bool shared_layout,
-        asset::SourceRecord &output, diagnostics::Failure &failure) {
+    bool read_record(ContentRead &read,
+        const asset::AssetRef &ref,
+        bool shared_layout,
+        asset::SourceRecord &output,
+        diagnostics::Failure &failure,
+        bool include_body) {
         Body body;
         if (!read.root(ref, body, failure)) {
             return false;
@@ -1844,6 +1857,27 @@ namespace qcodex::asset_readers::frostbite {
         result.record.type_name = ref.type_id;
         result.record.record_size = static_cast<std::uint32_t>(view.size());
         result.data_body_range = asset::DataBodyRange{0, view.size(), false};
+        if (include_body) {
+            auto original = std::make_shared<asset::DataBodyView>();
+            original->size = view.size();
+            original->root = 0;
+            original->read_page = [source](std::size_t offset,
+                                      std::span<std::uint8_t> bytes,
+                                      diagnostics::Failure &issue,
+                                      std::stop_token stop) {
+                if (stop.stop_requested()) {
+                    issue = diagnostics::cancellation_failure();
+                    return false;
+                }
+                if (offset > source->size() || bytes.size() > source->size() - offset) {
+                    issue = {"invalid_content", "Serialized read is outside the original asset bytes"};
+                    return false;
+                }
+                std::ranges::copy(View(*source).subspan(offset, bytes.size()), bytes.begin());
+                return true;
+            };
+            result.body = std::move(original);
+        }
 
         if (ebx_record) {
             fields.push_back({"EBXD", raw(source, result.lease, 20, ebx.data_end - 20)});

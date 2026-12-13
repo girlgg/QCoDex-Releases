@@ -1,0 +1,507 @@
+schema_version = 1
+
+[root."133"]
+record = "XBoneSet"
+
+[struct.XBoneSet]
+size = 32
+child_stream = 15
+read_order = ["rows_10", "rows_18"]
+[struct.XBoneSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f24640, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 8, signed_count = true }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f24640, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 4, signed_count = true }
+
+[root."137"]
+record = "SkeletonConstraints"
+
+[struct.SkeletonConstraints]
+size = 24
+child_stream = 15
+read_order = ["rows_08"]
+[struct.SkeletonConstraints.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1cfa0, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 120 }
+
+[struct.AnimationAssetSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.AnimationAssetSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+
+[root."166"]
+record = "MotionMatchingSet"
+
+[struct.MotionMatchingSet]
+size = 48
+child_stream = 15
+read_order = ["asset_18", "rows_20", "rows_28"]
+[struct.MotionMatchingSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 165, rva = 0x1e74a10 }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e750c0, alignment = 1, gated = false, count = "count_0c", count_width = 4, stride = 1 }
+count_10 = { at = 0x10, width = 2, encoding = "u16 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e750c0, alignment = 1, gated = false, count = "count_10", count_width = 2, element = "AnimationAssetSlot" }
+
+[struct.HyperPoseRow]
+size = 56
+read_order = ["rows_00", "rows_08", "rows_10", "rows_18", "rows_20"]
+[struct.HyperPoseRow.fields]
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e524e0, alignment = 1, gated = false, count = "count_2c", count_width = 2, stride = 2 }
+count_2e = { at = 0x2e, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e524e0, alignment = 1, gated = false, count = "count_2e", count_width = 2, stride = 2 }
+count_30 = { at = 0x30, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e524e0, alignment = 1, gated = false, count = "count_30", count_width = 2, stride = 4 }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e524e0, alignment = 1, gated = false, count = "count_30", count_width = 2, stride = 4 }
+count_32 = { at = 0x32, width = 2, encoding = "u16 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e524e0, alignment = 1, gated = false, count = "count_32", count_width = 2, stride = 4 }
+
+[root."312"]
+record = "HyperPose"
+
+[struct.HyperPose]
+size = 32
+child_stream = 15
+read_order = ["rows_08", "rows_10"]
+[struct.HyperPose.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_1c = { at = 0x1c, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e51900, alignment = 1, gated = false, count = "count_1c", count_width = 2, element = "HyperPoseRow" }
+count_1e = { at = 0x1e, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e51900, alignment = 1, gated = false, count = "count_1e", count_width = 2, element = "AnimationAssetSlot" }
+
+[struct.DismembermentTypeRow]
+size = 80
+read_order = ["asset_28", "asset_30", "asset_38", "asset_40"]
+[struct.DismembermentTypeRow.fields]
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[root."325"]
+record = "DismembermentType"
+
+[struct.DismembermentType]
+size = 32
+child_stream = 15
+read_order = ["rows_10"]
+[struct.DismembermentType.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e12d10, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "DismembermentTypeRow" }
+
+[struct.HyperPoseGameFeatureRow]
+size = 16
+read_order = ["rows_00"]
+[struct.HyperPoseGameFeatureRow.fields]
+count_0a = { at = 0xa, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e52000, alignment = 1, gated = false, count = "count_0a", count_width = 2, stride = 8 }
+
+[struct.HyperPoseGameFeatureBody]
+size = 48
+read_order = ["rows_00", "rows_08", "rows_10"]
+[struct.HyperPoseGameFeatureBody.fields]
+count_18 = { at = 0x18, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e51e30, alignment = 1, gated = false, count = "count_18", count_width = 1, element = "HyperPoseGameFeatureRow" }
+count_19 = { at = 0x19, width = 1, encoding = "u8 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e51e30, alignment = 1, gated = false, count = "count_19", count_width = 1, stride = 1 }
+count_1a = { at = 0x1a, width = 1, encoding = "u8 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e51e30, alignment = 1, gated = false, count = "count_1a", count_width = 1, stride = 8 }
+
+[root."357"]
+record = "HyperPoseGameFeatures"
+alternatives = [{ wire = "hyperpose_features", record = "HyperPoseGameFeaturesExpanded" }]
+
+[struct.HyperPoseGameFeatures]
+size = 56
+child_stream = 15
+read_order = ["body_08"]
+[struct.HyperPoseGameFeatures.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "HyperPoseGameFeatureBody", rva = 0x1e511e0 }
+
+[struct.HyperPoseGameFeaturesExpanded]
+size = 64
+child_stream = 15
+read_order = ["body_08"]
+[struct.HyperPoseGameFeaturesExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "HyperPoseGameFeatureBody", rva = 0x1e511e0 }
+
+[struct.SndBreathLegacyRow]
+size = 56
+read_order = ["asset_20", "rows_28"]
+[struct.SndBreathLegacyRow.fields]
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 393, rva = 0x1ebdb80 }
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df6510, alignment = 1, gated = false, count = "count_30", count_width = 4, stride = 136 }
+
+[struct.SndBreathExpandedRow]
+size = 56
+read_order = ["asset_20", "rows_28"]
+[struct.SndBreathExpandedRow.fields]
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 393, rva = 0x1d730c0 }
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d7396b, alignment = 1, gated = false, count = "count_30", count_width = 4, stride = 200 }
+
+[struct.SndBreathStateRow]
+size = 160
+read_order = ["body_68"]
+[struct.SndBreathStateRow.fields]
+body_68 = { at = 0x68, encoding = "embedded record", action = "embedded", record = "SndBreathLegacyRow", rva = 0x1ebe020 }
+
+[root."253"]
+record = "SndBreathState"
+alternatives = [{ wire = "sound_breath_state_root40", record = "SndBreathStateExpanded" }]
+
+[struct.SndBreathState]
+size = 24
+child_stream = 15
+read_order = ["rows_08"]
+[struct.SndBreathState.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebe020, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SndBreathStateRow" }
+
+[struct.SndBreathStateExpanded]
+size = 40
+child_stream = 15
+read_order = ["rows_08", "rows_18"]
+[struct.SndBreathStateExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d73670, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 96 }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d736e1, alignment = 1, gated = false, count = "count_20", count_width = 4, element = "SndBreathExpandedRow" }
+
+[struct.XAnimTreeNodeRow]
+size = 56
+read_order = ["asset_08", "asset_18", "asset_28"]
+[struct.XAnimTreeNodeRow.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 237, rva = 0x1f1d2f0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 215, rva = 0x1ea6a30 }
+
+[struct.XAnimTreeBranch]
+size = 24
+read_order = ["rows_10"]
+[struct.XAnimTreeBranch.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f987f0, alignment = 1, gated = false, count = "count_08", count_width = 4, element = "XAnimTreeNodeRow", extent_after_reference = true }
+
+[root."237"]
+record = "XAnimTree"
+alternatives = [{ wire = "xanim_tree", record = "XAnimTreeExpanded" }]
+
+[struct.XAnimTree]
+size = 40
+child_stream = 15
+read_order = ["rows_10", "rows_20"]
+[struct.XAnimTree.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1d550, alignment = 1, gated = false, count = "count_0c", count_width = 4, stride = 16 }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1d550, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "XAnimTreeNodeRow" }
+
+[struct.XAnimTreeExpanded]
+size = 48
+child_stream = 15
+read_order = ["rows_10", "rows_20", "rows_28"]
+[struct.XAnimTreeExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1d550, alignment = 1, gated = false, count = "count_0c", count_width = 4, stride = 16 }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1d550, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "XAnimTreeNodeRow" }
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f98220, alignment = 1, gated = false, count = "count_1c", count_width = 4, element = "XAnimTreeBranch", extent_after_reference = true }
+
+[root."242"]
+record = "XAnimParamModifier"
+
+[struct.XAnimParamModifier]
+size = 48
+child_stream = 15
+read_order = ["body_10"]
+[struct.XAnimParamModifier.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_10 = { at = 0x10, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1f14c00 }
+
+[struct.XAnimEventRow40]
+size = 40
+read_order = ["asset_08", "asset_18"]
+[struct.XAnimEventRow40.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 215, rva = 0x1ea6a30 }
+
+[struct.XAnimEventRow48]
+size = 48
+read_order = ["asset_10", "asset_20"]
+[struct.XAnimEventRow48.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 215, rva = 0x1ea6a30 }
+
+[struct.XAnimNodePayload1]
+size = 384
+read_order = ["asset_10", "asset_28", "asset_50", "asset_68", "asset_80", "asset_98", "asset_b0", "asset_c8", "rows_f0"]
+[struct.XAnimNodePayload1.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_e8 = { at = 0xe8, width = 4, encoding = "u32 LE" }
+rows_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f14a20, alignment = 1, gated = false, count = "count_e8", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload2]
+size = 384
+read_order = ["asset_10", "asset_28", "asset_98", "rows_c8"]
+[struct.XAnimNodePayload2.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f15070, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload4]
+size = 384
+read_order = ["rows_28"]
+[struct.XAnimNodePayload4.fields]
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f15450, alignment = 1, gated = false, count = "count_20", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload5]
+size = 384
+read_order = ["asset_28"]
+[struct.XAnimNodePayload5.fields]
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+
+[struct.XAnimNodePayload6]
+size = 384
+read_order = ["rows_08"]
+[struct.XAnimNodePayload6.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16750, alignment = 1, gated = false, count = "count_00", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload7]
+size = 384
+read_order = ["asset_18", "asset_30", "asset_48", "rows_58", "rows_68"]
+[struct.XAnimNodePayload7.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_50 = { at = 0x50, width = 4, encoding = "u32 LE" }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f15e00, alignment = 1, gated = false, count = "count_50", count_width = 4, stride = 4 }
+count_60 = { at = 0x60, width = 4, encoding = "u32 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f15e00, alignment = 1, gated = false, count = "count_60", count_width = 4, element = "XAnimEventRow48" }
+
+[struct.XAnimNodePayload8]
+size = 384
+read_order = ["asset_20", "asset_38", "asset_50", "asset_60", "rows_70", "rows_80", "rows_90", "rows_a0"]
+[struct.XAnimNodePayload8.fields]
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+rows_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16230, alignment = 1, gated = false, count = "count_68", count_width = 4, stride = 4 }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16230, alignment = 1, gated = false, count = "count_78", count_width = 4, stride = 4 }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+rows_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16230, alignment = 1, gated = false, count = "count_88", count_width = 4, element = "XAnimEventRow48" }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+rows_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16230, alignment = 1, gated = false, count = "count_98", count_width = 4, stride = 12 }
+
+[struct.XAnimNodePayload9]
+size = 384
+read_order = ["rows_08"]
+[struct.XAnimNodePayload9.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16910, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 8 }
+
+[struct.XAnimNodePayload10]
+size = 384
+read_order = ["rows_10"]
+[struct.XAnimNodePayload10.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16bb0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 8 }
+
+[struct.XAnimNodePayload11]
+size = 384
+read_order = ["rows_30"]
+[struct.XAnimNodePayload11.fields]
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16db0, alignment = 1, gated = false, count = "count_28", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload12]
+size = 384
+read_order = ["rows_18"]
+[struct.XAnimNodePayload12.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f16f70, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload13]
+size = 384
+read_order = ["rows_28"]
+[struct.XAnimNodePayload13.fields]
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f17130, alignment = 1, gated = false, count = "count_20", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload17]
+size = 384
+read_order = ["asset_00", "rows_18"]
+[struct.XAnimNodePayload17.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 133, rva = 0x1e7ce00 }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f17780, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 32 }
+
+[struct.XAnimNodePayload27]
+size = 384
+read_order = ["asset_00"]
+[struct.XAnimNodePayload27.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 301, rva = 0x1e527d0 }
+
+[struct.XAnimNodePayload29]
+size = 384
+read_order = ["rows_a8"]
+[struct.XAnimNodePayload29.fields]
+count_a0 = { at = 0xa0, width = 4, encoding = "u32 LE" }
+rows_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f185b0, alignment = 1, gated = false, count = "count_a0", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload37]
+size = 384
+read_order = ["asset_00", "asset_38", "text_40"]
+[struct.XAnimNodePayload37.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 166, rva = 0x1e74e60 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f18b40 }
+
+[struct.XAnimNodePayload38]
+size = 384
+read_order = ["rows_80"]
+[struct.XAnimNodePayload38.fields]
+count_7c = { at = 0x7c, width = 4, encoding = "u32 LE" }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f18cc0, alignment = 1, gated = false, count = "count_7c", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload39]
+size = 384
+read_order = ["rows_08", "rows_40"]
+[struct.XAnimNodePayload39.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f18fd0, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 8 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f18fd0, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload41]
+size = 384
+read_order = ["asset_00", "rows_48"]
+[struct.XAnimNodePayload41.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 137, rva = 0x1eede40 }
+count_40 = { at = 0x40, width = 4, encoding = "u32 LE" }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f191f0, alignment = 1, gated = false, count = "count_40", count_width = 4, stride = 8 }
+
+[struct.XAnimNodePayload44]
+size = 384
+read_order = ["asset_18", "text_20", "rows_40"]
+[struct.XAnimNodePayload44.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+text_20 = { at = 0x20, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f197d0 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f197d0, alignment = 1, gated = true, count = "count_38", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload45]
+size = 384
+read_order = ["asset_18", "text_20", "rows_40"]
+[struct.XAnimNodePayload45.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+text_20 = { at = 0x20, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f195a0 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f195a0, alignment = 1, gated = true, count = "count_38", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload46]
+size = 384
+read_order = ["asset_08", "rows_40"]
+[struct.XAnimNodePayload46.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f19a00, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload47]
+size = 384
+read_order = ["asset_18", "asset_30", "asset_48", "rows_68"]
+[struct.XAnimNodePayload47.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+count_60 = { at = 0x60, width = 4, encoding = "u32 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f19bd0, alignment = 1, gated = false, count = "count_60", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload49]
+size = 384
+read_order = ["asset_10", "asset_48", "text_50", "script_58", "rows_60"]
+[struct.XAnimNodePayload49.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+text_50 = { at = 0x50, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f1a340 }
+script_58 = { at = 0x58, width = 4, encoding = "script string", action = "script_string", rva = 0x1f1a340 }
+count_5c = { at = 0x5c, width = 4, encoding = "u32 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1a340, alignment = 1, gated = true, count = "count_5c", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload50]
+size = 384
+read_order = ["asset_10", "asset_20", "text_28", "script_30", "rows_38"]
+[struct.XAnimNodePayload50.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 242, rva = 0x1f14c00 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+text_28 = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f1a0f0 }
+script_30 = { at = 0x30, width = 4, encoding = "script string", action = "script_string", rva = 0x1f1a0f0 }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1a0f0, alignment = 1, gated = true, count = "count_34", count_width = 4, element = "XAnimEventRow40" }
+
+[struct.XAnimNodePayload54]
+size = 384
+read_order = ["asset_00"]
+[struct.XAnimNodePayload54.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 312, rva = 0x1e50f80 }
+
+[struct.XAnimNodePayload57]
+size = 384
+read_order = ["asset_00"]
+[struct.XAnimNodePayload57.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 133, rva = 0x1e7ce00 }
+
+[struct.XAnimNodePayload59]
+size = 384
+read_order = ["rows_08"]
+[struct.XAnimNodePayload59.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f19ef0, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 8 }
+
+[struct.XAnimNodePayload65]
+size = 384
+read_order = ["rows_50"]
+[struct.XAnimNodePayload65.fields]
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f183b0, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 8 }
+
+[root."215"]
+record = "XAnimNode"
+
+[struct.XAnimNode]
+size = 424
+child_stream = 15
+read_order = ["asset_18", "payload"]
+[struct.XAnimNode.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+kind = { at = 0x8, width = 4, encoding = "u32 LE" }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 133, rva = 0x1e7ce00 }
+payload = { at = 40, width = 384, encoding = "tagged payload", action = "variant", selector = "kind", rva = 0x1f143e0, alternatives = [{ value = 1, record = "XAnimNodePayload1" }, { value = 2, record = "XAnimNodePayload2" }, { value = 4, record = "XAnimNodePayload4" }, { value = 5, record = "XAnimNodePayload5" }, { value = 6, record = "XAnimNodePayload6" }, { value = 7, record = "XAnimNodePayload7" }, { value = 8, record = "XAnimNodePayload8" }, { value = 9, record = "XAnimNodePayload9" }, { value = 10, record = "XAnimNodePayload10" }, { value = 11, record = "XAnimNodePayload11" }, { value = 12, record = "XAnimNodePayload12" }, { value = 13, record = "XAnimNodePayload13" }, { value = 17, record = "XAnimNodePayload17" }, { value = 27, record = "XAnimNodePayload27" }, { value = 29, record = "XAnimNodePayload29" }, { value = 37, record = "XAnimNodePayload37" }, { value = 38, record = "XAnimNodePayload38" }, { value = 39, record = "XAnimNodePayload39" }, { value = 41, record = "XAnimNodePayload41" }, { value = 44, record = "XAnimNodePayload44" }, { value = 45, record = "XAnimNodePayload45" }, { value = 46, record = "XAnimNodePayload46" }, { value = 47, record = "XAnimNodePayload47" }, { value = 49, record = "XAnimNodePayload49" }, { value = 50, record = "XAnimNodePayload50" }, { value = 54, record = "XAnimNodePayload54" }, { value = 57, record = "XAnimNodePayload57" }, { value = 59, record = "XAnimNodePayload59" }, { value = 65, record = "XAnimNodePayload65" }] }

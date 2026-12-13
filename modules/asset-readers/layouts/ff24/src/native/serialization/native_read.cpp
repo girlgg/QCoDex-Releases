@@ -2,6 +2,7 @@
 #include "native_capture.hpp"
 #include "source_state.hpp"
 #include "../types.hpp"
+#include "../shader_layouts.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
 #include <algorithm>
@@ -94,7 +95,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 unknown(localization::message("message.native-read.native_asset_has_no_matching_load_record"));
             return false;
         }
-        const auto size = asset_types[kind].size;
+        const auto size = reader.root_layout(kind).size;
         ByteSpan header;
         if (!source_state.memory(at, size, header, operation_failure)) {
             return false;
@@ -117,22 +118,24 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 out.payloads.emplace(slot, *range);
             }
         }
+        const auto &layouts = reader.shader_layouts();
+        const auto &shader_layout = layouts.shader;
         const auto shader =
             [&](std::uint64_t view, std::string label, diagnostics::Failure &operation_failure) -> bool {
             ByteSpan header;
-            if (!source_state.memory(view, 88, header, operation_failure)) {
+            if (!source_state.memory(view, shader_layout.size, header, operation_failure)) {
                 return false;
             }
             NativeShader value;
             value.label = std::move(label);
             value.header.assign(header.begin(), header.end());
-            std::uint64_t flags;
-            if (!u64(header, 48, flags, operation_failure)) {
+            std::uint32_t flags;
+            if (!u32(header, shader_layout.at("bytecode_flags"), flags, operation_failure)) {
                 return false;
             }
-            if (flags >> 63) {
+            if (flags & layouts.resident_mask) {
                 std::uint32_t length;
-                if (!u32(header, 48, length, operation_failure)) {
+                if (!u32(header, shader_layout.count_at("bytecode"), length, operation_failure)) {
                     return false;
                 }
                 if (length > 64 * 1024 * 1024) {
@@ -142,7 +145,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 }
                 if (length) {
                     std::uint64_t pointer;
-                    if (!source_state.value(view + 40, 8, pointer, operation_failure)) {
+                    if (!source_state.value(view + shader_layout.at("bytecode"), 8, pointer, operation_failure)) {
                         return false;
                     }
                     std::pair<std::size_t, std::size_t> range;
@@ -163,43 +166,46 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             }
         }
         if (kind == 20) {
+            const auto &root = layouts.techset;
+            const auto &slot = layouts.technique_slot;
             std::uint64_t first;
-            if (!source_state.value(at + 24, 8, first, operation_failure)) {
+            if (!source_state.value(at + root.at("mask_0_63"), 8, first, operation_failure)) {
                 return false;
             }
             std::uint64_t second;
-            if (!source_state.value(at + 32, 8, second, operation_failure)) {
+            if (!source_state.value(at + root.at("mask_64_127"), 8, second, operation_failure)) {
                 return false;
             }
             const std::array<std::uint64_t, 2> masks = {first, second};
             const auto count = std::size_t(std::popcount(masks[0]) + std::popcount(masks[1]));
             if (count) {
                 std::uint64_t table;
-                if (!source_state.value(at + 40, 8, table, operation_failure)) {
+                if (!source_state.value(at + root.at("techniques"), 8, table, operation_failure)) {
                     return false;
                 }
                 if (ByteSpan validated_bytes;
-                    !source_state.memory(table, count * 8, validated_bytes, operation_failure)) {
+                    !source_state.memory(table, count * slot.size, validated_bytes, operation_failure)) {
                     return false;
                 }
                 std::size_t compact = 0;
                 for (std::size_t technique_kind = 0; technique_kind < 128; ++technique_kind) {
                     if (masks[technique_kind / 64] & (1ull << (technique_kind % 64))) {
                         std::uint64_t technique;
-                        if (!source_state.value(table + compact++ * 8, 8, technique, operation_failure)) {
+                        if (!source_state.value(
+                                table + compact++ * slot.size + slot.at("record"), 8, technique, operation_failure)) {
                             return false;
                         }
                         if (!technique) {
                             continue;
                         }
-                        if (ByteSpan validated_bytes;
-                            !source_state.memory(technique, 168, validated_bytes, operation_failure)) {
+                        if (ByteSpan validated_bytes; !source_state.memory(
+                                technique, layouts.technique.size, validated_bytes, operation_failure)) {
                             return false;
                         }
-                        for (const auto &[slot, stage] : std::array<std::pair<std::size_t, const char *>, 4>{
-                                 {{72, "vs"}, {80, "hs"}, {88, "ds"}, {96, "ps"}}}) {
+                        for (const auto stage : technique_stages) {
                             std::uint64_t target;
-                            if (!source_state.value(technique + slot, 8, target, operation_failure)) {
+                            if (!source_state.value(
+                                    technique + layouts.technique.at(stage), 8, target, operation_failure)) {
                                 return false;
                             }
                             if (target) {

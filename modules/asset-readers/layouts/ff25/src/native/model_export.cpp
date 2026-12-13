@@ -1,3 +1,4 @@
+#include "model_record.hpp"
 #include <qcodex/serialization/binary.hpp>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/localization/message.hpp>
@@ -160,6 +161,8 @@ namespace qcodex::asset_readers::ff25::native {
     bool MaterialReader::record_export_material(const asset::MaterialData &material,
         const material_evidence::MaterialSnapshot &raw,
         std::optional<View> image_refs,
+        std::size_t image_stride,
+        std::size_t image_field,
         diagnostics::Failure &failure) const {
         asset::MaterialSourceData source;
         source.name = material.logical_key;
@@ -182,9 +185,9 @@ namespace qcodex::asset_readers::ff25::native {
             if (!graph.bytes(*image_refs, bytes, failure)) {
                 return false;
             }
-            for (std::size_t offset = 0; offset < bytes.size(); offset += 8) {
+            for (std::size_t offset = 0; offset < bytes.size(); offset += image_stride) {
                 std::uint64_t reference;
-                if (!u64(bytes, offset, reference, failure)) {
+                if (!u64(bytes, offset + image_field, reference, failure)) {
                     return false;
                 }
                 refs.push_back(std::format("{:016x}", reference));
@@ -268,16 +271,27 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
+        const auto *profile = graph.model_layouts(view, operation_failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &layouts = *profile;
         ByteSpan h;
-        if (!exact(graph, view, 216, h, operation_failure)) {
+        if (!exact(graph, view, layouts.model.size, h, operation_failure)) {
             return false;
         }
         View lods;
-        if (!required(graph, view, 0x90, std::size_t(h[0x12]) * 72, lods, operation_failure)) {
+        if (!required(graph,
+                view,
+                layouts.model.at("lods"),
+                std::size_t(h[layouts.model.count_at("lods")]) * layouts.lod.size,
+                lods,
+                operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::zone::View lod;
-        if (!graph.subview(lods, std::size_t(model.selected_lod) * 72, 72, lod, operation_failure)) {
+        if (!graph.subview(
+                lods, std::size_t(model.selected_lod) * layouts.lod.size, layouts.lod.size, lod, operation_failure)) {
             return false;
         }
         asset::ModelSourceData result;
@@ -289,34 +303,55 @@ namespace qcodex::asset_readers::ff25::native {
         result.properties.push_back({"lods", copied(std::move(read_1))});
         if (model.skeleton) {
             const auto &skeleton = *model.skeleton;
-            View v;
-            if (!required(graph, view, 0x60, 152, v, operation_failure)) {
+            std::optional<View> header;
+            if (!graph.resolve(view, layouts.model.at("skeleton"), header, operation_failure)) {
                 return false;
             }
+            if (!header) {
+                operation_failure = {"missing_dependency",
+                    localization::message("message.model-export.model_source_export_reference_is_absent")};
+                return false;
+            }
+            const auto *bone_profile = graph.model_layouts(*header, operation_failure);
+            if (!bone_profile) {
+                return false;
+            }
+            const auto &bone_layout = bone_profile->skeletal;
             ByteSpan bytes;
-            if (!exact(graph, v, 152, bytes, operation_failure)) {
+            if (!exact(graph, *header, bone_layout.wire.size, bytes, operation_failure)) {
                 return false;
             }
             const auto total = skeleton.bones.size();
             const auto roots = std::size_t(skeleton.root_count);
-            Bytes parents;
-            if (!array(graph, v, 0x50, total - roots, 2, parents, operation_failure)) {
-                return false;
-            }
-            Bytes rotations;
-            if (!array(graph, v, 0x58, total - roots, 8, rotations, operation_failure)) {
-                return false;
-            }
-            Bytes translations;
-            if (!array(graph, v, 0x60, total - roots, 12, translations, operation_failure)) {
-                return false;
-            }
-            Bytes reference;
-            if (!array(graph, v, 0x70, total, 32, reference, operation_failure)) {
-                return false;
-            }
-            Bytes identifiers;
-            if (!array(graph, v, 0x78, total, 8, identifiers, operation_failure)) {
+            const auto &parent_row = bone_layout.child("parents");
+            const auto &rotation_row = bone_layout.child("local_rotations");
+            const auto &translation_row = bone_layout.child("local_translations");
+            const auto &matrix_row = bone_layout.child("base_mat");
+            const auto &identifier_row = bone_layout.child("bone_identifiers");
+            Bytes parents, rotations, translations, reference, identifiers;
+            if (!array(graph, *header, parent_row.slot, total - roots, parent_row.stride, parents, operation_failure) ||
+                !array(graph,
+                    *header,
+                    rotation_row.slot,
+                    total - roots,
+                    rotation_row.stride,
+                    rotations,
+                    operation_failure) ||
+                !array(graph,
+                    *header,
+                    translation_row.slot,
+                    total - roots,
+                    translation_row.stride,
+                    translations,
+                    operation_failure) ||
+                !array(graph, *header, matrix_row.slot, total, matrix_row.stride, reference, operation_failure) ||
+                !array(graph,
+                    *header,
+                    identifier_row.slot,
+                    total,
+                    identifier_row.stride,
+                    identifiers,
+                    operation_failure)) {
                 return false;
             }
             result.skeleton_properties.push_back({"header", copied(bytes)});
@@ -327,27 +362,30 @@ namespace qcodex::asset_readers::ff25::native {
                 }
 
                 std::uint64_t read_2;
-                if (!u64(identifiers, n * 8, read_2, operation_failure)) {
+                if (!u64(identifiers, n * identifier_row.stride, read_2, operation_failure)) {
                     return false;
                 }
                 std::vector<asset::SourceProperty> fields = {{"identifiers", std::vector<std::uint64_t>{read_2}},
-                    {"reference_pose", copied(ByteSpan(reference).subspan(n * 32, 32))}};
+                    {"reference_pose", copied(ByteSpan(reference).subspan(n * matrix_row.stride, matrix_row.stride))}};
                 if (n >= roots) {
                     const auto i = n - roots;
                     std::uint16_t read_3;
-                    if (!u16(parents, i * 2, read_3, operation_failure)) {
+                    if (!u16(parents, i * parent_row.stride, read_3, operation_failure)) {
                         return false;
                     }
                     fields.push_back({"parents", std::vector<std::uint16_t>{read_3}});
-                    fields.push_back({"rotations", copied(ByteSpan(rotations).subspan(i * 8, 8))});
-                    fields.push_back({"translations", copied(ByteSpan(translations).subspan(i * 12, 12))});
+                    fields.push_back({"rotations",
+                        copied(ByteSpan(rotations).subspan(i * rotation_row.stride, rotation_row.stride))});
+                    fields.push_back({"translations",
+                        copied(ByteSpan(translations).subspan(i * translation_row.stride, translation_row.stride))});
                 }
                 result.bone_properties.push_back(std::move(fields));
             }
         }
         if (!model.meshes.empty()) {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> surfs;
-            if (!graph.asset_field(lod, 0, 7, surfs, operation_failure)) {
+            if (!graph.asset_field(
+                    lod, layouts.lod.at("surface_set"), layouts.lod_surface.kind, surfs, operation_failure)) {
                 return false;
             }
             if (!surfs) {
@@ -355,8 +393,17 @@ namespace qcodex::asset_readers::ff25::native {
                     qcodex::localization::message("message.model-export.source_model_lod_has_no_surface_reference")};
                 return false;
             }
+            const auto *surface_profile = graph.model_layouts(*surfs, operation_failure);
+            if (!surface_profile) {
+                return false;
+            }
             View surfaces;
-            if (!required(graph, *surfs, 8, model.meshes.size() * 240, surfaces, operation_failure)) {
+            if (!required(graph,
+                    *surfs,
+                    surface_profile->surface_set.at("surfaces"),
+                    model.meshes.size() * surface_profile->surface.size,
+                    surfaces,
+                    operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_4;
@@ -371,7 +418,11 @@ namespace qcodex::asset_readers::ff25::native {
                 }
 
                 qcodex::asset_readers::ff25::native::fastfile::zone::View v;
-                if (!graph.subview(surfaces, n * 240, 240, v, operation_failure)) {
+                if (!graph.subview(surfaces,
+                        n * surface_profile->surface.size,
+                        surface_profile->surface.size,
+                        v,
+                        operation_failure)) {
                     return false;
                 }
                 qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
@@ -380,7 +431,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 const auto &mesh = model.meshes[n];
                 std::uint16_t read_5;
-                if (!u16(bytes, 0, read_5, operation_failure)) {
+                if (!u16(bytes, surface_profile->surface.at("flags"), read_5, operation_failure)) {
                     return false;
                 }
                 const bool complex = (read_5 & 2) != 0;
@@ -388,12 +439,12 @@ namespace qcodex::asset_readers::ff25::native {
                 if (!mesh.skin) {
                     if (complex) {
                         std::uint32_t read_6;
-                        if (!u32(bytes, 0x34, read_6, operation_failure)) {
+                        if (!u32(bytes, surface_profile->surface.at("skin_byte_count"), read_6, operation_failure)) {
                             return false;
                         }
                         declared_skin = read_6 != 0;
                     } else {
-                        declared_skin = bytes[0xc] != 0;
+                        declared_skin = bytes[surface_profile->surface.count_at("rigid_groups")] != 0;
                     }
                 }
                 if (declared_skin) {
@@ -416,7 +467,13 @@ namespace qcodex::asset_readers::ff25::native {
                 asset::MeshSourceData source;
                 source.properties.push_back({"header", copied(bytes)});
                 Bytes rigid;
-                if (!array(graph, v, 0x90, bytes[0xc], 16, rigid, operation_failure)) {
+                if (!array(graph,
+                        v,
+                        surface_profile->surface.at("rigid_groups"),
+                        bytes[surface_profile->surface.count_at("rigid_groups")],
+                        surface_profile->rigid_group.size,
+                        rigid,
+                        operation_failure)) {
                     return false;
                 }
                 if (!rigid.empty()) {
@@ -454,12 +511,18 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         std::uint16_t read_13;
-        if (!u16(h, 0x10, read_13, operation_failure)) {
+        if (!u16(h, layouts.model.count_at("materials"), read_13, operation_failure)) {
             return false;
         }
         const auto count = std::size_t(read_13);
         Bytes handles;
-        if (!array(graph, view, 0x88, count, 8, handles, operation_failure)) {
+        if (!array(graph,
+                view,
+                layouts.model.at("materials"),
+                count,
+                layouts.model_payloads.at("materials").stride,
+                handles,
+                operation_failure)) {
             return false;
         }
         if (!handles.empty()) {

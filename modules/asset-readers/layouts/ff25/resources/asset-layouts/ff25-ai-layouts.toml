@@ -1,0 +1,1031 @@
+schema_version = 1
+
+# Legacy AI markup and weapon sound reflection source bodies.
+
+[root."148"]
+record = "AiMarkup"
+
+[struct.AiMarkup]
+size = 160
+child_stream = 15
+read_order = ["rows_08", "rows_10", "rows_18", "rows_20", "rows_28", "rows_30", "rows_38", "rows_40", "rows_48", "rows_50", "rows_58", "rows_60", "rows_68"]
+[struct.AiMarkup.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_70 = { at = 0x70, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScripts104", count = "count_70", count_width = 4, signed_count = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, element = "AiMarkupTables24", fixed_count = 1 }
+count_74 = { at = 0x74, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupGroup40", count = "count_74", count_width = 4, signed_count = true }
+count_78 = { at = 0x78, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_78", count_width = 4, signed_count = true }
+count_7c = { at = 0x7c, width = 4, encoding = "i32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_7c", count_width = 4, signed_count = true }
+count_80 = { at = 0x80, width = 4, encoding = "i32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_80", count_width = 4, signed_count = true }
+count_84 = { at = 0x84, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScripts96", count = "count_84", count_width = 4 }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupGroup32", count = "count_88", count_width = 4 }
+count_8c = { at = 0x8c, width = 4, encoding = "u32 LE" }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScripts200", count = "count_8c", count_width = 4 }
+count_90 = { at = 0x90, width = 4, encoding = "u32 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScripts200", count = "count_90", count_width = 4 }
+count_94 = { at = 0x94, width = 4, encoding = "u32 LE" }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupGroup112", count = "count_94", count_width = 4 }
+count_98 = { at = 0x98, width = 4, encoding = "i32 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 12, count = "count_98", count_width = 4, signed_count = true }
+count_9c = { at = 0x9c, width = 4, encoding = "i32 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", rva = 0x1dd2a90, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 16, count = "count_9c", count_width = 4, signed_count = true }
+
+[struct.AiMarkupScript]
+size = 4
+read_order = ["script"]
+[struct.AiMarkupScript.fields]
+script = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.AiMarkupScripts96]
+size = 96
+read_order = ["script_50", "script_54"]
+[struct.AiMarkupScripts96.fields]
+script_50 = { at = 0x50, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_54 = { at = 0x54, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.AiMarkupTables24]
+size = 24
+read_order = ["rows_00", "rows_08"]
+[struct.AiMarkupTables24.fields]
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1dd32e0, action = "array", gated = true, alignment = 1, extent_before_reference = true, eager_count = true, stride = 1, count = "count_10", count_width = 4, signed_count = true }
+count_14 = { at = 0x14, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1dd32e0, action = "array", gated = true, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_14", count_width = 2 }
+
+[struct.AiMarkupGroup32]
+size = 32
+read_order = ["rows_08"]
+[struct.AiMarkupGroup32.fields]
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1dd3560, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 8, count = "count_10", count_width = 4, signed_count = true }
+
+[struct.AiMarkupScripts104]
+size = 104
+read_order = ["script_48", "script_4c", "rows_00", "rows_08", "rows_10", "rows_18", "rows_20", "asset_28"]
+[struct.AiMarkupScripts104.fields]
+script_48 = { at = 0x48, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4c = { at = 0x4c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_50 = { at = 0x50, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1dd37e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_50", count_width = 4, signed_count = true }
+count_54 = { at = 0x54, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1dd37e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_54", count_width = 4, signed_count = true }
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1dd37e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_58", count_width = 4, signed_count = true }
+count_5c = { at = 0x5c, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1dd37e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_5c", count_width = 4, signed_count = true }
+count_60 = { at = 0x60, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1dd37e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_60", count_width = 4, signed_count = true }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", rva = 0x1dd0f60, action = "asset", kind = 151 }
+
+[struct.AiMarkupScripts200]
+size = 200
+read_order = ["rows_00", "rows_08", "script_34", "script_38", "script_50", "script_54", "script_58", "script_8c", "script_90", "script_94", "script_98", "script_9c", "script_a0", "script_a4", "script_a8", "script_b0"]
+[struct.AiMarkupScripts200.fields]
+count_2c = { at = 0x2c, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1e17120, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 8, count = "count_2c", count_width = 4, signed_count = true }
+count_30 = { at = 0x30, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1e17120, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_30", count_width = 4, signed_count = true }
+script_34 = { at = 0x34, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_38 = { at = 0x38, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_50 = { at = 0x50, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_54 = { at = 0x54, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_58 = { at = 0x58, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_8c = { at = 0x8c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_90 = { at = 0x90, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_94 = { at = 0x94, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_98 = { at = 0x98, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_9c = { at = 0x9c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a0 = { at = 0xa0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a4 = { at = 0xa4, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_a8 = { at = 0xa8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_b0 = { at = 0xb0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.AiMarkupGroup112]
+size = 112
+read_order = ["rows_08", "rows_10", "script_48", "script_4c", "script_50", "rows_18", "rows_20", "rows_68"]
+[struct.AiMarkupGroup112.fields]
+count_28 = { at = 0x28, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1e17350, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupEntry24", count = "count_28", count_width = 4, signed_count = true }
+count_40 = { at = 0x40, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1e17350, action = "array", gated = true, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_40", count_width = 4 }
+script_48 = { at = 0x48, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_4c = { at = 0x4c, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_50 = { at = 0x50, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_54 = { at = 0x54, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1e17350, action = "array", gated = true, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_54", count_width = 4 }
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1e17350, action = "array", gated = true, alignment = 1, extent_before_reference = true, eager_count = true, stride = 4, count = "count_58", count_width = 4, signed_count = true }
+count_44 = { at = 0x44, width = 4, encoding = "i32 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", rva = 0x1e17350, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 8, count = "count_44", count_width = 4, signed_count = true }
+
+[struct.AiMarkupGroup40]
+size = 40
+read_order = ["rows_00", "rows_08"]
+[struct.AiMarkupGroup40.fields]
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1ed78e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupEntry24", count = "count_10", count_width = 4, signed_count = true }
+count_14 = { at = 0x14, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1ed78e0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "AiMarkupScript", count = "count_14", count_width = 4, signed_count = true }
+
+[struct.AiMarkupEntry24]
+size = 24
+read_order = ["rows_00"]
+[struct.AiMarkupEntry24.fields]
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1e17630, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 16, count = "count_08", count_width = 4, signed_count = true }
+
+[struct.WeaponSoundReflectionPair]
+size = 16
+read_order = ["reflection_00", "reflection_08"]
+[struct.WeaponSoundReflectionPair.fields]
+reflection_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1f040c0, action = "asset", kind = 330 }
+reflection_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1f040c0, action = "asset", kind = 330 }
+
+[root."329"]
+record = "WeaponSoundReflectionZone"
+
+[struct.WeaponSoundReflectionZone]
+size = 40
+child_stream = 15
+read_order = ["rows_08", "rows_10"]
+[struct.WeaponSoundReflectionZone.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1f03db0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, element = "WeaponSoundReflectionPair", count = "count_18", count_width = 4 }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1f03db0, action = "array", gated = false, alignment = 1, extent_before_reference = true, eager_count = true, stride = 8, count = "count_18", count_width = 4 }
+
+[struct.WeaponSoundReflectionResource]
+size = 40
+read_order = ["resource"]
+[struct.WeaponSoundReflectionResource.fields]
+resource = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+
+[struct.WeaponSoundReflectionResourceTableCompact]
+size = 16
+read_order = ["resources"]
+[struct.WeaponSoundReflectionResourceTableCompact.fields]
+count_08 = { at = 0x8, width = 1, encoding = "u8 LE" }
+resources = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1f04940, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_08", count_width = 1 }
+
+[struct.WeaponSoundReflectionResourceTableExpanded]
+size = 16
+read_order = ["resources"]
+[struct.WeaponSoundReflectionResourceTableExpanded.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+resources = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1f04940, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_08", count_width = 4 }
+
+[root."330"]
+record = "WeaponSoundReflectionsCompact"
+alternatives = [{ wire = "vm_composite", record = "WeaponSoundReflectionsExpanded" }]
+
+[struct.WeaponSoundReflectionsCompact]
+size = 288
+child_stream = 15
+read_order = ["asset_08", "resources_a", "resources_b", "resource_tables", "rows_a0", "resource_a8", "resource_b0", "resource_b8", "resource_c0", "resource_c8", "resource_d0"]
+[struct.WeaponSoundReflectionsCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1de6b70, action = "asset", kind = 27 }
+count_117 = { at = 0x117, width = 1, encoding = "u8 LE" }
+resources_a = { at = 0x88, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_117", count_width = 1 }
+count_118 = { at = 0x118, width = 1, encoding = "u8 LE" }
+resources_b = { at = 0x90, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_118", count_width = 1 }
+count_119 = { at = 0x119, width = 1, encoding = "u8 LE" }
+resource_tables = { at = 0x98, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResourceTableCompact", count = "count_119", count_width = 1 }
+rows_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, stride = 8, count = "count_119", count_width = 1 }
+resource_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+
+[struct.WeaponSoundReflectionsExpandedBody]
+size = 296
+wire_choice = { wire = "vm_composite_counts118", record = "WeaponSoundReflectionsShiftedBody", rva = 0x1d90f70, when_different = [   { slot = "resources_a", first = "count_114", second = "count_118" },   { slot = "resources_b", first = "count_118", second = "count_11c" },   { slot = "resource_tables", first = "count_11c", second = "count_120" },   { slot = "rows_a0", first = "count_11c", second = "count_120" }, ] }
+read_order = ["asset_08", "resources_a", "resources_b", "resource_tables", "rows_a0", "resource_a8", "resource_b0", "resource_b8", "resource_c0", "resource_c8", "resource_d0"]
+[struct.WeaponSoundReflectionsExpandedBody.fields]
+asset_08 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1de6b70, action = "asset", kind = 27 }
+count_114 = { at = 0x10c, width = 4, encoding = "u32 LE" }
+resources_a = { at = 0x80, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_114", count_width = 4 }
+count_118 = { at = 0x110, width = 4, encoding = "u32 LE" }
+resources_b = { at = 0x88, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_118", count_width = 4 }
+count_11c = { at = 0x114, width = 4, encoding = "u32 LE" }
+resource_tables = { at = 0x90, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResourceTableExpanded", count = "count_11c", count_width = 4 }
+rows_a0 = { at = 0x98, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, stride = 8, count = "count_11c", count_width = 4 }
+resource_a8 = { at = 0xa0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b0 = { at = 0xa8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b8 = { at = 0xb0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c0 = { at = 0xb8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c8 = { at = 0xc0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_d0 = { at = 0xc8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+count_120 = { at = 0x118, width = 4, encoding = "u32 LE" }
+
+[struct.WeaponSoundReflectionsShiftedBody]
+size = 296
+read_order = ["asset_08", "resources_a", "resources_b", "resource_tables", "rows_a0", "resource_a8", "resource_b0", "resource_b8", "resource_c0", "resource_c8", "resource_d0"]
+[struct.WeaponSoundReflectionsShiftedBody.fields]
+asset_08 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1de6b70, action = "asset", kind = 27 }
+count_118 = { at = 0x110, width = 4, encoding = "u32 LE" }
+resources_a = { at = 0x80, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_118", count_width = 4 }
+count_11c = { at = 0x114, width = 4, encoding = "u32 LE" }
+resources_b = { at = 0x88, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResource", count = "count_11c", count_width = 4 }
+count_120 = { at = 0x118, width = 4, encoding = "u32 LE" }
+resource_tables = { at = 0x90, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, element = "WeaponSoundReflectionResourceTableExpanded", count = "count_120", count_width = 4 }
+rows_a0 = { at = 0x98, width = 8, encoding = "FastFile token", rva = 0x1f04320, action = "array", gated = false, alignment = 1, extent_before_reference = true, defer_extent_check = true, eager_count = true, stride = 8, count = "count_120", count_width = 4 }
+resource_a8 = { at = 0xa0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b0 = { at = 0xa8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_b8 = { at = 0xb0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c0 = { at = 0xb8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_c8 = { at = 0xc0, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+resource_d0 = { at = 0xc8, width = 8, encoding = "FastFile token", rva = 0x1eb9720, action = "asset", kind = 252 }
+
+[struct.WeaponSoundReflectionsExpanded]
+size = 304
+child_stream = 15
+read_order = ["body"]
+[struct.WeaponSoundReflectionsExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body = { at = 8, encoding = "embedded record", action = "embedded", record = "WeaponSoundReflectionsExpandedBody", rva = 0x1f7db80 }
+
+# AI roots, tagged behavior parameters and sight shape bindings.
+
+[root."62"]
+record = "XModelAlias"
+
+[struct.XModelAlias]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.XModelAlias.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1f26120, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 8, count = "count_08", count_width = 8 }
+
+[root."180"]
+record = "AiEventList"
+
+[struct.AiEventList]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.AiEventList.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1dc44d0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 72, count = "count_10", count_width = 4, signed_count = true }
+
+[root."101"]
+record = "BattleChatterTree"
+
+[struct.BattleChatterTree]
+size = 64
+child_stream = 15
+read_order = ["rows_10", "rows_18"]
+[struct.BattleChatterTree.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_20 = { at = 0x20, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1de8560, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 16, count = "count_20", count_width = 4, signed_count = true }
+count_2c = { at = 0x2c, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1de8560, action = "array", gated = true, alignment = 1, extent_after_reference = true, stride = 8, count = "count_2c", count_width = 4, signed_count = true }
+
+[root."102"]
+record = "BattleChatterEvent"
+alternatives = [{ wire = "chatter_event_buffer", record = "BattleChatterEventExpanded" }]
+
+[struct.BattleChatterEvent]
+size = 120
+child_stream = 15
+read_order = ["rows_20", "rows_28", "rows_30", "rows_08", "rows_10", "rows_18"]
+[struct.BattleChatterEvent.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_38 = { at = 0x38, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "AiMarkupScript", count = "count_38", count_width = 4, signed_count = true }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 4, count = "count_38", count_width = 4, signed_count = true }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 1, count = "count_38", count_width = 4, signed_count = true }
+count_64 = { at = 0x64, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 8, count = "count_64", count_width = 4, signed_count = true }
+count_68 = { at = 0x68, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 8, count = "count_68", count_width = 4, signed_count = true }
+count_6c = { at = 0x6c, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1de7c50, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "AiMarkupScript", count = "count_6c", count_width = 4, signed_count = true }
+
+[struct.BattleChatterEventExpanded]
+size = 128
+child_stream = 15
+read_order = ["rows_20", "rows_28", "rows_30", "rows_38", "rows_08", "rows_10", "rows_18"]
+[struct.BattleChatterEventExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_40 = { at = 0x40, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "AiMarkupScript", count = "count_40", count_width = 4, signed_count = true }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 4, count = "count_40", count_width = 4, signed_count = true }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 1, count = "count_40", count_width = 4, signed_count = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 1, count = "count_40", count_width = 4, signed_count = true }
+count_6c = { at = 0x6c, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 8, count = "count_6c", count_width = 4, signed_count = true }
+count_70 = { at = 0x70, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 8, count = "count_70", count_width = 4, signed_count = true }
+count_74 = { at = 0x74, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1e509a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "AiMarkupScript", count = "count_74", count_width = 4, signed_count = true }
+
+[root."91"]
+record = "BehaviorTree"
+
+[struct.BehaviorTree]
+size = 48
+child_stream = 15
+read_order = ["rows_08", "rows_10", "rows_18", "rows_20"]
+[struct.BehaviorTree.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1df00e0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeNode", count = "count_28", count_width = 2 }
+count_2a = { at = 0x2a, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1df00e0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 4, count = "count_2a", count_width = 2 }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", rva = 0x1df00e0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 16, count = "count_2a", count_width = 2 }
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1df00e0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeTagged", count = "count_2c", count_width = 2 }
+
+[struct.BehaviorTreeParam]
+size = 8
+read_order = ["script"]
+[struct.BehaviorTreeParam.fields]
+kind = { at = 0x4, width = 1, encoding = "u8 LE" }
+script = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830, when = { field = "kind", values = [2] } }
+
+[struct.BehaviorTreeNode]
+size = 64
+read_order = ["label", "payload"]
+[struct.BehaviorTreeNode.fields]
+label = { at = 0x8, width = 8, encoding = "FastFile token", rva = 0x1defd10, action = "cstring" }
+kind = { at = 0x10, width = 1, encoding = "u8 LE" }
+payload = { at = 0x18, encoding = "embedded record", action = "embedded", record = "BehaviorTreeNodePayload", rva = 0x1deea60, when = { field = "kind", values = [7] } }
+
+[struct.BehaviorTreeNodePayload]
+size = 32
+read_order = ["rows_00"]
+[struct.BehaviorTreeNodePayload.fields]
+count_14 = { at = 0x14, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1deea60, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeParam", count = "count_14", count_width = 4, signed_count = true }
+
+[struct.BehaviorTreeTagged0]
+size = 24
+read_order = ["rows_00"]
+[struct.BehaviorTreeTagged0.fields]
+count_0c = { at = 0xc, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1def3a0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeParam", count = "count_0c", count_width = 4, signed_count = true }
+
+[struct.BehaviorTreeTagged1]
+size = 24
+read_order = ["rows_00"]
+[struct.BehaviorTreeTagged1.fields]
+count_0c = { at = 0xc, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1deecc0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeParam", count = "count_0c", count_width = 4, signed_count = true }
+
+[struct.BehaviorTreeTagged2]
+size = 24
+read_order = ["rows_00"]
+[struct.BehaviorTreeTagged2.fields]
+count_0c = { at = 0xc, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1def160, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeParam", count = "count_0c", count_width = 4, signed_count = true }
+
+[struct.BehaviorTreeTagged8]
+size = 24
+read_order = ["rows_00"]
+[struct.BehaviorTreeTagged8.fields]
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1def700, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "BehaviorTreeParam", count = "count_10", count_width = 4, signed_count = true }
+
+[struct.BehaviorTreeTagged]
+size = 32
+read_order = ["payload"]
+[struct.BehaviorTreeTagged.fields]
+kind = { at = 0x0, width = 1, encoding = "u8 LE" }
+payload = { at = 8, width = 24, encoding = "tagged payload", action = "variant", selector = "kind", rva = 0x1def5e0, alternatives = [{ value = 0, record = "BehaviorTreeTagged0" }, { value = 1, record = "BehaviorTreeTagged1" }, { value = 2, record = "BehaviorTreeTagged2" }, { value = 8, record = "BehaviorTreeTagged8" }] }
+
+[struct.SightConfigSlot]
+size = 8
+read_order = ["sight"]
+[struct.SightConfigSlot.fields]
+sight = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1eb8050, action = "asset", kind = 93 }
+
+[root."94"]
+record = "SightConfigTemplate"
+
+[struct.SightConfigTemplate]
+size = 680
+child_stream = 15
+read_order = ["group_0", "group_1", "group_2", "group_3"]
+[struct.SightConfigTemplate.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+group_0 = { at = 0x8, encoding = "inline array", action = "inline_array", record = "SightConfigSlot", fixed_count = 21, owner_asset_slots = true, rva = 0x1eb8050 }
+group_1 = { at = 0xb0, encoding = "inline array", action = "inline_array", record = "SightConfigSlot", fixed_count = 21, owner_asset_slots = true, rva = 0x1eb8050 }
+group_2 = { at = 0x158, encoding = "inline array", action = "inline_array", record = "SightConfigSlot", fixed_count = 21, owner_asset_slots = true, rva = 0x1eb8050 }
+group_3 = { at = 0x200, encoding = "inline array", action = "inline_array", record = "SightConfigSlot", fixed_count = 21, owner_asset_slots = true, rva = 0x1eb8050 }
+
+[struct.SightShapeRowLegacy]
+size = 160
+read_order = ["shape", "payload"]
+[struct.SightShapeRowLegacy.fields]
+shape = { at = 0, width = 48, encoding = "registered shape bytes", action = "name_pool_register", stream = 1, key_size = 8, key_offset = 0, skip_mask = 0x2000000000000000, rva = 0x1dc6890 }
+kind = { at = 0x30, width = 1, encoding = "u8 LE" }
+payload = { at = 0x38, width = 104, encoding = "tagged shape reference", action = "variant", selector = "kind", rva = 0x1eb82b0, alternatives = [{ value = 1, record = "SightShapeKeyLegacy" }, { value = 2, record = "SightShapeVolumeLegacy" }] }
+
+[struct.SightShapeVolumeLegacy]
+size = 104
+read_order = ["shape", "rows_10"]
+[struct.SightShapeVolumeLegacy.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1dca480, action = "name_pool_lookup" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1dca480, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 28, count = "count_08", count_width = 4, signed_count = true }
+
+[struct.SightShapeKeyLegacy]
+size = 8
+read_order = ["shape"]
+[struct.SightShapeKeyLegacy.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1eb82b0, action = "name_pool_lookup" }
+
+[root."93"]
+record = "SightConfig"
+alternatives = [{ wire = "sight_shape", record = "SightConfigExpanded" }]
+
+[struct.SightConfig]
+size = 56
+child_stream = 15
+read_order = ["shapes"]
+[struct.SightConfig.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_30 = { at = 0x30, width = 4, encoding = "i32 LE" }
+shapes = { at = 0x28, width = 8, encoding = "FastFile token", rva = 0x1eb82b0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "SightShapeRowLegacy", count = "count_30", count_width = 4, signed_count = true }
+
+[struct.SightShapeRowExpanded]
+size = 160
+read_order = ["shape", "payload"]
+[struct.SightShapeRowExpanded.fields]
+shape = { at = 0, width = 52, encoding = "registered shape bytes", action = "name_pool_register", stream = 1, key_size = 8, key_offset = 0, skip_mask = 0x2000000000000000, rva = 0x1e2e760 }
+kind = { at = 0x34, width = 1, encoding = "u8 LE" }
+payload = { at = 0x38, width = 104, encoding = "tagged shape reference", action = "variant", selector = "kind", rva = 0x1f2b980, alternatives = [{ value = 1, record = "SightShapeKeyExpanded" }, { value = 2, record = "SightShapeVolumeExpanded" }] }
+
+[struct.SightShapeVolumeExpanded]
+size = 104
+read_order = ["shape", "rows_10"]
+[struct.SightShapeVolumeExpanded.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1e325c0, action = "name_pool_lookup" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1e325c0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 28, count = "count_08", count_width = 4, signed_count = true }
+
+[struct.SightShapeKeyExpanded]
+size = 8
+read_order = ["shape"]
+[struct.SightShapeKeyExpanded.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1f2b980, action = "name_pool_lookup" }
+
+[struct.SightConfigExpandedBody]
+size = 56
+wire_choice = { wire = "sight_shape_row168", record = "SightConfigRow168Body", rva = 0x1d6d0e0, when_positive = [{ slot = "shapes", value = "count_30" }] }
+read_order = ["shapes"]
+[struct.SightConfigExpandedBody.fields]
+count_30 = { at = 0x28, width = 4, encoding = "i32 LE" }
+shapes = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1f2b980, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "SightShapeRowExpanded", count = "count_30", count_width = 4, signed_count = true }
+
+[struct.SightShapeRowRow168]
+size = 168
+read_order = ["shape", "payload"]
+[struct.SightShapeRowRow168.fields]
+shape = { at = 0, width = 56, encoding = "registered shape bytes", action = "name_pool_register", stream = 1, key_size = 8, key_offset = 0, skip_mask = 0x2000000000000000, rva = 0x1c6b660 }
+kind = { at = 0x38, width = 1, encoding = "u8 LE" }
+payload = { at = 0x40, width = 104, encoding = "tagged shape reference", action = "variant", selector = "kind", rva = 0x1d6d0e0, alternatives = [{ value = 1, record = "SightShapeKeyRow168" }, { value = 2, record = "SightShapeVolumeRow168" }] }
+
+[struct.SightShapeVolumeRow168]
+size = 104
+read_order = ["shape", "rows_10"]
+[struct.SightShapeVolumeRow168.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1c6f4c0, action = "name_pool_lookup" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", rva = 0x1c6f4c0, action = "array", gated = false, alignment = 1, extent_after_reference = true, stride = 28, count = "count_08", count_width = 4, signed_count = true }
+
+[struct.SightShapeKeyRow168]
+size = 8
+read_order = ["shape"]
+[struct.SightShapeKeyRow168.fields]
+shape = { at = 0x0, width = 8, encoding = "FastFile token", rva = 0x1d6d0e0, action = "name_pool_lookup" }
+
+[struct.SightConfigRow168Body]
+size = 56
+read_order = ["shapes"]
+[struct.SightConfigRow168Body.fields]
+count_30 = { at = 0x28, width = 4, encoding = "i32 LE" }
+shapes = { at = 0x20, width = 8, encoding = "FastFile token", rva = 0x1d6d0e0, action = "array", gated = false, alignment = 1, extent_after_reference = true, element = "SightShapeRowRow168", count = "count_30", count_width = 4, signed_count = true }
+
+[struct.SightConfigExpanded]
+size = 64
+child_stream = 15
+read_order = ["body"]
+[struct.SightConfigExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body = { at = 8, encoding = "embedded record", action = "embedded", record = "SightConfigExpandedBody", rva = 0x1d6d0e0 }
+# Bot behavior constants, HeatmapRadar and GunnyArchetype.
+
+[struct.BotConstantsDataRow40]
+size = 40
+read_order = ["body_08"]
+[struct.BotConstantsDataRow40.fields]
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1df30e0 }
+
+[struct.BotConstantsArrayRow48]
+size = 48
+read_order = ["body_10"]
+[struct.BotConstantsArrayRow48.fields]
+body_10 = { at = 0x10, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1df5b30 }
+
+[struct.BotConstantsArrayRow_1df5b30]
+size = 56
+read_order = ["rows_10", "body_18"]
+[struct.BotConstantsArrayRow_1df5b30.fields]
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df5b30, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "BotConstantsArrayRow48" }
+body_18 = { at = 0x18, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1df5b30 }
+
+[struct.BotConstantsArrayRow_1df5c70]
+size = 56
+read_order = ["rows_10", "body_18"]
+[struct.BotConstantsArrayRow_1df5c70.fields]
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df5c70, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "BotConstantsArrayRow48" }
+body_18 = { at = 0x18, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1df5c70 }
+
+[struct.BotConstantsArrayRow_1d97080]
+size = 56
+read_order = ["rows_10", "body_18"]
+[struct.BotConstantsArrayRow_1d97080.fields]
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d97080, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "BotConstantsArrayRow48" }
+body_18 = { at = 0x18, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1d97080 }
+
+[struct.BotConstantsArrayRow_1d971e0]
+size = 56
+read_order = ["rows_10", "body_18"]
+[struct.BotConstantsArrayRow_1d971e0.fields]
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d971e0, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "BotConstantsArrayRow48" }
+body_18 = { at = 0x18, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1d971e0 }
+
+[struct.BotConstantsPrivatePair]
+size = 32
+read_order = ["rows_08", "rows_18"]
+[struct.BotConstantsPrivatePair.fields]
+count_00 = { at = 0x0, width = 8, encoding = "u64 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df56a0, alignment = 1, gated = false, count = "count_00", count_width = 8, stride = 16, wrap_byte_extent = true }
+count_10 = { at = 0x10, width = 8, encoding = "u64 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df56a0, alignment = 1, gated = false, count = "count_10", count_width = 8, stride = 16, wrap_byte_extent = true }
+
+[struct.GunnyArchetypeGroups48]
+size = 48
+read_order = ["rows_18", "rows_28"]
+[struct.GunnyArchetypeGroups48.fields]
+count_14 = { at = 0x14, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4c950, alignment = 1, gated = false, count = "count_14", count_width = 4, stride = 8 }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4c950, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 8 }
+
+[struct.GunnyArchetypeRootGroups]
+size = 16
+read_order = ["rows_08"]
+[struct.GunnyArchetypeRootGroups.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd76e0, alignment = 1, gated = false, count = "count_04", count_width = 4, element = "GunnyArchetypeGroups48" }
+
+[struct.GunnyArchetypeGroup24]
+size = 24
+read_order = ["rows_10"]
+[struct.GunnyArchetypeGroup24.fields]
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4c810, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "GunnyArchetypeGroups48" }
+
+[root."371"]
+record = "GunnyArchetype"
+
+[struct.GunnyArchetype]
+size = 112
+child_stream = 15
+read_order = ["body_08", "body_40", "rows_58", "rows_68"]
+[struct.GunnyArchetype.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1e4c4f0 }
+body_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "GunnyArchetypeRootGroups", rva = 0x1e4c4f0 }
+count_50 = { at = 0x50, width = 4, encoding = "u32 LE" }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4c4f0, alignment = 1, gated = false, count = "count_50", count_width = 4, stride = 8 }
+count_60 = { at = 0x60, width = 4, encoding = "u32 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4c4f0, alignment = 1, gated = false, count = "count_60", count_width = 4, element = "GunnyArchetypeGroup24" }
+
+[struct.HeatmapRadarLayer]
+size = 32
+read_order = ["asset_18"]
+[struct.HeatmapRadarLayer.fields]
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+
+[root."351"]
+record = "HeatmapRadar"
+
+[struct.HeatmapRadar]
+size = 96
+child_stream = 15
+read_order = ["rows_10", "asset_28", "asset_30", "body_40"]
+[struct.HeatmapRadar.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d1d0, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "HeatmapRadarLayer" }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+body_40 = { at = 0x40, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1e4d1d0 }
+
+[root."324"]
+record = "BotBehaviorConstants"
+alternatives = [{ wire = "behavior_constants", also = ["behavior_compact_body"], record = "BotBehaviorConstantsCompact" }, { wire = "behavior_constants", record = "BotBehaviorConstantsExpanded" }]
+
+[struct.BotBehaviorConstants]
+size = 1968
+child_stream = 15
+read_order = ["rows_30", "rows_40", "rows_50", "rows_60", "rows_78", "rows_88", "rows_a8", "rows_b8", "rows_c8", "rows_e8", "rows_108", "rows_128", "body_158", "rows_188", "rows_198", "rows_1a8", "rows_1b8", "rows_1c8", "rows_1e0", "rows_200", "rows_218", "rows_230", "rows_248", "rows_258", "rows_268", "rows_290", "rows_2a0", "rows_2b0", "rows_2c0", "rows_2d0", "rows_2e0", "rows_2f0", "rows_300", "rows_310", "rows_320", "rows_330", "rows_340", "rows_350", "rows_360", "rows_380", "rows_3a8", "rows_3b8", "rows_3c8", "rows_3d8", "rows_3e8", "rows_400", "rows_468", "rows_478", "rows_498", "rows_4a8", "rows_4b8", "rows_598", "rows_5b0", "rows_618", "rows_630", "body_668", "body_678", "body_688", "body_6d0", "rows_788", "body_790"]
+[struct.BotBehaviorConstants.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 8, encoding = "u64 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_28", count_width = 8, element = "BotConstantsDataRow40" }
+count_38 = { at = 0x38, width = 8, encoding = "u64 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_38", count_width = 8, element = "BotConstantsArrayRow_1df5b30" }
+count_48 = { at = 0x48, width = 8, encoding = "u64 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_48", count_width = 8, element = "BotConstantsDataRow40" }
+count_58 = { at = 0x58, width = 8, encoding = "u64 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_58", count_width = 8, element = "BotConstantsDataRow40" }
+count_70 = { at = 0x70, width = 8, encoding = "u64 LE" }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_70", count_width = 8, element = "BotConstantsDataRow40" }
+count_80 = { at = 0x80, width = 8, encoding = "u64 LE" }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_80", count_width = 8, element = "BotConstantsDataRow40" }
+count_a0 = { at = 0xa0, width = 8, encoding = "u64 LE" }
+rows_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_a0", count_width = 8, stride = 4, wrap_byte_extent = true }
+count_b0 = { at = 0xb0, width = 8, encoding = "u64 LE" }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_c0 = { at = 0xc0, width = 8, encoding = "u64 LE" }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_e0 = { at = 0xe0, width = 8, encoding = "u64 LE" }
+rows_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_e0", count_width = 8, stride = 24, wrap_byte_extent = true }
+count_100 = { at = 0x100, width = 8, encoding = "u64 LE" }
+rows_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_100", count_width = 8, element = "BotConstantsDataRow40" }
+count_120 = { at = 0x120, width = 8, encoding = "u64 LE" }
+rows_128 = { at = 0x128, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_120", count_width = 8, element = "BotConstantsDataRow40" }
+body_158 = { at = 0x158, encoding = "embedded record", action = "embedded", record = "BotConstantsPrivatePair", rva = 0x1df30e0 }
+count_180 = { at = 0x180, width = 8, encoding = "u64 LE" }
+rows_188 = { at = 0x188, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_180", count_width = 8, element = "BotConstantsDataRow40" }
+count_190 = { at = 0x190, width = 8, encoding = "u64 LE" }
+rows_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_190", count_width = 8, element = "BotConstantsDataRow40" }
+count_1a0 = { at = 0x1a0, width = 8, encoding = "u64 LE" }
+rows_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_1a0", count_width = 8, element = "BotConstantsArrayRow_1df5c70" }
+count_1b0 = { at = 0x1b0, width = 8, encoding = "u64 LE" }
+rows_1b8 = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_1b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_1c0 = { at = 0x1c0, width = 8, encoding = "u64 LE" }
+rows_1c8 = { at = 0x1c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_1c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_1d8 = { at = 0x1d8, width = 8, encoding = "u64 LE" }
+rows_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_1d8", count_width = 8, element = "BotConstantsDataRow40" }
+count_1f8 = { at = 0x1f8, width = 8, encoding = "u64 LE" }
+rows_200 = { at = 0x200, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_1f8", count_width = 8, stride = 16, wrap_byte_extent = true }
+count_210 = { at = 0x210, width = 8, encoding = "u64 LE" }
+rows_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_210", count_width = 8, element = "BotConstantsDataRow40" }
+count_228 = { at = 0x228, width = 8, encoding = "u64 LE" }
+rows_230 = { at = 0x230, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_228", count_width = 8, element = "BotConstantsDataRow40" }
+count_240 = { at = 0x240, width = 8, encoding = "u64 LE" }
+rows_248 = { at = 0x248, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_240", count_width = 8, element = "BotConstantsDataRow40" }
+count_250 = { at = 0x250, width = 8, encoding = "u64 LE" }
+rows_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_250", count_width = 8, element = "BotConstantsDataRow40" }
+count_260 = { at = 0x260, width = 8, encoding = "u64 LE" }
+rows_268 = { at = 0x268, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_260", count_width = 8, element = "BotConstantsDataRow40" }
+count_288 = { at = 0x288, width = 8, encoding = "u64 LE" }
+rows_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_288", count_width = 8, stride = 16, wrap_byte_extent = true }
+count_298 = { at = 0x298, width = 8, encoding = "u64 LE" }
+rows_2a0 = { at = 0x2a0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_298", count_width = 8, element = "BotConstantsDataRow40" }
+count_2a8 = { at = 0x2a8, width = 8, encoding = "u64 LE" }
+rows_2b0 = { at = 0x2b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2a8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2b8 = { at = 0x2b8, width = 8, encoding = "u64 LE" }
+rows_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2b8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2c8 = { at = 0x2c8, width = 8, encoding = "u64 LE" }
+rows_2d0 = { at = 0x2d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2c8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2d8 = { at = 0x2d8, width = 8, encoding = "u64 LE" }
+rows_2e0 = { at = 0x2e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2d8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2e8 = { at = 0x2e8, width = 8, encoding = "u64 LE" }
+rows_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2e8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2f8 = { at = 0x2f8, width = 8, encoding = "u64 LE" }
+rows_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_2f8", count_width = 8, element = "BotConstantsDataRow40" }
+count_308 = { at = 0x308, width = 8, encoding = "u64 LE" }
+rows_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_308", count_width = 8, element = "BotConstantsDataRow40" }
+count_318 = { at = 0x318, width = 8, encoding = "u64 LE" }
+rows_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_318", count_width = 8, element = "BotConstantsDataRow40" }
+count_328 = { at = 0x328, width = 8, encoding = "u64 LE" }
+rows_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_328", count_width = 8, element = "BotConstantsDataRow40" }
+count_338 = { at = 0x338, width = 8, encoding = "u64 LE" }
+rows_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_338", count_width = 8, element = "BotConstantsDataRow40" }
+count_348 = { at = 0x348, width = 8, encoding = "u64 LE" }
+rows_350 = { at = 0x350, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_348", count_width = 8, element = "BotConstantsDataRow40" }
+count_358 = { at = 0x358, width = 8, encoding = "u64 LE" }
+rows_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_358", count_width = 8, stride = 4, wrap_byte_extent = true }
+count_378 = { at = 0x378, width = 8, encoding = "u64 LE" }
+rows_380 = { at = 0x380, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_378", count_width = 8, stride = 16, wrap_byte_extent = true }
+count_3a0 = { at = 0x3a0, width = 8, encoding = "u64 LE" }
+rows_3a8 = { at = 0x3a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3a0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3b0 = { at = 0x3b0, width = 8, encoding = "u64 LE" }
+rows_3b8 = { at = 0x3b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3c0 = { at = 0x3c0, width = 8, encoding = "u64 LE" }
+rows_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3d0 = { at = 0x3d0, width = 8, encoding = "u64 LE" }
+rows_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3d0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3e0 = { at = 0x3e0, width = 8, encoding = "u64 LE" }
+rows_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3e0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3f8 = { at = 0x3f8, width = 8, encoding = "u64 LE" }
+rows_400 = { at = 0x400, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_3f8", count_width = 8, element = "BotConstantsDataRow40" }
+count_460 = { at = 0x460, width = 8, encoding = "u64 LE" }
+rows_468 = { at = 0x468, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_460", count_width = 8, stride = 12, wrap_byte_extent = true }
+count_470 = { at = 0x470, width = 8, encoding = "u64 LE" }
+rows_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_470", count_width = 8, stride = 20, wrap_byte_extent = true }
+count_490 = { at = 0x490, width = 8, encoding = "u64 LE" }
+rows_498 = { at = 0x498, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_490", count_width = 8, element = "BotConstantsDataRow40" }
+count_4a0 = { at = 0x4a0, width = 8, encoding = "u64 LE" }
+rows_4a8 = { at = 0x4a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_4a0", count_width = 8, element = "BotConstantsDataRow40" }
+count_4b0 = { at = 0x4b0, width = 8, encoding = "u64 LE" }
+rows_4b8 = { at = 0x4b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_4b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_590 = { at = 0x590, width = 8, encoding = "u64 LE" }
+rows_598 = { at = 0x598, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_590", count_width = 8, element = "BotConstantsDataRow40" }
+count_5a8 = { at = 0x5a8, width = 8, encoding = "u64 LE" }
+rows_5b0 = { at = 0x5b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_5a8", count_width = 8, element = "BotConstantsDataRow40" }
+count_610 = { at = 0x610, width = 8, encoding = "u64 LE" }
+rows_618 = { at = 0x618, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_610", count_width = 8, stride = 16, wrap_byte_extent = true }
+count_628 = { at = 0x628, width = 8, encoding = "u64 LE" }
+rows_630 = { at = 0x630, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_628", count_width = 8, stride = 8, wrap_byte_extent = true }
+body_668 = { at = 0x668, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1df30e0 }
+body_678 = { at = 0x678, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1df30e0 }
+body_688 = { at = 0x688, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1df30e0 }
+body_6d0 = { at = 0x6d0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1df30e0 }
+count_780 = { at = 0x780, width = 8, encoding = "u64 LE" }
+rows_788 = { at = 0x788, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df30e0, alignment = 1, gated = false, count = "count_780", count_width = 8, stride = 4, wrap_byte_extent = true }
+body_790 = { at = 0x790, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1df30e0 }
+
+[struct.BotBehaviorConstantsExpanded]
+size = 2448
+child_stream = 15
+read_order = ["rows_30", "rows_40", "rows_50", "rows_60", "rows_78", "rows_88", "rows_a8", "rows_b8", "rows_c8", "rows_e8", "rows_100", "rows_120", "rows_140", "rows_158", "rows_178", "body_1a8", "rows_1d0", "rows_1e8", "rows_1f8", "rows_208", "rows_218", "rows_228", "rows_240", "rows_260", "rows_278", "rows_290", "rows_2a8", "rows_2b8", "rows_2c8", "rows_2f8", "rows_328", "rows_338", "rows_348", "rows_358", "rows_368", "rows_378", "rows_388", "rows_398", "rows_3a8", "rows_3b8", "rows_3c8", "rows_3d8", "rows_3e8", "rows_3f8", "rows_430", "rows_458", "rows_468", "rows_478", "rows_488", "rows_498", "rows_4b0", "rows_518", "rows_538", "rows_548", "rows_558", "rows_638", "rows_6f0", "rows_758", "body_790", "body_7a8", "body_7b8", "body_7c8", "body_810", "body_848", "body_858", "rows_8e8", "body_970"]
+[struct.BotBehaviorConstantsExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 8, encoding = "u64 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_28", count_width = 8, element = "BotConstantsDataRow40" }
+count_38 = { at = 0x38, width = 8, encoding = "u64 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_38", count_width = 8, element = "BotConstantsArrayRow_1df5b30" }
+count_48 = { at = 0x48, width = 8, encoding = "u64 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_48", count_width = 8, element = "BotConstantsDataRow40" }
+count_58 = { at = 0x58, width = 8, encoding = "u64 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_58", count_width = 8, element = "BotConstantsDataRow40" }
+count_70 = { at = 0x70, width = 8, encoding = "u64 LE" }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_70", count_width = 8, element = "BotConstantsDataRow40" }
+count_80 = { at = 0x80, width = 8, encoding = "u64 LE" }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_80", count_width = 8, element = "BotConstantsDataRow40" }
+count_a0 = { at = 0xa0, width = 8, encoding = "u64 LE" }
+rows_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_a0", count_width = 8, stride = 4 }
+count_b0 = { at = 0xb0, width = 8, encoding = "u64 LE" }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_c0 = { at = 0xc0, width = 8, encoding = "u64 LE" }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_e0 = { at = 0xe0, width = 8, encoding = "u64 LE" }
+rows_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_e0", count_width = 8, stride = 24 }
+count_f8 = { at = 0xf8, width = 8, encoding = "u64 LE" }
+rows_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_f8", count_width = 8, stride = 4 }
+count_118 = { at = 0x118, width = 8, encoding = "u64 LE" }
+rows_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_118", count_width = 8, stride = 8 }
+count_138 = { at = 0x138, width = 8, encoding = "u64 LE" }
+rows_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_138", count_width = 8, element = "BotConstantsDataRow40" }
+count_150 = { at = 0x150, width = 8, encoding = "u64 LE" }
+rows_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_150", count_width = 8, element = "BotConstantsDataRow40" }
+count_170 = { at = 0x170, width = 8, encoding = "u64 LE" }
+rows_178 = { at = 0x178, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_170", count_width = 8, element = "BotConstantsDataRow40" }
+body_1a8 = { at = 0x1a8, encoding = "embedded record", action = "embedded", record = "BotConstantsPrivatePair", rva = 0x1e5c7c0 }
+count_1c8 = { at = 0x1c8, width = 8, encoding = "u64 LE" }
+rows_1d0 = { at = 0x1d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_1c8", count_width = 8, element = "BotConstantsDataRow40" }
+count_1e0 = { at = 0x1e0, width = 8, encoding = "u64 LE" }
+rows_1e8 = { at = 0x1e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_1e0", count_width = 8, element = "BotConstantsDataRow40" }
+count_1f0 = { at = 0x1f0, width = 8, encoding = "u64 LE" }
+rows_1f8 = { at = 0x1f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_1f0", count_width = 8, element = "BotConstantsDataRow40" }
+count_200 = { at = 0x200, width = 8, encoding = "u64 LE" }
+rows_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_200", count_width = 8, element = "BotConstantsArrayRow_1df5b30" }
+count_210 = { at = 0x210, width = 8, encoding = "u64 LE" }
+rows_218 = { at = 0x218, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_210", count_width = 8, element = "BotConstantsDataRow40" }
+count_220 = { at = 0x220, width = 8, encoding = "u64 LE" }
+rows_228 = { at = 0x228, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_220", count_width = 8, element = "BotConstantsDataRow40" }
+count_238 = { at = 0x238, width = 8, encoding = "u64 LE" }
+rows_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_238", count_width = 8, element = "BotConstantsDataRow40" }
+count_258 = { at = 0x258, width = 8, encoding = "u64 LE" }
+rows_260 = { at = 0x260, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_258", count_width = 8, stride = 16 }
+count_270 = { at = 0x270, width = 8, encoding = "u64 LE" }
+rows_278 = { at = 0x278, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_270", count_width = 8, element = "BotConstantsDataRow40" }
+count_288 = { at = 0x288, width = 8, encoding = "u64 LE" }
+rows_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_288", count_width = 8, element = "BotConstantsDataRow40" }
+count_2a0 = { at = 0x2a0, width = 8, encoding = "u64 LE" }
+rows_2a8 = { at = 0x2a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_2a0", count_width = 8, element = "BotConstantsDataRow40" }
+count_2b0 = { at = 0x2b0, width = 8, encoding = "u64 LE" }
+rows_2b8 = { at = 0x2b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_2b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_2c0 = { at = 0x2c0, width = 8, encoding = "u64 LE" }
+rows_2c8 = { at = 0x2c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_2c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_2f0 = { at = 0x2f0, width = 8, encoding = "u64 LE" }
+rows_2f8 = { at = 0x2f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_2f0", count_width = 8, element = "BotConstantsDataRow40" }
+count_320 = { at = 0x320, width = 8, encoding = "u64 LE" }
+rows_328 = { at = 0x328, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_320", count_width = 8, stride = 16 }
+count_330 = { at = 0x330, width = 8, encoding = "u64 LE" }
+rows_338 = { at = 0x338, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_330", count_width = 8, element = "BotConstantsDataRow40" }
+count_340 = { at = 0x340, width = 8, encoding = "u64 LE" }
+rows_348 = { at = 0x348, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_340", count_width = 8, element = "BotConstantsDataRow40" }
+count_350 = { at = 0x350, width = 8, encoding = "u64 LE" }
+rows_358 = { at = 0x358, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_350", count_width = 8, element = "BotConstantsDataRow40" }
+count_360 = { at = 0x360, width = 8, encoding = "u64 LE" }
+rows_368 = { at = 0x368, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_360", count_width = 8, element = "BotConstantsDataRow40" }
+count_370 = { at = 0x370, width = 8, encoding = "u64 LE" }
+rows_378 = { at = 0x378, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_370", count_width = 8, element = "BotConstantsDataRow40" }
+count_380 = { at = 0x380, width = 8, encoding = "u64 LE" }
+rows_388 = { at = 0x388, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_380", count_width = 8, element = "BotConstantsDataRow40" }
+count_390 = { at = 0x390, width = 8, encoding = "u64 LE" }
+rows_398 = { at = 0x398, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_390", count_width = 8, element = "BotConstantsDataRow40" }
+count_3a0 = { at = 0x3a0, width = 8, encoding = "u64 LE" }
+rows_3a8 = { at = 0x3a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3a0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3b0 = { at = 0x3b0, width = 8, encoding = "u64 LE" }
+rows_3b8 = { at = 0x3b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3c0 = { at = 0x3c0, width = 8, encoding = "u64 LE" }
+rows_3c8 = { at = 0x3c8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3d0 = { at = 0x3d0, width = 8, encoding = "u64 LE" }
+rows_3d8 = { at = 0x3d8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3d0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3e0 = { at = 0x3e0, width = 8, encoding = "u64 LE" }
+rows_3e8 = { at = 0x3e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3e0", count_width = 8, element = "BotConstantsDataRow40" }
+count_3f0 = { at = 0x3f0, width = 8, encoding = "u64 LE" }
+rows_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_3f0", count_width = 8, stride = 4 }
+count_428 = { at = 0x428, width = 8, encoding = "u64 LE" }
+rows_430 = { at = 0x430, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_428", count_width = 8, stride = 16 }
+count_450 = { at = 0x450, width = 8, encoding = "u64 LE" }
+rows_458 = { at = 0x458, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_450", count_width = 8, element = "BotConstantsDataRow40" }
+count_460 = { at = 0x460, width = 8, encoding = "u64 LE" }
+rows_468 = { at = 0x468, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_460", count_width = 8, element = "BotConstantsDataRow40" }
+count_470 = { at = 0x470, width = 8, encoding = "u64 LE" }
+rows_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_470", count_width = 8, element = "BotConstantsDataRow40" }
+count_480 = { at = 0x480, width = 8, encoding = "u64 LE" }
+rows_488 = { at = 0x488, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_480", count_width = 8, element = "BotConstantsDataRow40" }
+count_490 = { at = 0x490, width = 8, encoding = "u64 LE" }
+rows_498 = { at = 0x498, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_490", count_width = 8, element = "BotConstantsDataRow40" }
+count_4a8 = { at = 0x4a8, width = 8, encoding = "u64 LE" }
+rows_4b0 = { at = 0x4b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_4a8", count_width = 8, element = "BotConstantsDataRow40" }
+count_510 = { at = 0x510, width = 8, encoding = "u64 LE" }
+rows_518 = { at = 0x518, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_510", count_width = 8, stride = 12 }
+count_530 = { at = 0x530, width = 8, encoding = "u64 LE" }
+rows_538 = { at = 0x538, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_530", count_width = 8, element = "BotConstantsDataRow40" }
+count_540 = { at = 0x540, width = 8, encoding = "u64 LE" }
+rows_548 = { at = 0x548, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_540", count_width = 8, element = "BotConstantsDataRow40" }
+count_550 = { at = 0x550, width = 8, encoding = "u64 LE" }
+rows_558 = { at = 0x558, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_550", count_width = 8, element = "BotConstantsDataRow40" }
+count_630 = { at = 0x630, width = 8, encoding = "u64 LE" }
+rows_638 = { at = 0x638, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_630", count_width = 8, element = "BotConstantsDataRow40" }
+count_6e8 = { at = 0x6e8, width = 8, encoding = "u64 LE" }
+rows_6f0 = { at = 0x6f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_6e8", count_width = 8, element = "BotConstantsDataRow40" }
+count_750 = { at = 0x750, width = 8, encoding = "u64 LE" }
+rows_758 = { at = 0x758, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_750", count_width = 8, stride = 8 }
+body_790 = { at = 0x790, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_7a8 = { at = 0x7a8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_7b8 = { at = 0x7b8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_7c8 = { at = 0x7c8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_810 = { at = 0x810, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_848 = { at = 0x848, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+body_858 = { at = 0x858, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5c7c0 }
+count_8e0 = { at = 0x8e0, width = 8, encoding = "u64 LE" }
+rows_8e8 = { at = 0x8e8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5c7c0, alignment = 1, gated = false, count = "count_8e0", count_width = 8, stride = 4 }
+body_970 = { at = 0x970, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1e5c7c0 }
+
+[struct.BotBehaviorConstantsCompact]
+size = 2304
+child_stream = 15
+read_order = ["rows_30", "rows_40", "rows_50", "rows_60", "rows_78", "rows_88", "rows_a8", "rows_b8", "rows_c8", "rows_e8", "rows_100", "rows_120", "rows_140", "body_170", "rows_198", "rows_1b0", "rows_1c0", "rows_1d0", "rows_1e0", "rows_1f0", "rows_208", "rows_228", "rows_240", "rows_258", "rows_270", "rows_280", "rows_290", "rows_2c0", "rows_2f0", "rows_300", "rows_310", "rows_320", "rows_330", "rows_340", "rows_350", "rows_360", "rows_370", "rows_380", "rows_390", "rows_3a0", "rows_3b0", "rows_3c0", "rows_3f8", "rows_420", "rows_430", "rows_440", "rows_450", "rows_460", "rows_478", "rows_4e0", "rows_500", "rows_510", "rows_520", "rows_600", "rows_6b8", "rows_720", "body_758", "body_770", "body_780", "body_790", "body_7d8", "body_810", "body_820", "rows_8b0", "body_8e0"]
+[struct.BotBehaviorConstantsCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 8, encoding = "u64 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_28", count_width = 8, element = "BotConstantsDataRow40" }
+count_38 = { at = 0x38, width = 8, encoding = "u64 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_38", count_width = 8, element = "BotConstantsArrayRow_1d97080" }
+count_48 = { at = 0x48, width = 8, encoding = "u64 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_48", count_width = 8, element = "BotConstantsDataRow40" }
+count_58 = { at = 0x58, width = 8, encoding = "u64 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_58", count_width = 8, element = "BotConstantsDataRow40" }
+count_70 = { at = 0x70, width = 8, encoding = "u64 LE" }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_70", count_width = 8, element = "BotConstantsDataRow40" }
+count_80 = { at = 0x80, width = 8, encoding = "u64 LE" }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_80", count_width = 8, element = "BotConstantsDataRow40" }
+count_a0 = { at = 0xa0, width = 8, encoding = "u64 LE" }
+rows_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_a0", count_width = 8, stride = 4 }
+count_b0 = { at = 0xb0, width = 8, encoding = "u64 LE" }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_c0 = { at = 0xc0, width = 8, encoding = "u64 LE" }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_c0", count_width = 8, element = "BotConstantsDataRow40" }
+count_e0 = { at = 0xe0, width = 8, encoding = "u64 LE" }
+rows_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_e0", count_width = 8, stride = 24 }
+count_f8 = { at = 0xf8, width = 8, encoding = "u64 LE" }
+rows_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_f8", count_width = 8, stride = 8 }
+count_118 = { at = 0x118, width = 8, encoding = "u64 LE" }
+rows_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_118", count_width = 8, element = "BotConstantsDataRow40" }
+count_138 = { at = 0x138, width = 8, encoding = "u64 LE" }
+rows_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_138", count_width = 8, element = "BotConstantsDataRow40" }
+body_170 = { at = 0x170, encoding = "embedded record", action = "embedded", record = "BotConstantsPrivatePair", rva = 0x1d943f0 }
+count_190 = { at = 0x190, width = 8, encoding = "u64 LE" }
+rows_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_190", count_width = 8, element = "BotConstantsDataRow40" }
+count_1a8 = { at = 0x1a8, width = 8, encoding = "u64 LE" }
+rows_1b0 = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_1a8", count_width = 8, element = "BotConstantsDataRow40" }
+count_1b8 = { at = 0x1b8, width = 8, encoding = "u64 LE" }
+rows_1c0 = { at = 0x1c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_1b8", count_width = 8, element = "BotConstantsDataRow40" }
+count_1c8 = { at = 0x1c8, width = 8, encoding = "u64 LE" }
+rows_1d0 = { at = 0x1d0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_1c8", count_width = 8, element = "BotConstantsArrayRow_1d971e0" }
+count_1d8 = { at = 0x1d8, width = 8, encoding = "u64 LE" }
+rows_1e0 = { at = 0x1e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_1d8", count_width = 8, element = "BotConstantsDataRow40" }
+count_1e8 = { at = 0x1e8, width = 8, encoding = "u64 LE" }
+rows_1f0 = { at = 0x1f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_1e8", count_width = 8, element = "BotConstantsDataRow40" }
+count_200 = { at = 0x200, width = 8, encoding = "u64 LE" }
+rows_208 = { at = 0x208, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_200", count_width = 8, element = "BotConstantsDataRow40" }
+count_220 = { at = 0x220, width = 8, encoding = "u64 LE" }
+rows_228 = { at = 0x228, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_220", count_width = 8, stride = 16 }
+count_238 = { at = 0x238, width = 8, encoding = "u64 LE" }
+rows_240 = { at = 0x240, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_238", count_width = 8, element = "BotConstantsDataRow40" }
+count_250 = { at = 0x250, width = 8, encoding = "u64 LE" }
+rows_258 = { at = 0x258, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_250", count_width = 8, element = "BotConstantsDataRow40" }
+count_268 = { at = 0x268, width = 8, encoding = "u64 LE" }
+rows_270 = { at = 0x270, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_268", count_width = 8, element = "BotConstantsDataRow40" }
+count_278 = { at = 0x278, width = 8, encoding = "u64 LE" }
+rows_280 = { at = 0x280, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_278", count_width = 8, element = "BotConstantsDataRow40" }
+count_288 = { at = 0x288, width = 8, encoding = "u64 LE" }
+rows_290 = { at = 0x290, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_288", count_width = 8, element = "BotConstantsDataRow40" }
+count_2b8 = { at = 0x2b8, width = 8, encoding = "u64 LE" }
+rows_2c0 = { at = 0x2c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_2b8", count_width = 8, element = "BotConstantsDataRow40" }
+count_2e8 = { at = 0x2e8, width = 8, encoding = "u64 LE" }
+rows_2f0 = { at = 0x2f0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_2e8", count_width = 8, stride = 16 }
+count_2f8 = { at = 0x2f8, width = 8, encoding = "u64 LE" }
+rows_300 = { at = 0x300, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_2f8", count_width = 8, element = "BotConstantsDataRow40" }
+count_308 = { at = 0x308, width = 8, encoding = "u64 LE" }
+rows_310 = { at = 0x310, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_308", count_width = 8, element = "BotConstantsDataRow40" }
+count_318 = { at = 0x318, width = 8, encoding = "u64 LE" }
+rows_320 = { at = 0x320, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_318", count_width = 8, element = "BotConstantsDataRow40" }
+count_328 = { at = 0x328, width = 8, encoding = "u64 LE" }
+rows_330 = { at = 0x330, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_328", count_width = 8, element = "BotConstantsDataRow40" }
+count_338 = { at = 0x338, width = 8, encoding = "u64 LE" }
+rows_340 = { at = 0x340, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_338", count_width = 8, element = "BotConstantsDataRow40" }
+count_348 = { at = 0x348, width = 8, encoding = "u64 LE" }
+rows_350 = { at = 0x350, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_348", count_width = 8, element = "BotConstantsDataRow40" }
+count_358 = { at = 0x358, width = 8, encoding = "u64 LE" }
+rows_360 = { at = 0x360, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_358", count_width = 8, element = "BotConstantsDataRow40" }
+count_368 = { at = 0x368, width = 8, encoding = "u64 LE" }
+rows_370 = { at = 0x370, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_368", count_width = 8, element = "BotConstantsDataRow40" }
+count_378 = { at = 0x378, width = 8, encoding = "u64 LE" }
+rows_380 = { at = 0x380, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_378", count_width = 8, element = "BotConstantsDataRow40" }
+count_388 = { at = 0x388, width = 8, encoding = "u64 LE" }
+rows_390 = { at = 0x390, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_388", count_width = 8, element = "BotConstantsDataRow40" }
+count_398 = { at = 0x398, width = 8, encoding = "u64 LE" }
+rows_3a0 = { at = 0x3a0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_398", count_width = 8, element = "BotConstantsDataRow40" }
+count_3a8 = { at = 0x3a8, width = 8, encoding = "u64 LE" }
+rows_3b0 = { at = 0x3b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_3a8", count_width = 8, element = "BotConstantsDataRow40" }
+count_3b8 = { at = 0x3b8, width = 8, encoding = "u64 LE" }
+rows_3c0 = { at = 0x3c0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_3b8", count_width = 8, stride = 4 }
+count_3f0 = { at = 0x3f0, width = 8, encoding = "u64 LE" }
+rows_3f8 = { at = 0x3f8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_3f0", count_width = 8, stride = 16 }
+count_418 = { at = 0x418, width = 8, encoding = "u64 LE" }
+rows_420 = { at = 0x420, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_418", count_width = 8, element = "BotConstantsDataRow40" }
+count_428 = { at = 0x428, width = 8, encoding = "u64 LE" }
+rows_430 = { at = 0x430, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_428", count_width = 8, element = "BotConstantsDataRow40" }
+count_438 = { at = 0x438, width = 8, encoding = "u64 LE" }
+rows_440 = { at = 0x440, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_438", count_width = 8, element = "BotConstantsDataRow40" }
+count_448 = { at = 0x448, width = 8, encoding = "u64 LE" }
+rows_450 = { at = 0x450, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_448", count_width = 8, element = "BotConstantsDataRow40" }
+count_458 = { at = 0x458, width = 8, encoding = "u64 LE" }
+rows_460 = { at = 0x460, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_458", count_width = 8, element = "BotConstantsDataRow40" }
+count_470 = { at = 0x470, width = 8, encoding = "u64 LE" }
+rows_478 = { at = 0x478, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_470", count_width = 8, element = "BotConstantsDataRow40" }
+count_4d8 = { at = 0x4d8, width = 8, encoding = "u64 LE" }
+rows_4e0 = { at = 0x4e0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_4d8", count_width = 8, stride = 12 }
+count_4f8 = { at = 0x4f8, width = 8, encoding = "u64 LE" }
+rows_500 = { at = 0x500, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_4f8", count_width = 8, element = "BotConstantsDataRow40" }
+count_508 = { at = 0x508, width = 8, encoding = "u64 LE" }
+rows_510 = { at = 0x510, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_508", count_width = 8, element = "BotConstantsDataRow40" }
+count_518 = { at = 0x518, width = 8, encoding = "u64 LE" }
+rows_520 = { at = 0x520, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_518", count_width = 8, element = "BotConstantsDataRow40" }
+count_5f8 = { at = 0x5f8, width = 8, encoding = "u64 LE" }
+rows_600 = { at = 0x600, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_5f8", count_width = 8, element = "BotConstantsDataRow40" }
+count_6b0 = { at = 0x6b0, width = 8, encoding = "u64 LE" }
+rows_6b8 = { at = 0x6b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_6b0", count_width = 8, element = "BotConstantsDataRow40" }
+count_718 = { at = 0x718, width = 8, encoding = "u64 LE" }
+rows_720 = { at = 0x720, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_718", count_width = 8, stride = 8 }
+body_758 = { at = 0x758, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_770 = { at = 0x770, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_780 = { at = 0x780, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_790 = { at = 0x790, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_7d8 = { at = 0x7d8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_810 = { at = 0x810, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+body_820 = { at = 0x820, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1d943f0 }
+count_8a8 = { at = 0x8a8, width = 8, encoding = "u64 LE" }
+rows_8b0 = { at = 0x8b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d943f0, alignment = 1, gated = false, count = "count_8a8", count_width = 8, stride = 4 }
+body_8e0 = { at = 0x8e0, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1d943f0 }

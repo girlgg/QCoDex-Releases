@@ -58,7 +58,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 operation_output = 0;
                 return true;
             }
-            if (p.provider_id != "native" || p.format != "ff25.skeleton" || p.version != 1) {
+            if (p.provider_id != "native" || p.format != "ff25.skeleton" || (p.version != 1 && p.version != 2)) {
                 operation_failure = bad(
                     qcodex::localization::message("message.weapon-preview.weapon_skeleton_metadata_source_mismatch"));
                 return false;
@@ -71,7 +71,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                     bad(qcodex::localization::message("message.weapon-preview.weapon_skeleton_alias_flags_missing"));
                 return false;
             }
-            if (snapshot.header && snapshot.header->size() == 152) {
+            if (p.version == 1 && snapshot.header && snapshot.header->size() == 152) {
                 operation_output = (*snapshot.header)[8];
                 return true;
             }

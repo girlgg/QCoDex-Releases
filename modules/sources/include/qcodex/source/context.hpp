@@ -38,6 +38,13 @@ namespace qcodex::source {
         std::stop_token,
         std::optional<std::string> &,
         diagnostics::Failure &)>;
+    /** @brief 提供方选择的只读盘面布局；只在运行时随来源上下文传递。 */
+    struct FormatLayout {
+        virtual ~FormatLayout() = default;
+        /// @brief 已核验配置的内容修订，用于可重建的读取缓存。
+        std::string revision;
+    };
+
     /**
      * @brief 由资源格式探测建立的来源上下文，不以游戏进程、EXE 或 build 作为输入。
      */
@@ -60,6 +67,8 @@ namespace qcodex::source {
          * @note 不改变物理来源身份或已有 AssetRef；身份比较不包含本字段。
          */
         std::string text_encoding;
+        /// @brief 文本解释来自已保存的配置，允许以该解释修订发布可重建的名称与搜索索引。
+        bool text_encoding_from_settings = false;
         /// @brief Sources 本次显式发现的不可变物理清单，仅供读取器复用；不参与持久身份比较。
         std::shared_ptr<const std::vector<std::filesystem::path>> discovered_files;
         /// @brief 本次发现的实际头部输入，用于复核递归来源，不决定载荷优先级。
@@ -71,6 +80,8 @@ namespace qcodex::source {
         std::vector<SourceContext> shared_sources;
         /// @brief 运行时装配的目录修订查询，不参与来源身份或序列化。
         std::shared_ptr<const IndexedRevision> indexed_revision;
+        /// @brief 本次来源绑定选用的布局；由所属提供方解释，不参与物理来源身份。
+        std::shared_ptr<const FormatLayout> format_layout;
         /// @brief 按成员顺序返回去重的真实格式；安装查询不得用导航代表代替此集合。
         std::vector<FormatIdentity> formats() const {
             if (members.empty()) {
@@ -112,6 +123,10 @@ namespace qcodex::source {
          * @brief 核验已登记 SourceContext 是否满足当前适配器的身份与路径约束。
          */
         virtual bool validate_record(const SourceContext &, diagnostics::Failure &operation_failure) const = 0;
+        /// @brief 借用已核验的来源上下文选择只读运行时布局。
+        virtual std::shared_ptr<const FormatLayout> layout_for(const SourceContext &) const {
+            return {};
+        }
         /**
          * @brief 从已提交的来源路径和输入槽 1 恢复该格式的资产根，全程只处理路径。
          * @return 格式无法从这些索引事实恢复来源范围时返回空；不证明磁盘上的输入仍然有效。

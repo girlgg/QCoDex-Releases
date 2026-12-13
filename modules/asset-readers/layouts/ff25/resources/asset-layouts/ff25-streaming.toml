@@ -1,0 +1,199 @@
+# StreamingInfo 的文件、映射、资源描述和姿态数据。
+schema_version = 1
+
+[struct.StreamingFileName]
+size = 40
+read_order = ["text"]
+[struct.StreamingFileName.fields]
+key = { at = 0x18, width = 8, encoding = "u64 LE" }
+text = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ee4040 }
+
+[struct.StreamingExtraName]
+size = 56
+read_order = ["text"]
+[struct.StreamingExtraName.fields]
+text = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e133b0 }
+
+[struct.StreamingExtraNameIndexed]
+size = 32
+read_order = ["text"]
+[struct.StreamingExtraNameIndexed.fields]
+key = { at = 0x8, width = 8, encoding = "u64 LE" }
+text = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1dab960 }
+
+[struct.StreamingSyntheticName]
+size = 16
+read_order = ["text"]
+[struct.StreamingSyntheticName.fields]
+key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e67110 }
+
+[struct.StreamingTextSlot]
+size = 8
+read_order = ["text"]
+[struct.StreamingTextSlot.fields]
+text = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e07a10 }
+
+[struct.StreamingAssetName]
+size = 16
+constants = { absent_file = 0xffff }
+read_order = ["name_or_key"]
+[struct.StreamingAssetName.fields]
+type = { at = 0x8, width = 4, encoding = "u32 LE" }
+file_index = { at = 0xc, width = 2, encoding = "u16 LE" }
+name_or_key = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e20fe0, when = { field = "type", values = [8, 56, 57, 114] } }
+
+[struct.StreamingAssetNameIndexed]
+size = 16
+constants = { absent_file = 0xffffffff }
+read_order = ["name_or_key"]
+[struct.StreamingAssetNameIndexed.fields]
+type = { at = 0xc, width = 2, encoding = "u16 LE" }
+file_index = { at = 0x8, width = 4, encoding = "u32 LE" }
+name_or_key = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f5b330, when = { field = "type", values = [8, 56, 57, 114] } }
+
+[struct.StreamingStringTable]
+size = 24
+read_order = ["strings", "words"]
+[struct.StreamingStringTable.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+strings = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee4200, alignment = 1, gated = false, count = "count_00", count_width = 4, element = "StreamingTextSlot", eager_count = true, extent_before_reference = true }
+words = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee4200, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+
+[struct.StreamingFrame]
+size = 8
+read_order = ["data"]
+[struct.StreamingFrame.fields]
+data = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1edacd0, fixed_count = 1, stride = 2, alignment = 1, gated = true }
+
+[struct.StreamingPosePair]
+size = 16
+count_parent = "StreamingPose"
+read_order = ["lengths", "frames"]
+[struct.StreamingPosePair.fields]
+lengths = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda080, count_terms = [{ parent = "frame_count" }], extent_before_reference = true, stride = 2, alignment = 1, gated = true }
+frames = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda080, count_terms = [{ parent = "frame_count" }], extent_before_reference = true, element = "StreamingFrame", alignment = 1, gated = true }
+
+[struct.StreamingPose]
+size = 80
+read_order = ["first_table", "frame_pair_0", "frame_pair_1", "frame_pair_2", "tail_a", "tail_b"]
+[struct.StreamingPose.fields]
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+first_table = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee3cf0, alignment = 1, gated = false, count = "count_48", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+frame_pair_0 = { at = 0x0, encoding = "embedded record", action = "embedded", record = "StreamingPosePair", rva = 0x1ee3cf0 }
+frame_pair_1 = { at = 0x10, encoding = "embedded record", action = "embedded", record = "StreamingPosePair", rva = 0x1ee3cf0 }
+frame_pair_2 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "StreamingPosePair", rva = 0x1ee3cf0 }
+tail_a = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee3cf0, alignment = 1, gated = false, count = "frame_count", count_width = 4, stride = 2, eager_count = true, extent_before_reference = true }
+tail_b = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee3cf0, alignment = 1, gated = false, count = "frame_count", count_width = 4, stride = 2, eager_count = true, extent_before_reference = true }
+frame_count = { at = 0x4c, width = 4, encoding = "u32 LE" }
+
+[struct.StreamingReferenceRow]
+size = 80
+read_order = ["items"]
+[struct.StreamingReferenceRow.fields]
+count_4d = { at = 0x4d, width = 1, encoding = "u8 LE" }
+items = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee4360, alignment = 1, gated = false, count = "count_4d", count_width = 1, stride = 8, eager_count = true, extent_before_reference = true }
+
+[struct.StreamingExtraTables]
+size = 24
+read_order = ["bytes", "words"]
+[struct.StreamingExtraTables.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+bytes = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e01ca0, alignment = 1, gated = true, count = "count_10", count_width = 4, stride = 1, eager_count = true, extent_before_reference = true }
+count_14 = { at = 0x14, width = 2, encoding = "u16 LE" }
+words = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e01ca0, alignment = 1, gated = true, count = "count_14", count_width = 2, stride = 4, eager_count = true, extent_before_reference = true }
+
+[struct.StreamingSyntheticDirectory]
+size = 16
+read_order = ["names"]
+[struct.StreamingSyntheticDirectory.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+names = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e67210, alignment = 1, gated = false, count = "count_04", count_width = 4, element = "StreamingSyntheticName", eager_count = true, extent_before_reference = true }
+
+[struct.StreamingDirectory]
+size = 224
+constants = { source_name_directory = 0, first_extra_name = 1 }
+read_order = ["strings", "pose", "string_fields", "file_rows", "asset_rows", "extra_names", "references_a", "references_b", "extra_tables"]
+[struct.StreamingDirectory.fields]
+strings = { at = 0x0, encoding = "embedded record", action = "embedded", record = "StreamingStringTable", rva = 0x1eda840 }
+pose = { at = 0x18, encoding = "embedded record", action = "embedded", record = "StreamingPose", rva = 0x1eda840 }
+count_bc = { at = 0xbc, width = 4, encoding = "u32 LE" }
+string_fields = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_bc", count_width = 4, element = "StreamingAssetName", eager_count = true, extent_before_reference = true }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+file_rows = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "StreamingFileName", eager_count = true, extent_before_reference = true }
+count_c4 = { at = 0xc4, width = 4, encoding = "u32 LE" }
+asset_rows = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_c4", count_width = 4, element = "StreamingAssetName", eager_count = true, extent_before_reference = true }
+count_d4 = { at = 0xd4, width = 4, encoding = "u32 LE" }
+extra_names = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_d4", count_width = 4, element = "StreamingExtraName", eager_count = true, extent_before_reference = true }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+references_a = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_c8", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+references_b = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_d8", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+extra_tables = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", element = "StreamingExtraTables", fixed_count = 1, alignment = 1, gated = false, rva = 0x1eda840, extent_before_reference = true }
+
+[struct.StreamingDirectoryIndexed]
+size = 200
+constants = { source_name_directory = 1, first_extra_name = 1 }
+read_order = ["pose", "string_fields", "file_rows", "asset_rows", "extra_names", "references_a", "references_b", "extra_tables"]
+[struct.StreamingDirectoryIndexed.fields]
+pose = { at = 0x0, encoding = "embedded record", action = "embedded", record = "StreamingPose", rva = 0x1eda840 }
+count_a4 = { at = 0xa4, width = 4, encoding = "u32 LE" }
+string_fields = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_a4", count_width = 4, element = "StreamingAssetName", eager_count = true, extent_before_reference = true }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+file_rows = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_a8", count_width = 4, element = "StreamingFileName", eager_count = true, extent_before_reference = true }
+count_ac = { at = 0xac, width = 4, encoding = "u32 LE" }
+asset_rows = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_ac", count_width = 4, element = "StreamingAssetNameIndexed", eager_count = true, extent_before_reference = true }
+count_bc = { at = 0xbc, width = 4, encoding = "u32 LE" }
+extra_names = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dab960, alignment = 1, gated = false, count = "count_bc", count_width = 4, element = "StreamingExtraNameIndexed", eager_count = true, extent_before_reference = true }
+count_b0 = { at = 0xb0, width = 4, encoding = "u32 LE" }
+references_a = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_b0", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+references_b = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eda840, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "StreamingReferenceRow", eager_count = true, extent_before_reference = true }
+extra_tables = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", element = "StreamingExtraTables", fixed_count = 1, alignment = 1, gated = false, rva = 0x1eda840, extent_before_reference = true }
+
+[struct.StreamingAssetSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.StreamingAssetSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dd5490 }
+
+[struct.StreamingTypedSlot]
+size = 8
+constants = { reader_rva = 0x1f23ad0 }
+read_order = []
+[struct.StreamingTypedSlot.fields]
+asset = { at = 0, width = 8, encoding = "FastFile token" }
+
+[struct.StreamingTypedAssets]
+size = 16
+read_order = ["assets"]
+[struct.StreamingTypedAssets.fields]
+type = { at = 0xc, width = 4, encoding = "u32 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+assets = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f23900, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "StreamingTypedSlot", eager_count = true, extent_before_reference = true }
+
+[struct.StreamingResourceDescriptor]
+size = 40
+read_order = ["assets", "bits", "typed_assets"]
+[struct.StreamingResourceDescriptor.fields]
+first_count = { at = 0x18, width = 4, encoding = "u32 LE" }
+second_count = { at = 0x24, width = 4, encoding = "u32 LE" }
+assets = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd5490, alignment = 1, gated = true, element = "StreamingAssetSlot", count_sum = ["first_count", "second_count"], wrap_count_product = true, count_product_width = 4, extent_before_reference = true }
+bits = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd5490, alignment = 1, gated = true, stride = 4, count_terms = ["first_count", 16], wrap_count_product = true, count_product_width = 4, count_bias = 31, count_divisor = 32, extent_before_reference = true }
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+typed_assets = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd5490, alignment = 1, gated = true, count = "count_1c", count_width = 4, element = "StreamingTypedAssets", eager_count = true, extent_before_reference = true }
+
+[root."76"]
+record = "StreamingInfo"
+
+[struct.StreamingInfo]
+size = 144
+child_stream = 15
+read_order = ["resources_0", "resources_1", "resources_2", "directory", "synthetic"]
+[struct.StreamingInfo.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+resources_0 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x1eda620 }
+resources_1 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x1eda620 }
+resources_2 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "StreamingResourceDescriptor", rva = 0x1eda620 }
+directory = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", element = "StreamingDirectory", fixed_count = 1, alignment = 1, gated = false, rva = 0x1f51360, deferred_count = true, wire_element = { wire = "streaming_metadata", record = "StreamingDirectoryIndexed", use_bound_extent = true } }
+synthetic = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", element = "StreamingSyntheticDirectory", fixed_count = 1, alignment = 1, gated = false, rva = 0x1eda620, extent_before_reference = true }

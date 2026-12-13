@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 // Original F0 vertex descriptors and asset-local source index evidence.
 #include "geometry.hpp"
+#include <qcodex/asset_readers/iw_fastfile/record_layout.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
@@ -10,14 +11,17 @@
 namespace qcodex::asset_readers::ff25::native::geometry {
     namespace {
         bool provenance(ByteSpan h,
+            const RecordLayout &layout,
             ByteSpan buffer,
-            std::size_t at,
+            std::string_view field,
             const char *rule,
             ChannelProvenance &output,
             diagnostics::Failure &failure) {
+            const auto at = layout.at(field);
             std::uint32_t offset, vertices;
             std::uint16_t flags;
-            if (!u32(h, at, offset, failure) || !u16(h, 0, flags, failure) || !u32(h, 0x14, vertices, failure)) {
+            if (!u32(h, at, offset, failure) || !u16(h, layout.at("flags"), flags, failure) ||
+                !u32(h, layout.at("expanded_vertex_count"), vertices, failure)) {
                 return false;
             }
             output = {
@@ -29,9 +33,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         }
         template<class T, class F>
         bool read_channel(ByteSpan h,
+            const RecordLayout &layout,
             ByteSpan b,
             std::size_t vertices,
-            std::size_t at,
+            std::string_view field,
             const char *rule,
             std::size_t stride,
             bool may_be_absent,
@@ -40,12 +45,32 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             NativeChannel<T> &output,
             diagnostics::Failure &failure) {
             ChannelProvenance p;
-            if (!provenance(h, b, at, rule, p, failure)) {
+            if (!provenance(h, layout, b, field, rule, p, failure)) {
                 return false;
             }
             std::uint16_t short_vertices = 0;
-            if (short_count && !u16(h, 2, short_vertices, failure)) {
+            if (short_count && !u16(h, layout.at("vertex_count"), short_vertices, failure)) {
                 return false;
+            }
+            if (short_count && p.surface_flags == 0x0012 && h[layout.count_at("subdivision")] &&
+                p.declared_vertices > vertices && short_vertices == vertices && p.stream_offset) {
+                // 原始流顺次保存基面和子级的顶点。导出与基础材质输入使用前缀。
+                using ChannelPair = std::pair<std::string_view, std::string_view>;
+                constexpr ChannelPair transitions[] = {{"position_offset", "uv_offset"},
+                    {"uv_offset", "frame_offset"},
+                    {"frame_offset", "meshlet_offset"}};
+                const auto next = std::ranges::find(transitions, field, &ChannelPair::first);
+                if (next != std::end(transitions)) {
+                    std::uint32_t next_offset;
+                    if (!u32(h, layout.at(next->second), next_offset, failure)) {
+                        return false;
+                    }
+                    const auto expanded_end =
+                        std::uint64_t(*p.stream_offset) + std::uint64_t(p.declared_vertices) * stride;
+                    if (expanded_end == next_offset && expanded_end <= b.size()) {
+                        p.declared_vertices = short_vertices;
+                    }
+                }
             }
             if (!vertices || p.declared_vertices != vertices || (short_count && short_vertices != vertices)) {
                 output = unresolved<T>(std::move(p), "vertex_count_mismatch");
@@ -125,20 +150,21 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         }
         template<class T, class F>
         bool regular(ByteSpan h,
+            const RecordLayout &layout,
             ByteSpan b,
             std::size_t vertices,
-            std::size_t at,
+            std::string_view field,
             bool color,
             F &&read,
             NativeChannel<T> &output,
             diagnostics::Failure &failure) {
             std::uint16_t flags;
-            if (!u16(h, 0, flags, failure)) {
+            if (!u16(h, layout.at("flags"), flags, failure)) {
                 return false;
             }
             if (!(flags & (color ? 1 : 0x40))) {
                 ChannelProvenance p;
-                if (!provenance(h, b, at, "ff25-f0-native-vertex-v1", p, failure)) {
+                if (!provenance(h, layout, b, field, "ff25-f0-native-vertex-v1", p, failure)) {
                     return false;
                 }
                 output = (flags & (color ? 4 : 0x80)) ? unresolved<T>(std::move(p), "unsupported_flags")
@@ -146,9 +172,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 return true;
             }
             return read_channel(h,
+                layout,
                 b,
                 vertices,
-                at,
+                field,
                 "ff25-f0-native-vertex-v1",
                 4,
                 false,
@@ -159,9 +186,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         }
         template<class T, class F>
         bool multiple(ByteSpan h,
+            const RecordLayout &layout,
             ByteSpan b,
             std::size_t vertices,
-            std::size_t at,
+            std::string_view field,
             const char *rule,
             std::size_t stride,
             bool defaults,
@@ -169,7 +197,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             NativeChannel<T> &output,
             diagnostics::Failure &failure) {
             std::uint16_t flags;
-            if (!u16(h, 0, flags, failure)) {
+            if (!u16(h, layout.at("flags"), flags, failure)) {
                 return false;
             }
             if (!(flags & 0x80)) {
@@ -178,25 +206,30 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
             if ((flags & 0xc0) != 0x80) {
                 ChannelProvenance p;
-                if (!provenance(h, b, at, rule, p, failure)) {
+                if (!provenance(h, layout, b, field, rule, p, failure)) {
                     return false;
                 }
                 output = unresolved<T>(std::move(p), "unsupported_flags");
                 return true;
             }
             return read_channel(
-                h, b, vertices, at, rule, stride, defaults, true, std::forward<F>(read), output, failure);
+                h, layout, b, vertices, field, rule, stride, defaults, true, std::forward<F>(read), output, failure);
         }
     }
-    bool vertex_inputs(
-        ByteSpan h, ByteSpan b, std::size_t vertices, NativeVertexInputs &output, diagnostics::Failure &failure) {
+    bool vertex_inputs(ByteSpan h,
+        const RecordLayout &layout,
+        ByteSpan b,
+        std::size_t vertices,
+        NativeVertexInputs &output,
+        diagnostics::Failure &failure) {
         QCODEX_MEASURE_SCOPE(Model::NativeVertexFields);
         NativeVertexInputs result;
         NativeChannel<std::uint64_t> positions;
         if (!read_channel(h,
+                layout,
                 b,
                 vertices,
-                0x40,
+                "position_offset",
                 "ff25-f0-packed-position21-v1",
                 8,
                 false,
@@ -222,9 +255,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return words(bytes, values, failure);
         };
         if (!read_channel(h,
+                layout,
                 b,
                 vertices,
-                0x44,
+                "uv_offset",
                 "ff25-f0-primary-uv-v1",
                 4,
                 false,
@@ -232,12 +266,20 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 primary_uv,
                 result.primary_uv_words,
                 failure) ||
-            !regular(h, b, vertices, 0x64, false, words, result.packed_secondary_normal, failure)) {
+            !regular(h,
+                layout,
+                b,
+                vertices,
+                "secondary_frame_offset",
+                false,
+                words,
+                result.packed_secondary_normal,
+                failure)) {
             return false;
         }
         result.packed_secondary_normal.provenance->rule = "ff25-f0-secondary-normal-v1";
         std::uint16_t flags;
-        if (!u16(h, 0, flags, failure)) {
+        if (!u16(h, layout.at("flags"), flags, failure)) {
             return false;
         }
         if ((flags & 2) && (flags & 0x300)) {
@@ -245,7 +287,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             NativeChannel<std::uint32_t> channel;
             ChannelProvenance source;
             std::uint32_t declared_bytes;
-            if (!provenance(h, b, 0x78, rule, source, failure) || !u32(h, 0x34, declared_bytes, failure)) {
+            if (!provenance(h, layout, b, "skin_offset", rule, source, failure) ||
+                !u32(h, layout.at("skin_byte_count"), declared_bytes, failure)) {
                 return false;
             }
             if (std::uint64_t(vertices) * 4 > declared_bytes) {
@@ -253,19 +296,20 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             } else if (source.stream_offset &&
                 (*source.stream_offset > b.size() || declared_bytes > b.size() - *source.stream_offset)) {
                 channel = unresolved<std::uint32_t>(std::move(source), "out_of_bounds");
-            } else if (!read_channel(h, b, vertices, 0x78, rule, 4, false, true, words, channel, failure)) {
+            } else if (!read_channel(
+                           h, layout, b, vertices, "skin_offset", rule, 4, false, true, words, channel, failure)) {
                 return false;
             }
             result.packed_mayhem_index_words = std::move(channel);
         }
         if ((flags & 0x80) || (flags & 0x48) == 0x48) {
             ChannelProvenance p;
-            if (!provenance(h, b, 0x64, "ff25-f0-secondary-normal-v1", p, failure)) {
+            if (!provenance(h, layout, b, "secondary_frame_offset", "ff25-f0-secondary-normal-v1", p, failure)) {
                 return false;
             }
             result.packed_secondary_normal = unresolved<std::uint32_t>(std::move(p), "unsupported_flags");
         }
-        const auto layers = h[0xe2];
+        const auto layers = h[layout.at("uv_set_count")];
         result.multiple_secondary_uv_stride = layers;
         const auto uv_multiple = [&](std::size_t ordinal, NativeChannel<asset::Vec2> &channel) {
             const auto stride = layers >= 1 && layers <= 3 && layers > ordinal ? std::size_t(layers) * 4 : 0;
@@ -274,9 +318,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 return uv_values(bytes, stride, values, failure, ordinal);
             };
             return multiple(h,
+                layout,
                 b,
                 vertices,
-                0x60,
+                "secondary_attributes_offset",
                 ordinal ? "ff25-f0-multiple-secondary-uv1-v1" : "ff25-f0-multiple-secondary-uv-v1",
                 stride,
                 false,
@@ -289,9 +334,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return uv_values(bytes, 4, values, failure);
         };
         if (!read_channel(h,
+                layout,
                 b,
                 vertices,
-                0x48,
+                "frame_offset",
                 "ff25-f0-primary-qtangent-v1",
                 4,
                 false,
@@ -299,13 +345,22 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 words,
                 result.packed_primary_qtangents,
                 failure) ||
-            !regular(h, b, vertices, 0x5c, true, words, result.packed_colors, failure) ||
-            !regular(h, b, vertices, 0x60, false, secondary_uv, result.secondary_uvs, failure) ||
-            !uv_multiple(0, result.multiple_secondary_uvs) ||
-            !multiple(h,
+            !regular(h, layout, b, vertices, "vertex_color_offset", true, words, result.packed_colors, failure) ||
+            !regular(h,
+                layout,
                 b,
                 vertices,
-                0x68,
+                "secondary_attributes_offset",
+                false,
+                secondary_uv,
+                result.secondary_uvs,
+                failure) ||
+            !uv_multiple(0, result.multiple_secondary_uvs) ||
+            !multiple(h,
+                layout,
+                b,
+                vertices,
+                "normal_transform_0_offset",
                 "ff25-f0-multiple-secondary-normal-v1",
                 4,
                 true,
@@ -314,9 +369,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 failure) ||
             !uv_multiple(1, result.multiple_secondary_uv1) ||
             !multiple(h,
+                layout,
                 b,
                 vertices,
-                0x6c,
+                "normal_transform_1_offset",
                 "ff25-f0-multiple-secondary-normal1-v1",
                 4,
                 true,
@@ -336,6 +392,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
     }
 
     bool source_indices(ByteSpan h,
+        const IndexEvidenceLayout &layout,
         ByteSpan b,
         const asset::MeshData &mesh,
         const IndexOrigin &origin,
@@ -345,20 +402,24 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         QCODEX_MEASURE_SCOPE(Model::NativeIndexFields);
         // The ordinary topology decoder already checked every triangle. This adds
         // the original narrower primitive-page limits and records immutable input.
-        const auto fail = [](const char *issue) {
-            return UnresolvedIndices{"unresolved", issue};
+        const auto fail = [&](std::string issue) {
+            UnresolvedIndices result{"unresolved", std::move(issue)};
+            if (layout != legacy_index_layout()) {
+                result.source_layout = layout;
+            }
+            return result;
         };
         std::uint16_t read_1;
-        if (!u16(h, 6, read_1, operation_failure)) {
+        if (!u16(h, layout.meshlet_count, read_1, operation_failure)) {
             return false;
         }
         const auto count = std::size_t(read_1);
         std::uint32_t read_2;
-        if (!u32(h, 0x50, read_2, operation_failure)) {
+        if (!u32(h, layout.meshlet_offset, read_2, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan rows;
-        if (!range(b, read_2, count * 32, rows, operation_failure)) {
+        if (!range(b, read_2, count * layout.meshlet.size, rows, operation_failure)) {
             return false;
         }
         std::size_t lookups = 0, packed_end = 0;
@@ -368,20 +429,20 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 return false;
             }
 
-            const auto row = rows.subspan(n * 32, 32);
+            const auto row = rows.subspan(n * layout.meshlet.size, layout.meshlet.size);
             std::uint32_t read_3;
-            if (!u32(row, 0x10, read_3, operation_failure)) {
+            if (!u32(row, layout.meshlet.triangle_range, read_3, operation_failure)) {
                 return false;
             }
             const auto faces = std::size_t((read_3 >> 24) + 1);
             std::uint32_t read_4;
-            if (!u32(row, 0x14, read_4, operation_failure)) {
+            if (!u32(row, layout.meshlet.remap_range, read_4, operation_failure)) {
                 return false;
             }
             const auto lookup = std::size_t((read_4 >> 24) + 1);
             const auto width = std::size_t(std::bit_width(lookup - 1));
             std::uint32_t read_5;
-            if (!u32(row, 0x1c, read_5, operation_failure)) {
+            if (!u32(row, layout.meshlet.packing_selector, read_5, operation_failure)) {
                 return false;
             }
             const auto delta = std::size_t(read_5);
@@ -393,19 +454,15 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 operation_output = fail("unsupported_codec");
                 return true;
             }
-            std::uint32_t read_6;
-            if (!u32(row, 0x14, read_6, operation_failure)) {
-                return false;
-            }
-            bool condition_read_8 = static_cast<bool>((read_6 & 0xffffff) != lookups);
-            if (!condition_read_8) {
-                std::uint32_t read_7;
-                if (!u32(row, 0x18, read_7, operation_failure)) {
+            bool non_contiguous = (read_4 & 0xffffff) != lookups;
+            if (!non_contiguous) {
+                std::uint32_t packed_offset;
+                if (!u32(row, layout.meshlet.packed_byte_offset, packed_offset, operation_failure)) {
                     return false;
                 }
-                condition_read_8 = static_cast<bool>(read_7 != packed_end);
+                non_contiguous = packed_offset != packed_end;
             }
-            if (condition_read_8) {
+            if (non_contiguous) {
                 operation_output = fail("non_contiguous_tables");
                 return true;
             }
@@ -414,7 +471,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             packed_end += (faces * (delta == 16 ? width * 3 : width + delta * 2) + 31) / 32 * 4;
         }
         std::uint32_t read_9;
-        if (!u32(h, 0x4c, read_9, operation_failure)) {
+        if (!u32(h, layout.remap_offset, read_9, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan lookup;
@@ -422,11 +479,11 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return false;
         }
         std::uint32_t read_10;
-        if (!u32(h, 0x54, read_10, operation_failure)) {
+        if (!u32(h, layout.index_bits_offset, read_10, operation_failure)) {
             return false;
         }
         std::uint32_t read_11;
-        if (!u32(h, 8, read_11, operation_failure)) {
+        if (!u32(h, layout.index_byte_count, read_11, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan packed;
@@ -482,12 +539,13 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             bytes(prefix),
             {0, 2, 1},
             {std::move(read_12), std::move(read_13), std::move(read_14), std::move(read_15), std::move(read_16)}};
+        result.source_layout = layout;
         if (diagnostics::Failure checked_failure; !validate_source_indices(result, mesh, checked_failure)) {
             if (checked_failure.code != "invalid_content") {
                 operation_failure = checked_failure;
                 return false;
             }
-            operation_output = UnresolvedIndices{"unresolved", localization::render(checked_failure.message, "en")};
+            operation_output = fail(localization::render(checked_failure.message, "en"));
             return true;
         }
         operation_output = std::move(result);

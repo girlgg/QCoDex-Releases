@@ -1,6 +1,6 @@
 #pragma once
 
-#include "structured_data.hpp"
+#include "physics_fx_layout.hpp"
 #include <qcodex/asset/source.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
@@ -86,39 +86,8 @@ namespace qcodex::asset_readers::iw_fastfile {
         return false;
     }
 
-    /// @brief 由来源格式选择 hknpShape 的原生标志枚举。
-    enum class ShapeFlagLayout {
-        ff24,
-        ff25
-    };
-
-    /// @brief 按 hknpShape 的原生枚举命名置位项，保留完整的盘面掩码。
-    inline asset::DataSymbol shape_flag_symbol(std::uint64_t mask, ShapeFlagLayout layout) {
-        // FF24 0x0C5A1680，FF25 MP 0x0D947860，FF25 SP 0x0D760BC0。
-        static constexpr std::array<std::string_view, 16> ff24{"IS_CONVEX_SHAPE",
-            "IS_CONVEX_POLYTOPE_SHAPE",
-            "IS_COMPOSITE_SHAPE",
-            "IS_HEIGHT_FIELD_SHAPE",
-            "USE_SINGLE_POINT_MANIFOLD",
-            "IS_INTERIOR_TRIANGLE",
-            "SUPPORTS_COLLISIONS_WITH_INTERIOR_TRIANGLES",
-            "USE_NORMAL_TO_FIND_SUPPORT_PLANE",
-            "",
-            "IS_TRIANGLE_OR_QUAD_SHAPE",
-            "IS_QUAD_SHAPE",
-            "IS_SDF_EDGE_COLLISION_ENABLED",
-            "USER_FLAG_0",
-            "USER_FLAG_1",
-            "USER_FLAG_2",
-            "HAS_SURFACE_VELOCITY"};
-        static constexpr auto ff25 = [] {
-            auto names = ff24;
-            names[2] = {};
-            names[8] = "RAISE_QUERY_TRIGGER_EVENTS_FOR_LEAF_SHAPES";
-            names[14] = "SUPPORTS_FLAT_QUADS";
-            return names;
-        }();
-        const auto &names = layout == ShapeFlagLayout::ff24 ? ff24 : ff25;
+    /// @brief 显示来源声明中的已置位标志，保留完整盘面掩码。
+    inline asset::DataSymbol shape_flag_symbol(std::uint64_t mask, const std::array<std::string, 16> &names) {
         std::string label;
         for (std::size_t bit = 0; bit < names.size(); ++bit) {
             if ((mask & (std::uint64_t{1} << bit)) && !names[bit].empty()) {
@@ -133,11 +102,9 @@ namespace qcodex::asset_readers::iw_fastfile {
 
     /// @brief 共有几何数组保持 DATA 坐标。根和动态类型声明由调用侧的格式读取器核验。
     struct ShapeObject {
-        ShapeFlagLayout flag_layout;
-        std::uint32_t kind, index;
-        std::size_t offset, extent, hull, radius, properties, user_data;
-        std::size_t penetration, expansion, mutation_signals;
-        std::size_t scale_offset;
+        const PhysicsShapeVariant &variant;
+        std::uint32_t index;
+        std::size_t offset, extent, scale_offset;
     };
 
     /// @brief 球体以实际中心与半径生成仅供视口提交的三角网格。
@@ -172,24 +139,25 @@ namespace qcodex::asset_readers::iw_fastfile {
     /// @param[in,out] partial 当前资产是否遇到有界但尚未解释的载荷。
     inline bool append_physics_shape(std::span<const std::uint8_t> data,
         const ShapeObject &object,
+        const PhysicsShapeLayouts &layouts,
         asset::SourceGeometryPreview &preview,
         asset::DataValue::Array &shapes,
         bool &partial,
         diagnostics::Failure &failure) {
-        constexpr std::array names{"Convex", "Sphere", "Capsule", "Cylinder", "Triangle", "Box"};
-        if (object.kind >= names.size() || object.offset > data.size() || object.extent > data.size() - object.offset ||
-            object.extent < 120 || object.hull > object.extent || (object.kind == 3 && object.extent < 160) ||
-            (object.kind == 5 && object.extent < 192) || object.extent - object.hull < 48 ||
-            object.radius + 4 > object.extent || object.properties + 16 > object.extent ||
-            object.user_data + 8 > object.extent || object.penetration + 2 > object.extent ||
-            object.expansion + 2 > object.extent || object.mutation_signals + 8 > object.extent ||
-            object.scale_offset > data.size() || data.size() - object.scale_offset < 4) {
+        const auto &layout = layouts.object;
+        const auto required_extent = object.variant.kind == PhysicsShapeKind::cylinder ? layouts.cylinder.size
+            : object.variant.kind == PhysicsShapeKind::box                             ? layouts.box.size
+                                                                                       : layout.size;
+        if (object.offset > data.size() || object.extent > data.size() - object.offset ||
+            object.extent < std::max(required_extent, layout.size) || object.scale_offset > data.size() ||
+            layouts.scale.size > data.size() - object.scale_offset) {
             return invalid_shape(failure, "Physics shape header is outside its bounded DATA block");
         }
         const auto root = data.subspan(object.offset, object.extent);
-        const auto scale_bytes = data.subspan(object.scale_offset, 4);
+        const auto scale_at = object.scale_offset + layouts.scale.at("value");
+        const auto scale_bytes = data.subspan(scale_at, 4);
         const auto scale = shape_float(scale_bytes);
-        const auto radius = shape_float(root.subspan(object.radius, 4));
+        const auto radius = shape_float(root.subspan(layout.at("convexRadius"), 4));
         if (!std::isfinite(scale) || !std::isfinite(radius) || radius < 0) {
             return invalid_shape(failure, "Physics shape ratio or convex radius is invalid");
         }
@@ -212,67 +180,85 @@ namespace qcodex::asset_readers::iw_fastfile {
             return asset::DataField{
                 std::move(name), {asset::DataValue::Object{real("x", at), real("y", at + 4), real("z", at + 8)}}};
         };
-        const auto vptr = root.first<8>();
-        const auto flag_bytes = root.subspan(0x1a, 2);
-        asset::DataValue::Object fields{{"type",
-                                            with_encoding({asset::DataSymbol{object.kind, names[object.kind]}},
-                                                object.offset + 24,
-                                                "u8 · DATA",
-                                                root.subspan(24, 1))},
-            {"scale", with_encoding({double(scale)}, object.scale_offset, "f32 LE · DATA", scale_bytes)},
-            {"vptr", with_encoding({asset::DataSymbol{data_word(vptr), {}}}, object.offset, "u64 LE · DATA", vptr)},
-            {"sizeAndFlags", source_value(8, 8, "u64 LE · DATA")},
-            {"refCount", source_value(16, 8, "u64 LE · DATA")},
-            {"dispatchType", source_value(25, 1, "u8 · DATA")},
+        const auto vptr_at = layout.at("vptr");
+        const auto type_at = layout.at("type");
+        const auto flags_at = layout.at("flags");
+        const auto vptr = root.subspan(vptr_at, 8);
+        const auto flag_bytes = root.subspan(flags_at, 2);
+        asset::DataValue::Object fields{
+            {"type",
+                with_encoding({asset::DataSymbol{object.variant.code, object.variant.label}},
+                    object.offset + type_at,
+                    "u8 · DATA",
+                    root.subspan(type_at, 1))},
+            {"scale", with_encoding({double(scale)}, scale_at, "f32 LE · DATA", scale_bytes)},
+            {"vptr",
+                with_encoding(
+                    {asset::DataSymbol{data_word(vptr), {}}}, object.offset + vptr_at, "u64 LE · DATA", vptr)},
+            {"sizeAndFlags", source_value(layout.at("sizeAndFlags"), 8, "u64 LE · DATA")},
+            {"refCount", source_value(layout.at("refCount"), 8, "u64 LE · DATA")},
+            {"dispatchType", source_value(layout.at("dispatchType"), 1, "u8 · DATA")},
             {"flags",
-                with_encoding({shape_flag_symbol(data_word(flag_bytes), object.flag_layout)},
-                    object.offset + 0x1a,
+                with_encoding({shape_flag_symbol(data_word(flag_bytes), layouts.flag_names)},
+                    object.offset + flags_at,
                     "u16 LE · DATA",
                     flag_bytes)},
-            {"numShapeKeyBits", source_value(28, 1, "u8 · DATA")},
-            source_alignment_padding(object.offset + 0x1d, root.subspan(0x1d, 3)),
-            real("convexRadius", object.radius),
-            {"userData", source_value(object.user_data, 8, "u64 LE · DATA")}};
-        if (object.expansion) {
-            fields.push_back(half("convexRadiusFactorForAabb", object.expansion));
+            {"numShapeKeyBits", source_value(layout.at("numShapeKeyBits"), 1, "u8 · DATA")}};
+        const auto padding = [&](const RecordLayout &record, std::string_view name, asset::DataValue::Object &target) {
+            if (const auto at = record.fields.find(name); at != record.fields.end() && at->second.padding) {
+                const auto &range = at->second;
+                target.push_back(
+                    source_alignment_padding(object.offset + range.offset, root.subspan(range.offset, range.width)));
+            }
+        };
+        padding(layout, "padding_1d", fields);
+        fields.push_back(real("convexRadius", layout.at("convexRadius")));
+        fields.push_back({"userData", source_value(layout.at("userData"), 8, "u64 LE · DATA")});
+        if (layout.fields.contains("convexRadiusFactorForAabb")) {
+            fields.push_back(half("convexRadiusFactorForAabb", layout.at("convexRadiusFactorForAabb")));
         } else {
-            fields.push_back(source_alignment_padding(object.offset + 0x24, root.subspan(0x24, 4)));
+            padding(layout, "padding_24", fields);
         }
-        fields.push_back(half("maxAllowedPenetration", object.penetration));
-        if (object.mutation_signals) {
-            fields.push_back({"mutationSignals", source_value(object.mutation_signals, 8, "pointer slot · DATA")});
+        fields.push_back(half("maxAllowedPenetration", layout.at("maxAllowedPenetration")));
+        if (layout.fields.contains("mutationSignals")) {
+            fields.push_back({"mutationSignals", source_value(layout.at("mutationSignals"), 8, "pointer slot · DATA")});
         } else {
-            fields.push_back(source_alignment_padding(object.offset + 0x72, root.subspan(0x72, 6)));
+            padding(layout, "padding_72", fields);
         }
-        if (object.kind == 3 || object.kind == 5) {
-            fields.push_back(source_alignment_padding(object.offset + 0x78, root.subspan(0x78, 8)));
-        }
-        if (object.kind == 3) {
-            fields.push_back(vector("a", 128));
-            fields.push_back(real("cylinderRadius", 140));
-            fields.push_back(vector("b", 144));
-            const auto segments = root.subspan(0x9c, 4);
+        if (object.variant.kind == PhysicsShapeKind::cylinder) {
+            const auto &cylinder = layouts.cylinder;
+            padding(cylinder, "padding_78", fields);
+            fields.push_back(vector("a", cylinder.at("a")));
+            fields.push_back(real("cylinderRadius", cylinder.at("cylinderRadius")));
+            fields.push_back(vector("b", cylinder.at("b")));
+            const auto segment_at = cylinder.at("radialSegmentCount");
+            const auto segments = root.subspan(segment_at, 4);
             // FF24 0x05D7C4EE、MP 0x0BF8EDD5、SP 0x0BE0C055 从 b.w 取圆周分段数。
             fields.push_back({"radialSegmentCount",
-                with_encoding({data_word(segments) & 0xc0ffffffu},
-                    object.offset + 0x9c,
+                with_encoding({data_word(segments) & layouts.cylinder_segment_mask},
+                    object.offset + segment_at,
                     "b.w · packed u32 LE · DATA",
                     segments)});
-        } else if (object.kind == 5) {
+        } else if (object.variant.kind == PhysicsShapeKind::box) {
+            const auto &box = layouts.box;
+            padding(box, "padding_78", fields);
             asset::DataValue::Object obb;
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                obb.push_back(vector(std::format("axis{}", axis), 128 + 16 * axis));
-                obb.push_back(real(std::format("halfExtent{}", axis), 140 + 16 * axis));
+                const auto name = std::format("axis{}", axis);
+                const auto extent = std::format("halfExtent{}", axis);
+                obb.push_back(vector(name, box.at(name)));
+                obb.push_back(real(extent, box.at(extent)));
             }
-            obb.push_back(vector("center", 176));
-            const auto translation = root.subspan(0xbc, 4);
+            obb.push_back(vector("center", box.at("center")));
+            const auto translation_at = box.at("translation_w");
+            const auto translation = root.subspan(translation_at, 4);
             const auto word = data_word(translation);
             asset::DataSymbol flags{word, {}};
             const char *format = "u32 LE · DATA";
             // 三侧写入点 0x08F315F7、0x0BCDB4E9 和 0x0BB5D4B9 使用相同打包规则。
-            if ((word & ~std::uint64_t{0x1f}) == 0x3f000000u) {
+            if ((word & ~std::uint64_t{layouts.box_translation_flags}) == layouts.box_translation_marker) {
                 format = "OBB flags · packed u32 LE · DATA";
-                flags.number = word & 0x1fu;
+                flags.number = word & layouts.box_translation_flags;
                 constexpr std::array flag_names{"X half extent ≤ 2⁻²³",
                     "Y half extent ≤ 2⁻²³",
                     "Z half extent ≤ 2⁻²³",
@@ -290,143 +276,117 @@ namespace qcodex::asset_readers::iw_fastfile {
             } else {
                 partial = true;
             }
-            obb.push_back({"translation.w", with_encoding({std::move(flags)}, object.offset + 0xbc, format, translation)});
+            obb.push_back({"translation.w",
+                with_encoding({std::move(flags)}, object.offset + translation_at, format, translation)});
             fields.push_back({"obb", {std::move(obb)}});
         }
         std::array<std::span<const std::uint8_t>, 6> arrays;
-        constexpr std::array<std::size_t, 6> strides{12, 16, 4, 1, 4, 4};
-        constexpr std::array array_names{"vertices", "planes", "faces", "indices", "faceLinks", "vertexEdges"};
-        enum class HullField {
-            integer,
-            real,
-            angle,
-            padding
-        };
         asset::DataValue::Object hull_fields;
+        const auto hull_at = object.offset + layout.at("hull");
         for (std::size_t i = 0; i < arrays.size(); ++i) {
-            const auto owner = object.offset + object.hull + i * 8;
+            const auto name = physics_hull_fields[i];
+            const auto owner = hull_at + layouts.hull.at(name);
+            const auto displacement_at = owner + layouts.relative32.at("displacement");
             const auto displacement =
-                std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(data_word(data.subspan(owner, 4))));
-            const auto count = data_word(data.subspan(owner + 4, 4));
-            const auto stride = strides[i];
+                std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(data_word(data.subspan(displacement_at, 4))));
+            const auto count = data_word(data.subspan(owner + layouts.relative32.at("count"), 4));
+            const auto &row = layouts.hull_row(i);
+            const auto stride = row.size;
             std::size_t target = 0;
             if (count > data.size() / stride || (count && !displacement) ||
-                !shape_relative(data, owner, displacement, count * stride, target)) {
+                !shape_relative(data, displacement_at, displacement, count * stride, target)) {
                 return invalid_shape(failure, "Physics shape hull array exceeds the DATA block");
             }
             arrays[i] = data.subspan(target, count * stride);
-            constexpr std::array coordinates{"x", "y", "z", "w"};
             auto table = std::make_shared<asset::DataTable>();
             table->rows = count;
-            auto column =
-                [&](const char *name, std::size_t offset, std::size_t width, HullField field = HullField::integer) {
-                asset::DataColumn col{name, {}, {}};
-                if (field == HullField::padding) {
-                    col.label_id = "ui.DataPreview.alignment_padding";
+            for (const auto &word : row.words) {
+                const bool angle = i == 2 && word.name == "minHalfAngle";
+                asset::DataColumn column{angle ? "minHalfAngle (rad)" : std::string(word.name), {}, {}};
+                if (word.alignment_padding) {
+                    column.name = "padding";
+                    column.label_id = "ui.DataPreview.alignment_padding";
                 }
-                col.values.reserve(count);
+                column.values.reserve(count);
                 for (std::size_t index = 0; index < count; ++index) {
-                    const auto at = target + index * stride + offset;
-                    const auto bytes = data.subspan(at, width);
-                    if (field == HullField::padding) {
-                        col.values.push_back(source_alignment_padding(at, bytes).data);
+                    const auto at = target + index * stride + word.offset;
+                    const auto bytes = data.subspan(at, word.width);
+                    asset::DataValue value;
+                    if (word.alignment_padding) {
+                        column.values.push_back(source_alignment_padding(at, bytes).data);
                         continue;
                     }
-                    asset::DataValue value;
-                    const char *format = width == 1 ? "u8 · DATA" : "u16 LE · DATA";
-                    if (field == HullField::real) {
-                        value = {double(shape_float(bytes))};
-                        format = "f32 LE · DATA";
-                    } else if (field == HullField::angle) {
-                        // FF24 0x05D53883，FF25 MP 0x0BD00981、SP 0x0BB82951 均先将角度字节左移 8 位。
+                    if (angle) {
+                        // FF24 0x05D53883、FF25 MP 0x0BD00981、SP 0x0BB82951 先将角度字节左移 8 位。
                         constexpr auto radians_per_unit = std::numbers::pi_v<float> / 65535.0f;
-                        const auto angle = static_cast<float>(std::uint32_t(bytes.front()) << 8) * radians_per_unit;
-                        value = {double(angle)};
-                        format = "u8 → rad · DATA";
+                        value = {double(static_cast<float>(std::uint32_t(bytes.front()) << 8) * radians_per_unit)};
+                    } else if (word.format.starts_with("f32 LE") && word.width == 4) {
+                        value = {double(shape_float(bytes))};
+                    } else if (word.width <= sizeof(std::uint64_t)) {
+                        value = word.hexadecimal ? asset::DataValue{asset::DataSymbol{data_word(bytes), {}}}
+                                                 : asset::DataValue{data_word(bytes)};
                     } else {
-                        value = {data_word(bytes)};
+                        value = {asset::DataRawRange{word.width}};
+                        value.state = asset::DataFieldState::unknown_bytes;
                     }
-                    col.values.push_back(with_encoding(std::move(value), at, format, bytes));
+                    column.values.push_back(with_encoding(std::move(value), at, std::string(word.format), bytes));
                 }
-                table->columns.push_back(std::move(col));
-            };
-            if (i < 2) {
-                for (std::size_t axis = 0; axis < stride / 4; ++axis) {
-                    column(coordinates[axis], axis * 4, 4, HullField::real);
-                }
-            } else if (i == 2) {
-                column("firstIndex", 0, 2);
-                column("numIndices", 2, 1);
-                column("minHalfAngle (rad)", 3, 1, HullField::angle);
-            } else if (i == 3) {
-                column("vertexIndex", 0, 1);
-            } else {
-                column("faceIndex", 0, 2);
-                column("edgeIndex", 2, 1);
-                column("padding", 3, 1, HullField::padding);
+                table->columns.push_back(std::move(column));
             }
-            hull_fields.push_back({array_names[i],
+            hull_fields.push_back({std::string(name),
                 with_encoding({std::shared_ptr<const asset::DataTable>(std::move(table))},
                     owner,
                     "rel32 + count · DATA",
-                    data.subspan(owner, 8))});
+                    data.subspan(owner, layouts.relative32.size))});
         }
         fields.push_back({"hull", {std::move(hull_fields)}});
-        const auto property_owner = object.offset + object.properties;
-        const auto property_pointer = std::bit_cast<std::int64_t>(data_word(data.subspan(property_owner, 8)));
-        const auto property_count = data_word(data.subspan(property_owner + 8, 4));
+
+        const auto property_at = layout.at("properties");
+        const auto property_owner = object.offset + property_at;
+        const auto property_pointer_at = property_owner + layouts.relative64.at("displacement");
+        const auto property_pointer = std::bit_cast<std::int64_t>(data_word(data.subspan(property_pointer_at, 8)));
+        const auto property_count = data_word(data.subspan(property_owner + layouts.relative64.at("count"), 4));
         std::size_t property_array = 0;
-        if (property_count > data.size() / 8 || (property_count && !property_pointer) ||
-            !shape_relative(data, property_owner, property_pointer, property_count * 8, property_array)) {
+        const auto slot_stride = layouts.relative_slot.size;
+        if (property_count > data.size() / slot_stride || (property_count && !property_pointer) ||
+            !shape_relative(
+                data, property_pointer_at, property_pointer, property_count * slot_stride, property_array)) {
             return invalid_shape(failure, "Physics shape property array exceeds its DATA block");
         }
         asset::DataValue::Array properties;
         for (std::size_t i = 0; i < property_count; ++i) {
-            const auto slot = property_array + i * 8;
+            const auto slot = property_array + i * slot_stride + layouts.relative_slot.at("displacement");
             const auto displacement = std::bit_cast<std::int64_t>(data_word(data.subspan(slot, 8)));
-            std::size_t at = 0;
-            if (!displacement || !shape_relative(data, slot, displacement, 32, at)) {
+            std::size_t at;
+            if (!displacement || !shape_relative(data, slot, displacement, layouts.property.size, at)) {
                 return invalid_shape(failure, "Physics shape property object is outside its DATA block");
             }
-            const auto key = data.subspan(at + 24, 2);
+            const auto key_at = at + layouts.property.at("propertyKey");
+            const auto key = data.subspan(key_at, 2);
             const auto key_value = data_word(key);
-            constexpr std::array mass_header{SourceWord{"vptr", 0, 8, "u64 LE · DATA", true},
-                SourceWord{"sizeAndFlags", 8, 8, "u64 LE · DATA"},
-                SourceWord{"refCount", 16, 8, "u64 LE · DATA"}};
-            auto property =
-                key_value == 0xf100 ? source_words(data.subspan(at, 24), mass_header, at) : asset::DataValue::Object{};
-            property.push_back(
-                {"propertyKey", with_encoding({asset::DataSymbol{key_value, {}}}, at + 24, "u16 LE · DATA", key)});
-            if (key_value == 0xf100) {
-                if (data.size() - at < 64) {
+            asset::DataValue::Object property;
+            if (key_value == layouts.mass_key) {
+                const auto &mass = layouts.mass;
+                if (data.size() - at < mass.size) {
                     return invalid_shape(failure, "Physics shape mass properties are truncated");
                 }
-                property.push_back(source_alignment_padding(at + 0x1a, data.subspan(at + 0x1a, 6)));
-                const auto center = data.subspan(at + 0x20).first<8>();
-                const auto inertia = data.subspan(at + 0x28).first<8>();
-                const auto axes = data.subspan(at + 0x30).first<8>();
-                property.push_back(shape_mass_components("centerOfMass",
-                    at + 0x20,
-                    center,
-                    unpack_shape_vector(center),
-                    "hkPackedVector3 · DATA",
-                    "i16 LE · DATA"));
-                property.push_back(shape_mass_components("inertia",
-                    at + 0x28,
-                    inertia,
-                    unpack_shape_vector(inertia),
-                    "hkPackedVector3 · DATA",
-                    "i16 LE · DATA"));
-                property.push_back(shape_mass_components("majorAxisSpace",
-                    at + 0x30,
-                    axes,
-                    unpack_shape_major_axes(axes),
-                    "u16[4] · DATA",
-                    "u16 LE · DATA"));
-                property.push_back(source_float("mass", data.subspan(at + 56, 4), at + 56));
-                property.push_back(source_float("volume", data.subspan(at + 60, 4), at + 60));
+                property = source_words(data.subspan(at, mass.size), mass.words, at);
+                for (const auto name : {"centerOfMass", "inertia"}) {
+                    const auto offset = at + mass.at(name);
+                    const auto bytes = data.subspan(offset).first<8>();
+                    const auto field = std::ranges::find(property, name, &asset::DataField::name);
+                    *field = shape_mass_components(
+                        name, offset, bytes, unpack_shape_vector(bytes), "hkPackedVector3 · DATA", "i16 LE · DATA");
+                }
+                const auto offset = at + mass.at("majorAxisSpace");
+                const auto bytes = data.subspan(offset).first<8>();
+                const auto axes = std::ranges::find(property, "majorAxisSpace", &asset::DataField::name);
+                *axes = shape_mass_components(
+                    "majorAxisSpace", offset, bytes, unpack_shape_major_axes(bytes), "u16[4] · DATA", "u16 LE · DATA");
             } else {
                 partial = true;
+                property.push_back(
+                    {"propertyKey", with_encoding({asset::DataSymbol{key_value, {}}}, key_at, "u16 LE · DATA", key)});
             }
             properties.push_back({std::move(property)});
         }
@@ -434,43 +394,54 @@ namespace qcodex::asset_readers::iw_fastfile {
             with_encoding({std::move(properties)},
                 property_owner,
                 "rel64 + count + capacityAndFlags · DATA",
-                data.subspan(property_owner, 16))});
-        fields.push_back({"capacityAndFlags", source_value(object.properties + 12, 4, "u32 LE · DATA")});
+                data.subspan(property_owner, layouts.relative64.size))});
+        fields.push_back({"capacityAndFlags",
+            source_value(property_at + layouts.relative64.at("capacityAndFlags"), 4, "u32 LE · DATA")});
         shapes.push_back({std::move(fields)});
 
         asset::MeshData mesh;
         mesh.surface_index = object.index;
         const auto vertices = arrays[0], planes = arrays[1], faces = arrays[2], indices = arrays[3];
-        for (std::size_t at = 0; at < vertices.size(); at += 12) {
-            mesh.positions.push_back({shape_float(vertices.subspan(at)),
-                shape_float(vertices.subspan(at + 4)),
-                shape_float(vertices.subspan(at + 8))});
+        const auto &vertex = layouts.hull_row(0);
+        const auto &plane = layouts.hull_row(1);
+        const auto &face = layouts.hull_row(2);
+        const auto &index = layouts.hull_row(3);
+        for (std::size_t at = 0; at < vertices.size(); at += vertex.size) {
+            mesh.positions.push_back({shape_float(vertices.subspan(at + vertex.at("x"))),
+                shape_float(vertices.subspan(at + vertex.at("y"))),
+                shape_float(vertices.subspan(at + vertex.at("z")))});
         }
-        if (std::ranges::any_of(indices, [&](auto index) {
-            return index >= mesh.positions.size();
-        })) {
-            return invalid_shape(failure, "Physics shape hull index is outside its vertex array");
+        const auto index_count = indices.size() / index.size;
+        const auto index_at = index.at("vertexIndex");
+        const auto read_index = [&](std::size_t row) {
+            return indices[row * index.size + index_at];
+        };
+        for (std::size_t row = 0; row < index_count; ++row) {
+            if (read_index(row) >= mesh.positions.size()) {
+                return invalid_shape(failure, "Physics shape hull index is outside its vertex array");
+            }
         }
-        for (std::size_t at = 0, face_index = 0; at < faces.size(); at += 4, ++face_index) {
-            const auto first = static_cast<std::size_t>(data_word(faces.subspan(at, 2)));
-            const auto length = static_cast<std::size_t>(faces[at + 2]);
-            if (first > indices.size() || length > indices.size() - first) {
+        for (std::size_t at = 0, face_index = 0; at < faces.size(); at += face.size, ++face_index) {
+            const auto first = static_cast<std::size_t>(data_word(faces.subspan(at + face.at("firstIndex"), 2)));
+            const auto length = static_cast<std::size_t>(faces[at + face.at("numIndices")]);
+            if (first > index_count || length > index_count - first) {
                 return invalid_shape(failure, "Physics shape face is outside its index array");
             }
             for (std::size_t i = 1; i + 1 < length; ++i) {
-                std::array<std::uint32_t, 3> triangle{indices[first], indices[first + i], indices[first + i + 1]};
+                std::array<std::uint32_t, 3> triangle{
+                    read_index(first), read_index(first + i), read_index(first + i + 1)};
                 if (triangle[0] == triangle[1] || triangle[0] == triangle[2] || triangle[1] == triangle[2]) {
                     continue;
                 }
-                if (face_index < planes.size() / 16) {
+                if (face_index < planes.size() / plane.size) {
                     const auto a = mesh.positions[triangle[0]], b = mesh.positions[triangle[1]],
                                c = mesh.positions[triangle[2]];
-                    const auto plane = planes.subspan(face_index * 16, 16);
+                    const auto row = planes.subspan(face_index * plane.size, plane.size);
                     const asset::Vec3 u{b[0] - a[0], b[1] - a[1], b[2] - a[2]},
                         v{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-                    const float facing = (u[1] * v[2] - u[2] * v[1]) * shape_float(plane) +
-                        (u[2] * v[0] - u[0] * v[2]) * shape_float(plane.subspan(4)) +
-                        (u[0] * v[1] - u[1] * v[0]) * shape_float(plane.subspan(8));
+                    const float facing = (u[1] * v[2] - u[2] * v[1]) * shape_float(row.subspan(plane.at("x"))) +
+                        (u[2] * v[0] - u[0] * v[2]) * shape_float(row.subspan(plane.at("y"))) +
+                        (u[0] * v[1] - u[1] * v[0]) * shape_float(row.subspan(plane.at("z")));
                     if (facing < 0) {
                         std::swap(triangle[1], triangle[2]);
                     }
@@ -478,12 +449,13 @@ namespace qcodex::asset_readers::iw_fastfile {
                 mesh.triangles.push_back(triangle);
             }
         }
-        if (object.kind == 1 && mesh.positions.size() == 1 && faces.empty() && radius > 0) {
+        if (object.variant.kind == PhysicsShapeKind::sphere && mesh.positions.size() == 1 && faces.empty() &&
+            radius > 0) {
             const auto center = mesh.positions.front();
             tessellate_shape_sphere(mesh, center, radius);
         }
         auto &scene = preview.scene;
-        scene.partitions.push_back({std::format("{} · {} · {:.7g}", object.index, names[object.kind], scale), {}});
+        scene.partitions.push_back({std::format("{} · {} · {:.7g}", object.index, object.variant.label, scale), {}});
         asset::GeometryUnit unit;
         unit.asset = preview.asset;
         unit.object = std::to_string(object.index);

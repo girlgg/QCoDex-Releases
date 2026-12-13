@@ -1,0 +1,337 @@
+# 硬件配置、按键、遥测结构和材质色调动画参数。
+schema_version = 1
+
+[struct.HardwarePredicate]
+size = 40
+read_order = ["text_08", "text_10", "text_18"]
+[struct.HardwarePredicate.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebc3e0 }
+text_10 = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebc3e0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebc3e0 }
+
+[struct.HardwarePredicateGroup]
+size = 24
+read_order = ["predicates", "parameters"]
+[struct.HardwarePredicateGroup.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+predicates = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4f060, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "HardwarePredicate" }
+count_14 = { at = 0x14, width = 4, encoding = "u32 LE" }
+parameters = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4f060, alignment = 1, gated = false, count = "count_14", count_width = 4, stride = 24 }
+
+[struct.HardwareRowText]
+size = 16
+read_order = ["text_08"]
+[struct.HardwareRowText.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e503e0 }
+
+[struct.HardwareConfigNode]
+size = 56
+recursion_rva = 0x1e50130
+read_order = ["groups", "parameters", "strings", "nodes"]
+[struct.HardwareConfigNode.fields]
+count_24 = { at = 0x24, width = 4, encoding = "u32 LE" }
+groups = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e50130, alignment = 1, gated = false, count = "count_24", count_width = 4, element = "HardwarePredicateGroup" }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+parameters = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e50130, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 16 }
+count_2c = { at = 0x2c, width = 4, encoding = "u32 LE" }
+strings = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e50130, alignment = 1, gated = false, count = "count_2c", count_width = 4, element = "HardwareRowText" }
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+nodes = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e50130, alignment = 1, gated = false, count = "count_30", count_width = 4, element = "HardwareConfigNode", recursive_rows = true }
+
+[root."160"]
+record = "HardwareConfig"
+
+[struct.HardwareConfig]
+size = 40
+child_stream = 15
+read_order = ["parameters", "nodes"]
+[struct.HardwareConfig.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+parameters = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebc0c0, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 16 }
+count_24 = { at = 0x24, width = 4, encoding = "u32 LE" }
+nodes = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebc0c0, alignment = 1, gated = false, count = "count_24", count_width = 4, element = "HardwareConfigNode" }
+
+[struct.HardwareTierRule]
+size = 72
+recursion_rva = 0x1ebd690
+read_order = ["text_18", "predicates", "rules"]
+[struct.HardwareTierRule.fields]
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebd690 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+predicates = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd690, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "HardwarePredicate" }
+count_3c = { at = 0x3c, width = 4, encoding = "u32 LE" }
+rules = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd690, alignment = 1, gated = false, count = "count_3c", count_width = 4, element = "HardwareTierRule", recursive_rows = true }
+
+[struct.HardwareTierRuleGroup]
+size = 16
+read_order = ["rules"]
+[struct.HardwareTierRuleGroup.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rules = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebcbe0, alignment = 1, gated = false, count = "count_04", count_width = 4, element = "HardwareTierRule" }
+
+[struct.HardwareTier]
+size = 32
+read_order = ["groups"]
+[struct.HardwareTier.fields]
+count_14 = { at = 0x14, width = 4, encoding = "u32 LE" }
+groups = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebce00, alignment = 1, gated = false, count = "count_14", count_width = 4, element = "HardwareTierRuleGroup" }
+
+[root."232"]
+record = "HardwareConfigTieredGroup"
+
+[struct.HardwareConfigTieredGroup]
+size = 32
+child_stream = 15
+read_order = ["tiers"]
+[struct.HardwareConfigTieredGroup.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+tiers = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebe270, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "HardwareTier" }
+
+[struct.HardwareConfigGroupRow]
+size = 112
+read_order = ["text_08", "text_18", "text_28", "text_38", "text_48", "text_58"]
+[struct.HardwareConfigGroupRow.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+text_28 = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+text_58 = { at = 0x58, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebcfb0 }
+
+[root."379"]
+record = "HardwareConfigGroup"
+
+[struct.HardwareConfigGroup]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.HardwareConfigGroup.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebc890, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "HardwareConfigGroupRow" }
+
+[struct.HardwareConfigRegistryRow]
+size = 16
+read_order = ["text_08"]
+[struct.HardwareConfigRegistryRow.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ebdea0 }
+
+[root."395"]
+record = "HardwareConfigRegistry"
+
+[struct.HardwareConfigRegistry]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.HardwareConfigRegistry.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebdd00, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "HardwareConfigRegistryRow" }
+
+[struct.HardwareConfiguratorName]
+size = 8
+read_order = ["text_00"]
+[struct.HardwareConfiguratorName.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e722f0 }
+
+[struct.HardwareConfiguratorGroup]
+size = 16
+read_order = ["names"]
+[struct.HardwareConfiguratorGroup.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+names = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebeda0, alignment = 1, gated = false, count = "count_04", count_width = 4, element = "HardwareConfiguratorName" }
+
+[root."162"]
+record = "HardwareConfiguratorInfo"
+
+[struct.HardwareConfiguratorInfo]
+size = 24
+child_stream = 15
+read_order = ["groups"]
+[struct.HardwareConfiguratorInfo.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+groups = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebec00, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "HardwareConfiguratorGroup" }
+
+[struct.KeybindRow128]
+size = 128
+read_order = ["text_00"]
+[struct.KeybindRow128.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7680 }
+
+[struct.KeybindRow184]
+size = 184
+read_order = ["text_00", "text_18"]
+[struct.KeybindRow184.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7780 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7780 }
+
+[root."144"]
+record = "Keybinds"
+
+[struct.Keybinds]
+size = 26320
+child_stream = 15
+read_order = ["first", "second", "lookup", "text_40", "text_48", "text_50", "text_58", "text_60", "text_68", "text_70", "text_78"]
+[struct.Keybinds.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+first = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec7e00, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "KeybindRow128", deferred_count = true }
+count_18 = { at = 0x18, width = 8, encoding = "u64 LE" }
+second = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec7e00, alignment = 1, gated = false, count = "count_18", count_width = 8, element = "KeybindRow184", deferred_count = true }
+count_28 = { at = 0x28, width = 8, encoding = "u64 LE" }
+lookup = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec7e00, alignment = 1, gated = false, count = "count_28", count_width = 8, stride = 2, deferred_count = true }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_50 = { at = 0x50, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_58 = { at = 0x58, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_60 = { at = 0x60, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_68 = { at = 0x68, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_70 = { at = 0x70, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+text_78 = { at = 0x78, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ec7e00 }
+
+[struct.DLogEnumValue]
+size = 16
+read_order = ["text_08"]
+[struct.DLogEnumValue.fields]
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e79f70 }
+
+[struct.DLogNamedValue]
+size = 16
+read_order = ["text_00"]
+[struct.DLogNamedValue.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7bc80 }
+
+[struct.DLogEventStringPair]
+size = 16
+read_order = ["text_00", "text_08"]
+[struct.DLogEventStringPair.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e79b20 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e79b20 }
+
+[struct.DLogEnum]
+size = 32
+read_order = ["text_00", "values"]
+[struct.DLogEnum.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e79cf0 }
+count_18 = { at = 0x18, width = 4, encoding = "i32 LE" }
+values = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e79cf0, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "DLogEnumValue", signed_count = true, deferred_count = true, sign_extend_count = true }
+
+[struct.DLogNamedValueSlot]
+size = 8
+read_order = ["value"]
+[struct.DLogNamedValueSlot.fields]
+value = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "DLogNamedValue", alignment = 1, gated = true, rva = 0x1e795c0 }
+
+[struct.DLogChannel]
+size = 56
+read_order = ["text_00", "values", "enum"]
+[struct.DLogChannel.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e78ec0 }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+values = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e78ec0, alignment = 1, gated = true, count = "count_10", count_width = 4, element = "DLogNamedValueSlot", signed_count = true, deferred_count = true, sign_extend_count = true }
+enum = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "DLogEnum", alignment = 1, gated = true, rva = 0x1e78ec0 }
+
+[struct.DLogIndex]
+size = 24
+read_order = ["text_00", "indices"]
+[struct.DLogIndex.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7a0d0 }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+indices = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a0d0, alignment = 1, gated = true, count = "count_10", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+
+[struct.DLogColumn]
+size = 32
+read_order = ["text_00", "index"]
+[struct.DLogColumn.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e79830 }
+index = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "DLogIndex", alignment = 1, gated = true, rva = 0x1e79830 }
+
+[struct.DLogRow]
+size = 56
+read_order = ["text_00", "text_08", "columns", "lookup"]
+[struct.DLogRow.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7ae50 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7ae50 }
+count_18 = { at = 0x18, width = 4, encoding = "i32 LE" }
+columns = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7ae50, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "DLogColumn", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_28 = { at = 0x28, width = 4, encoding = "i32 LE" }
+lookup = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7ae50, alignment = 1, gated = true, count = "count_28", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+
+[struct.DLogChannelReference]
+size = 64
+read_order = ["channel", "text_08", "text_18", "text_28", "text_38"]
+[struct.DLogChannelReference.fields]
+channel = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "DLogChannel", alignment = 1, gated = true, rva = 0x1e791b0 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e791b0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e791b0 }
+text_28 = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e791b0 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e791b0 }
+
+[struct.DLogEvent]
+size = 144
+read_order = ["text_00", "text_08", "pairs", "rows", "row_lookup", "columns", "column_lookup", "channels", "text_78"]
+[struct.DLogEvent.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7a570 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7a570 }
+count_18 = { at = 0x18, width = 4, encoding = "i32 LE" }
+pairs = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "DLogEventStringPair", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_28 = { at = 0x28, width = 4, encoding = "i32 LE" }
+rows = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_28", count_width = 4, element = "DLogRow", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_38 = { at = 0x38, width = 4, encoding = "i32 LE" }
+row_lookup = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+count_48 = { at = 0x48, width = 4, encoding = "i32 LE" }
+columns = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_48", count_width = 4, element = "DLogColumn", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+column_lookup = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_58", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+count_68 = { at = 0x68, width = 4, encoding = "i32 LE" }
+channels = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7a570, alignment = 1, gated = true, count = "count_68", count_width = 4, element = "DLogChannelReference", signed_count = true, deferred_count = true, sign_extend_count = true }
+text_78 = { at = 0x78, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7a570 }
+
+[struct.DLogSchemaData]
+size = 144
+read_order = ["text_00", "enums", "channels", "events", "lookup_a", "lookup_b"]
+[struct.DLogSchemaData.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7b670 }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+enums = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7b670, alignment = 1, gated = true, count = "count_10", count_width = 4, element = "DLogEnum", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_20 = { at = 0x20, width = 4, encoding = "i32 LE" }
+channels = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7b670, alignment = 1, gated = true, count = "count_20", count_width = 4, element = "DLogChannel", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_48 = { at = 0x48, width = 4, encoding = "i32 LE" }
+events = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7b670, alignment = 1, gated = true, count = "count_48", count_width = 4, element = "DLogEvent", signed_count = true, deferred_count = true, sign_extend_count = true }
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+lookup_a = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7b670, alignment = 1, gated = true, count = "count_58", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+count_68 = { at = 0x68, width = 4, encoding = "i32 LE" }
+lookup_b = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7b670, alignment = 1, gated = true, count = "count_68", count_width = 4, stride = 8, signed_count = true, deferred_count = true, sign_extend_count = true }
+
+[root."130"]
+record = "DLogSchema"
+
+[struct.DLogSchema]
+size = 152
+child_stream = 15
+read_order = ["schema"]
+[struct.DLogSchema.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+schema = { at = 0x8, encoding = "embedded record", action = "embedded", record = "DLogSchemaData", rva = 0x1e7b530 }
+
+[struct.MaterialTintAnimationParamRow]
+size = 16
+read_order = ["keys"]
+[struct.MaterialTintAnimationParamRow.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+keys = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6dc50, alignment = 1, gated = false, count = "count_04", count_width = 4, stride = 20 }
+
+[root."218"]
+record = "MaterialTintAnimationParams"
+
+[struct.MaterialTintAnimationParams]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.MaterialTintAnimationParams.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6dac0, alignment = 1, gated = true, count = "count_10", count_width = 4, element = "MaterialTintAnimationParamRow" }

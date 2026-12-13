@@ -3,8 +3,7 @@
  * @brief 历史R13 A6固定参数及Chain系数，与Beta legacy保持独立路由。
  * @note 来源为历史R13 A6形成后原码的helper、seed load及长度跳表，原映像基址0x7ff60f0a0000。
  * 原提取按直接ROL/ROR立即数生成每个Chain的256项ROR8系数，没有恢复编译前发生器。
- * 提取导航：research/mw4-static-loader-20261025/weapon-localization/
- * r13-current-unpacked-20261025/portable-rules.json及portable-current.md。
+ * 提取导航见 research/ff25/weapon-layouts-and-names/evidence/r13-portable-helpers.md。
  * 更新时同步该域marker/helper/selector、seed、长度/NUL及外层缓存政策；研究文件不参与运行。
  */
 #pragma once

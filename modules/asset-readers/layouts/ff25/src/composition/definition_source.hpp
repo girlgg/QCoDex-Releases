@@ -8,8 +8,11 @@
 namespace qcodex::asset_readers::ff25 {
     /** @brief 当前来源的名称、角色和武器共用原生准备；仅串行使用，释放后不延长 arena 寿命。 */
     struct DefinitionSource {
-        DefinitionSource(source::SourceContext game, asset::AssetRef anchor, std::shared_ptr<cache::ICache> memory)
-            : game(std::move(game)), anchor(std::move(anchor)), packages(std::move(memory)) {}
+        DefinitionSource(source::SourceContext game,
+            asset::AssetRef anchor,
+            std::shared_ptr<cache::ICache> memory,
+            std::shared_ptr<const ModelLayouts> layouts)
+            : game(std::move(game)), anchor(std::move(anchor)), packages(std::move(memory), std::move(layouts)) {}
         bool open(const asset::AssetRef &,
             std::shared_ptr<const native::fastfile::PackageGraph> &,
             diagnostics::Failure &,

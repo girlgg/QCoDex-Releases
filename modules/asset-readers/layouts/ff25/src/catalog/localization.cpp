@@ -2,6 +2,7 @@
 #include "localization.hpp"
 #include "bounded.hpp"
 #include "../native/fastfile/localization.hpp"
+#include "../native/model_record.hpp"
 #include <qcodex/io/path.hpp>
 #include <qcodex/io/error.hpp>
 #include <qcodex/crypto/sha256.hpp>
@@ -38,7 +39,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             : row.decode_error;
         return &row;
     }
+    LocalizationCache::LocalizationCache(const memory::Policy &policy, bool shared)
+        : byte_limit(policy.cache / (shared ? 2 : 16)),
+          entry_limit(std::max<std::size_t>(1, policy.cache_entries / (shared ? 2 : 16))) {}
+
     std::shared_ptr<const LocalizationTable> LocalizationCache::get(const std::string &key) {
+        const std::lock_guard lock(mutex);
         const auto at = std::ranges::find(items, key, &Item::key);
         if (at == items.end()) {
             return {};
@@ -49,19 +55,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         items.push_back(std::move(item));
         return value;
     }
-    void LocalizationCache::retain(
-        std::string key, std::shared_ptr<const LocalizationTable> value, const memory::Policy &policy) {
+    void LocalizationCache::retain(std::string key, std::shared_ptr<const LocalizationTable> value) {
+        const auto size = value->retained_bytes;
+        if (size > byte_limit) {
+            return;
+        }
+        // 并发来源共用一个额度。被淘汰表可能持有文件租约，在解锁后释放。
+        std::vector<Item> retired;
+        const std::lock_guard lock(mutex);
         if (std::ranges::find(items, key, &Item::key) != items.end()) {
             return;
         }
-        const auto limit = policy.cache / 16;
-        const auto size = table_cost(*value);
-        if (size > limit) {
-            return;
-        }
-        while (!items.empty() &&
-            (items.size() >= std::max<std::size_t>(1, policy.cache_entries / 16) || this->bytes + size > limit)) {
+        while (!items.empty() && (items.size() >= entry_limit || this->bytes + size > byte_limit)) {
             this->bytes -= items.front().bytes;
+            retired.push_back(std::move(items.front()));
             items.erase(items.begin());
         }
         this->bytes += size;
@@ -77,6 +84,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         diagnostics::Failure &operation_failure) {
         for (const auto &lookup : lookups) {
             catalog::CatalogQuery query;
+            query.references_only = true;
             query.source_directory = lookup.directory;
             query.type_ids = lookup.type_ids;
             query.name_key = catalog::NameKeyFilter{lookup.domain, lookup.key, lookup.bit_width};
@@ -137,6 +145,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
+        const auto layouts = packages.model_configuration(installation);
+        if (!layouts->feature_failure.code.empty()) {
+            operation_failure = layouts->feature_failure;
+            return false;
+        }
 
         io::ReadOnlyFile observed;
         if (!io::ReadOnlyFile::open(path, observed, operation_failure)) {
@@ -177,6 +190,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (!append_reader_context(context_key, installation, operation_failure)) {
             return false;
         }
+        context_key.number(cache_epoch);
         context_key.text(stamp);
         stamp.assign(context_key.bytes.begin(), context_key.bytes.end());
         const bool reusable = seen.revision_key().has_value() &&
@@ -209,7 +223,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     return false;
                 }
                 if (task_cache) {
-                    task_cache->retain(stamp, old, cache->budget()->policy());
+                    task_cache->retain(stamp, old);
                 }
                 QCODEX_MEASURE_COUNT(Ff25::Localization::CacheHit, 1);
                 build.publish(old);
@@ -230,11 +244,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         result.declared_asset_slots = result.parsed_asset_slots = directory.assets.size();
         result.consumed_bytes = input.payload.body.size();
         for (std::size_t n = 0; n < directory.assets.size(); ++n) {
-            if (localized_type(directory.assets[n].type_hash)) {
+            if (const auto kind = localized_kind(directory.assets[n].type_hash)) {
                 asset::LocalizedEntry read_4;
                 const auto &range = directory.assets[n];
                 if (!bounded_localize(ff::ByteSpan(input.payload.body).subspan(range.offset, range.size),
                         range,
+                        layouts->features.roots.at(*kind).fallback->wire,
                         n,
                         read_4,
                         operation_failure,
@@ -268,6 +283,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         asset::LocalizedEntry decoded_value;
                         diagnostics::Failure decoded_failure;
                         const bool decoded = ff::localization_record(*graph->zones()[0].session,
+                            graph->model_layouts(),
                             static_cast<std::size_t>(entry.ordinal),
                             decoded_value,
                             decoded_failure,
@@ -345,16 +361,17 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             return false;
         }
 
-        if (!cache->manage(value, table_cost(*value), operation_failure)) {
+        value->retained_bytes = table_cost(*value);
+        if (!cache->manage(value, value->retained_bytes, operation_failure)) {
             return false;
         }
         if (reusable) {
-            cache->retain(stamp, value, table_cost(*value), cache_epoch, cache_scope);
+            cache->retain(stamp, value, value->retained_bytes, cache_epoch, cache_scope);
             if (cache->generation(cache_scope) == cache_epoch) {
                 build.publish(value);
             }
             if (task_cache) {
-                task_cache->retain(stamp, value, cache->budget()->policy());
+                task_cache->retain(stamp, value);
             }
         }
         QCODEX_MEASURE_COUNT(Ff25::Localization::CacheMiss, 1);

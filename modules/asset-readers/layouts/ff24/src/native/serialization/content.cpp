@@ -12,6 +12,60 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         std::deque<Bytes> joined;
         std::mutex mutex;
     };
+    const Type &Memory::root_layout(std::uint32_t kind) const {
+        return storage->reader->root_layout(kind);
+    }
+    const ScriptLayouts &Memory::script_layouts() const {
+        return storage->reader->script_layouts();
+    }
+    const StructuredRecord &Memory::configuration_record(std::string_view name) const {
+        return storage->reader->configuration_record(name);
+    }
+    const rawfile::Layout &Memory::rawfile_layout() const {
+        return storage->reader->rawfile_layout();
+    }
+    const string_table::Layout &Memory::string_table_layout() const {
+        return storage->reader->string_table_layout();
+    }
+    const model_record::Layouts &Memory::model_layouts() const {
+        return storage->reader->model_layouts();
+    }
+    const xanim_layout::Layout &Memory::animation_layout() const {
+        return storage->reader->animation_layout();
+    }
+    const TextLayouts &Memory::text_layouts() const {
+        return storage->reader->text_layouts();
+    }
+    const sndasset::Layout &Memory::sound_layout() const {
+        return storage->reader->sound_layout();
+    }
+    const SoundTableLayouts &Memory::sound_table_layouts() const {
+        return storage->reader->sound_table_layouts();
+    }
+    const MaterialLayout &Memory::material_layout() const {
+        return storage->reader->material_layout();
+    }
+    const ShaderLayouts &Memory::shader_layouts() const {
+        return storage->reader->shader_layouts();
+    }
+    const iw_fastfile::PhysicsEventLayouts &Memory::physics_event_layouts() const {
+        return storage->reader->physics_event_layouts();
+    }
+    const iw_fastfile::PhysicsAssetLayouts &Memory::physics_asset_layouts() const {
+        return storage->reader->physics_asset_layouts();
+    }
+    const iw_fastfile::PhysicsDebugLayouts &Memory::physics_debug_layouts() const {
+        return storage->reader->physics_debug_layouts();
+    }
+    const physics_library::Layout &Memory::physics_library_layout() const {
+        return storage->reader->physics_library_layout();
+    }
+    const iw_fastfile::PhysicsFxLayouts &Memory::physics_fx_layouts() const {
+        return storage->reader->physics_fx_layouts();
+    }
+    const ImageLayout &Memory::image_layout() const {
+        return storage->reader->image_layout();
+    }
     bool Memory::bytes(
         std::size_t at, std::size_t size, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const {
         if (at > this->size() || size > this->size() - at) {
@@ -113,6 +167,35 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         }
         const std::lock_guard lock(storage->mutex);
         return storage->reader->read_into(origin->second, output, failure);
+    }
+
+    std::shared_ptr<const asset::DataBodyView> Memory::body_view(std::optional<std::size_t> header) const {
+        auto body = std::make_shared<asset::DataBodyView>();
+        body->size = storage->reader->zone_size();
+        if (header) {
+            if (const auto found = header_origins.find(*header); found != header_origins.end()) {
+                body->root = found->second;
+            }
+        }
+        body->read_page =
+            [source = storage](
+                std::size_t at, std::span<std::uint8_t> bytes, diagnostics::Failure &failure, std::stop_token stop) {
+            const std::lock_guard lock(source->mutex);
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            return source->reader->read_into(at, bytes, failure);
+        };
+        body->locate_logical = [source = storage](const asset::DataPosition &position,
+                                   std::size_t size) -> std::optional<std::size_t> {
+            if (!position.stream || *position.stream >= source->streams.size() || position.offset > SIZE_MAX) {
+                return {};
+            }
+            const std::lock_guard lock(source->mutex);
+            return source->streams[*position.stream].source_offset(static_cast<std::size_t>(position.offset), size);
+        };
+        return body;
     }
 
     bool Memory::original_payload_start(
@@ -241,7 +324,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         }
         for (const auto &[slot, field] : model_fields) {
             if (model_owned_header && model_header && slot >= *model_header &&
-                slot - *model_header < model_record::root_size) {
+                slot - *model_header < reader.model_layouts().model.size) {
                 const auto offset = *model_owned_header - heap_base + slot - *model_header;
                 result.model_fields.emplace(result.starts[16] + static_cast<std::size_t>(offset), field);
             } else {
@@ -252,17 +335,36 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 result.model_fields.emplace(result.starts[logical.first] + logical.second, field);
             }
         }
-        for (const auto &[slot, field] : observed_fields) {
+        const auto project_observation = [&](std::uint64_t slot, std::optional<std::size_t> &position) {
             if (observed_owned_header && observed_header && slot >= *observed_header &&
                 slot - *observed_header < observed_header_size) {
                 const auto offset = *observed_owned_header - heap_base + slot - *observed_header;
-                result.observed_fields.emplace(result.starts[16] + static_cast<std::size_t>(offset), field);
+                position = result.starts[16] + static_cast<std::size_t>(offset);
             } else if (slot < heap_base) {
                 std::pair<std::size_t, std::size_t> logical;
                 if (!split(slot, logical, operation_failure)) {
                     return false;
                 }
-                result.observed_fields.emplace(result.starts[logical.first] + logical.second, field);
+                position = result.starts[logical.first] + logical.second;
+            }
+            return true;
+        };
+        for (const auto &[slot, observation] : observed_fields) {
+            std::optional<std::size_t> position;
+            if (!project_observation(slot, position)) {
+                return false;
+            }
+            if (position) {
+                result.observed_fields.emplace(*position, observation);
+            }
+        }
+        for (const auto &[range, layout] : observed_layouts) {
+            std::optional<std::size_t> position;
+            if (!project_observation(range.first, position)) {
+                return false;
+            }
+            if (position) {
+                result.observed_layouts.emplace(std::pair{*position, range.second}, layout);
             }
         }
         result.table = result.starts[15] + directory.table_virtual;

@@ -25,7 +25,7 @@ namespace qcodex::asset_readers::ff24::native::scriptstring_data {
      * 提取导航为QCoDex-research-cod23的sol-localize/text-codec/ghidra/functions/backend_*；
      * 每组注释给出helper RVA，selector对应原byte1每四个值合并的同一分支。
      * Add/Sub仅低八位影响输出；Mul完整保留原赋值的u32及SAR8行为，不从输出拟合状态。
-     * 来源推导见research/ff-algorithms/rules.md；研究目录不是构建或运行输入。
+     * 来源推导见 research/cross-version/serialization-and-strings/README.md；研究目录不是构建或运行输入。
      */
     inline constexpr Rule helpers[42][64] = {
         // marker 0x81, helper RVA 0x040d7630

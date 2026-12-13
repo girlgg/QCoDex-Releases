@@ -4,6 +4,9 @@
 #include "roster.hpp"
 #include "../catalog/configuration.hpp"
 #include "../catalog/dependencies.hpp"
+#include "../native/serialization/structured_scripts.hpp"
+#include "../native/serialization/structured_layouts.hpp"
+#include <qcodex/asset_readers/iw_fastfile/structured_data.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
 namespace qcodex::asset_readers::ff24::roster {
@@ -25,12 +28,13 @@ namespace qcodex::asset_readers::ff24::roster {
             std::optional<std::string> &text,
             diagnostics::Failure &failure) {
             std::optional<catalog_detail::ScriptValue> value;
-            if (!catalog_detail::script_property(
-                    record.source->records, record.header + 16, property, value, failure)) {
+            const auto &memory = record.source->records;
+            const auto object = record.header + memory.script_layouts().root.at("data_descriptor");
+            if (!catalog_detail::script_property(memory, object, property, value, failure)) {
                 return false;
             }
             text.reset();
-            return !value || catalog_detail::script_text(record.source->records, *value, text, failure);
+            return !value || catalog_detail::script_text(memory, *value, text, failure);
         }
         /** @brief 501c880 原行序匹配身体键；77a7770 的原 hands 属性决定 type2 包，未命中不冒充 fallback。 */
         bool custom_hands(const catalog_detail::ResolvedRecord &body_root,
@@ -43,18 +47,20 @@ namespace qcodex::asset_readers::ff24::roster {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using namespace catalog_detail;
+            const auto &memory = body_root.source->records;
+            const auto &script = memory.script_layouts();
+            const auto object = body_root.header + script.root.at("data_descriptor");
             std::optional<ScriptValue> list;
-            if (!script_property(
-                    body_root.source->records, body_root.header + 16, UINT64_C(0x0f86028eb2247509), list, failure)) {
+            if (!script_property(memory, object, UINT64_C(0x0f86028eb2247509), list, failure)) {
                 return false;
             }
-            if (!list || list->tag != 8) {
+            if (!list || list->tag != script.projection.list_tag) {
                 failure = {
                     "customization_body_list_missing", "Explicit profile body root has no native body record list"};
                 return false;
             }
             std::vector<ScriptValue> rows;
-            if (!script_array(body_root.source->records, *list, rows, failure)) {
+            if (!script_array(memory, *list, rows, failure)) {
                 return false;
             }
             const auto package =
@@ -70,18 +76,23 @@ namespace qcodex::asset_readers::ff24::roster {
                     return false;
                 }
                 std::optional<ScriptValue> primary;
-                if (!script_property(
-                        record.source->records, record.header + 16, UINT64_C(0x2b7def192bb7c6a8), primary, failure)) {
+                const auto &record_memory = record.source->records;
+                const auto &record_script = record_memory.script_layouts();
+                if (!script_property(record_memory,
+                        record.header + record_script.root.at("data_descriptor"),
+                        UINT64_C(0x2b7def192bb7c6a8),
+                        primary,
+                        failure)) {
                     return false;
                 }
                 native::ByteSpan raw;
                 std::uint32_t primary_index;
-                if (!primary || primary->tag != 2) {
+                if (!primary || primary->tag != record_script.projection.index_tag) {
                     failure = {"customization_package_index_missing",
                         "Selected body record has no native primary package index"};
                     return false;
                 }
-                if (!record.source->records.bytes(primary->payload, 4, raw, failure) ||
+                if (!record_memory.bytes(primary->payload, 4, raw, failure) ||
                     !native::u32(raw, 0, primary_index, failure)) {
                     return false;
                 }
@@ -122,20 +133,19 @@ namespace qcodex::asset_readers::ff24::roster {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto &memory = body_root.source->records;
-                std::optional<std::size_t> object;
-                if (rows[index].tag != 6) {
+                std::optional<std::size_t> row_object;
+                if (rows[index].tag != script.projection.object_entry_tag) {
                     failure = {"unsupported_customization_row", "FF24 native body record row is not a ScriptObject"};
                     return false;
                 }
-                if (!memory.resolve(rows[index].payload, 32, object, failure)) {
+                if (!memory.resolve(rows[index].payload, script.object.wire.size, row_object, failure)) {
                     return false;
                 }
-                if (!object) {
+                if (!row_object) {
                     continue;
                 }
                 std::optional<ScriptValue> reference;
-                if (!script_property(memory, *object, UINT64_C(0xb79831bfd2f012cd), reference, failure)) {
+                if (!script_property(memory, *row_object, UINT64_C(0xb79831bfd2f012cd), reference, failure)) {
                     return false;
                 }
                 std::optional<std::string> record_name;
@@ -169,15 +179,11 @@ namespace qcodex::asset_readers::ff24::roster {
             }
             // 5013210 仅在完整原序搜索无匹配后读取该 fallback 引用；不得把它描述为皮肤匹配。
             std::optional<ScriptValue> fallback;
-            if (!script_property(body_root.source->records,
-                    body_root.header + 16,
-                    UINT64_C(0x7cec32e721dd472d),
-                    fallback,
-                    failure)) {
+            if (!script_property(memory, object, UINT64_C(0x7cec32e721dd472d), fallback, failure)) {
                 return false;
             }
             std::optional<std::string> fallback_name;
-            if (fallback && !script_text(body_root.source->records, *fallback, fallback_name, failure)) {
+            if (fallback && !script_text(memory, *fallback, fallback_name, failure)) {
                 return false;
             }
             if (fallback_name) {
@@ -304,14 +310,12 @@ namespace qcodex::asset_readers::ff24::roster {
                 return false;
             }
             profile = profile_record.source;
-            const auto profile_at = profile_record.header;
+            const auto profile_object =
+                profile_record.header + profile->records.script_layouts().root.at("data_descriptor");
             std::optional<catalog_detail::ScriptValue> body_property;
             std::optional<std::uint64_t> body_root_key;
-            if (!catalog_detail::script_property(profile->records,
-                    profile_at + 16,
-                    UINT64_C(0x0f86028eb2247509),
-                    body_property,
-                    operation_failure) ||
+            if (!catalog_detail::script_property(
+                    profile->records, profile_object, UINT64_C(0x0f86028eb2247509), body_property, operation_failure) ||
                 (body_property &&
                     !catalog_detail::script_reference(profile->records,
                         *body_property,
@@ -358,30 +362,32 @@ namespace qcodex::asset_readers::ff24::roster {
             if (!source.header(entry.ref, at, operation_failure)) {
                 return false;
             }
-            qcodex::asset_readers::ff24::native::ByteSpan bytes;
-            if (!records.bytes(at, 88, bytes, operation_failure)) {
+            const auto &actor = *records.root_layout(221).structured;
+            const auto &skins = *actor.child("skins");
+            const auto &slot = *skins.element->child("skin");
+            const auto &skin_layout = records.root_layout(slot.kind).structured->layout;
+            native::ByteSpan bytes;
+            if (!records.bytes(at, actor.layout.size, bytes, operation_failure)) {
                 return false;
             }
             std::uint64_t identity;
             if (!key(records, at, 221, identity, operation_failure)) {
                 return false;
             }
-            std::uint64_t read_3;
-            if (!native::u64(bytes, 24, read_3, operation_failure)) {
+            std::uint64_t default_skin_key;
+            if (!native::u64(bytes, actor.layout.at("default_skin_key"), default_skin_key, operation_failure)) {
                 return false;
             }
-            const auto default_skin = read_3 & mask;
-            std::uint64_t count;
-            if (!native::u64(bytes, 8, count, operation_failure)) {
-                return false;
-            }
+            const auto default_skin = default_skin_key & mask;
+            const auto count = iw_fastfile::data_word(bytes.subspan(skins.count_offset, skins.count_width));
             if (count > 4096) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.characters.character_skin_count_limit_exceeded")};
                 return false;
             }
             std::optional<std::size_t> array;
-            if (!records.resolve(at + 16, static_cast<std::size_t>(count) * 8, array, operation_failure)) {
+            if (!records.resolve(
+                    at + skins.offset, static_cast<std::size_t>(count) * skins.stride, array, operation_failure)) {
                 return false;
             }
             if (count && !array) {
@@ -406,26 +412,30 @@ namespace qcodex::asset_readers::ff24::roster {
                 }
 
                 std::optional<std::size_t> skin_at;
-                if (!records.resolve_asset(*array + i * 8, 222, 80, skin_at, operation_failure)) {
+                if (!records.resolve_asset(*array + i * skins.stride + slot.offset,
+                        slot.kind,
+                        skin_layout.size,
+                        skin_at,
+                        operation_failure)) {
                     return false;
                 }
                 if (!skin_at) {
                     continue;
                 }
                 std::uint64_t skin_key;
-                if (!key(records, *skin_at, 222, skin_key, operation_failure)) {
+                if (!key(records, *skin_at, slot.kind, skin_key, operation_failure)) {
                     return false;
                 }
                 const auto skin_identity = std::format("{:016x}", skin_key);
                 if (!selected_skin.empty() && skin_identity != selected_skin) {
                     continue;
                 }
-                qcodex::asset_readers::ff24::native::ByteSpan skin_bytes;
-                if (!records.bytes(*skin_at, 80, skin_bytes, operation_failure)) {
+                native::ByteSpan skin_bytes;
+                if (!records.bytes(*skin_at, skin_layout.size, skin_bytes, operation_failure)) {
                     return false;
                 }
                 std::uint64_t display_key;
-                if (!native::u64(skin_bytes, 8, display_key, operation_failure)) {
+                if (!native::u64(skin_bytes, skin_layout.at("display_key"), display_key, operation_failure)) {
                     return false;
                 }
                 display_keys.push_back(display_key);
@@ -434,14 +444,16 @@ namespace qcodex::asset_readers::ff24::roster {
                 skin.name = names.get(skin_key);
                 skin.array_index = static_cast<std::uint32_t>(i);
                 skin.default_for_gender = skin_key == default_skin;
+                const auto head_key_at = skin_layout.at("head_model_key");
+                const auto body_key_at = skin_layout.at("body_model_key");
                 std::uint64_t read_4;
-                if (!native::u64(skin_bytes, 16, read_4, operation_failure)) {
+                if (!native::u64(skin_bytes, head_key_at, read_4, operation_failure)) {
                     return false;
                 }
                 composition::CharacterComponent read_5;
                 if (!models.character(composition::CharacterSlot::head,
                         read_4,
-                        "operatorskin(222):" + skin.identity + "+0x10",
+                        std::format("operatorskin(222):{}+0x{:x}", skin.identity, head_key_at),
                         read_5,
                         operation_failure,
                         (!selected_skin.empty() || skin.default_for_gender) ? explicit_head : nullptr)) {
@@ -449,13 +461,13 @@ namespace qcodex::asset_readers::ff24::roster {
                 }
                 skin.components.push_back(std::move(read_5));
                 std::uint64_t read_6;
-                if (!native::u64(skin_bytes, 24, read_6, operation_failure)) {
+                if (!native::u64(skin_bytes, body_key_at, read_6, operation_failure)) {
                     return false;
                 }
                 composition::CharacterComponent read_7;
                 if (!models.character(composition::CharacterSlot::body,
                         read_6,
-                        "operatorskin(222):" + skin.identity + "+0x18",
+                        std::format("operatorskin(222):{}+0x{:x}", skin.identity, body_key_at),
                         read_7,
                         operation_failure,
                         (!selected_skin.empty() || skin.default_for_gender) ? explicit_body : nullptr)) {

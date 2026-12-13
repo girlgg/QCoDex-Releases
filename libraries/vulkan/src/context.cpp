@@ -566,6 +566,9 @@ namespace qcodex::vulkan {
     VkInstance Context::instance() const {
         return impl->instance;
     }
+    PFN_vkGetInstanceProcAddr Context::instance_loader() const {
+        return impl->get_instance;
+    }
     VkPhysicalDevice Context::physical_device() const {
         return impl->physical;
     }

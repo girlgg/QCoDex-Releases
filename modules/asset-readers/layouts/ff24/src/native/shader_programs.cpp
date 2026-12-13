@@ -103,20 +103,23 @@ namespace qcodex::asset_readers::ff24::native {
         operation_output = std::move(chunks);
         return true;
     }
-    bool ShaderPrograms::program(Bytes bytes,
+    bool ShaderPrograms::program(const ShaderLayouts &layout,
+        Bytes bytes,
         std::uint32_t size,
         const std::string &source,
         ShaderRead &operation_output,
         diagnostics::Failure &operation_failure) {
         ShaderRead decoded_value;
         diagnostics::Failure decoded_failure;
+        const auto &wrapper = layout.wrapper;
         const bool decoded = [&]() -> bool {
             if ((this->cancel).stop_requested()) {
                 decoded_failure = diagnostics::cancellation_failure();
                 return false;
             }
 
-            const auto extent = (std::size_t(size) + 24 + 15) & ~std::size_t(15);
+            const auto mask = layout.wrapper_alignment - 1;
+            const auto extent = (std::size_t(size) + wrapper.size + mask) & ~mask;
             bool condition_read_4 = static_cast<bool>(size < 32);
             if (!condition_read_4) {
                 bool condition_read_3 = static_cast<bool>(extent > limit);
@@ -124,7 +127,7 @@ namespace qcodex::asset_readers::ff24::native {
                     bool condition_read_2 = static_cast<bool>(bytes.size() != extent);
                     if (!condition_read_2) {
                         std::uint64_t read_1;
-                        if (!u64(bytes, 16, read_1, decoded_failure)) {
+                        if (!u64(bytes, wrapper.at("bytecode_size"), read_1, decoded_failure)) {
                             return false;
                         }
                         condition_read_2 = static_cast<bool>(read_1 != size);
@@ -138,7 +141,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
 
-            const auto dxbc = ByteSpan(bytes).subspan(24, size);
+            const auto dxbc = ByteSpan(bytes).subspan(wrapper.size, size);
             std::vector<std::string> chunks;
             if (!shader_dxbc_chunks(dxbc, chunks, decoded_failure, this->cancel)) {
                 return false;
@@ -169,14 +172,19 @@ namespace qcodex::asset_readers::ff24::native {
         operation_output = failure(error.code, error.message);
         return true;
     }
-    bool ShaderPrograms::external(
-        std::uint64_t key, std::uint32_t size, ShaderRead &operation_output, diagnostics::Failure &operation_failure) {
+    bool ShaderPrograms::external(const ShaderLayouts &layout,
+        std::uint64_t key,
+        std::uint32_t size,
+        ShaderRead &operation_output,
+        diagnostics::Failure &operation_failure) {
         if ((this->cancel).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
 
-        const auto identity = std::pair{key, size};
+        const auto &wrapper = layout.wrapper;
+        const auto identity =
+            std::tuple{key, size, wrapper.size, wrapper.at("bytecode_size"), layout.wrapper_alignment};
         if (const auto found = external_records.find(identity); found != external_records.end()) {
             operation_output = found->second;
             return true;
@@ -186,20 +194,21 @@ namespace qcodex::asset_readers::ff24::native {
                 qcodex::localization::message("message.shader-programs.shader_record_has_no_program_body"));
             return true;
         }
-        if (!key || size < 32 || size > limit - 24) {
+        if (!key || size < 32 || size > limit - wrapper.size) {
             operation_output = failure("invalid_content",
                 qcodex::localization::message(
                     "message.shader-programs.iw_ff24_shader_stream_key_or_declared_size_is_invalid"));
             return true;
         }
-        const auto extent = (std::size_t(size) + 24 + 15) & ~std::size_t(15);
+        const auto mask = layout.wrapper_alignment - 1;
+        const auto extent = (std::size_t(size) + wrapper.size + mask) & ~mask;
         ShaderRead value;
         StreamData input_value;
         diagnostics::Failure input_failure;
         const bool input = fetch(key, extent, input_value, input_failure);
         if (input) {
             ShaderRead decoded;
-            if (!program(std::move(input_value.bytes), size, input_value.source, decoded, operation_failure)) {
+            if (!program(layout, std::move(input_value.bytes), size, input_value.source, decoded, operation_failure)) {
                 return false;
             }
             value = std::move(decoded);
@@ -224,7 +233,8 @@ namespace qcodex::asset_readers::ff24::native {
         operation_output = std::move(value);
         return true;
     }
-    bool ShaderPrograms::read_source(ByteSpan header,
+    bool ShaderPrograms::read_source(const ShaderLayouts &layouts,
+        ByteSpan header,
         std::optional<ByteSpan> resident,
         ShaderRead &operation_output,
         diagnostics::Failure &operation_failure) {
@@ -233,22 +243,23 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
 
-        if (header.size() != 88) {
+        const auto &layout = layouts.shader;
+        if (header.size() != layout.size) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.shader-programs.iw_ff24_shader_descriptor_length_differs")};
             return false;
         }
         std::uint32_t declared;
-        if (!u32(header, 32, declared, operation_failure)) {
+        if (!u32(header, layouts.shader_coordinates.declared, declared, operation_failure)) {
             return false;
         }
-        std::uint64_t read_3;
-        if (!u64(header, 48, read_3, operation_failure)) {
+        std::uint32_t flags;
+        if (!u32(header, layout.at("bytecode_flags"), flags, operation_failure)) {
             return false;
         }
-        if (read_3 >> 63) {
+        if (flags & layouts.resident_mask) {
             std::uint32_t read_1;
-            if (!u32(header, 48, read_1, operation_failure)) {
+            if (!u32(header, layout.count_at("bytecode"), read_1, operation_failure)) {
                 return false;
             }
             if (read_1 > limit) {
@@ -264,7 +275,12 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             ShaderRead read_2;
-            if (!program(Bytes(resident->begin(), resident->end()), declared, "fastfile", read_2, operation_failure)) {
+            if (!program(layouts,
+                    Bytes(resident->begin(), resident->end()),
+                    declared,
+                    "fastfile",
+                    read_2,
+                    operation_failure)) {
                 return false;
             }
             operation_output = std::move(read_2);
@@ -272,11 +288,11 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         std::uint64_t read_4;
-        if (!u64(header, 48, read_4, operation_failure)) {
+        if (!u64(header, layouts.shader_coordinates.stream_key, read_4, operation_failure)) {
             return false;
         }
         ShaderRead read_5;
-        if (!external(read_4, declared, read_5, operation_failure)) {
+        if (!external(layouts, read_4, declared, read_5, operation_failure)) {
             return false;
         }
         operation_output = std::move(read_5);
@@ -292,18 +308,20 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
 
-        qcodex::asset_readers::ff24::native::ByteSpan header;
-        if (!memory.bytes(at, 88, header, operation_failure)) {
+        const auto &layouts = memory.shader_layouts();
+        const auto &layout = layouts.shader;
+        ByteSpan header;
+        if (!memory.bytes(at, layout.size, header, operation_failure)) {
             return false;
         }
         std::optional<ByteSpan> resident;
-        std::uint64_t read_2;
-        if (!u64(header, 48, read_2, operation_failure)) {
+        std::uint32_t flags;
+        if (!u32(header, layout.at("bytecode_flags"), flags, operation_failure)) {
             return false;
         }
-        if (read_2 >> 63) {
+        if (flags & layouts.resident_mask) {
             std::uint32_t size;
-            if (!u32(header, 48, size, operation_failure)) {
+            if (!u32(header, layout.count_at("bytecode"), size, operation_failure)) {
                 return false;
             }
             if (size > limit) {
@@ -315,7 +333,7 @@ namespace qcodex::asset_readers::ff24::native {
             resident = ByteSpan{};
             if (size) {
                 std::optional<std::size_t> payload;
-                if (!memory.resolve(at + 40, size, payload, operation_failure)) {
+                if (!memory.resolve(at + layout.at("bytecode"), size, payload, operation_failure)) {
                     return false;
                 }
                 if (!payload) {
@@ -332,7 +350,7 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         ShaderRead value;
-        if (!read_source(header, resident, value, operation_failure)) {
+        if (!read_source(layouts, header, resident, value, operation_failure)) {
             return false;
         }
         if (!retain && value.program) {

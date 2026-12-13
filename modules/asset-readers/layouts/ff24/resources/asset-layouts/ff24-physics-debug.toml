@@ -1,0 +1,94 @@
+# PhysicsDebugData root, world mesh records and original debug buffers.
+schema_version = 1
+mesh_alignment = 8
+
+[struct.PhysicsDebugData]
+size = 312
+child_stream = 15
+read_order = ["worldMeshDebugData", "pmoveSamplePositions", "pmoveSampleHitCounts", "pmoveSampleTimes", "bulletSamplePositions", "bulletSampleHitCounts", "bulletSampleAverageTimes"]
+
+[struct.PhysicsDebugData.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+worldMeshDebugData = { at = 8, record = "WorldMeshDebugData", encoding = "PhysicsWorldMeshDebugData" }
+pmoveSampleBounds = { at = 0x88, record = "Bounds", encoding = "Bounds" }
+pmoveSamplesX = { at = 0xa0, width = 4, encoding = "i32 LE" }
+pmoveSamplesY = { at = 0xa4, width = 4, encoding = "i32 LE" }
+pmoveSampleSizeX = { at = 0xa8, width = 4, encoding = "f32 LE" }
+pmoveSampleSizeY = { at = 0xac, width = 4, encoding = "f32 LE" }
+pmoveNumTracesPerSample = { at = 0xb0, width = 4, encoding = "u32 LE" }
+pmoveTraceLength = { at = 0xb4, width = 4, encoding = "f32 LE" }
+pmoveNumSamples = { at = 0xb8, width = 4, encoding = "u32 LE" }
+padding_bc = { at = 0xbc, width = 4, encoding = "bytes", padding = true }
+pmoveSamplePositions = { at = 0xc0, width = 8, encoding = "presence token", count = "pmoveNumSamples", element = "vec3", stride = 12, alignment = 4 }
+pmoveSampleHitCounts = { at = 0xc8, width = 8, encoding = "presence token", count = "pmoveNumSamples", element = "u8", stride = 1, alignment = 1 }
+pmoveSampleTimes = { at = 0xd0, width = 8, encoding = "presence token", count = "pmoveNumSamples", element = "f32", stride = 4, alignment = 4 }
+pmoveAverageTraceCost = { at = 0xd8, width = 4, encoding = "f32 LE" }
+bulletSampleBounds = { at = 0xdc, record = "Bounds", encoding = "Bounds" }
+bulletSamplesX = { at = 0xf4, width = 4, encoding = "i32 LE" }
+bulletSamplesY = { at = 0xf8, width = 4, encoding = "i32 LE" }
+bulletSamplesZ = { at = 0xfc, width = 4, encoding = "i32 LE" }
+bulletSampleSizeX = { at = 0x100, width = 4, encoding = "f32 LE" }
+bulletSampleSizeY = { at = 0x104, width = 4, encoding = "f32 LE" }
+bulletSampleSizeZ = { at = 0x108, width = 4, encoding = "f32 LE" }
+bulletNumTracesPerSample = { at = 0x10c, width = 4, encoding = "u32 LE" }
+bulletNumSamples = { at = 0x110, width = 4, encoding = "u32 LE" }
+padding_114 = { at = 0x114, width = 4, encoding = "bytes", padding = true }
+bulletSamplePositions = { at = 0x118, width = 8, encoding = "presence token", count = "bulletNumSamples", element = "vec3", stride = 12, alignment = 4 }
+bulletSampleHitCounts = { at = 0x120, width = 8, encoding = "presence token", count = "bulletNumSamples", element = "u8", stride = 1, alignment = 1 }
+bulletSampleAverageTimes = { at = 0x128, width = 8, encoding = "presence token", count = "bulletNumSamples", element = "f32", stride = 4, alignment = 4 }
+bulletAverageTraceCost = { at = 0x130, width = 4, encoding = "f32 LE" }
+padding_134 = { at = 0x134, width = 4, encoding = "bytes", padding = true }
+
+[struct.WorldMeshDebugData]
+size = 128
+read_order = ["generalWorldMeshDebugDrawBuffers", "characterWorldMeshDebugDrawBuffers", "itemWorldMeshDebugDrawBuffers", "weaponWorldMeshDebugDrawBuffers", "miscWorldMeshDebugDrawBuffers"]
+
+[struct.WorldMeshDebugData.fields]
+numVertsTotal = { at = 0, width = 4, encoding = "i32 LE" }
+numTrisTotal = { at = 4, width = 4, encoding = "i32 LE" }
+numVertsGeneral = { at = 8, width = 4, encoding = "i32 LE" }
+numTrisGeneral = { at = 12, width = 4, encoding = "i32 LE" }
+numVertsCharacter = { at = 16, width = 4, encoding = "i32 LE" }
+numTrisCharacter = { at = 20, width = 4, encoding = "i32 LE" }
+numVertsItem = { at = 24, width = 4, encoding = "i32 LE" }
+numTrisItem = { at = 28, width = 4, encoding = "i32 LE" }
+numVertsWeapon = { at = 32, width = 4, encoding = "i32 LE" }
+numTrisWeapon = { at = 36, width = 4, encoding = "i32 LE" }
+numVertsMisc = { at = 40, width = 4, encoding = "i32 LE" }
+numTrisMisc = { at = 44, width = 4, encoding = "i32 LE" }
+numGeneralWorldMeshDebugDrawBuffers = { at = 48, width = 4, encoding = "u32 LE" }
+padding_34 = { at = 52, width = 4, encoding = "bytes", padding = true }
+generalWorldMeshDebugDrawBuffers = { at = 56, width = 8, encoding = "presence token", count = "numGeneralWorldMeshDebugDrawBuffers" }
+numCharacterWorldMeshDebugDrawBuffers = { at = 64, width = 4, encoding = "u32 LE" }
+padding_44 = { at = 68, width = 4, encoding = "bytes", padding = true }
+characterWorldMeshDebugDrawBuffers = { at = 72, width = 8, encoding = "presence token", count = "numCharacterWorldMeshDebugDrawBuffers" }
+numItemWorldMeshDebugDrawBuffers = { at = 80, width = 4, encoding = "u32 LE" }
+padding_54 = { at = 84, width = 4, encoding = "bytes", padding = true }
+itemWorldMeshDebugDrawBuffers = { at = 88, width = 8, encoding = "presence token", count = "numItemWorldMeshDebugDrawBuffers" }
+numWeaponWorldMeshDebugDrawBuffers = { at = 96, width = 4, encoding = "u32 LE" }
+padding_64 = { at = 100, width = 4, encoding = "bytes", padding = true }
+weaponWorldMeshDebugDrawBuffers = { at = 104, width = 8, encoding = "presence token", count = "numWeaponWorldMeshDebugDrawBuffers" }
+numMiscWorldMeshDebugDrawBuffers = { at = 112, width = 4, encoding = "u32 LE" }
+padding_74 = { at = 116, width = 4, encoding = "bytes", padding = true }
+miscWorldMeshDebugDrawBuffers = { at = 120, width = 8, encoding = "presence token", count = "numMiscWorldMeshDebugDrawBuffers" }
+
+[struct.DebugDrawBuffer]
+size = 48
+read_order = ["vertices", "indices", "areas"]
+
+[struct.DebugDrawBuffer.fields]
+numVerts = { at = 0, width = 4, encoding = "u32 LE" }
+vertices = { at = 8, width = 8, encoding = "presence token", count = "numVerts", element = "vec3", stride = 12, alignment = 4 }
+padding_4 = { at = 4, width = 4, encoding = "bytes", padding = true }
+numIndices = { at = 16, width = 4, encoding = "u32 LE" }
+indices = { at = 24, width = 8, encoding = "presence token", count = "numIndices", element = "u16", stride = 2, alignment = 2 }
+padding_14 = { at = 20, width = 4, encoding = "bytes", padding = true }
+numAreas = { at = 32, width = 4, encoding = "u32 LE" }
+areas = { at = 40, width = 8, encoding = "presence token", count = "numAreas", element = "f32", stride = 4, alignment = 4 }
+padding_24 = { at = 36, width = 4, encoding = "bytes", padding = true }
+
+[struct.Bounds]
+size = 24
+[struct.Bounds.fields]
+midPoint = { at = 0, width = 12, encoding = "vec3 f32 LE" }
+halfSize = { at = 12, width = 12, encoding = "vec3 f32 LE" }

@@ -6,6 +6,8 @@ CMakeLists.txt text eol=lf
 *.json text eol=lf
 *.md text eol=lf
 *.ps1 text eol=lf
+/libraries/fbx/thirdparty/*.zip -text
+/app/python/thirdparty/*.zip -text
 /libraries/audio/thirdparty/*.tar.* -text
 /libraries/vulkan/thirdparty/*.tar.gz -text
 /libraries/shader-compiler/thirdparty/packages/* -text

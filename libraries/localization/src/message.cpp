@@ -1,26 +1,61 @@
 #include <qcodex/localization/message.hpp>
-#include <QLocale>
-#include <QString>
 #include <array>
+#include <charconv>
 #include <limits>
 #include <stdexcept>
 
 namespace qcodex::localization {
     namespace {
-        template<std::size_t... I>
-        QString format(const QString &pattern, const std::vector<QString> &arguments, std::index_sequence<I...>) {
-            return pattern.arg(arguments[I]...);
+        /** @brief 读取 TS 的位置占位符；%L 前缀和普通编号共享同一参数槽。 */
+        int placeholder(std::string_view input, std::size_t &length) {
+            if (input.empty() || input.front() != '%') {
+                return 0;
+            }
+            std::size_t index = input.starts_with("%L") ? 2 : 1;
+            if (index >= input.size() || input[index] < '1' || input[index] > '9') {
+                return 0;
+            }
+            int value = input[index++] - '0';
+            if (index < input.size() && input[index] >= '0' && input[index] <= '9') {
+                value = value * 10 + input[index++] - '0';
+            }
+            length = index;
+            return value;
         }
-        template<std::size_t N = 1> QString format(const QString &pattern, const std::vector<QString> &arguments) {
-            if (arguments.size() == N) {
-                return format(pattern, arguments, std::make_index_sequence<N>{});
+
+        std::string format(std::string_view pattern, const std::vector<std::string> &arguments) {
+            std::array<int, 100> positions;
+            positions.fill(-1);
+            for (std::size_t i = 0; i < pattern.size();) {
+                std::size_t length = 1;
+                if (const auto key = placeholder(pattern.substr(i), length)) {
+                    positions[key] = 0;
+                }
+                i += length;
             }
-            if constexpr (N < 16) {
-                return format<N + 1>(pattern, arguments);
+            int next = 0;
+            for (auto &position : positions) {
+                if (position == 0) {
+                    position = next++;
+                }
             }
-            throw std::logic_error("Message exceeds 16 Qt format arguments");
+
+            std::string output;
+            while (!pattern.empty()) {
+                std::size_t length = 1;
+                const auto key = placeholder(pattern, length);
+                const auto position = positions[key];
+                if (position >= 0 && static_cast<std::size_t>(position) < arguments.size()) {
+                    output += arguments[position];
+                } else {
+                    output.append(pattern.substr(0, length));
+                }
+                pattern.remove_prefix(length);
+            }
+            return output;
         }
     }
+
     std::string render(const Text &text, std::string_view language) {
         if (const auto *raw = std::get_if<std::string>(&text.value())) {
             return *raw;
@@ -33,29 +68,35 @@ namespace qcodex::localization {
             return result;
         }
         const auto &message = *std::get<1>(text.value());
-        auto pattern = QString::fromStdString(translate(message.id, language, message.plural_count));
+        const auto pattern = translate(message.id, language, message.plural_count);
         if (message.arguments.empty()) {
-            return pattern.toUtf8().toStdString();
+            return pattern;
         }
-        QLocale locale(QString::fromUtf8(language.data(), static_cast<qsizetype>(language.size())));
-        locale.setNumberOptions(QLocale::OmitGroupSeparator);
-        std::vector<QString> arguments;
+        if (message.arguments.size() > 16) {
+            throw std::logic_error("Message exceeds 16 format arguments");
+        }
+        std::vector<std::string> arguments;
+        arguments.reserve(message.arguments.size());
         for (const auto &argument : message.arguments) {
-            arguments.push_back(std::visit([&](const auto &value) -> QString {
+            arguments.push_back(std::visit([&](const auto &value) -> std::string {
                 using T = std::decay_t<decltype(value)>;
                 if constexpr (std::is_same_v<T, Text>) {
-                    return QString::fromStdString(render(value, language));
+                    return render(value, language);
                 } else if constexpr (std::is_same_v<T, bool>) {
-                    return value ? QStringLiteral("true") : QStringLiteral("false");
+                    return value ? "true" : "false";
                 } else if constexpr (std::is_same_v<T, double>) {
-                    return locale.toString(value, 'g', std::numeric_limits<double>::max_digits10);
-                } else if constexpr (std::is_same_v<T, std::int64_t>) {
-                    return locale.toString(static_cast<qlonglong>(value));
+                    std::array<char, 64> buffer;
+                    const auto result = std::to_chars(buffer.data(),
+                        buffer.data() + buffer.size(),
+                        value,
+                        std::chars_format::general,
+                        std::numeric_limits<double>::max_digits10);
+                    return std::string(buffer.data(), result.ptr);
                 } else {
-                    return locale.toString(static_cast<qulonglong>(value));
+                    return std::to_string(value);
                 }
             }, argument.value));
         }
-        return format(pattern, arguments).toUtf8().toStdString();
+        return format(pattern, arguments);
     }
 }

@@ -1,6 +1,8 @@
 #include "animation_references.hpp"
 #include "model_geometry.hpp"
+#include "serialization/structured_layouts.hpp"
 #include "types.hpp"
+#include <qcodex/asset_readers/iw_fastfile/structured_data.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <bit>
 #include <format>
@@ -23,7 +25,7 @@ namespace qcodex::asset_readers::ff24::native {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto &type = asset_types[kind];
+                const auto &type = memory.root_layout(kind);
                 std::optional<std::size_t> target;
                 if (!memory.resolve_asset(slot, kind, type.size, target, failure)) {
                     return false;
@@ -80,64 +82,89 @@ namespace qcodex::asset_readers::ff24::native {
                 return !rows || fixed(*rows, count, kind, field, condition, failure);
             }
 
-            bool suit(std::size_t header, diagnostics::Failure &failure) {
-                std::optional<std::size_t> rows;
-                if (!memory.resolve(header + 8, 8 * 992, rows, failure)) {
+            /** @brief 依照布局读取每个 typed 槽，同时保存整行中的原始选择字段。 */
+            bool configured_slots(std::size_t header,
+                ByteSpan parent,
+                const serialization::StructuredField &field,
+                std::string_view label,
+                std::string_view condition,
+                diagnostics::Failure &failure) {
+                std::size_t count;
+                if (field.fixed_count) {
+                    count = *field.fixed_count;
+                } else {
+                    if (field.count_offset > parent.size() || field.count_width > parent.size() - field.count_offset) {
+                        failure = {"invalid_content", "FF24 animation reference count exceeds its record"};
+                        return false;
+                    }
+                    count = iw_fastfile::data_word(parent.subspan(field.count_offset, field.count_width));
+                }
+                std::optional<std::size_t> first = header + field.offset;
+                if (field.action == serialization::StructuredAction::array &&
+                    !memory.resolve(*first, count * field.stride, first, failure)) {
                     return false;
                 }
-                if (rows) {
-                    for (std::size_t group = 0; group < 8; ++group) {
-                        const auto row_at = *rows + group * 992;
-                        ByteSpan row;
-                        std::uint32_t count;
-                        if (!memory.bytes(row_at, 992, row, failure) || !u32(row, 8, count, failure)) {
-                            return false;
-                        }
-                        std::optional<std::size_t> animations;
-                        if (!memory.resolve(row_at, std::size_t(count) * 24, animations, failure)) {
-                            return false;
-                        }
-                        if (animations) {
-                            for (std::size_t index = 0; index < count; ++index) {
-                                ByteSpan animation_row;
-                                if (!memory.bytes(*animations + index * 24, 24, animation_row, failure) ||
-                                    !add(*animations + index * 24,
-                                        7,
-                                        std::format("header+8[{}].animations[{}]", group, index),
-                                        animation_row,
-                                        "suit row native selector fields retained",
-                                        failure)) {
-                                    return false;
-                                }
-                            }
-                        }
-                        if (!u32(row, 32, count, failure) ||
-                            !slots(row_at + 16,
-                                count,
-                                58,
-                                std::format("header+8[{}].gestures", group),
-                                "suit row parallel gesture selectors retained",
-                                failure) ||
-                            !add(row_at + 40,
-                                111,
-                                std::format("header+8[{}].cinematicmotion", group),
-                                row,
-                                {},
-                                failure)) {
-                            return false;
-                        }
+                const auto &slot = field.element->fields.front();
+                for (std::size_t index = 0; first && index < count; ++index) {
+                    const auto at = *first + index * field.stride;
+                    ByteSpan row;
+                    if (!memory.bytes(at, field.stride, row, failure) ||
+                        !add(at + slot.offset,
+                            slot.kind,
+                            std::format("{}[{}]", label, index),
+                            row,
+                            std::string(condition),
+                            failure)) {
+                        return false;
                     }
                 }
-                return fixed(header + 16, 5, 58, "header+16.gestures", {}, failure);
+                return true;
+            }
+
+            bool suit(std::size_t header, diagnostics::Failure &failure) {
+                const auto &record = *memory.root_layout(87).structured;
+                const auto &groups = *record.child("groups");
+                const auto count = *groups.fixed_count;
+                const auto &animations = *groups.element->child("animations");
+                const auto &gestures = *groups.element->child("gestures");
+                const auto &motion = *groups.element->child("cinematicmotion");
+                std::optional<std::size_t> rows;
+                if (!memory.resolve(header + groups.offset, count * groups.stride, rows, failure)) {
+                    return false;
+                }
+                for (std::size_t group = 0; rows && group < count; ++group) {
+                    const auto row_at = *rows + group * groups.stride;
+                    const auto label = std::format("header+{}[{}]", groups.offset, group);
+                    ByteSpan row;
+                    if (!memory.bytes(row_at, groups.stride, row, failure) ||
+                        !configured_slots(row_at,
+                            row,
+                            animations,
+                            label + ".animations",
+                            "suit row native selector fields retained",
+                            failure) ||
+                        !configured_slots(row_at,
+                            row,
+                            gestures,
+                            label + ".gestures",
+                            "suit row parallel gesture selectors retained",
+                            failure) ||
+                        !add(row_at + motion.offset, motion.kind, label + ".cinematicmotion", row, {}, failure)) {
+                        return false;
+                    }
+                }
+                const auto &root_gestures = *record.child("gestures");
+                return configured_slots(
+                    header, {}, root_gestures, std::format("header+{}.gestures", root_gestures.offset), {}, failure);
             }
 
             /** @brief 03afffd0 的两层普通指针数组；非空来源的数量按原 MOVSXD 解释。 */
-            bool animset_rows(std::size_t slot,
-                std::size_t count_slot,
-                std::size_t stride,
+            bool animset_rows(std::size_t header,
+                const serialization::StructuredField &field,
                 std::optional<std::size_t> &rows,
                 std::size_t &count,
                 diagnostics::Failure &failure) {
+                const auto slot = header + field.offset;
                 if (!memory.resolve(slot, 0, rows, failure)) {
                     return false;
                 }
@@ -147,7 +174,8 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 ByteSpan raw;
                 std::uint32_t count_bits;
-                if (!memory.bytes(count_slot, 4, raw, failure) || !u32(raw, 0, count_bits, failure)) {
+                if (!memory.bytes(header + field.count_offset, field.count_width, raw, failure) ||
+                    !u32(raw, 0, count_bits, failure)) {
                     return false;
                 }
                 const auto signed_count = std::bit_cast<std::int32_t>(count_bits);
@@ -156,61 +184,83 @@ namespace qcodex::asset_readers::ff24::native {
                     return false;
                 }
                 count = static_cast<std::size_t>(signed_count);
-                return memory.resolve(slot, count * stride, rows, failure);
+                return memory.resolve(slot, count * field.stride, rows, failure);
             }
 
             /** @brief 03add4b0 以根 mode 选择 03ad9760/03afffd0；只发布实际 typed7 槽。 */
             bool animset(std::size_t header, ByteSpan root, diagnostics::Failure &failure) {
+                const auto &record = *memory.root_layout(100).structured;
+                const auto &mode_payload = *record.child("mode_payload");
                 std::uint32_t mode;
-                if (!u32(root, 48, mode, failure)) {
+                if (!u32(root, record.root_selector->offset, mode, failure)) {
                     return false;
                 }
-                if (mode != 0 && mode != 1) {
+                const auto *branch = mode_payload.payload_for(mode);
+                if (!branch) {
                     return true;
                 }
                 std::optional<std::size_t> variant;
-                if (!memory.resolve(header + 96, mode == 0 ? 192 : 112, variant, failure)) {
+                if (!memory.resolve(header + mode_payload.offset, branch->element->layout.size, variant, failure)) {
                     return false;
                 }
                 if (!variant) {
                     return true;
                 }
-                if (mode == 0) {
+                if (const auto *animations = branch->element->child("animations")) {
                     ByteSpan raw;
                     std::uint32_t count;
-                    if (!memory.bytes(*variant, 192, raw, failure) || !u32(raw, 168, count, failure)) {
+                    if (!memory.bytes(*variant, branch->element->layout.size, raw, failure) ||
+                        !u32(raw, animations->count_offset, count, failure)) {
                         return false;
                     }
-                    return slots(*variant + 176,
-                        count,
-                        7,
-                        "header+96.mode0+176",
-                        std::format("header+48=0;variant+168={};native declaration only", count),
+                    return configured_slots(*variant,
+                        raw,
+                        *animations,
+                        std::format("header+{}.mode{}+{}", mode_payload.offset, mode, animations->offset),
+                        std::format("header+{}={};variant+{}={};native declaration only",
+                            record.root_selector->offset,
+                            mode,
+                            animations->count_offset,
+                            count),
                         failure);
                 }
-                for (std::size_t group = 0; group < 2; ++group) {
-                    const auto descriptor = *variant + group * 16;
+                const auto &groups = *branch->element->child("groups");
+                const auto &group_rows = *groups.element->child("rows");
+                const auto &animation_rows = *group_rows.element->child("animations");
+                const auto &animation_slot = *animation_rows.element->child("animation");
+                for (std::size_t group = 0; group < *groups.fixed_count; ++group) {
+                    const auto descriptor = *variant + groups.offset + group * groups.stride;
                     std::optional<std::size_t> rows;
                     std::size_t count;
-                    if (!animset_rows(descriptor + 8, descriptor, 16, rows, count, failure)) {
+                    if (!animset_rows(descriptor, group_rows, rows, count, failure)) {
                         return false;
                     }
                     for (std::size_t index = 0; rows && index < count; ++index) {
-                        const auto row_at = *rows + index * 16;
+                        const auto row_at = *rows + index * group_rows.stride;
                         ByteSpan row;
                         std::optional<std::size_t> animations;
                         std::size_t animation_count;
-                        if (!memory.bytes(row_at, 16, row, failure) ||
-                            !animset_rows(row_at + 8, row_at + 4, 8, animations, animation_count, failure)) {
+                        if (!memory.bytes(row_at, group_rows.stride, row, failure) ||
+                            !animset_rows(row_at, animation_rows, animations, animation_count, failure)) {
                             return false;
                         }
                         for (std::size_t animation = 0; animations && animation < animation_count; ++animation) {
-                            if (!add(*animations + animation * 8,
-                                    7,
-                                    std::format("header+96.mode1.groups[{}]+8.rows[{}]+8[{}]", group, index, animation),
+                            if (!add(*animations + animation * animation_rows.stride + animation_slot.offset,
+                                    animation_slot.kind,
+                                    std::format("header+{}.mode{}.groups[{}]+{}.rows[{}]+{}[{}]",
+                                        mode_payload.offset,
+                                        mode,
+                                        group,
+                                        group_rows.offset,
+                                        index,
+                                        animation_rows.offset,
+                                        animation),
                                     row,
-                                    std::format("header+48=1;group_count={};row+4={};native declaration only",
+                                    std::format("header+{}={};group_count={};row+{}={};native declaration only",
+                                        record.root_selector->offset,
+                                        mode,
                                         count,
+                                        animation_rows.count_offset,
                                         animation_count),
                                     failure)) {
                                 return false;
@@ -307,7 +357,7 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         ByteSpan root;
-        if (!memory.bytes(header, asset_types[kind].size, root, failure)) {
+        if (!memory.bytes(header, memory.root_layout(kind).size, root, failure)) {
             return false;
         }
         References reader{memory, {}, stop};
@@ -316,72 +366,98 @@ namespace qcodex::asset_readers::ff24::native {
         case 106:
             break;
         case 56: {
-            std::uint16_t count;
-            if (!model_geometry::u16(root, 26, count, failure) ||
-                !reader.slots(header + 64,
-                    count,
-                    62,
-                    "header+64.conditional_vfx",
-                    "native count=u16(header+26); runtime condition not evaluated",
+            const auto &slot = *memory.root_layout(kind).structured->child("conditional_vfx");
+            if (!reader.configured_slots(header,
+                    root,
+                    slot,
+                    std::format("header+{}.conditional_vfx", slot.offset),
+                    std::format("native count=u{}(header+{}); runtime condition not evaluated",
+                        slot.count_width * 8,
+                        slot.count_offset),
                     failure)) {
                 return false;
             }
             break;
         }
         case 57: {
-            std::uint32_t count;
-            if (!u32(root, 152, count, failure) ||
-                !reader.slots(header + 160, count, 7, "header+160.animations", {}, failure)) {
+            const auto &slot = *memory.root_layout(kind).structured->child("animations");
+            if (!reader.configured_slots(
+                    header, root, slot, std::format("header+{}.animations", slot.offset), {}, failure)) {
                 return false;
             }
             break;
         }
-        case 58:
-            if (!reader.slots(header + 24, 41, 7, "header+24.animation_bank", {}, failure)) {
+        case 58: {
+            const auto &bank = *memory.root_layout(kind).structured->child("animation_bank");
+            if (!reader.configured_slots(
+                    header, root, bank, std::format("header+{}.animation_bank", bank.offset), {}, failure)) {
                 return false;
             }
             break;
-        case 86:
-            if (!reader.fixed(header + 704, 8, 87, "header+704.suit_animation_packages", {}, failure)) {
+        }
+        case 86: {
+            const auto &slot = *memory.root_layout(kind).structured->child("animation_packages");
+            if (!reader.configured_slots(
+                    header, root, slot, std::format("header+{}.suit_animation_packages", slot.offset), {}, failure)) {
                 return false;
             }
             break;
+        }
         case 87:
             if (!reader.suit(header, failure)) {
                 return false;
             }
             break;
-        case 92:
-            if (!reader.slots(header + 8, 2052, 7, "header+8.animations", {}, failure) ||
-                !reader.fixed(header + 24, 5, 58, "header+24.gestures", {}, failure) ||
-                !reader.add(header + 104, 127, "header+104", root, {}, failure) ||
-                !reader.slots(header + 120, 8, 116, "header+120.blendspaces", {}, failure)) {
+        case 92: {
+            const auto &record = *memory.root_layout(kind).structured;
+            const auto &animations = *record.child("animations");
+            const auto &gestures = *record.child("gestures");
+            const auto &motion = *record.child("field_68");
+            const auto &blendspaces = *record.child("blendspaces");
+            if (!reader.configured_slots(
+                    header, root, animations, std::format("header+{}.animations", animations.offset), {}, failure) ||
+                !reader.configured_slots(
+                    header, root, gestures, std::format("header+{}.gestures", gestures.offset), {}, failure) ||
+                !reader.add(
+                    header + motion.offset, motion.kind, std::format("header+{}", motion.offset), root, {}, failure) ||
+                !reader.configured_slots(
+                    header, root, blendspaces, std::format("header+{}.blendspaces", blendspaces.offset), {}, failure)) {
                 return false;
             }
             break;
+        }
         case 100:
             if (!reader.animset(header, root, failure)) {
                 return false;
             }
             break;
         case 116: {
+            const auto &entries = *memory.root_layout(kind).structured->child("entries");
             std::uint32_t count, flags;
-            if (!u32(root, 40, count, failure) || !u32(root, 76, flags, failure)) {
+            if (!u32(root, entries.count_offset, count, failure) ||
+                !u32(root, entries.selector_offset, flags, failure)) {
                 return false;
             }
+            const auto &slot = *entries.array_element(flags)->child("asset");
             std::optional<std::size_t> rows;
-            if (!memory.resolve(header + 32, std::size_t(count) * 24, rows, failure)) {
+            if (!memory.resolve(header + entries.offset, std::size_t(count) * entries.stride, rows, failure)) {
                 return false;
             }
             if (rows) {
+                const auto condition = std::format("header+{}=0x{:08x};bit{}={}",
+                    entries.selector_offset,
+                    flags,
+                    std::countr_zero(entries.selector_mask),
+                    (flags & entries.selector_mask) != 0);
                 for (std::size_t index = 0; index < count; ++index) {
+                    const auto at = *rows + index * entries.stride;
                     ByteSpan row;
-                    if (!memory.bytes(*rows + index * 24, 24, row, failure) ||
-                        !reader.add(*rows + index * 24,
-                            flags & 2 ? 116 : 7,
-                            std::format("header+32.entries[{}]", index),
+                    if (!memory.bytes(at, entries.stride, row, failure) ||
+                        !reader.add(at + slot.offset,
+                            slot.kind,
+                            std::format("header+{}.entries[{}]", entries.offset, index),
                             row,
-                            std::format("header+76=0x{:08x};bit1={}", flags, (flags & 2) != 0),
+                            condition,
                             failure)) {
                         return false;
                     }

@@ -45,7 +45,12 @@ namespace qcodex::asset_readers::ff25::weapons {
     };
     std::uint64_t projection_cost(const WeaponRecord &);
     void index_snapshot(const ff::PackageGraph &, SnapshotIndex &);
-    bool name_key(ff::ByteSpan header, std::uint64_t &operation_output, diagnostics::Failure &operation_failure);
+    /// @brief 从已绑定的武器根读取显示名称键，并返回原始内名槽的字节偏移。
+    bool name_key(const ff::PackageGraph &,
+        ff::zone::View header,
+        std::uint64_t &operation_output,
+        std::size_t &internal_name_slot,
+        diagnostics::Failure &operation_failure);
     bool snapshot(const ff::PackageGraph &,
         const catalog::CatalogEntry &,
         const ModelNames &,

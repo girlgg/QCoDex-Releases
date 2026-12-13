@@ -1,0 +1,174 @@
+# Native PhysicsAsset and effect record serialization.
+schema_version = 1
+sound_target = 0
+visual_target = 1
+effect_target = 58
+
+[struct.PhysicsAsset]
+size = 120
+child_stream = 15
+read_order = ["payload", "array_10", "array_18", "array_20", "sfx_a", "vfx_a", "sfx_b", "vfx_b", "records", "private_28"]
+[struct.PhysicsAsset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+payload = { at = 8, width = 8, encoding = "bytes token", hexadecimal = true, count = "payload_bytes", element = "PayloadByte", alignment = 1 }
+payload_bytes = { at = 48, width = 4, encoding = "u32 LE" }
+count_34 = { at = 52, width = 4, encoding = "i32 LE" }
+count_38 = { at = 56, width = 4, encoding = "i32 LE" }
+array_10 = { at = 16, width = 8, encoding = "array token", hexadecimal = true, count = "count_38", element = "KeyWord", alignment = 1 }
+array_18 = { at = 24, width = 8, encoding = "bytes token", hexadecimal = true, count = "count_34", element = "PayloadByte", alignment = 1 }
+array_20 = { at = 32, width = 8, encoding = "array token", hexadecimal = true, count = "count_34", element = "MaskWord", alignment = 1 }
+private_28 = { at = 40, width = 8, encoding = "record token", hexadecimal = true, element = "PrivateRecord", alignment = 1 }
+sfx_a_count = { at = 104, width = 1, encoding = "i8" }
+sfx_a = { at = 64, width = 8, encoding = "physicssfxeventasset[] token", hexadecimal = true, count = "sfx_a_count", element = "AssetSlot", alignment = 1 }
+vfx_a_count = { at = 105, width = 1, encoding = "i8" }
+vfx_a = { at = 72, width = 8, encoding = "physicsvfxeventasset[] token", hexadecimal = true, count = "vfx_a_count", element = "AssetSlot", alignment = 1 }
+sfx_b_count = { at = 106, width = 1, encoding = "i8" }
+sfx_b = { at = 80, width = 8, encoding = "physicssfxeventasset[] token", hexadecimal = true, count = "sfx_b_count", element = "AssetSlot", alignment = 1 }
+vfx_b_count = { at = 107, width = 1, encoding = "i8" }
+vfx_b = { at = 88, width = 8, encoding = "physicsvfxeventasset[] token", hexadecimal = true, count = "vfx_b_count", element = "AssetSlot", alignment = 1 }
+record_count = { at = 108, width = 4, encoding = "i32 LE" }
+records = { at = 96, width = 8, encoding = "32 B record[] token", hexadecimal = true, count = "record_count", element = "EffectRecord", alignment = 1 }
+category_74 = { at = 116, width = 1, encoding = "u8" }
+
+[struct.EffectRecord]
+size = 32
+read_order = ["effects", "effect_10", "effect_18"]
+[struct.EffectRecord.fields]
+count = { at = 0, width = 4, encoding = "i32 LE" }
+effects = { at = 8, width = 8, encoding = "effect[] token", hexadecimal = true, count = "count", element = "AssetSlot", alignment = 1 }
+effect_10 = { at = 16, width = 8, encoding = "effect token", hexadecimal = true }
+effect_18 = { at = 24, width = 8, encoding = "effect token", hexadecimal = true }
+
+[struct.AssetSlot]
+size = 8
+[struct.AssetSlot.fields]
+asset = { at = 0, width = 8, encoding = "asset token", hexadecimal = true }
+
+[struct.PayloadByte]
+size = 1
+[struct.PayloadByte.fields]
+value = { at = 0, width = 1, encoding = "u8" }
+
+[struct.KeyWord]
+size = 8
+[struct.KeyWord.fields]
+key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+
+[struct.MaskWord]
+size = 4
+[struct.MaskWord.fields]
+mask = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.PrivateRecord]
+size = 48
+read_order = ["array_10", "array_18", "array_20", "array_28"]
+[struct.PrivateRecord.fields]
+count_00 = { at = 0, width = 4, encoding = "u32 LE" }
+count_04 = { at = 4, width = 4, encoding = "u32 LE" }
+count_08 = { at = 8, width = 4, encoding = "u32 LE" }
+array_10 = { at = 16, width = 8, encoding = "array token", hexadecimal = true, count = "count_00", element = "PrivateVectors", alignment = 1 }
+array_18 = { at = 24, width = 8, encoding = "array token", hexadecimal = true, count = "count_00", element = "PrivateInfo", alignment = 1 }
+array_20 = { at = 32, width = 8, encoding = "array token", hexadecimal = true, count = "count_04", element = "PrivateIndex", alignment = 1 }
+array_28 = { at = 40, width = 8, encoding = "array token", hexadecimal = true, count = "count_08", element = "PrivateLink", alignment = 1 }
+
+[struct.PrivateVectors]
+size = 32
+[struct.PrivateVectors.fields]
+vector_00 = { at = 0, width = 16, encoding = "f32[4] LE" }
+vector_10 = { at = 16, width = 16, encoding = "f32[4] LE" }
+
+[struct.PrivateInfo]
+size = 12
+[struct.PrivateInfo.fields]
+value_00 = { at = 0, width = 4, encoding = "f32 LE" }
+packed_04 = { at = 4, width = 2, encoding = "u16 LE packed S1E5M10, bias 15, 0=zero", hexadecimal = true }
+value_06 = { at = 6, width = 1, encoding = "u8" }
+value_07 = { at = 7, width = 1, encoding = "u8" }
+mask_08 = { at = 8, width = 4, encoding = "u32 LE mask", hexadecimal = true }
+
+[struct.PrivateIndex]
+size = 4
+[struct.PrivateIndex.fields]
+index = { at = 0, width = 4, encoding = "u32 LE packed: index[0:22], count_a[23:24], count_b[25:26], unknown[27:31]", hexadecimal = true }
+
+[struct.PrivateLink]
+size = 12
+[struct.PrivateLink.fields]
+packed_00 = { at = 0, width = 2, encoding = "u16 LE packed S1E5M10, bias 15, 0=zero", hexadecimal = true }
+packed_02 = { at = 2, width = 2, encoding = "u16 LE packed S1E5M10, bias 15, 0=zero", hexadecimal = true }
+index_04 = { at = 4, width = 4, encoding = "u32 LE packed index: element[0:19], fallback_table[20:31]", hexadecimal = true }
+packed_08 = { at = 8, width = 2, encoding = "u16 LE packed S1E5M10, bias 15, 0=zero", hexadecimal = true }
+packed_0a = { at = 10, width = 2, encoding = "u16 LE packed S1E5M10, bias 15, 0=zero", hexadecimal = true }
+
+[model_collision]
+ragdoll_selector = 4
+physics_kind = 2
+ragdoll_kind = 134
+reference_10_kind = 4
+reference_18_kind = 115
+reference_20_kind = 135
+dependency_kind = 105
+record_alignment = 1
+dependency_alignment = 1
+tail_alignment = 1
+
+[struct.ModelCollision]
+size = 56
+read_order = ["source", "reference_10", "reference_18", "reference_20", "dependencies", "tail"]
+[struct.ModelCollision.fields]
+dependency_count = { at = 0, width = 1, encoding = "u8" }
+selector = { at = 1, width = 1, encoding = "u8" }
+source = { at = 8, width = 8, encoding = "asset token", hexadecimal = true }
+reference_10 = { at = 16, width = 8, encoding = "asset token", hexadecimal = true }
+reference_18 = { at = 24, width = 8, encoding = "asset token", hexadecimal = true }
+reference_20 = { at = 32, width = 8, encoding = "asset token", hexadecimal = true }
+dependencies = { at = 40, width = 8, encoding = "array token", hexadecimal = true, count = "dependency_count" }
+tail = { at = 48, width = 8, encoding = "array token", hexadecimal = true }
+
+[struct.ModelCollisionDependency]
+size = 8
+[struct.ModelCollisionDependency.fields]
+asset = { at = 0, width = 8, encoding = "asset token", hexadecimal = true }
+
+[struct.ModelCollisionTail]
+size = 168
+[struct.ModelCollisionTail.fields]
+
+[ragdoll]
+bone_stride = 8
+descriptor_stride = 8
+# The model collision consumer recognizes a 360-byte bound view for the compact relation.
+compact_bound_size = 360
+
+[struct.RagdollDescriptor]
+size = 32
+read_order = ["row_a", "row_b"]
+[struct.RagdollDescriptor.fields]
+count_a = { at = 0, width = 4, encoding = "u32 LE" }
+row_a = { at = 8, width = 8, encoding = "array token", hexadecimal = true, count = "count_a" }
+count_b = { at = 16, width = 4, encoding = "u32 LE" }
+row_b = { at = 24, width = 8, encoding = "array token", hexadecimal = true, count = "count_b" }
+
+[struct.RagdollAsset]
+size = 320
+child_stream = 15
+read_order = ["descriptor", "collision_a", "collision_b", "bone_data"]
+[struct.RagdollAsset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+descriptor = { at = 240, record = "RagdollDescriptor", encoding = "record" }
+collision_a = { at = 272, width = 8, encoding = "asset token", hexadecimal = true }
+collision_b = { at = 280, width = 8, encoding = "asset token", hexadecimal = true }
+bone_count = { at = 288, width = 1, encoding = "u8" }
+bone_data = { at = 296, width = 8, encoding = "array token", hexadecimal = true, count = "bone_count" }
+
+[struct.RagdollExtended]
+size = 432
+child_stream = 15
+read_order = ["descriptor", "collision_a", "collision_b", "bone_data"]
+[struct.RagdollExtended.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+descriptor = { at = 312, record = "RagdollDescriptor", encoding = "record" }
+collision_a = { at = 344, width = 8, encoding = "asset token", hexadecimal = true }
+collision_b = { at = 352, width = 8, encoding = "asset token", hexadecimal = true }
+bone_count = { at = 360, width = 1, encoding = "u8" }
+bone_data = { at = 368, width = 8, encoding = "array token", hexadecimal = true, count = "bone_count" }

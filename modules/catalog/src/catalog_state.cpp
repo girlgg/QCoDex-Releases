@@ -319,6 +319,17 @@ namespace qcodex::catalog::detail {
         }
         result.state = verified ? (ref.native_key ? "identified" : "unresolved") : "identity_pending";
         result.name = ref.native_key.value_or(result.type_name + " #" + std::to_string(ref.ordinal));
+        const source::SourceContext *member = nullptr;
+        asset::SourceAdapterDescription description;
+        diagnostics::Failure member_failure;
+        if (!sources.context(context, ref, member, member_failure)) {
+            member = nullptr;
+        } else if (!sources.descriptor(*member, description, operation_failure)) {
+            return false;
+        }
+        const bool persistent_names = member && detail::persist_display_names(context) &&
+            stored.display_reader_revision ==
+                detail::display_reader_revision(context, description.display_name_reader_revision);
         std::set<std::string> distinct;
         std::string prepared_internal;
         asset::DisplayNames localized;
@@ -335,17 +346,17 @@ namespace qcodex::catalog::detail {
                     "",
                     ref.source_revision});
                 distinct.insert(name.name);
-            } else if (context.text_encoding.empty() && name.language == "x-qcodex-internal") {
+            } else if (name.language == "x-qcodex-internal") {
                 prepared_internal = name.name;
-            } else if (context.text_encoding.empty() && name.language == "und") {
+            } else if (persistent_names && name.language == "und") {
                 localized.unbound.push_back({name.name, "", ref.source_revision, ref.source_path, ref.ordinal});
-            } else if (context.text_encoding.empty() && name.language == "zh-CN") {
+            } else if (persistent_names && name.language == "zh-CN") {
                 localized.chinese = asset::DisplayNameText{name.name, "", "", {}, 0};
-            } else if (context.text_encoding.empty() && name.language == "en-US") {
+            } else if (persistent_names && name.language == "en-US") {
                 localized.english = asset::DisplayNameText{name.name, "", "", {}, 0};
             }
         }
-        if (context.text_encoding.empty() && !stored.display_details.empty()) {
+        if (persistent_names && !stored.display_details.empty()) {
             localized.chinese.reset();
             localized.english.reset();
             localized.unbound.clear();
@@ -393,20 +404,12 @@ namespace qcodex::catalog::detail {
             result.display_names = localized;
             result.name = localized.internal_name.empty() ? result.name : localized.internal_name;
         }
-        const source::SourceContext *member_result_value;
-        if (diagnostics::Failure member_result_failure;
-            !sources.context(context, ref, member_result_value, member_result_failure)) {
+        if (!member) {
             result.state = "source_unavailable";
             result.text_available = false;
             operation_output = std::move(result);
             return true;
         }
-        const auto *member = member_result_value;
-        asset::SourceAdapterDescription description_input_value;
-        if (!sources.descriptor(*member, description_input_value, operation_failure)) {
-            return false;
-        }
-        auto description = std::move(description_input_value);
         if (description.reader_revision != ref.reader_revision) {
             result.state = "source_changed";
             result.text_available = false;

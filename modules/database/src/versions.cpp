@@ -233,7 +233,7 @@ INSERT INTO unit_type_counts
 SELECT u.id,a.type_id,count(*) FROM temp.index_publication_files f
 CROSS JOIN index_units u ON u.file_id=f.id
 CROSS JOIN assets a ON a.unit_id=u.id GROUP BY u.id,a.type_id;
-INSERT INTO source_summaries
+INSERT INTO source_summaries(file_id,assets,objects,named)
 SELECT f.id,
     (SELECT coalesce(sum(c.assets),0) FROM index_units u
         JOIN unit_type_counts c ON c.unit_id=u.id WHERE u.file_id=f.id),
@@ -251,7 +251,10 @@ WHERE versions.id=changes.version_id;
 )sql",
                 failure);
         }
-        bool summarize_names(Connection &db, std::span<const Id> files, diagnostics::Failure &failure) {
+        bool summarize_names(Connection &db,
+            std::span<const Id> files,
+            diagnostics::Failure &failure,
+            const NameWriteObserver &observe) {
             QCODEX_MEASURE_SCOPE(Database::SummarizeNames);
             if (files.empty()) {
                 return true;
@@ -265,7 +268,11 @@ WHERE versions.id=changes.version_id;
                 return false;
             }
             std::set<Id> versions;
+            std::size_t summarized = 0;
             for (const auto file : files) {
+                if (observe && summarized % 8 == 0) {
+                    observe(NameWriteStep::summarize, summarized, files.size());
+                }
                 if (!update.bind(1, file, failure) || update.step(failure) == sqlite::Step::failed ||
                     !update.reset(failure) || !version.bind(1, file, failure)) {
                     return false;
@@ -280,6 +287,7 @@ WHERE versions.id=changes.version_id;
                 if (!version.reset(failure)) {
                     return false;
                 }
+                ++summarized;
             }
             for (const auto id : versions) {
                 if (!revision.bind(1, id, failure) || revision.step(failure) == sqlite::Step::failed ||
@@ -1094,9 +1102,14 @@ ORDER BY f.relative_path
         output.impl = std::move(writer);
         return true;
     }
-    bool FileIndexPublication::finish_indexes(diagnostics::Failure &failure, std::stop_token stop) {
+    bool FileIndexPublication::finish_indexes(
+        diagnostics::Failure &failure, std::stop_token stop, const IndexObserver &observe) {
         if (!impl || !impl->indexes_pending) {
             return true;
+        }
+        QCODEX_MEASURE_SCOPE(Database::FinishIndexes);
+        if (observe) {
+            observe(IndexStep::waiting);
         }
         auto &db = *impl->connection;
         db.set_stop_token(stop);
@@ -1112,8 +1125,15 @@ ORDER BY f.relative_path
             return false;
         }
         storage::Transaction transaction;
-        if (!transaction.begin(db, true, failure) || !storage::ensure_asset_indexes(db, failure) ||
-            !storage::rebuild_asset_search(db, failure) || !transaction.commit(failure)) {
+        if (!transaction.begin(db, true, failure) || !storage::ensure_asset_indexes(db, failure, observe) ||
+            !storage::rebuild_asset_search(db, failure, observe)) {
+            return false;
+        }
+        if (observe) {
+            observe(IndexStep::commit);
+        }
+        QCODEX_MEASURE_SCOPE(Database::CommitIndexes);
+        if (!transaction.commit(failure)) {
             return false;
         }
         impl->indexes_pending = false;
@@ -1231,6 +1251,7 @@ ORDER BY f.relative_path
         }
         affected.clear();
         affected.resize(files.size());
+        std::vector<Id> indexed_files(files.size());
         bool changed = false;
         for (std::size_t n = 0; n < files.size(); ++n) {
             auto &stage = *files[n]->assets.impl;
@@ -1259,6 +1280,7 @@ ORDER BY f.relative_path
             if (!publish_one(*files[n], published_file, affected[n], failure, stop)) {
                 return false;
             }
+            indexed_files[n] = published_file ? published_file : files[n]->expected->id;
             if (published_file) {
                 if (!record.bind(1, published_file, failure) || record.step(failure) == sqlite::Step::failed ||
                     !record.reset(failure)) {
@@ -1279,6 +1301,29 @@ ORDER BY f.relative_path
             (!storage::extend_dictionary_variants(db, impl->lease.state->dictionary_rules, failure, stop) ||
                 !storage::summarize_index_batch(db, failure))) {
             return false;
+        }
+        storage::Query layout;
+        if (!layout.prepare(db,
+                "UPDATE source_summaries SET layout_revision=?2 WHERE file_id=?1 AND layout_revision<>?2",
+                failure)) {
+            return false;
+        }
+        for (std::size_t n = 0; n < files.size(); ++n) {
+            if (!layout.bind(1, indexed_files[n], failure) || !layout.bind(2, files[n]->layout_revision, failure) ||
+                layout.step(failure) == sqlite::Step::failed) {
+                return false;
+            }
+            const bool layout_changed = sqlite3_changes64(db.handle()) != 0;
+            if (!layout.reset(failure)) {
+                return false;
+            }
+            if (layout_changed && !files[n]->changed) {
+                if (!storage::invalidate(db, std::span(&indexed_files[n], 1), failure, &affected[n])) {
+                    return false;
+                }
+                files[n]->changed = true;
+                changed = true;
+            }
         }
         {
             QCODEX_MEASURE_SCOPE(Database::CommitIndexBatch);

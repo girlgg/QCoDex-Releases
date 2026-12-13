@@ -1,0 +1,143 @@
+# SoundBank、SoundBankTransient 及两者共用的别名和修饰器。
+schema_version = 1
+
+[struct.SoundBankModifierAsset]
+size = 8
+read_order = ["asset_00"]
+[struct.SoundBankModifierAsset.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 156, rva = 0x1ec64e0 }
+
+[struct.SoundBankModifierGroup]
+size = 16
+read_order = ["modifiers"]
+[struct.SoundBankModifierGroup.fields]
+count_08 = { at = 0x8, width = 1, encoding = "u8 LE" }
+modifiers = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebb180, alignment = 1, gated = true, count = "count_08", count_width = 1, element = "SoundBankModifierAsset", eager_count = true, extent_before_reference = true }
+
+[struct.SoundBankPropertyReferences]
+size = 40
+read_order = ["asset_00", "asset_08", "asset_10", "asset_18", "asset_20"]
+[struct.SoundBankPropertyReferences.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 202, rva = 0x1eba3d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 207, rva = 0x1eba630 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 236, rva = 0x1eba900 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 233, rva = 0x1ebabe0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 328, rva = 0x1ebaeb0 }
+
+[struct.SoundBankEnvelopeProperties]
+size = 24
+read_order = ["asset_00", "modifier"]
+[struct.SoundBankEnvelopeProperties.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 419, rva = 0x1d70260 }
+modifier = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", element = "SoundBankModifierGroup", fixed_count = 1, alignment = 1, gated = true, rva = 0x1eba280, extent_before_reference = true }
+
+[struct.SoundBankCompactPropertyTail]
+size = 24
+wire_choice = { wire = "soundbank_envelope_properties", record = "SoundBankEnvelopeProperties", rva = 0x1d6f2a0, name_pool_evidence = { earlier_slot = "envelope_candidate", fallback_slot = "modifier", candidate_slot = "expanded_modifier_candidate", pool_record = "SoundBankModifierGroup", fallback_rva = 0x1eba280 } }
+read_order = ["modifier"]
+[struct.SoundBankCompactPropertyTail.fields]
+envelope_candidate = { at = 0x0, width = 8, encoding = "u64 LE" }
+modifier = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "SoundBankModifierGroup", fixed_count = 1, alignment = 1, gated = true, rva = 0x1eba280, extent_before_reference = true }
+expanded_modifier_candidate = { at = 0x10, width = 8, encoding = "u64 LE" }
+
+[struct.SoundBankProperties]
+size = 288
+read_order = ["references", "modifier"]
+[struct.SoundBankProperties.fields]
+references = { at = 0x0, encoding = "embedded record", action = "embedded", record = "SoundBankPropertyReferences", rva = 0x1eba280 }
+modifier = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", element = "SoundBankModifierGroup", fixed_count = 1, alignment = 1, gated = true, rva = 0x1eba280, extent_before_reference = true }
+
+[struct.SoundBankPropertiesCompact]
+size = 280
+read_order = ["references", "asset_28", "tail"]
+[struct.SoundBankPropertiesCompact.fields]
+references = { at = 0x0, encoding = "embedded record", action = "embedded", record = "SoundBankPropertyReferences", rva = 0x1eba280 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 398, rva = 0x1f2eb00 }
+tail = { at = 0x30, encoding = "embedded record", action = "embedded", record = "SoundBankCompactPropertyTail", rva = 0x1d6f2a0 }
+
+[struct.SoundBankAliasVariant]
+size = 48
+read_order = ["properties", "extra", "sample"]
+[struct.SoundBankAliasVariant.fields]
+properties = { at = 8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f2f8f0, element = "SoundBankProperties", fixed_count = 1, alignment = 1, gated = true, deferred_count = true, wire_element = { wire = "soundbank_properties", record = "SoundBankPropertiesCompact" } }
+extra = { at = 16, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebbba0, fixed_count = 1, stride = 32, extent_before_reference = true, alignment = 1, gated = true }
+sample = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 186, rva = 0x1ebbd40 }
+
+[struct.SoundBankAlias]
+size = 72
+read_order = ["variants", "extra"]
+[struct.SoundBankAlias.fields]
+key = { at = 0x18, width = 8, encoding = "u64 LE" }
+count_34 = { at = 0x34, width = 2, encoding = "u16 LE" }
+variants = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dffaa0, alignment = 1, gated = false, count = "count_34", count_width = 2, element = "SoundBankAliasVariant", eager_count = true, extent_before_reference = true }
+count_41 = { at = 0x41, width = 1, encoding = "u8 LE" }
+extra = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dffaa0, alignment = 1, gated = false, count = "count_41", count_width = 1, stride = 12, eager_count = true, extent_before_reference = true }
+
+[root."26"]
+record = "SoundBank"
+alternatives = [{ wire = "soundbank_root72", record = "SoundBankExpanded" }]
+
+[struct.SoundBank]
+size = 64
+child_stream = 15
+read_order = ["aliases", "lookup"]
+[struct.SoundBank.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+aliases = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = false, count = "count_34", count_width = 4, element = "SoundBankAlias", extent_before_reference = true }
+lookup = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = true, count = "count_34", count_width = 4, stride = 4, extent_before_reference = true }
+
+[root."27"]
+record = "SoundBankTransient"
+alternatives = [{ wire = "soundbank_root72", record = "SoundBankTransientExpanded" }]
+
+[struct.SoundBankTransient]
+size = 64
+child_stream = 15
+read_order = ["aliases", "lookup"]
+[struct.SoundBankTransient.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+aliases = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = false, count = "count_34", count_width = 4, element = "SoundBankAlias", eager_count = true, extent_before_reference = true }
+lookup = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = true, count = "count_34", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+
+[struct.SoundBankExpanded]
+size = 72
+child_stream = 15
+read_order = ["aliases", "lookup"]
+[struct.SoundBankExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+aliases = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "SoundBankAlias", extent_before_reference = true }
+lookup = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4, extent_before_reference = true }
+
+[struct.SoundBankTransientExpanded]
+size = 72
+child_stream = 15
+read_order = ["aliases", "lookup"]
+[struct.SoundBankTransientExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+aliases = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "SoundBankAlias", eager_count = true, extent_before_reference = true }
+lookup = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebd610, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+
+[root."419"]
+record = "SoundHdrEnvelope"
+alternatives = [{ wire = "sound_hdr_envelope_root32", record = "SoundHdrEnvelopeExpanded" }]
+
+[struct.SoundHdrEnvelope]
+size = 16
+child_stream = 15
+read_order = []
+[struct.SoundHdrEnvelope.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[struct.SoundHdrEnvelopeExpanded]
+size = 32
+child_stream = 15
+read_order = ["rows_08", "rows_10"]
+[struct.SoundHdrEnvelopeExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d7a03c, alignment = 1, gated = false, count = "count_18", count_width = 2, stride = 2 }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d7a0a0, alignment = 1, gated = false, count = "count_18", count_width = 2, stride = 1 }

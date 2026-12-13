@@ -1,36 +1,49 @@
 #include "world_height.hpp"
+#include "model_record.hpp"
 #include <qcodex/asset/scene.hpp>
 #include <map>
 
 namespace qcodex::asset_readers::ff25::native {
     namespace ff = fastfile;
 
-    bool read_world_height_page_layout(ff::ByteSpan metadata,
+    bool read_world_height_page_layout(const FeatureLayouts &layouts,
+        ff::ByteSpan metadata,
         std::uint32_t resource_flags,
         WorldHeightPageLayout &output,
         diagnostics::Failure &failure) {
-        if (metadata.size() != 16) {
+        const auto &description = layouts.records.at("VhmHeightTextureMetadata");
+        const auto &wire = description.wire;
+        const auto &values = description.constants;
+        if (metadata.size() != wire.size) {
             failure = {"invalid_content", "FF25 VHM height texture metadata has invalid extent"};
             return false;
         }
-        const auto width = ff::zone::decode<std::uint16_t>(metadata.subspan(4, 2));
-        const auto height = ff::zone::decode<std::uint16_t>(metadata.subspan(6, 2));
-        const auto tail = ff::zone::decode<std::uint32_t>(metadata.subspan(12, 4));
-        const bool coarse = resource_flags == 0x289 && (width == 513 || width == 1025);
-        const bool fine = resource_flags == 0x389 && width == 260;
-        if (width != height || (!coarse && !fine) || metadata[8] != 1 || metadata[9] != 0 || metadata[10] != 1 ||
-            metadata[11] != 12 || tail) {
+        const auto width = ff::zone::decode<std::uint16_t>(metadata.subspan(wire.at("width"), 2));
+        const auto height = ff::zone::decode<std::uint16_t>(metadata.subspan(wire.at("height"), 2));
+        const auto tail = ff::zone::decode<std::uint32_t>(metadata.subspan(wire.at("reserved"), 4));
+        const bool coarse = resource_flags == values.at("coarse_flags") &&
+            (width == values.at("coarse_width_a") || width == values.at("coarse_width_b"));
+        const bool fine = resource_flags == values.at("fine_flags") && width == values.at("fine_width");
+        const auto matches_byte = [&](const char *name) {
+            return metadata[wire.at(name)] == values.at(name);
+        };
+        if (width != height || (!coarse && !fine) || !matches_byte("field_08") || !matches_byte("field_09") ||
+            !matches_byte("field_0a") || !matches_byte("field_0b") || tail != values.at("reserved")) {
             failure = {"semantic_unknown", "FF25 VHM height texture format or upload layout is unverified"};
             return false;
         }
-        const std::uint32_t texel_row_bytes = std::uint32_t{width} * 2;
-        const auto row_bytes = fine ? (texel_row_bytes + 255) & ~255u : texel_row_bytes;
-        const auto upload_bytes = coarse ? (row_bytes * height + 15) & ~15u : row_bytes * height;
-        if (ff::zone::decode<std::uint32_t>(metadata.first(4)) != upload_bytes) {
+        const auto align = [](std::uint64_t size, std::uint64_t alignment) {
+            return (size + alignment - 1) & ~(alignment - 1);
+        };
+        const std::uint64_t texel_row_bytes = std::uint64_t{width} * 2;
+        const auto row_bytes = fine ? align(texel_row_bytes, values.at("fine_pitch_alignment")) : texel_row_bytes;
+        const auto upload_bytes =
+            coarse ? align(row_bytes * height, values.at("coarse_upload_alignment")) : row_bytes * height;
+        if (ff::zone::decode<std::uint32_t>(metadata.subspan(wire.at("upload_size"), 4)) != upload_bytes) {
             failure = {"invalid_content", "FF25 VHM height upload footprint differs from its metadata"};
             return false;
         }
-        output = {width, height, row_bytes, upload_bytes};
+        output = {width, height, static_cast<std::uint32_t>(row_bytes), static_cast<std::uint32_t>(upload_bytes)};
         return true;
     }
 
@@ -66,34 +79,48 @@ namespace qcodex::asset_readers::ff25::native {
             const StreamReader &read_stream,
             asset::SceneTerrainHeightPage &page,
             diagnostics::Failure &failure) {
+            const auto *layouts = graph.model_layouts(view, failure);
+            if (!layouts) {
+                return false;
+            }
+            if (!layouts->feature_failure.code.empty()) {
+                failure = layouts->feature_failure;
+                return false;
+            }
+            const auto &buffer = layouts->features.buffer;
+            const auto &wire = buffer.wire;
             ff::ByteSpan header;
             if (!graph.bytes(view, header, failure)) {
                 return false;
             }
-            if (header.size() != 40) {
+            if (header.size() != wire.size) {
                 failure = {"invalid_content", "FF25 VHM resource header has invalid extent"};
                 return false;
             }
-            const auto storage = ff::zone::decode<std::uint64_t>(header.first(8));
-            const auto flags = ff::zone::decode<std::uint32_t>(header.subspan(32, 4));
+            const auto active = ff::zone::decode<std::int32_t>(header.subspan(wire.at("active"), 4));
+            const auto flags = ff::zone::decode<std::uint32_t>(header.subspan(wire.at("flags"), 4));
             ff::zone::View field;
             ff::ByteSpan metadata, encoded;
             WorldHeightPageLayout layout;
-            if (!height_field(graph, view, 8, (flags >> 5) & 0xfffffff0u, field, metadata, failure) ||
-                !read_world_height_page_layout(metadata, flags, layout, failure)) {
+            if (!height_field(
+                    graph, view, wire.at("inline_bytes"), buffer.inline_extent(flags), field, metadata, failure) ||
+                !read_world_height_page_layout(layouts->features, metadata, flags, layout, failure)) {
                 return false;
             }
 
             StreamData streamed;
-            if ((storage >> 63) != 0) {
-                if (static_cast<std::uint32_t>(storage) != layout.upload_bytes) {
+            if (active < buffer.byte_source_below) {
+                if (ff::zone::decode<std::uint32_t>(header.subspan(wire.at("serialized_size"), 4)) !=
+                    layout.upload_bytes) {
                     failure = {"invalid_content", "FF25 VHM resident page differs from its declared upload size"};
                     return false;
                 }
-                if (!height_field(graph, view, 16, layout.upload_bytes, field, encoded, failure)) {
+                if (!height_field(
+                        graph, view, wire.at("external_bytes"), layout.upload_bytes, field, encoded, failure)) {
                     return false;
                 }
             } else {
+                const auto storage = ff::zone::decode<std::uint64_t>(header.subspan(wire.at("stream_key"), 8));
                 page.stream_key = storage;
                 if (!read_stream || !storage) {
                     failure = {"missing_stream", "FF25 VHM declares a nonresident height page without local bytes"};
@@ -132,7 +159,12 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.bytes(view, root, failure)) {
             return false;
         }
-        if (root.size() != 80 && root.size() != 64) {
+        const auto *source_layout = graph.model_layouts(view, failure);
+        if (!source_layout) {
+            return false;
+        }
+        const auto *layout = source_layout->features.root_for_extent(118, view.size);
+        if (!layout) {
             failure = {"unsupported_layout", "FF25 VHM root differs from its verified layouts"};
             return false;
         }
@@ -141,17 +173,25 @@ namespace qcodex::asset_readers::ff25::native {
         result.source = source;
         // SP 087ADEEB / MP 0855B81B 用中心和半长计算原始 XY 高度查询范围。
         // SP 087AE2F7 / MP 0855BC27 读取根中同一高度变换的量程与偏置。
+        constexpr std::string_view midpoint[] = {"midpoint_x", "midpoint_y", "midpoint_z"};
+        constexpr std::string_view half_size[] = {"half_size_x", "half_size_y", "half_size_z"};
         for (std::size_t axis = 0; axis < 3; ++axis) {
-            result.bounds_midpoint[axis] = ff::zone::decode<float>(root.subspan(0x08 + axis * 4, 4));
-            result.bounds_half_size[axis] = ff::zone::decode<float>(root.subspan(0x14 + axis * 4, 4));
+            result.bounds_midpoint[axis] = ff::zone::decode<float>(root.subspan(layout->wire.at(midpoint[axis]), 4));
+            result.bounds_half_size[axis] = ff::zone::decode<float>(root.subspan(layout->wire.at(half_size[axis]), 4));
         }
-        result.height_bias = ff::zone::decode<float>(root.subspan(0x2c, 4));
-        result.height_scale = ff::zone::decode<float>(root.subspan(0x30, 4));
-        const auto bank_count = ff::zone::decode<std::uint32_t>(root.subspan(0x34, 4));
-        const std::size_t bank_bytes = root.size() == 80 ? 80 : 56;
+        result.height_bias = ff::zone::decode<float>(root.subspan(layout->wire.at("height_bias"), 4));
+        result.height_scale = ff::zone::decode<float>(root.subspan(layout->wire.at("height_scale"), 4));
+        const auto &banks_field = *layout->child("banks");
+        const auto &bank_layout = *banks_field.element;
+        const auto &node_table = *bank_layout.child("nodes");
+        const auto page_slot = node_table.element->child("page")->offset;
+        const auto bank_count =
+            ff::zone::decode<std::uint32_t>(root.subspan(banks_field.count_offset, banks_field.count_width));
+        const auto bank_bytes = banks_field.stride;
         ff::zone::View table;
         ff::ByteSpan banks;
-        if (!height_field(graph, view, 0x38, std::size_t{bank_count} * bank_bytes, table, banks, failure)) {
+        if (!height_field(
+                graph, view, banks_field.offset, std::size_t{bank_count} * bank_bytes, table, banks, failure)) {
             return false;
         }
 
@@ -164,22 +204,30 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto row = banks.subspan(bank * bank_bytes, bank_bytes);
             auto &prepared = result.banks.emplace_back();
-            prepared.selector = row[0];
-            prepared.levels = row[5];
-            if (row[4] != 2 || prepared.levels == 0 || prepared.levels > 8) {
+            prepared.selector = row[bank_layout.wire.at("selector")];
+            prepared.levels = row[bank_layout.wire.at("levels")];
+            if (row[bank_layout.wire.at("mode")] != bank_layout.constants.at("height_mode") || prepared.levels == 0 ||
+                prepared.levels > bank_layout.constants.at("maximum_levels")) {
                 failure = {"unsupported_layout", "FF25 VHM bank uses an unverified height page layout"};
                 return false;
             }
-            prepared.extent = {ff::zone::decode<float>(row.subspan(8, 4)),
-                ff::zone::decode<float>(row.subspan(12, 4))};
-            const auto node_count = ff::zone::decode<std::uint32_t>(row.subspan(0x10, 4));
+            prepared.extent = {ff::zone::decode<float>(row.subspan(bank_layout.wire.at("extent_x"), 4)),
+                ff::zone::decode<float>(row.subspan(bank_layout.wire.at("extent_y"), 4))};
+            const auto node_count =
+                ff::zone::decode<std::uint32_t>(row.subspan(node_table.count_offset, node_table.count_width));
             if (node_count != ((1u << (prepared.levels * 2)) - 1) / 3) {
                 failure = {"invalid_content", "FF25 VHM node count differs from its declared quadtree depth"};
                 return false;
             }
             ff::zone::View nodes;
             ff::ByteSpan node_slots;
-            if (!height_field(graph, bank_view, 0x18, std::size_t{node_count} * 8, nodes, node_slots, failure)) {
+            if (!height_field(graph,
+                    bank_view,
+                    node_table.offset,
+                    std::size_t{node_count} * node_table.stride,
+                    nodes,
+                    node_slots,
+                    failure)) {
                 return false;
             }
 
@@ -190,7 +238,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 std::optional<ff::zone::View> occurrence;
-                if (!graph.resolve(nodes, node * 8, occurrence, failure)) {
+                if (!graph.resolve(nodes, node * node_table.stride + page_slot, occurrence, failure)) {
                     return false;
                 }
                 if (!occurrence) {

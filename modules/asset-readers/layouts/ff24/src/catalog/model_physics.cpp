@@ -1,6 +1,8 @@
 #include "model_physics.hpp"
 #include "../native/physics_asset.hpp"
 #include "../native/physics_library.hpp"
+#include "../native/model_record.hpp"
+#include <qcodex/asset_readers/iw_fastfile/physics_asset_layout.hpp>
 
 namespace qcodex::asset_readers::ff24::catalog_detail {
     bool model_physics(const ResolvedRecord &model,
@@ -11,23 +13,27 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &failure,
         std::stop_token stop) {
         const auto &memory = model.source->records;
+        const auto &collision = memory.physics_asset_layouts().model_collision;
         std::optional<std::size_t> relation;
-        if (!memory.resolve(model.header + 120, 56, relation, failure)) {
+        if (!memory.resolve(
+                model.header + memory.model_layouts().model.at("physics"), collision.record.size, relation, failure)) {
             return false;
         }
         if (!relation) {
             return true;
         }
         native::ByteSpan descriptor;
-        if (!memory.bytes(*relation, 56, descriptor, failure)) {
+        if (!memory.bytes(*relation, collision.record.size, descriptor, failure)) {
             return false;
         }
-        if (descriptor[1] == 4) {
+        if (descriptor[collision.record.at("selector")] == collision.ragdoll_selector) {
             failure = {"unsupported_content", "FF24 ragdoll collision relation is unverified"};
             return false;
         }
         std::optional<std::size_t> target;
-        if (!memory.resolve_asset(*relation + 8, 3, 136, target, failure)) {
+        const auto &layout = memory.physics_asset_layouts().root;
+        if (!memory.resolve_asset(
+                *relation + collision.record.at("source"), collision.physics_kind, layout.size, target, failure)) {
             return false;
         }
         if (!target) {
@@ -35,14 +41,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         native::ByteSpan root;
         std::uint64_t key;
-        if (!memory.bytes(*target, 136, root, failure) || !native::u64(root, 0, key, failure)) {
+        if (!memory.bytes(*target, layout.size, root, failure) ||
+            !native::u64(root, layout.at("registered_asset_key"), key, failure)) {
             return false;
         }
 
         ResolvedRecord physics_record{model.source, *target};
         asset::ModelPhysics physics;
         if (key >> 63) {
-            if (!dependencies.resolve(3, key, physics_record, failure)) {
+            if (!dependencies.resolve(collision.physics_kind, key, physics_record, failure)) {
                 return false;
             }
             const auto &definitions = dependencies.definitions();
@@ -64,7 +71,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         } else {
             ReferenceCandidates index(*model.source, ref, references, stop);
             std::vector<const catalog::CatalogEntry *> matches;
-            if (!index.find(3, key, target, matches, failure)) {
+            if (!index.find(collision.physics_kind, key, target, matches, failure)) {
                 return false;
             }
             if (matches.size() != 1) {
@@ -75,13 +82,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         const auto &physics_memory = physics_record.source->records;
+        const auto &physics_layout = physics_memory.physics_asset_layouts();
+        const auto &payload_layout = physics_layout.array("payload");
         const auto header = physics_record.header;
         std::uint32_t size;
-        if (!physics_memory.bytes(header, 136, root, failure) || !native::u32(root, 16, size, failure)) {
+        if (!physics_memory.bytes(header, physics_layout.root.size, root, failure) ||
+            !native::u32(root, *payload_layout.count_at, size, failure)) {
             return false;
         }
         std::optional<std::size_t> payload;
-        if (!physics_memory.resolve(header + 8, size, payload, failure)) {
+        if (!physics_memory.resolve(header + payload_layout.slot, size, payload, failure)) {
             return false;
         }
         if (!size || !payload) {
@@ -103,7 +113,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return false;
         }
         auto source = std::move(physics.source);
-        if (!native::physics_asset::read(bytes, reflection.payload, reflection.source, physics, failure, stop)) {
+        if (!native::physics_asset::read(
+                physics_layout.legacy_payload, bytes, reflection.payload, reflection.source, physics, failure, stop)) {
             return false;
         }
         physics.source = std::move(source);

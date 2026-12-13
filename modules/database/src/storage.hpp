@@ -80,14 +80,21 @@ namespace qcodex::database {
                 return tx.commit(failure);
             }
         };
-        /// @brief 解析视图和按键查询共用人工选择/唯一候选规则；列名属于 dictionary_entries。
-        inline constexpr std::string_view resolved_name_expression =
-            "CASE WHEN MAX(selected)=1 THEN MAX(CASE WHEN selected=1 THEN name END) WHEN COUNT(*)=1 THEN MIN(name) ELSE NULL END";
+        /// @brief 按菜单顺序取首个原始候选。只有派生词条时要求候选唯一。
+        inline constexpr std::string_view effective_default_name_expression =
+            "COALESCE(MIN(CASE WHEN derived=0 THEN name END), CASE WHEN COUNT(*)=1 THEN MIN(name) END)";
+        /// @brief 查询与搜索均以手选名称优先，再使用默认名称。
+        inline std::string effective_name_expression() {
+            return "COALESCE(MAX(CASE WHEN selected=1 THEN name END)," +
+                std::string(effective_default_name_expression) + ")";
+        }
         bool initialize_schema(Connection &, diagnostics::Failure &);
         /** @brief 打开时核对独立搜索格式，必要时在写事务内重建；不修改资产及名称事实。 */
         bool initialize_asset_search(Connection &, diagnostics::Failure &);
+        /// @brief 创建名称反查索引，首次批量导入和搜索初始化共享定义。
+        bool create_dictionary_text_lookup(Connection &, diagnostics::Failure &);
         /** @brief 在调用方写事务内重建去重文本及 trigram 索引，全部成功才标记可用。 */
-        bool rebuild_asset_search(Connection &, diagnostics::Failure &);
+        bool rebuild_asset_search(Connection &, diagnostics::Failure &, const IndexObserver & = {});
         /** @brief 在一次词库写事务内暂停逐条引用维护，按文本合并候选和派生词的变化。 */
         bool begin_dictionary_search_delta(Connection &, diagnostics::Failure &);
         bool record_dictionary_search_variants(Connection &, Id, bool before, diagnostics::Failure &);
@@ -99,11 +106,12 @@ namespace qcodex::database {
         bool collect_search_candidates(
             Connection &, Id dictionary, std::string_view text, std::string_view table, diagnostics::Failure &);
         /** @brief 创建资产检索二级索引；空库构建结束及中断后重新打开时调用，不迁移业务数据。 */
-        bool ensure_asset_indexes(Connection &, diagnostics::Failure &);
+        bool ensure_asset_indexes(Connection &, diagnostics::Failure &, const IndexObserver & = {});
         bool asset_indexes_ready(Connection &, bool &, diagnostics::Failure &);
         /** @brief 在来源发布事务内建立有实际查询方的可重建摘要；不扫描其他来源。 */
         /** @brief 名称批次只重算涉及文件的非本地化名称数，并递增所属版本的名称修订。 */
-        bool summarize_names(Connection &, std::span<const Id> files, diagnostics::Failure &);
+        bool summarize_names(
+            Connection &, std::span<const Id> files, diagnostics::Failure &, const NameWriteObserver & = {});
         /** @brief 在当前目录写事务内为 temp.index_publication_files 中的文件补齐词库派生映射。 */
         bool extend_dictionary_variants(
             Connection &, std::span<const names::DictionaryFile>, diagnostics::Failure &, std::stop_token);

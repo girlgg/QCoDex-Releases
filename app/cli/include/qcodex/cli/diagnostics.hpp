@@ -26,14 +26,15 @@ namespace qcodex::cli {
         replay,
         measurement_start,
         measurement_stop,
-        measurement_report
+        measurement_report,
+        layout_package_check
     };
     /**
      * @brief 诊断命令参数，timeout_ms 为毫秒，event 为可选回放事件号。
      */
     struct DiagnosticArguments {
         DiagnosticOperation operation = DiagnosticOperation::renderdoc_status;
-        std::filesystem::path installation, capture, output, tools;
+        std::filesystem::path installation, capture, output, tools, layout_package;
         std::optional<std::uint32_t> event;
         std::uint32_t limit = 512, timeout_ms = 120000;
         std::string label;

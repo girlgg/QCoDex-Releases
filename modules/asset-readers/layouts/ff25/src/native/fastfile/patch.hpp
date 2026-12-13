@@ -12,6 +12,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::uint64_t blob_size() const;
         std::uint64_t blob_hash() const;
         std::uint64_t delta_size() const;
+        /// @brief 原 metadata 声明的地图来源策略位，缺省为零。
+        std::uint32_t map_source_mask() const;
     };
     bool metadata_header(ByteSpan,
         std::string_view name,

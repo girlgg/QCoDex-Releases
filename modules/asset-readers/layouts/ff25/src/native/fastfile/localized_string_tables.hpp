@@ -4,7 +4,7 @@
  * @note 来源为Beta legacy原生dispatcher和41个helper的逐指令转录；helper0 RVA 0x08701790，
  * seed加载示例RVA 0x087017d7/0x08704c1a，Mul循环RVA 0x08704c46，原映像基址0x7ff784510000。
  * Chain数组保留各位置ROR8，原生降序ROL/ROR的独立字节操作已化为同等的正序索引。
- * 取得与核对导航：research/decoder-replacement/strings/source-rules.md及
+ * 取得与核对导航：research/cross-version/serialization-and-strings/evidence/source-rules.md 及
  * out/decoder-replacement/strings/legacy-native-seeds.json；这些文件不是产品运行依赖。
  * 更新时重取同一码域的marker/helper/selector、seed及长度跳表，不按新版FF25标签套用本表。
  */

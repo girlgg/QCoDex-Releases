@@ -421,8 +421,10 @@ namespace qcodex::asset_readers::ff24 {
                 asset::SourceRecord &output,
                 diagnostics::Failure &failure,
                 std::stop_token stop,
-                const catalog::IReferences *references) const override {
-                return catalog_detail::configuration_record(cpu_cache, context, ref, output, failure, stop, references);
+                const catalog::IReferences *references,
+                bool include_body) const override {
+                return catalog_detail::configuration_record(
+                    cpu_cache, context, ref, output, failure, stop, references, include_body);
             }
             bool text(const source::SourceContext &,
                 const asset::AssetRef &,

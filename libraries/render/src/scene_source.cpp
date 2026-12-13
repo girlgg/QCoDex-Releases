@@ -84,6 +84,11 @@ namespace qcodex::render {
                 std::string(scene_shader_source()) + "\n" + std::string(sources().at("ray_deform.hlsl"));
             return text;
         }
+        if (shader == FrameShader::skin_frame_deformation) {
+            static const auto text =
+                std::string(scene_shader_source()) + "\n" + std::string(sources().at("skin_frame_deformation.hlsl"));
+            return text;
+        }
         if (shader == FrameShader::display) {
             static const auto text =
                 std::string(scene_shader_source()) + "\n" + std::string(sources().at("display.hlsl"));

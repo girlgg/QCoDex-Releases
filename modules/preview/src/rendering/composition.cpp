@@ -373,6 +373,9 @@ namespace qcodex::preview {
                     const auto &original = source_meshes[prepared.mesh];
                     const bool rigid = !original.skin || original.skin->reference_pose_only || !document.skeleton ||
                         !document.skeleton->bind_pose_verified;
+                    if (rigid) {
+                        mesh.frame_deformation.reset();
+                    }
                     if (original.skin && original.skin->reference_pose_only) {
                         ++restricted;
                     }

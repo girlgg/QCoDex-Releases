@@ -1,0 +1,138 @@
+# 01edd6b0 selects the root and descriptor shapes. Bit masks count populated techniques.
+schema_version = 1
+resident_shader_mask = 0x80000000
+shader_alignment = 16
+
+# Standalone compute and library records have separate bytecode layouts.
+[struct.ComputeShader]
+size = 40
+child_stream = 15
+read_order = ["group_10", "group_18", "groups"]
+[struct.ComputeShader.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+group_count = { at = 12, width = 4, encoding = "u32 LE" }
+group_10 = { at = 16, width = 8, encoding = "group token", hexadecimal = true }
+group_18 = { at = 24, width = 8, encoding = "group token", hexadecimal = true }
+groups = { at = 32, width = 8, encoding = "group slot[] token", hexadecimal = true, count = "group_count" }
+
+[struct.ComputeShaderGroup]
+size = 24
+read_order = ["field_00", "field_08", "field_10"]
+[struct.ComputeShaderGroup.fields]
+field_00 = { at = 0, width = 8, encoding = "variant token", hexadecimal = true }
+field_08 = { at = 8, width = 8, encoding = "variant token", hexadecimal = true }
+field_10 = { at = 16, width = 8, encoding = "variant token", hexadecimal = true }
+
+[struct.ComputeShaderVariant]
+size = 72
+read_order = ["bytecode"]
+[struct.ComputeShaderVariant.fields]
+bytecode = { at = 24, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 32, width = 4, encoding = "i32 LE" }
+
+[struct.LibraryShader]
+size = 64
+child_stream = 15
+read_order = ["bytecode", "candidates"]
+[struct.LibraryShader.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+bytecode = { at = 16, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 24, width = 4, encoding = "u32 LE" }
+candidates = { at = 48, width = 8, encoding = "candidate slot[] token", hexadecimal = true, count = "candidate_count" }
+candidate_count = { at = 56, width = 4, encoding = "u32 LE" }
+
+[struct.LibraryShaderCandidate]
+size = 56
+read_order = ["bytecode"]
+[struct.LibraryShaderCandidate.fields]
+bytecode = { at = 16, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 24, width = 4, encoding = "u32 LE" }
+
+[struct.ShaderRecordSlot]
+size = 8
+[struct.ShaderRecordSlot.fields]
+field_00 = { at = 0, width = 8, encoding = "record token", hexadecimal = true }
+
+[struct.ShaderWrapper]
+size = 24
+[struct.ShaderWrapper.fields]
+bytecode_size = { at = 16, width = 8, encoding = "u64 LE" }
+
+[struct.Techset]
+size = 80
+child_stream = 15
+read_order = ["techniques"]
+[struct.Techset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+masks = { at = 24, width = 40, encoding = "u64[5] LE", hexadecimal = true }
+techniques = { at = 64, width = 8, encoding = "technique token[]", hexadecimal = true }
+
+[struct.TechsetCompact]
+size = 72
+child_stream = 15
+read_order = ["techniques"]
+[struct.TechsetCompact.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+masks = { at = 24, width = 32, encoding = "u64[4] LE", hexadecimal = true }
+techniques = { at = 56, width = 8, encoding = "technique token[]", hexadecimal = true }
+
+[struct.TechniqueSlot]
+size = 8
+[struct.TechniqueSlot.fields]
+record = { at = 0, width = 8, encoding = "technique token", hexadecimal = true }
+
+[struct.Technique]
+size = 168
+read_order = ["vertex_shader", "pixel_shader", "slot_48", "slot_50", "slot_58", "array_08", "array_60", "array_80"]
+[struct.Technique.fields]
+array_08 = { at = 0x08, width = 8, encoding = "record[] token", hexadecimal = true, count = "primary_count" }
+vertex_shader = { at = 0x38, width = 8, encoding = "shader token", hexadecimal = true }
+pixel_shader = { at = 0x40, width = 8, encoding = "shader token", hexadecimal = true }
+slot_48 = { at = 0x48, width = 8, encoding = "shader token", hexadecimal = true }
+slot_50 = { at = 0x50, width = 8, encoding = "shader token", hexadecimal = true }
+slot_58 = { at = 0x58, width = 8, encoding = "shader token", hexadecimal = true }
+array_60 = { at = 0x60, width = 8, encoding = "record[] token", hexadecimal = true, count = "primary_count" }
+raster_state = { at = 0x68, width = 8, encoding = "u64 LE", hexadecimal = true }
+blend_state_low = { at = 0x70, width = 8, encoding = "u64 LE", hexadecimal = true }
+blend_state_high = { at = 0x78, width = 8, encoding = "u64 LE", hexadecimal = true }
+array_80 = { at = 0x80, width = 8, encoding = "record[] token", hexadecimal = true, count = "secondary_count" }
+auxiliary_signature_prefix = { at = 0x98, width = 6, encoding = "bytes" }
+secondary_count = { at = 0x9e, width = 1, encoding = "u8" }
+color_attachment_count = { at = 0x9f, width = 1, encoding = "u8" }
+primary_count = { at = 0xa0, width = 1, encoding = "u8" }
+shader_stage_mode = { at = 0xa2, width = 1, encoding = "u8" }
+auxiliary_signature_suffix_head = { at = 0xa1, width = 1, encoding = "u8" }
+auxiliary_signature_suffix_tail = { at = 0xa3, width = 5, encoding = "bytes" }
+
+[struct.TechniqueArray08]
+size = 16
+[struct.TechniqueArray08.fields]
+
+[struct.TechniqueArray60]
+size = 8
+[struct.TechniqueArray60.fields]
+depth_format = { at = 0, width = 1, encoding = "u8" }
+sample_count = { at = 1, width = 1, encoding = "u8" }
+color_format_0 = { at = 2, width = 1, encoding = "u8" }
+color_format_1 = { at = 3, width = 1, encoding = "u8" }
+color_format_2 = { at = 4, width = 1, encoding = "u8" }
+
+[struct.TechniqueArray80]
+size = 8
+[struct.TechniqueArray80.fields]
+
+[struct.Shader]
+size = 112
+[struct.Shader.fields]
+registered_shader_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+resident_slot = { at = 0x18, width = 8, encoding = "buffer token", hexadecimal = true }
+storage = { at = 0x20, width = 8, encoding = "resource key or resident span", hexadecimal = true }
+bytecode_bytes = { at = 0x2c, width = 4, encoding = "u32 LE" }
+
+[struct.ShaderCompact]
+size = 104
+[struct.ShaderCompact.fields]
+registered_shader_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+resident_slot = { at = 0x18, width = 8, encoding = "buffer token", hexadecimal = true }
+storage = { at = 0x20, width = 8, encoding = "resource key or resident span", hexadecimal = true }
+bytecode_bytes = { at = 0x2c, width = 4, encoding = "u32 LE" }

@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "zone.hpp"
+#include "../../model_record.hpp"
 #include <format>
 #include <cstring>
 #include <qcodex/measurement/scope.hpp>
@@ -30,12 +31,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         diagnostics::Failure &failure,
         std::stop_token stop,
         std::optional<std::pair<std::uint32_t, std::uint64_t>> root_registration,
-        bool eager_filter) {
+        bool eager_filter,
+        const ModelLayouts *layout) {
         root_key = root;
         serialized.assign(bytes.begin(), bytes.end());
         if (root_registration) {
             const auto [kind, identity] = *root_registration;
-            const auto offset = asset_identity_offset(kind);
+            const auto offset = asset_identity_offset(kind, 0, layout);
             if (offset && *offset <= bytes.size() && bytes.size() - *offset >= 8 &&
                 (word(bytes.data() + *offset) & name_mask) == (identity & name_mask)) {
                 root_identity = std::pair{kind, *offset};
@@ -274,10 +276,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     continue;
                 }
                 ByteSpan header;
+                const ModelLayouts *layout;
                 std::uint64_t identity;
                 diagnostics::Failure identity_failure;
-                if (!bytes(*asset.header, header, identity_failure) ||
-                    !asset_identity(target_kind, header, identity, identity_failure)) {
+                if (!bytes(*asset.header, header, identity_failure, &layout) ||
+                    !asset_identity(target_kind, header, layout, identity, identity_failure)) {
                     if (identity_failure.kind == diagnostics::FailureKind::cancelled) {
                         failure = std::move(identity_failure);
                         return false;
@@ -377,11 +380,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         if (diagnostics::Failure identity_failure;
             ![&](std::uint64_t &operation_output, diagnostics::Failure &operation_failure) -> bool {
             ByteSpan header;
-            if (!bytes(*entry.header, header, operation_failure)) {
+            const ModelLayouts *layout;
+            if (!bytes(*entry.header, header, operation_failure, &layout)) {
                 return false;
             }
             std::uint64_t validation_value;
-            if (!asset_identity(entry.kind, header, validation_value, operation_failure)) {
+            if (!asset_identity(entry.kind, header, layout, validation_value, operation_failure)) {
                 return false;
             }
             operation_output = validation_value;
@@ -558,14 +562,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         const auto header = *current.header;
         ByteSpan source;
-        if (!bytes(header, source, operation_failure)) {
+        const ModelLayouts *layout;
+        if (!bytes(header, source, operation_failure, &layout)) {
             return false;
         }
-        if (source.size() != 64 || !(source[20] & 4)) {
+        if (!layout || !layout->image_failure.code.empty()) {
+            operation_failure =
+                layout ? layout->image_failure : diagnostics::Failure{"invalid_view", "Image source has no layout"};
+            return false;
+        }
+        const auto &image = layout->image.coordinates;
+        if (source.size() != image.root_size ||
+            !(decode<std::uint32_t>(source.subspan(image.flags, sizeof(std::uint32_t))) & image.streamed_mask)) {
             return true;
         }
         std::uint64_t key;
-        if (!asset_identity(current.kind, source, key, operation_failure)) {
+        if (!asset_identity(current.kind, source, layout, key, operation_failure)) {
             return false;
         }
 

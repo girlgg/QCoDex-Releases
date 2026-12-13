@@ -39,6 +39,19 @@ namespace qcodex::preview {
         bool sample_depth = false;
         std::uint64_t max_bytes = 0;
     };
+    /** @brief 一组原骨骼索引和位置控制骨。可选补偿骨在参考姿态下保留锚点偏移。 */
+    struct CaptureDismembermentGroup {
+        std::uint32_t point_bone = 0;
+        std::optional<std::uint32_t> compensation_bone;
+        std::vector<std::uint32_t> bones;
+    };
+    /** @brief 离线预览提供的 FF25 实例骨组，须绑定到同一来源模型。 */
+    struct CaptureDismemberment {
+        std::string asset;
+        bool detached = false;
+        bool weight_blend = true;
+        std::vector<CaptureDismembermentGroup> groups;
+    };
     /**
      * @brief 显式捕获的像素尺寸、渲染技术、采样与材质 / 灯光参数，不修改桌面显示状态。
      */
@@ -58,6 +71,7 @@ namespace qcodex::preview {
         render::CameraLens lens;
         /// @brief 旧归档缺少单位声明时的显式每米来源单位数；已声明尺度不可被覆盖。
         std::optional<float> source_units_per_meter;
+        std::optional<CaptureDismemberment> dismemberment;
         float exposure = 0;
         std::optional<CaptureEnvironment> environment;
         std::optional<std::array<float, 3>> background;

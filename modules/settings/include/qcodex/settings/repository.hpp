@@ -15,6 +15,7 @@ namespace qcodex::settings {
         ShaderOptions shaders;
         render::DenoiseOptions rendering;
         std::optional<DockOptions> dock;
+        std::optional<WorkspaceOptions> workspace;
         LightingSection lighting;
     };
     /**

@@ -165,22 +165,43 @@ namespace qcodex::asset_readers::iw_fastfile {
             }
             asset::DataValue::Array result;
             result.reserve(count);
-            std::vector<std::uint8_t> raw(stride);
-            for (std::size_t index = 0; index < count; ++index) {
+            constexpr std::size_t page_bytes = 64 * 1024;
+            const auto page_rows = std::min(count, std::max<std::size_t>(1, page_bytes / stride));
+            std::vector<std::uint8_t> raw(page_rows * stride);
+            for (std::size_t first = 0; first < count;) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto at = source.at(*bound, index * stride, stride);
-                asset::DataValue value;
-                if (!source.original(at, raw, failure) ||
-                    !project(NativeData{source, at}, std::span<const std::uint8_t>(raw), value, failure)) {
+                const auto rows = std::min(page_rows, count - first);
+                const auto page = std::span(raw).first(rows * stride);
+                diagnostics::Failure page_failure;
+                const auto page_at = source.at(*bound, first * stride, page.size());
+                const bool contiguous = source.original(page_at, page, page_failure);
+                if (!contiguous && (rows == 1 || page_failure.code != "invalid_content")) {
+                    failure = std::move(page_failure);
                     return false;
                 }
-                if (!value.encoding) {
-                    value = with_encoding(std::move(value), index * stride, "native element", raw);
+                // 逻辑数组可以跨越多个原始范围。整页无法映射时逐行核验原位置。
+                for (std::size_t row = 0; row < rows; ++row) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto offset = (first + row) * stride;
+                    const auto at = source.at(*bound, offset, stride);
+                    const auto bytes = page.subspan(row * stride, stride);
+                    asset::DataValue value;
+                    if ((!contiguous && !source.original(at, bytes, failure)) ||
+                        !project(NativeData{source, at}, std::span<const std::uint8_t>(bytes), value, failure)) {
+                        return false;
+                    }
+                    if (!value.encoding) {
+                        value = with_encoding(std::move(value), offset, "native element", bytes);
+                    }
+                    result.push_back(located(std::move(value), source.position(at)));
                 }
-                result.push_back(located(std::move(value), source.position(at)));
+                first += rows;
             }
             slot.summary = asset::DataSymbol{data_word(slot.encoding->bytes), {}};
             slot.value = std::move(result);

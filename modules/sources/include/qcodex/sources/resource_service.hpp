@@ -64,7 +64,7 @@ namespace qcodex::sources {
 
     private:
         /// @brief 将文本设置和目录修订查询绑定到实际来源。
-        bool bind_context(source::SourceContext &, diagnostics::Failure &) const;
+        bool bind_context(source::SourceContext &, const source::IFormatAdapter &, diagnostics::Failure &) const;
         std::map<std::string, std::string> text_encodings;
         std::shared_ptr<const source::IndexedRevision> indexed_revision;
         std::shared_ptr<memory::Budget> cpu;

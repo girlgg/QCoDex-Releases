@@ -548,7 +548,14 @@ namespace qcodex::exporting::detail {
     void register_fbx(std::vector<ExportFactory> &factories) {
         factories.push_back(source_factory<ModelConfiguration, ModelExport>(
             {"builtin.model.fbx", localization::message("message.service.fbx_model"), "qcodex.model", "fbx"},
-            prepare_model,
+            [](const SourceData &data,
+                const ExecuteRequest &request,
+                const ModelConfiguration &options,
+                ModelExport &output,
+                diagnostics::Failure &failure,
+                std::stop_token stop) {
+            return prepare_model(data, request, options, output, failure, stop);
+        },
             encode_fbx_model));
         factories.push_back(source_factory<BoundAnimationOptions, AnimationExport>(
             {"builtin.animation.fbx",

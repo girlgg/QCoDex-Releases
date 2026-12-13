@@ -14,9 +14,6 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         using asset::DataValue;
         using asset::Vec3;
 
-        /// @brief 05B4E740 的原 u16 左移 16 位读取确认 S1E8M7；源值仍显示原位模式。
-        constexpr std::string_view half_encoding = "hkHalf16 bits LE (S1E8M7)";
-
         /// @brief 05B730D0 以原 u8 索引 256 个 u16 项，05E6A840 确认读取规则；不转换源值。
         constexpr std::string_view ufloat8_encoding = "hkUFloat8 code (u8 table index)";
 
@@ -26,18 +23,16 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         constexpr SourceWord item_layout[] = {
             {"type_and_flags", 0, 4, "u32 LE", true}, {"data_offset", 4, 4, "u32 LE", true}, {"count", 8, 4, "u32 LE"}};
 
-        /// @brief 已核验的 HavokPhysicsAsset TYPE8 根及其 CRC 查找数组，消费见 0x296B720。
-        constexpr std::size_t physics_root_size = 528;
-
-        bool physics_root(ByteSpan data, ByteSpan items, ByteSpan reflection) {
-            return data.size() >= physics_root_size && items.size() >= 2 * tag0::SourceItem::wire_size &&
+        bool physics_root(
+            const LegacyPhysicsPayloadLayout &layout, ByteSpan data, ByteSpan items, ByteSpan reflection) {
+            return data.size() >= layout.root.size && items.size() >= 2 * tag0::SourceItem::wire_size &&
                 reflection.size() == 24 && data_word(reflection.first(8)) == 0x3b16a18389821f1a &&
                 std::ranges::all_of(reflection.subspan(8),
                     [](auto byte) {
                 return byte == 0;
             }) &&
-                data_word(items.subspan(12, 4)) == 0x10000008 && data_word(items.subspan(16, 4)) == 0 &&
-                data_word(items.subspan(20, 4)) == 1;
+                data_word(items.subspan(12, 4)) == layout.item_types.at("root") &&
+                data_word(items.subspan(16, 4)) == 0 && data_word(items.subspan(20, 4)) == 1;
         }
 
         /// @brief TCRF 0x3b16a18389821f1a 下的源槽及其 ITEM 视图。
@@ -51,6 +46,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
          * @note ITEM 计数与 hkArray 里的原始 m_size 各自保留。所有偏移以 TAG0 起点为基准。
          */
         struct PhysicsItems {
+            const LegacyPhysicsPayloadLayout &layout;
             ByteSpan data, items;
             std::size_t base;
             const PatchedSlots &slots;
@@ -61,7 +57,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                 const auto row = items.subspan(std::size_t(item) * tag0::SourceItem::wire_size, 12);
                 const auto offset = data_word(row.subspan(4, 4));
                 const auto count = data_word(row.last(4));
-                if (data_word(row.first(4)) != type || offset < physics_root_size || offset > data.size() ||
+                if (data_word(row.first(4)) != type || offset < layout.root.size || offset > data.size() ||
                     (single && count != 1) || count > (data.size() - offset) / width) {
                     return {};
                 }
@@ -85,8 +81,8 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             }
 
             void name(DataValue &field, std::size_t at) const {
-                if (auto *target = reference(field, at, 15)) {
-                    const auto text = records(slots.at(at).item, 0x20000119, 1); // char TYPE281
+                if (auto *target = reference(field, at, layout.patch_types.at("name"))) {
+                    const auto text = records(slots.at(at).item, layout.item_types.at("name"), 1);
                     if (!text.empty() && std::ranges::find(text, 0) == text.end() - 1) {
                         target->push_back({"Text",
                             with_encoding({std::string(reinterpret_cast<const char *>(text.data()), text.size() - 1)},
@@ -98,35 +94,18 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             }
 
             DataValue hull(ByteSpan raw, std::size_t at) const {
-                constexpr SourceWord descriptor[] = {{"offset", 0, 4, "i32 LE"}, {"size", 4, 4, "i32 LE"}};
-                constexpr SourceWord vector[] = {
-                    {"x", 0, 4, "f32 LE"}, {"y", 4, 4, "f32 LE"}, {"z", 8, 4, "f32 LE"}, {"w", 12, 4, "f32 LE"}};
-                constexpr SourceWord face[] = {
-                    {"firstIndex", 0, 2, "u16 LE"}, {"numIndices", 2, 1, "u8"}, {"minHalfAngle", 3, 1, "u8"}};
-                constexpr SourceWord edge[] = {
-                    {"faceIndex", 0, 2, "u16 LE"}, {"edgeIndex", 2, 1, "u8"}, {"padding", 3, 1, "u8", true}};
-                constexpr SourceWord index[] = {{"index", 0, 1, "u8"}};
-                const struct {
-                    std::string_view name;
-                    std::uint32_t type;
-                    std::size_t width;
-                    std::span<const SourceWord> fields;
-                } arrays[] = {{"vertices", 731, 12, std::span(vector).first(3)},
-                    {"planes", 55, 16, vector},
-                    {"faces", 966, 4, face},
-                    {"indices", 129, 1, index},
-                    {"faceLinks", 964, 4, edge},
-                    {"vertexEdges", 964, 4, edge}};
                 DataValue::Object fields;
-                for (std::size_t i = 0; i < std::size(arrays); ++i) {
-                    const auto &[name, type, width, layout] = arrays[i];
-                    const auto wire = raw.subspan(i * 8, 8);
-                    const auto slot = at + i * 8;
-                    auto members = source_words(wire, descriptor, base + slot);
+                for (const auto &field : layout.hull.words) {
+                    const auto &array = layout.hull_arrays.find(field.name)->second;
+                    const auto width = array.element->size;
+                    const auto wire = raw.subspan(field.offset, layout.view.size);
+                    const auto slot = at + field.offset;
+                    const auto relative = layout.view.at("offset");
+                    auto members = source_words(wire, layout.view.words, base + slot);
                     const auto delta =
-                        std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(data_word(wire.first(4))));
-                    const auto count = data_word(wire.last(4));
-                    const auto first = static_cast<std::int64_t>(slot) + delta;
+                        std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(data_word(wire.subspan(relative, 4))));
+                    const auto count = data_word(wire.subspan(layout.view.at("size"), 4));
+                    const auto first = static_cast<std::int64_t>(slot + relative) + delta;
                     if (delta && count && first >= 0 && std::uint64_t(first) < data.size()) {
                         for (std::size_t entry = 12; entry < items.size(); entry += 12) {
                             const auto row = items.subspan(entry, 12);
@@ -134,135 +113,94 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                                 data_word(row.last(4)) != count) {
                                 continue;
                             }
-                            const auto bytes =
-                                records(static_cast<std::uint32_t>(entry / 12), 0x20000000 | type, width);
+                            const auto bytes = records(static_cast<std::uint32_t>(entry / 12), array.type, width);
                             if (!bytes.empty() && !stop.stop_requested()) {
                                 members.push_back({"Elements",
                                     source_records(bytes,
                                         base + first,
                                         width,
                                         [&](ByteSpan row_bytes, std::size_t row_at) -> DataValue {
-                                    return {source_words(row_bytes, layout, row_at)};
+                                    return {source_words(row_bytes, array.element->words, row_at)};
                                 })});
                                 break;
                             }
                         }
                     }
-                    fields.push_back(
-                        {std::string(name), with_encoding({std::move(members)}, base + slot, "hkRelArrayView", wire)});
+                    fields.push_back({std::string(field.name),
+                        with_encoding({std::move(members)}, base + slot, "hkRelArrayView", wire)});
                 }
                 return {std::move(fields)};
             }
 
             void shape(DataValue &field, std::size_t at) const {
-                auto *target = reference(field, at, 432);
+                auto *target = reference(field, at, layout.patch_types.at("shape"));
                 if (!target) {
                     return;
                 }
-                const auto raw = records(slots.at(at).item, 0x10000087, 120, true); // hknpConvexShape TYPE135
+                const auto raw = records(slots.at(at).item, layout.item_types.at("convex"), layout.convex.size, true);
                 if (raw.empty()) {
                     return;
                 }
-                constexpr SourceWord layout[] = {{"sizeAndFlags", 8, 8, "u64 LE", true},
-                    {"refCount", 16, 8, "u64 LE"},
-                    {"type", 24, 1, "u8"},
-                    {"dispatchType", 25, 1, "u8"},
-                    {"flags", 26, 2, "u16 LE", true},
-                    {"numShapeKeyBits", 28, 1, "u8"},
-                    {"convexRadius", 32, 4, "f32 LE"},
-                    {"userData", 40, 8, "u64 LE", true},
-                    {"properties", 48, 16, "hknpShapeProperties"},
-                    {"hull", 64, 48, "hknpConvexHull"},
-                    {"maxAllowedPenetration", 112, 2, half_encoding, true}};
                 const auto offset = std::size_t(raw.data() - data.data());
-                auto fields = source_words(raw, layout, base + offset);
+                auto fields = source_words(raw, layout.convex.words, base + offset);
+                const auto hull_at = layout.convex.at("hull");
                 std::ranges::find(fields, "hull", &asset::DataField::name)->data.value =
-                    hull(raw.subspan(64, 48), offset + 64).value;
+                    hull(raw.subspan(hull_at, layout.hull.size), offset + hull_at).value;
                 target->push_back(
                     {"hknpConvexShape", with_encoding({std::move(fields)}, base + offset, "hknpConvexShape", raw)});
             }
 
             DataValue body(ByteSpan raw, std::size_t at) const {
-                constexpr SourceWord layout[] = {{"shape", 0, 8, "ITEM index LE", true},
-                    {"flags", 8, 4, "u32 LE", true},
-                    {"collisionCntrl", 12, 2, "u16 LE", true},
-                    {"collisionFilterInfo", 16, 4, "u32 LE", true},
-                    {"materialId", 20, 2, "u16 LE"},
-                    {"qualityId", 22, 1, "u8"},
-                    {"name", 24, 8, "ITEM index LE", true},
-                    {"userData", 32, 8, "u64 LE", true},
-                    {"motionType", 40, 1, "u8"},
-                    {"position", 48, 16, "hkVector4"},
-                    {"orientation", 64, 16, "hkQuaternion"},
-                    {"linearVelocity", 80, 16, "hkVector4"},
-                    {"angularVelocity", 96, 16, "hkVector4"},
-                    {"mass", 112, 4, "f32 LE"},
-                    {"massDistribution", 120, 8, "ITEM index LE", true},
-                    {"dragProperties", 128, 8, "ITEM index LE", true},
-                    {"motionPropertiesId", 136, 2, "u16 LE"},
-                    {"desiredBodyIndex", 140, 4, "hknpBodyIndex LE", true},
-                    {"motionId", 144, 4, "u32 LE"},
-                    {"collisionLookAheadDistance", 148, 4, "f32 LE"},
-                    {"localFrame", 152, 8, "ITEM index LE", true},
-                    {"activationPriority", 160, 1, "i8"},
-                    {"extraFlags", 176, 4, "u32 LE", true},
-                    {"attachedBody", 180, 4, "i32 LE"}};
-                constexpr SourceWord vector[] = {
-                    {"x", 0, 4, "f32 LE"}, {"y", 4, 4, "f32 LE"}, {"z", 8, 4, "f32 LE"}, {"w", 12, 4, "f32 LE"}};
-                auto fields = source_words(raw, layout, at);
+                auto fields = source_words(raw, layout.body.words, at);
+                const auto &vector = layout.rows.at("Tag0Vector");
                 for (auto &field : fields) {
                     const auto offset = *field.data.encoding->offset - at;
-                    if (offset == 0) {
-                        shape(field.data, at - base);
-                    } else if (offset == 24) {
+                    if (field.name == "shape") {
+                        shape(field.data, at + offset - base);
+                    } else if (field.name == "name") {
                         name(field.data, at + offset - base);
-                    } else if (offset >= 48 && offset <= 96 && offset % 16 == 0) {
-                        field.data.value = source_words(raw.subspan(offset, 16), vector, at + offset);
-                    } else if (offset == 120 || offset == 128 || offset == 152) {
-                        reference(field.data, at + offset - base, offset == 120 ? 861 : offset == 128 ? 859 : 832);
+                    } else if (field.name == "position" || field.name == "orientation" ||
+                        field.name == "linearVelocity" || field.name == "angularVelocity") {
+                        field.data.value = source_words(raw.subspan(offset, vector.size), vector.words, at + offset);
+                    } else if (field.name == "massDistribution" || field.name == "dragProperties" ||
+                        field.name == "localFrame") {
+                        reference(field.data, at + offset - base, layout.patch_types.at(field.name));
                     }
                 }
                 return {std::move(fields)};
             }
 
             void system() const {
-                const auto patch = slots.find(8);
+                const auto system_slot = layout.root.at("physicsSystemData");
+                const auto patch = slots.find(system_slot);
                 if (patch == slots.end()) {
                     return;
                 }
-                const auto raw = records(patch->second.item, 0x1000000a, 136, true);
+                const auto raw = records(patch->second.item, layout.item_types.at("system"), layout.system.size, true);
                 auto root_link = patch->second.field.data;
-                auto *target = reference(root_link, 8, 9);
+                auto *target = reference(root_link, system_slot, layout.patch_types.at("physicsSystemData"));
                 if (!target || raw.empty()) {
                     return;
                 }
-                constexpr SourceWord layout[] = {{"sizeAndFlags", 8, 8, "u64 LE", true},
-                    {"refCount", 16, 8, "u64 LE"},
-                    {"materials", 24, 16, "hkArray"},
-                    {"motionProperties", 40, 16, "hkArray"},
-                    {"bodyCinfos", 56, 16, "hkArray"},
-                    {"constraintCinfos", 72, 16, "hkArray"},
-                    {"name", 88, 8, "ITEM index LE", true},
-                    {"constraintGroupCInfo", 96, 40, "hknpConstraintGroupCinfo"}};
-                constexpr SourceWord array[] = {{"m_data", 0, 8, "ITEM index LE", true},
-                    {"m_size", 8, 4, "i32 LE"},
-                    {"m_capacityAndFlags", 12, 4, "i32 LE", true}};
                 const auto offset = std::size_t(raw.data() - data.data());
-                auto fields = source_words(raw, layout, base + offset);
-                constexpr std::uint32_t array_types[] = {45, 48, 493, 484};
+                auto fields = source_words(raw, layout.system.words, base + offset);
                 for (auto &field : fields) {
                     const auto member = *field.data.encoding->offset - base - offset;
                     const auto slot = offset + member;
-                    if (member >= 24 && member <= 72) {
-                        auto members = source_words(raw.subspan(member, 16), array, base + slot);
-                        auto *array_target = reference(members.front().data, slot, array_types[(member - 24) / 16]);
-                        if (member == 56 && array_target) {
+                    if (field.name == "materials" || field.name == "motionProperties" || field.name == "bodyCinfos" ||
+                        field.name == "constraintCinfos") {
+                        auto members =
+                            source_words(raw.subspan(member, layout.array.size), layout.array.words, base + slot);
+                        const auto pointer = slot + layout.array.at("m_data");
+                        const auto native_field = std::ranges::find(members, "m_data", &asset::DataField::name);
+                        auto *array_target = reference(native_field->data, pointer, layout.patch_types.at(field.name));
+                        if (field.name == "bodyCinfos" && array_target) {
                             const auto bodies =
-                                records(slots.at(slot).item, 0x200001ee, 192); // ExtendedBodyCinfo TYPE494
+                                records(slots.at(pointer).item, layout.item_types.at("body"), layout.body.size);
                             if (!bodies.empty() && !stop.stop_requested()) {
                                 auto elements = source_records(bodies,
                                     base + (bodies.data() - data.data()),
-                                    192,
+                                    layout.body.size,
                                     [&](ByteSpan row, std::size_t at) -> DataValue {
                                     return stop.stop_requested() ? DataValue{} : body(row, at);
                                 });
@@ -270,7 +208,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                             }
                         }
                         field.data.value = std::move(members);
-                    } else if (member == 88) {
+                    } else if (field.name == "name") {
                         name(field.data, slot);
                     }
                 }
@@ -280,7 +218,8 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         };
 
         /** @brief 保留 PTCH 分组和源顺序，并核验每个 DATA 槽中实际存储的 ITEM 索引。 */
-        bool patch_fields(ByteSpan payload,
+        bool patch_fields(const LegacyPhysicsPayloadLayout &layout,
+            ByteSpan payload,
             const Tag0Block &data_block,
             const Tag0Block &items_block,
             const Tag0Block &patch_block,
@@ -293,7 +232,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             const auto data = data_block.content(payload);
             const auto items = items_block.content(payload);
             const auto patches = patch_block.content(payload);
-            const bool named_root = physics_root(data, items, reflection);
+            const bool named_root = physics_root(layout, data, items, reflection);
             constexpr auto stride = tag0::SourceItem::wire_size;
             PatchedSlots slots;
             std::vector<asset::DataLocalTarget> pending_targets;
@@ -335,28 +274,27 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                     auto slot = source_words(raw_slot, slot_layout, absolute);
                     auto item_view =
                         source_words(items.subspan(item, stride), item_layout, items_block.content_offset() + item);
-                    if (named_root && offset == 8 && type == 0x1000000a) {
+                    if (named_root && offset == layout.root.at("physicsSystemData") &&
+                        type == layout.item_types.at("system")) {
                         slot.front().name = "physicsSystemData";
                     }
-                    if (named_root && type == 0x20000007) {
-                        constexpr std::pair<std::size_t, std::string_view> lookups[] = {
-                            {0x18, "bodyQualityNameCRCLookup"},
-                            {0x28, "materialNameCRCLookup"},
-                            {0x38, "motionPropertiesNameCRCLookup"}};
-                        const auto lookup = std::ranges::find_if(lookups, [offset](const auto &entry) {
-                            return entry.first == offset;
+                    if (named_root && type == layout.item_types.at("crc")) {
+                        const auto &crc = layout.rows.at("Tag0CRC");
+                        const auto lookup = std::ranges::find_if(layout.root.words, [offset](const auto &entry) {
+                            return entry.offset == offset &&
+                                (entry.name == "bodyQualityNameCRCLookup" || entry.name == "materialNameCRCLookup" ||
+                                    entry.name == "motionPropertiesNameCRCLookup");
                         });
                         const auto elements = data_word(items.subspan(item + 8, 4));
-                        if (lookup != std::end(lookups) && elements <= (data.size() - target_offset) / 4) {
-                            slot.front().name = lookup->second;
-                            const auto bytes = data.subspan(target_offset, elements * 4);
+                        if (lookup != layout.root.words.end() && elements <= (data.size() - target_offset) / crc.size) {
+                            slot.front().name = lookup->name;
+                            const auto bytes = data.subspan(target_offset, elements * crc.size);
                             item_view.push_back({"Elements",
                                 source_records(bytes,
                                     data_block.content_offset() + target_offset,
-                                    4,
-                                    [](ByteSpan wire, std::size_t at) -> DataValue {
-                                constexpr SourceWord crc[] = {{"nameCRC32", 0, 4, "u32 LE", true}};
-                                return {source_words(wire, crc, at)};
+                                    crc.size,
+                                    [&](ByteSpan wire, std::size_t at) -> DataValue {
+                                return {source_words(wire, crc.words, at)};
                             })});
                         }
                     }
@@ -403,18 +341,18 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             };
             DataValue::Object fields;
             if (named_root) {
-                PhysicsItems{data, items, data_block.content_offset(), slots, pending_targets, stop}.system();
+                PhysicsItems{layout, data, items, data_block.content_offset(), slots, pending_targets, stop}.system();
                 DataValue::Object root_fields;
-                if (!project_range(0, physics_root_size, root_fields)) {
+                if (!project_range(0, layout.root.size, root_fields)) {
                     return false;
                 }
                 fields.push_back({"HavokPhysicsAsset",
                     with_encoding({std::move(root_fields)},
                         data_block.content_offset(),
                         "HavokPhysicsAsset",
-                        data.first(physics_root_size))});
+                        data.first(layout.root.size))});
             }
-            if (!project_range(named_root ? physics_root_size : 0, data.size(), fields)) {
+            if (!project_range(named_root ? layout.root.size : 0, data.size(), fields)) {
                 return false;
             }
             views.emplace(data_block.offset, DataValue{std::move(fields)});
@@ -462,24 +400,27 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         }
 
         /** @brief hkRelArrayView 使用槽相对字节位移和 u32 计数，目标还须有同址 ITEM 声明。 */
-        bool hull_array(const tag0::SourceDocument &doc,
+        bool hull_array(const LegacyPhysicsPayloadLayout &layout,
+            const tag0::SourceDocument &doc,
             ByteSpan hull,
-            std::size_t field,
-            std::string_view element,
-            std::size_t stride,
+            std::string_view field,
             ByteSpan &output,
             diagnostics::Failure &failure) {
+            const auto &array = layout.hull_arrays.find(field)->second;
+            const auto stride = array.element->size;
+            const auto slot = layout.hull.at(field);
+            const auto offset_at = slot + layout.view.at("offset");
             std::uint32_t offset, count;
-            if (!u32(hull, field, offset, failure) || !u32(hull, field + 4, count, failure)) {
+            if (!u32(hull, offset_at, offset, failure) || !u32(hull, slot + layout.view.at("size"), count, failure)) {
                 return false;
             }
-            const auto at = std::size_t(hull.data() - doc.data.data()) + field + offset;
+            const auto at = std::size_t(hull.data() - doc.data.data()) + offset_at + offset;
             if (!offset || !count || at > doc.data.size() || count > (doc.data.size() - at) / stride ||
                 std::ranges::none_of(doc.items, [&](const tag0::SourceItem &item) {
-                return item.offset == at && item.count == count && doc.types[item.type].name == element &&
+                return item.offset == at && item.count == count && doc.types[item.type].name == array.type_name &&
                     tag0::type_extent(doc, item.type) == stride;
             })) {
-                return invalid(failure, element);
+                return invalid(failure, array.type_name);
             }
             output = doc.data.subspan(at, count * stride);
             return true;
@@ -502,7 +443,8 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         }
 
         /** @brief 使用源 faces/indices 多边形，保留原绕序并剖分成显示三角形。 */
-        bool convex(const tag0::SourceDocument &doc,
+        bool convex(const LegacyPhysicsPayloadLayout &layout,
+            const tag0::SourceDocument &doc,
             std::uint32_t shape,
             asset::CollisionBody &body,
             diagnostics::Failure &failure) {
@@ -510,18 +452,22 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             std::uint32_t type;
             if (!tag0::member(doc, shape, 0, "convexRadius", radius, type, failure) ||
                 !tag0::member(doc, shape, 0, "hull", hull, type, failure) ||
-                !hull_array(doc, hull, 0, "hkFloat3", 12, vertices, failure) ||
-                !hull_array(doc, hull, 16, "hknpConvexHull::Face", 4, faces, failure) ||
-                !hull_array(doc, hull, 24, "hkUint8", 1, indices, failure)) {
+                !hull_array(layout, doc, hull, "vertices", vertices, failure) ||
+                !hull_array(layout, doc, hull, "faces", faces, failure) ||
+                !hull_array(layout, doc, hull, "indices", indices, failure)) {
                 return false;
             }
+            const auto &vertex_layout = layout.rows.at("Tag0Vertex");
+            const auto &face_layout = layout.rows.at("Tag0Face");
             if (radius.size() != 4 || !std::isfinite(scalar(radius, 0)) || scalar(radius, 0) < 0 ||
-                vertices.size() > 12 * 256 || faces.size() > 4 * 65536) {
+                vertices.size() / vertex_layout.size > 256 || faces.size() / face_layout.size > 65536) {
                 return invalid(failure, "convex layout");
             }
             body.radius = scalar(radius, 0);
-            for (std::size_t at = 0; at < vertices.size(); at += 12) {
-                const Vec3 vertex{scalar(vertices, at), scalar(vertices, at + 4), scalar(vertices, at + 8)};
+            for (std::size_t at = 0; at < vertices.size(); at += vertex_layout.size) {
+                const Vec3 vertex{scalar(vertices, at + vertex_layout.at("x")),
+                    scalar(vertices, at + vertex_layout.at("y")),
+                    scalar(vertices, at + vertex_layout.at("z"))};
                 if (!std::ranges::all_of(vertex, [](float x) {
                     return std::isfinite(x);
                 })) {
@@ -529,9 +475,9 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                 }
                 body.vertices.push_back(place(body, vertex));
             }
-            for (std::size_t at = 0; at < faces.size(); at += 4) {
-                const auto first = std::size_t(faces[at]) | (std::size_t(faces[at + 1]) << 8);
-                const auto count = std::size_t(faces[at + 2]);
+            for (std::size_t at = 0; at < faces.size(); at += face_layout.size) {
+                const auto first = std::size_t(data_word(faces.subspan(at + face_layout.at("firstIndex"), 2)));
+                const auto count = std::size_t(faces[at + face_layout.at("numIndices")]);
                 if (count < 3 || first > indices.size() || count > indices.size() - first ||
                     std::ranges::any_of(indices.subspan(first, count), [&](std::uint8_t index) {
                     return index >= body.vertices.size();
@@ -546,7 +492,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         }
     }
 
-    asset::DataValue payload_fields(ByteSpan bytes, std::stop_token stop) {
+    asset::DataValue payload_fields(const LegacyPhysicsPayloadLayout &layout, ByteSpan bytes, std::stop_token stop) {
         Tag0Block root;
         if (!read_tag0_block(bytes, 0, bytes.size(), root, stop)) {
             return source_range("Payload bytes", 0, bytes).data;
@@ -581,8 +527,15 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                     return {source_words(row, item_layout, at)};
                 }));
                 if (data && patch) {
-                    patch_fields(
-                        bytes, *data, *items, *patch, ref ? ref->content(bytes) : ByteSpan{}, views, targets, stop);
+                    patch_fields(layout,
+                        bytes,
+                        *data,
+                        *items,
+                        *patch,
+                        ref ? ref->content(bytes) : ByteSpan{},
+                        views,
+                        targets,
+                        stop);
                 }
             }
         }
@@ -844,7 +797,8 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         return true;
     }
 
-    bool read(ByteSpan payload,
+    bool read(const LegacyPhysicsPayloadLayout &layout,
+        ByteSpan payload,
         ByteSpan library,
         const tag0::SourceDocument &reflection,
         asset::ModelPhysics &output,
@@ -878,6 +832,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
         if (!reference(document, system, 0, "bodyCinfos", bodies, failure)) {
             return false;
         }
+        const auto &vector = layout.rows.at("Tag0Vector");
         asset::ModelPhysics result;
         for (std::uint32_t i = 0; bodies && i < document.items[bodies].count; ++i) {
             if (stop.stop_requested()) {
@@ -892,13 +847,17 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
                 !tag0::member(document, bodies, i, "orientation", orientation, type, failure)) {
                 return false;
             }
-            if (position.size() != 16 || orientation.size() != 16 || (shape && document.items[shape].count != 1)) {
+            if (position.size() != vector.size || orientation.size() != vector.size ||
+                (shape && document.items[shape].count != 1)) {
                 return invalid(failure, "body layout");
             }
             asset::CollisionBody body;
-            body.position = {scalar(position, 0), scalar(position, 4), scalar(position, 8)};
-            body.orientation = {
-                scalar(orientation, 0), scalar(orientation, 4), scalar(orientation, 8), scalar(orientation, 12)};
+            body.position = {
+                scalar(position, vector.at("x")), scalar(position, vector.at("y")), scalar(position, vector.at("z"))};
+            body.orientation = {scalar(orientation, vector.at("x")),
+                scalar(orientation, vector.at("y")),
+                scalar(orientation, vector.at("z")),
+                scalar(orientation, vector.at("w"))};
             const auto &q = body.orientation;
             const auto norm = std::inner_product(q.begin(), q.end(), q.begin(), 0.f);
             if (!std::ranges::all_of(body.position,
@@ -919,7 +878,7 @@ namespace qcodex::asset_readers::ff24::native::physics_asset {
             }
             if (shape) {
                 body.shape = document.types[document.items[shape].type].name;
-                if (body.shape == "hknpConvexShape" && !convex(document, shape, body, failure)) {
+                if (body.shape == "hknpConvexShape" && !convex(layout, document, shape, body, failure)) {
                     return false;
                 }
             }

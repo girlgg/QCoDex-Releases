@@ -58,11 +58,13 @@ namespace qcodex::exporting {
                                          31),
                 "lod_mode",
                 "one"));
-            fields.push_back(field("allow_reference_pose",
-                localization::message("message.configuration.allow_reference_pose"),
-                localization::message("message.configuration.geometry"),
-                FieldType::boolean,
-                false));
+            if (format != "cast") {
+                fields.push_back(field("allow_reference_pose",
+                    localization::message("message.configuration.allow_reference_pose"),
+                    localization::message("message.configuration.geometry"),
+                    FieldType::boolean,
+                    false));
+            }
             texture_fields(fields);
             dependency_field(fields);
             return result;
@@ -72,8 +74,39 @@ namespace qcodex::exporting {
             std::string_view format,
             Options &operation_output,
             diagnostics::Failure &operation_failure) {
+            auto current = source;
+            // 版本 1 的历史 CAST 配置可能包含已移除的选项。核验原值后丢弃，保存时只写当前字段。
+            if (format == "cast" && current.is_object()) {
+                auto &object = current.get_object();
+                const auto mode = object.find("deformation_mode");
+                const auto reference_pose = object.find("allow_reference_pose");
+                if (mode != object.end()) {
+                    if (reference_pose != object.end()) {
+                        operation_failure = {"invalid_export",
+                            localization::message("message.configuration.conflicting_deformation_options")};
+                        return false;
+                    }
+                    const auto value =
+                        mode->second.is_string() ? std::string_view{mode->second.get_string()} : std::string_view{};
+                    if (value != "strict" && value != "linear_compatibility" && value != "reference_pose") {
+                        operation_failure = {"invalid_export",
+                            localization::message(
+                                "message.configuration.type_or_value_out_of_range", {"deformation_mode"})};
+                        return false;
+                    }
+                    object.erase(mode);
+                } else if (reference_pose != object.end()) {
+                    if (!reference_pose->second.is_boolean()) {
+                        operation_failure = {"invalid_export",
+                            localization::message("message.configuration.type_or_value_out_of_range",
+                                {localization::message("message.configuration.allow_reference_pose")})};
+                        return false;
+                    }
+                    object.erase(reference_pose);
+                }
+            }
             SettingsValue values;
-            if (!option_values(schema(format), source, version, values, operation_failure)) {
+            if (!option_values(schema(format), current, version, values, operation_failure)) {
                 return false;
             }
             ModelConfiguration result;
@@ -89,7 +122,7 @@ namespace qcodex::exporting {
             result.texture_format =
                 values["texture_format"].get_string() == "png" ? TextureFormat::png : TextureFormat::dds;
             result.allow_missing_textures = values["allow_missing_textures"].get<bool>();
-            result.allow_reference_pose = values["allow_reference_pose"].get<bool>();
+            result.allow_reference_pose = format != "cast" && values["allow_reference_pose"].get<bool>();
             ImageConfiguration image;
             const auto q = values["quality"].get<std::string>();
             image.quality = q == "local_highest" ? ImageQuality::local_highest

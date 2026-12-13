@@ -32,8 +32,9 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             return false;
         }
         const ByteSpan header = indices->surface_header.bytes;
+        const auto &layout = index_layout(*indices);
         std::uint16_t flags;
-        if (diagnostics::Failure read_failure; !u16(header, 0, flags, read_failure)) {
+        if (diagnostics::Failure read_failure; !u16(header, layout.flags, flags, read_failure)) {
             operation_failure = read_failure;
             return false;
         }
@@ -53,7 +54,7 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
         }
         const auto &inputs = snapshot.native_vertex_inputs;
         if (diagnostics::Failure validation_failure;
-            !validate_native_vertices(inputs, mesh.positions.size(), validation_failure)) {
+            !validate_native_vertices(inputs, layout, mesh.positions.size(), validation_failure)) {
             operation_failure = validation_failure;
             return false;
         }
@@ -85,9 +86,9 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             }
             return true;
         };
-        if (!checked(inputs.packed_colors, "ff25-f0-native-vertex-v1", 0x5c) ||
-            !checked(inputs.secondary_uvs, "ff25-f0-native-vertex-v1", 0x60) ||
-            !checked(inputs.packed_primary_qtangents, "ff25-f0-primary-qtangent-v1", 0x48)) {
+        if (!checked(inputs.packed_colors, "ff25-f0-native-vertex-v1", layout.color_offset) ||
+            !checked(inputs.secondary_uvs, "ff25-f0-native-vertex-v1", layout.secondary_uv_offset) ||
+            !checked(inputs.packed_primary_qtangents, "ff25-f0-primary-qtangent-v1", layout.frame_offset)) {
             return false;
         }
         const auto &colors = *inputs.packed_colors.values;

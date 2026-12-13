@@ -95,7 +95,7 @@ namespace qcodex::names {
      */
     struct Status {
         Identity identity;
-        std::string commit;
+        std::string commit, release_tag;
         std::uint64_t keys = 0, mappings = 0, conflicts = 0, manual = 0, skipped_rows = 0;
         std::vector<std::string> unconfigured_files;
     };
@@ -136,6 +136,28 @@ namespace qcodex::names {
         std::uint64_t completed = 0, total = 0;
     };
     using ProgressSink = std::function<void(const Progress &)>;
+    enum class SyncMode { branch_csv, release_cdb };
+
+    /// @brief 绑定一次同步的当前词库代次、目标提交及可选的 GitHub 发布附件。
+    struct SyncTarget {
+        Identity current;
+        std::string commit, tag, digest;
+        std::uint64_t asset_id = 0;
+        bool operator==(const SyncTarget &) const = default;
+    };
+
+    /// @brief 暂存内容已核对，发布会删除指定数量的现有手选名称。
+    struct SyncReview {
+        SyncTarget target;
+        std::uint64_t discarded_choices = 0;
+    };
+
+    /// @brief 交互式同步可以要求复核手选损失。批准仅对给定版本和当前词库代次有效。
+    struct SyncOptions {
+        SyncMode mode = SyncMode::branch_csv;
+        bool review_choices = false;
+        std::optional<SyncReview> approval;
+    };
     /**
      * @brief 导入实际变更与持久提交状态，后续失败不抹掉 committed。
      */
@@ -148,6 +170,7 @@ namespace qcodex::names {
         /// @brief 正式候选集合已变化；仅更新提交号等来源元数据时为 false。
         bool content_changed = false;
         bool committed = false;
+        std::optional<SyncReview> review;
         std::optional<diagnostics::Failure> failure;
     };
     /**

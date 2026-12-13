@@ -1,0 +1,251 @@
+schema_version = 1
+
+[struct.MaterialFlipbookParamsRow]
+size = 16
+read_order = ["rows_00"]
+[struct.MaterialFlipbookParamsRow.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6ac10, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 8, extent_after_reference = true, eager_count = true }
+
+[root."247"]
+record = "MaterialFlipbookParams"
+
+[struct.MaterialFlipbookParams]
+size = 32
+child_stream = 15
+read_order = ["rows_10"]
+[struct.MaterialFlipbookParams.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6aa80, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "MaterialFlipbookParamsRow", extent_after_reference = true, row_rva = 0x1e6ac10 }
+
+[struct.MaterialUvDistortionParamsRow]
+size = 16
+read_order = ["rows_00"]
+[struct.MaterialUvDistortionParamsRow.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6e570, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 8, extent_after_reference = true, eager_count = true }
+
+[root."248"]
+record = "MaterialUvDistortionParams"
+
+[struct.MaterialUvDistortionParams]
+size = 24
+child_stream = 15
+read_order = ["rows_08"]
+[struct.MaterialUvDistortionParams.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6e3e0, alignment = 1, gated = true, count = "count_10", count_width = 4, element = "MaterialUvDistortionParamsRow", extent_after_reference = true, row_rva = 0x1e6e570 }
+
+[struct.MlModelPayloadRow]
+size = 40
+read_order = ["rows_20"]
+[struct.MlModelPayloadRow.fields]
+count_18 = { at = 0x18, width = 8, encoding = "u64 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e606f0, alignment = 1, gated = false, count = "count_18", count_width = 8, stride = 1, wrap_byte_extent = true, extent_after_reference = true, eager_count = true }
+
+[root."343"]
+record = "MlModel"
+
+[struct.MlModel]
+size = 40
+child_stream = 15
+read_order = ["rows_18"]
+[struct.MlModel.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+payload_kind = { at = 0x8, width = 4, encoding = "u32 LE" }
+count_10 = { at = 0x10, width = 8, encoding = "u64 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e602a0, alignment = 1, gated = false, count = "count_10", count_width = 8, stride = 1, wrap_byte_extent = true, extent_after_reference = true, eager_count = true, row_rva = 0x1e606f0, when = { field = "payload_kind", values = [0, 1] }, alternative_element = { record = "MlModelPayloadRow", when = { field = "payload_kind", values = [1] } } }
+
+[root."344"]
+record = "AssetStreamCollection"
+
+[struct.AssetStreamCollection]
+size = 32
+child_stream = 15
+read_order = ["rows_08", "rows_10"]
+[struct.AssetStreamCollection.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd8b90, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 16, extent_after_reference = true }
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd8b90, alignment = 1, gated = true, count = "count_1c", count_width = 4, stride = 8, extent_after_reference = true }
+
+[root."346"]
+record = "ImportSettingConfig"
+
+[struct.ImportSettingConfig]
+size = 32
+child_stream = 15
+read_order = ["rows_10"]
+[struct.ImportSettingConfig.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e55bd0, alignment = 1, gated = false, count = "count_08", count_width = 8, stride = 24, wrap_byte_extent = true, extent_after_reference = true, eager_count = true }
+
+[root."347"]
+record = "Omnvar"
+
+[struct.Omnvar]
+size = 48
+child_stream = 15
+read_order = ["text_10", "text_18", "text_20"]
+[struct.Omnvar.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_10 = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7c170 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7c170 }
+text_20 = { at = 0x20, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e7c170 }
+
+[struct.OmnvarSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.OmnvarSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 347, rva = 0x1e7bf10 }
+
+[root."355"]
+record = "OmnvarList"
+
+[struct.OmnvarList]
+size = 24
+child_stream = 15
+read_order = ["rows_10"]
+[struct.OmnvarList.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e7c7c0, alignment = 1, gated = false, count = "count_08", count_width = 8, element = "OmnvarSlot", wrap_byte_extent = true, extent_after_reference = true, eager_count = true }
+
+[root."358"]
+record = "XAnimPayload"
+
+[struct.XAnimPayload]
+size = 24
+child_stream = 15
+read_order = ["rows_10"]
+[struct.XAnimPayload.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1bff0, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 3, extent_after_reference = true, signed_count = true }
+
+[root."389"]
+record = "RgbLogitechProfile"
+
+[struct.RgbLogitechProfile]
+size = 56
+child_stream = 15
+read_order = ["text_08"]
+[struct.RgbLogitechProfile.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e9f3c0 }
+
+[struct.NativeTextSlot]
+size = 8
+read_order = ["text"]
+[struct.NativeTextSlot.fields]
+text = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e07a10 }
+
+[root."391"]
+record = "IndexedListTypeDev"
+
+[struct.IndexedListTypeDev]
+size = 24
+child_stream = 15
+read_order = ["rows_10"]
+[struct.IndexedListTypeDev.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e56f70, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "NativeTextSlot", extent_after_reference = true, row_rva = 0x1e07a10 }
+
+[root."378"]
+record = "FastFileModule"
+
+[struct.FastFileModule]
+size = 32
+child_stream = 15
+read_order = ["names"]
+[struct.FastFileModule.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+opaque_prefix_word = { at = 0x8, width = 4, encoding = "u32 LE" }
+opaque_suffix = { at = 0x18, width = 8, encoding = "u64 LE" }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+names = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1bca0, alignment = 1, gated = false, count = "count_0c", count_width = 4, element = "NativeTextSlot" }
+
+[root."393"]
+record = "SndBreathSettings"
+
+[struct.SndBreathSettings]
+size = 64
+child_stream = 15
+read_order = ["body_08"]
+[struct.SndBreathSettings.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ebdb80 }
+
+[root."412"]
+record = "SpikeProfilerSettings"
+
+[struct.SpikeProfilerSettings]
+size = 16
+child_stream = 15
+read_order = ["asset_08"]
+[struct.SpikeProfilerSettings.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 411, rva = 0x1ed1e90 }
+
+[root."304"]
+record = "VehicleLeanoutAnimCurveSet"
+
+[struct.VehicleLeanoutAnimCurveSet]
+size = 96
+child_stream = 15
+read_order = ["asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50"]
+[struct.VehicleLeanoutAnimCurveSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[root."370"]
+record = "Perk"
+alternatives = [
+  { wire = "perk_root232", record = "Perk232" },
+  { wire = "perk", record = "PerkExpanded" },
+]
+
+[struct.Perk]
+size = 104
+child_stream = 15
+read_order = ["body_08", "asset_40"]
+[struct.Perk.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1f00000 }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x1dfd9e0 }
+
+[struct.PerkExpanded]
+size = 208
+child_stream = 15
+read_order = ["body_08", "asset_60", "asset_78"]
+[struct.PerkExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1f00000 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x1e67cf0 }
+asset_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x1e67cf0 }
+
+# MP 26884249：0x1d41100 与 0x20e07f0 均读 0xe8，第二个 ImpulseMotion 引用在 +0x90。
+# 原生 perk / impulsemotion 序号 366 / 315，按类型哈希映射到内部 370 / 318。
+[struct.Perk232]
+size = 232
+child_stream = 15
+read_order = ["body_08", "asset_60", "asset_90"]
+[struct.Perk232.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+body_08 = { at = 0x8, encoding = "embedded record", action = "tagged_data", record = "DataArray", rva = 0x1d41100 }
+asset_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x1ca6270 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 318, rva = 0x1ca6270 }

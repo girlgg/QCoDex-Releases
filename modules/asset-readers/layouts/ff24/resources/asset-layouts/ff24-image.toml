@@ -1,0 +1,45 @@
+# 03aeaf10 reads the FF24 image root and its three ordered data slots.
+schema_version = 1
+streamed_mask = 4
+palette_mask = 0x40
+independent_mips_mask = 8
+dimension_mask = 0x3800
+volume_dimension = 0x1000
+array_dimension = 0x2000
+resident_stream = 1
+resident_alignment = 16
+stream_table_alignment = 8
+stream_width_bits = 15
+stream_height_bits = 15
+stream_extent_bits = 29
+stream_mip_bits = 5
+stream_independent_mip_bits = 4
+
+[struct.Image]
+size = 64
+child_stream = 15
+read_order = ["palette", "stream_table", "resident_data"]
+
+[struct.Image.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+palette = { at = 8, width = 8, encoding = "array token", hexadecimal = true, count = "palette_bytes" }
+flags = { at = 20, width = 4, encoding = "u32 LE", hexadecimal = true }
+resident_bytes = { at = 24, width = 4, encoding = "u32 LE" }
+decal_channel_metadata = { at = 28, width = 4, encoding = "packed decal channels", hexadecimal = true }
+width = { at = 32, width = 2, encoding = "u16 LE" }
+height = { at = 34, width = 2, encoding = "u16 LE" }
+depth = { at = 36, width = 2, encoding = "u16 LE" }
+array_layers = { at = 38, width = 2, encoding = "u16 LE" }
+palette_bytes = { at = 40, width = 2, encoding = "u16 LE" }
+internal_format = { at = 42, width = 1, encoding = "u8" }
+mip_count = { at = 44, width = 1, encoding = "u8" }
+stream_table_count = { at = 46, width = 1, encoding = "u8" }
+stream_table = { at = 48, width = 8, encoding = "presence token", hexadecimal = true, count = "stream_table_count" }
+resident_data = { at = 56, width = 8, encoding = "presence token", hexadecimal = true, count = "resident_bytes" }
+
+[struct.ImageStream]
+size = 24
+
+[struct.ImageStream.fields]
+resource_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+packed_extent = { at = 16, width = 8, encoding = "u64 LE", hexadecimal = true }

@@ -3,6 +3,7 @@
 #include "world_geometry.hpp"
 #include "read_progress.hpp"
 #include "world_source.hpp"
+#include "model_record.hpp"
 #include "geometry.hpp"
 #include <format>
 #include <tuple>
@@ -65,6 +66,9 @@ namespace qcodex::asset_readers::ff25::native {
             ByteSpan vertices, lookup, tables, packed;
             bool packed_unresolved = false;
             WorldDrawSource index_source, packed_source;
+            const FeatureRecord *meshlet_layout = nullptr;
+            std::size_t lookup_stride = 0;
+            std::optional<WorldDrawEvidenceLayout> index_layout, packed_layout;
         };
         bool zone_draw(const PackageGraph &graph,
             View zone,
@@ -72,76 +76,71 @@ namespace qcodex::asset_readers::ff25::native {
             Draw &operation_output,
             diagnostics::Failure &operation_failure,
             const asset::SourceReceipt *origin = nullptr) {
-            qcodex::asset_readers::ff25::native::fastfile::ByteSpan h;
-            if (!graph.bytes(zone, h, operation_failure)) {
+            const auto *layout = world_partition_layout(graph, zone, operation_failure);
+            if (!layout) {
                 return false;
             }
-            if (h.size() != 392 && h.size() != 400) {
-                operation_failure = diagnostics::Failure{"invalid_content",
-                    qcodex::localization::message("message.world-geometry.world_transient_zone_header_length_differs")};
+            ByteSpan header;
+            if (!graph.bytes(zone, header, operation_failure)) {
                 return false;
             }
             WorldDrawSource source;
             source.kind = "transient_zone";
             source.zone_slot = slot;
-            source.zone_row = binary(h);
+            source.zone_row = binary(header);
             if (origin) {
                 std::string read_1;
                 if (!io::encode_path(origin->path, read_1, operation_failure)) {
                     return false;
                 }
                 std::uint64_t read_2;
-                if (!u64(h, 0, read_2, operation_failure)) {
+                if (!u64(header, layout->wire.at("registered_asset_key"), read_2, operation_failure)) {
                     return false;
                 }
                 source.external_source = WorldExternalSource{std::move(read_1), origin->input_sha256, read_2};
             }
-            qcodex::asset_readers::ff25::native::fastfile::zone::View draw;
-            if (!graph.subview(zone, h.size() == 400 ? 0x20 : 0x18, 56, draw, operation_failure)) {
+            const auto &draw_field = *layout->child("draw");
+            const auto &draw_layout = *draw_field.element;
+            View draw;
+            ByteSpan fields;
+            if (!graph.subview(zone, draw_field.offset, draw_layout.wire.size, draw, operation_failure) ||
+                !graph.bytes(draw, fields, operation_failure)) {
                 return false;
             }
-            qcodex::asset_readers::ff25::native::fastfile::ByteSpan fields;
-            if (!graph.bytes(draw, fields, operation_failure)) {
+            const auto read = [&](std::string_view field, std::string_view count_field, ByteSpan &output) {
+                const auto &table = *draw_layout.child(field);
+                std::uint32_t count;
+                return u32(fields, draw_layout.wire.at(count_field), count, operation_failure) &&
+                    array(graph, draw, table.offset, std::size_t(count) * table.stride, output, operation_failure);
+            };
+            Draw output;
+            if (!read("vertices", "vertex_bytes", output.vertices) || !read("lookup", "lookup_count", output.lookup) ||
+                !read("tables", "table_count", output.tables) || !read("packed", "packed_bytes", output.packed)) {
                 return false;
             }
-            std::uint32_t read_3;
-            if (!u32(fields, 0, read_3, operation_failure)) {
-                return false;
+            output.meshlet_layout = draw_layout.child("tables")->element;
+            output.lookup_stride = draw_layout.child("lookup")->stride;
+            const WorldDrawEvidenceLayout evidence{.size = layout->wire.size,
+                .vertices = draw_field.offset + draw_layout.wire.at("vertex_bytes"),
+                .lookups = draw_field.offset + draw_layout.wire.at("lookup_count"),
+                .tables = draw_field.offset + draw_layout.wire.at("table_count"),
+                .packed_or_buffer_bytes = draw_field.offset + draw_layout.wire.at("packed_bytes"),
+                .vertex_stride = draw_layout.child("vertices")->stride,
+                .lookup_stride = output.lookup_stride,
+                .table_stride = draw_layout.child("tables")->stride,
+                .packed_stride = draw_layout.child("packed")->stride};
+            if (evidence != legacy_world_draw_evidence_layout(source.kind, header.size())) {
+                output.index_layout = evidence;
+                output.packed_layout = evidence;
             }
-            ByteSpan read_4;
-            if (!array(graph, draw, 0x18, read_3, read_4, operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_5;
-            if (!u32(fields, 4, read_5, operation_failure)) {
-                return false;
-            }
-            ByteSpan read_6;
-            if (!array(graph, draw, 0x20, std::size_t(read_5) * 2, read_6, operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_7;
-            if (!u32(fields, 8, read_7, operation_failure)) {
-                return false;
-            }
-            ByteSpan read_8;
-            if (!array(graph, draw, 0x28, std::size_t(read_7) * 32, read_8, operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_9;
-            if (!u32(fields, 0x10, read_9, operation_failure)) {
-                return false;
-            }
-            ByteSpan read_10;
-            if (!array(graph, draw, 0x30, read_9, read_10, operation_failure)) {
-                return false;
-            }
-            operation_output = Draw{
-                std::move(read_4), std::move(read_6), std::move(read_8), std::move(read_10), false, source, source};
+            output.index_source = source;
+            output.packed_source = std::move(source);
+            operation_output = std::move(output);
             return true;
         }
         bool shared_draw(const PackageGraph &graph,
             View surfaces,
+            const FeatureRecord &layout,
             std::uint32_t index,
             Draw &operation_output,
             diagnostics::Failure &operation_failure) {
@@ -149,8 +148,14 @@ namespace qcodex::asset_readers::ff25::native {
             if (!graph.bytes(surfaces, header, operation_failure)) {
                 return false;
             }
+            const auto &table_field = *layout.child("stream_buffers");
+            const auto &row_layout = *table_field.element;
+            const auto &stream = *row_layout.child("stream_buffer");
+            const auto &buffer = *stream.element->child("buffer");
+            const auto alignment_mask = std::size_t(row_layout.constants.at("blob_alignment") - 1);
+            const auto lookup_stride = std::size_t(row_layout.constants.at("lookup_stride"));
             std::uint32_t slots;
-            if (!u32(header, 0x120, slots, operation_failure)) {
+            if (!u32(header, table_field.count_offset, slots, operation_failure)) {
                 return false;
             }
             if (index >= slots) {
@@ -160,7 +165,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> table;
-            if (!graph.resolve(surfaces, 0x130, table, operation_failure)) {
+            if (!graph.resolve(surfaces, table_field.offset, table, operation_failure)) {
                 return false;
             }
             if (!table) {
@@ -170,7 +175,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::zone::View row;
-            if (!graph.subview(*table, std::size_t(index) * 40, 40, row, operation_failure)) {
+            if (!graph.subview(
+                    *table, std::size_t(index) * table_field.stride, table_field.stride, row, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan h;
@@ -178,10 +184,10 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint32_t read_1;
-            if (!u32(h, 0xc, read_1, operation_failure)) {
+            if (!u32(h, stream.offset + buffer.flags_offset, read_1, operation_failure)) {
                 return false;
             }
-            if (std::bit_cast<std::int32_t>(read_1) >= 0) {
+            if ((read_1 & buffer.inline_mask) == 0) {
                 operation_failure = diagnostics::Failure{"semantic_unknown",
                     qcodex::localization::message(
                         "message.world-geometry.external_shared_world_buffer_has_no_complete_resource_key_routing")};
@@ -189,25 +195,25 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             std::uint32_t read_2;
-            if (!u32(h, 8, read_2, operation_failure)) {
+            if (!u32(h, stream.offset + buffer.count_offset, read_2, operation_failure)) {
                 return false;
             }
             ByteSpan blob;
-            if (!array(graph, row, 0, read_2, blob, operation_failure)) {
+            if (!array(graph, row, stream.offset + buffer.offset, read_2, blob, operation_failure)) {
                 return false;
             }
             std::uint32_t read_3;
-            if (!u32(h, 0x1c, read_3, operation_failure)) {
+            if (!u32(h, row_layout.wire.at("lookup_count"), read_3, operation_failure)) {
                 return false;
             }
-            const auto lookup = std::size_t(read_3) * 2;
+            const auto lookup = std::size_t(read_3) * lookup_stride;
             std::uint32_t read_4;
-            if (!u32(h, 0x18, read_4, operation_failure)) {
+            if (!u32(h, row_layout.wire.at("vertex_bytes"), read_4, operation_failure)) {
                 return false;
             }
             const auto vertices = std::size_t(read_4);
-            const auto vertex_start = (lookup + 15) & ~std::size_t(15);
-            const auto table_start = vertex_start + ((vertices + 15) & ~std::size_t(15));
+            const auto vertex_start = (lookup + alignment_mask) & ~alignment_mask;
+            const auto table_start = vertex_start + ((vertices + alignment_mask) & ~alignment_mask);
             if (table_start > blob.size()) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message(
@@ -227,8 +233,35 @@ namespace qcodex::asset_readers::ff25::native {
             if (!range(blob, 0, lookup, read_6, operation_failure)) {
                 return false;
             }
-            operation_output =
-                Draw{std::move(read_5), std::move(read_6), blob.subspan(table_start), {}, true, source, source};
+            const auto *profile = graph.model_layouts(surfaces, operation_failure);
+            if (!profile) {
+                return false;
+            }
+            if (!profile->feature_failure.code.empty()) {
+                operation_failure = profile->feature_failure;
+                return false;
+            }
+            operation_output = Draw{read_5,
+                read_6,
+                blob.subspan(table_start),
+                {},
+                true,
+                source,
+                source,
+                &profile->features.records.at("WorldPartitionDrawTable"),
+                lookup_stride};
+            const WorldDrawEvidenceLayout evidence{.size = row_layout.wire.size,
+                .vertices = row_layout.wire.at("vertex_bytes"),
+                .lookups = row_layout.wire.at("lookup_count"),
+                .packed_or_buffer_bytes = stream.offset + buffer.count_offset,
+                .lookup_stride = lookup_stride,
+                .flags = stream.offset + buffer.flags_offset,
+                .alignment = alignment_mask + 1,
+                .inline_mask = buffer.inline_mask};
+            if (evidence != legacy_world_draw_evidence_layout(source.kind, h.size())) {
+                operation_output.index_layout = evidence;
+                operation_output.packed_layout = evidence;
+            }
             return true;
         }
         bool world_vertex_inputs(ByteSpan row,
@@ -236,6 +269,7 @@ namespace qcodex::asset_readers::ff25::native {
             ByteSpan bounds,
             ByteSpan buffer,
             std::size_t vertices,
+            const iw_fastfile::RecordLayout &draw_layout,
             WorldSnapshot &operation_output,
             diagnostics::Failure &operation_failure) {
             const auto packed = [&](std::uint32_t offset,
@@ -257,25 +291,28 @@ namespace qcodex::asset_readers::ff25::native {
                 return true;
             };
             std::uint32_t layers;
-            if (!u32(ugb, 0x1c, layers, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("vertex_layers"), layers, operation_failure)) {
                 return false;
             }
             std::uint32_t source_vertices;
-            if (!u32(ugb, 0x20, source_vertices, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("vertex_count"), source_vertices, operation_failure)) {
                 return false;
             }
             std::uint32_t uv_offset;
-            if (!u32(ugb, 0x38, uv_offset, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("uv"), uv_offset, operation_failure)) {
                 return false;
             }
             std::uint32_t colour_offset;
-            if (!u32(ugb, 0x34, colour_offset, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("colors"), colour_offset, operation_failure)) {
                 return false;
             }
             std::vector<WorldWordChannel> frames;
             for (std::size_t frame = 0; frame < 3; ++frame) {
                 std::uint32_t offset;
-                if (!u32(ugb, 0x44 + frame * 4, offset, operation_failure)) {
+                if (!u32(ugb,
+                        draw_layout.at("layer_frames") + frame * sizeof(std::uint32_t),
+                        offset,
+                        operation_failure)) {
                     return false;
                 }
                 if (!offset) {
@@ -332,7 +369,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             std::uint32_t read_2;
-            if (!u32(ugb, 0x2c, read_2, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("qtangents"), read_2, operation_failure)) {
                 return false;
             }
             WorldWordChannel read_3;
@@ -341,7 +378,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // MP VS8B3BF0 / SP VS1AB1CB 的 UGB +84 为每顶点一组位移半字。
             std::uint32_t displacement_offset;
-            if (!u32(ugb, 0x54, displacement_offset, operation_failure)) {
+            if (!u32(ugb, draw_layout.at("displacement"), displacement_offset, operation_failure)) {
                 return false;
             }
             std::optional<serialization::Binary> displacement;
@@ -365,25 +402,38 @@ namespace qcodex::asset_readers::ff25::native {
         bool surface(ByteSpan row,
             ByteSpan ugb,
             ByteSpan bounds,
+            const iw_fastfile::RecordLayout &surface_layout,
+            const FeatureRecord &draw_layout,
+            const iw_fastfile::RecordLayout &bounds_layout,
             const Draw &draw,
             std::uint32_t surface_index,
             std::uint32_t material,
             std::uint32_t zone,
+            std::uint32_t partition_source,
+            std::uint32_t partition_count,
             std::optional<asset::MeshData> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
+            const auto &meshlet = draw.meshlet_layout->wire;
+            const auto &packing = draw.meshlet_layout->constants;
+            const auto meshlet_stride = meshlet.size;
+            const auto count_shift = packing.at("count_shift");
+            const auto count_bias = packing.at("count_bias");
+            const auto first_mask = packing.at("first_mask");
+            const auto direct_mode = packing.at("direct_mode");
+            const auto lookup_stride = draw.lookup_stride;
             std::uint16_t read_1;
-            if (!u16(row, 0x18, read_1, operation_failure)) {
+            if (!u16(row, surface_layout.at("vertex_count"), read_1, operation_failure)) {
                 return false;
             }
             const auto vertices = std::size_t(read_1);
             std::uint16_t read_2;
-            if (!u16(row, 0x14, read_2, operation_failure)) {
+            if (!u16(row, surface_layout.at("face_count"), read_2, operation_failure)) {
                 return false;
             }
             const auto faces = std::size_t(read_2);
             std::uint16_t read_3;
-            if (!u16(row, 0x16, read_3, operation_failure)) {
+            if (!u16(row, surface_layout.at("meshlet_count"), read_3, operation_failure)) {
                 return false;
             }
             const auto count = std::size_t(read_3);
@@ -393,30 +443,34 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint32_t read_4;
-            if (!u32(row, 8, read_4, operation_failure)) {
+            if (!u32(row, surface_layout.at("meshlet_base"), read_4, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan tables;
-            if (!range(draw.tables, std::size_t(read_4) * 32, count * 32, tables, operation_failure)) {
+            if (!range(draw.tables,
+                    std::size_t(read_4) * meshlet_stride,
+                    count * meshlet_stride,
+                    tables,
+                    operation_failure)) {
                 return false;
             }
             std::uint32_t read_5;
-            if (!u32(row, 4, read_5, operation_failure)) {
+            if (!u32(row, surface_layout.at("lookup_base"), read_5, operation_failure)) {
                 return false;
             }
-            const auto lookup_base = std::size_t(read_5) * 2;
+            const auto lookup_base = std::size_t(read_5) * lookup_stride;
             std::uint32_t read_6;
-            if (!u32(row, 0x24, read_6, operation_failure)) {
+            if (!u32(row, surface_layout.at("packed_base"), read_6, operation_failure)) {
                 return false;
             }
             const auto packed_base = std::size_t(read_6);
             std::uint32_t read_7;
-            if (!u32(ugb, 0x40, read_7, operation_failure)) {
+            if (!u32(ugb, draw_layout.wire.at("packed_offset"), read_7, operation_failure)) {
                 return false;
             }
             const auto packed_source = std::size_t(read_7);
             std::uint32_t read_8;
-            if (!u32(ugb, 0x24, read_8, operation_failure)) {
+            if (!u32(ugb, draw_layout.wire.at("packed_bytes"), read_8, operation_failure)) {
                 return false;
             }
             const auto packed_bytes = std::size_t(read_8);
@@ -430,18 +484,18 @@ namespace qcodex::asset_readers::ff25::native {
             std::size_t declared_faces = 0, declared_lookup = 0;
             bool missing_direct = false;
             for (std::size_t n = 0; n < count; ++n) {
-                const auto table = tables.subspan(n * 32, 32);
+                const auto table = tables.subspan(n * meshlet_stride, meshlet_stride);
                 std::uint32_t fw;
-                if (!u32(table, 16, fw, operation_failure)) {
+                if (!u32(table, meshlet.at("face_word"), fw, operation_failure)) {
                     return false;
                 }
                 std::uint32_t lw;
-                if (!u32(table, 20, lw, operation_failure)) {
+                if (!u32(table, meshlet.at("lookup_word"), lw, operation_failure)) {
                     return false;
                 }
-                const auto face_count = std::size_t((fw >> 24) + 1);
-                const auto lookup_count = std::size_t((lw >> 24) + 1);
-                if ((fw & 0xffffff) != declared_faces || (lw & 0xffffff) != declared_lookup ||
+                const auto face_count = std::size_t((fw >> count_shift) + count_bias);
+                const auto lookup_count = std::size_t((lw >> count_shift) + count_bias);
+                if ((fw & first_mask) != declared_faces || (lw & first_mask) != declared_lookup ||
                     declared_faces + face_count > faces) {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message(
@@ -449,11 +503,14 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 qcodex::asset_readers::ff25::native::fastfile::ByteSpan lookup;
-                if (!range(
-                        draw.lookup, lookup_base + declared_lookup * 2, lookup_count * 2, lookup, operation_failure)) {
+                if (!range(draw.lookup,
+                        lookup_base + declared_lookup * lookup_stride,
+                        lookup_count * lookup_stride,
+                        lookup,
+                        operation_failure)) {
                     return false;
                 }
-                for (std::size_t at = 0; at < lookup.size(); at += 2) {
+                for (std::size_t at = 0; at < lookup.size(); at += lookup_stride) {
                     std::uint16_t read_9;
                     if (!u16(lookup, at, read_9, operation_failure)) {
                         return false;
@@ -468,10 +525,10 @@ namespace qcodex::asset_readers::ff25::native {
                 declared_faces += face_count;
                 declared_lookup += lookup_count;
                 std::uint32_t read_11;
-                if (!u32(table, 28, read_11, operation_failure)) {
+                if (!u32(table, meshlet.at("packed_format"), read_11, operation_failure)) {
                     return false;
                 }
-                bool condition_read_12 = static_cast<bool>(read_11 == 16);
+                bool condition_read_12 = static_cast<bool>(read_11 == direct_mode);
                 if (condition_read_12) {
                     condition_read_12 = static_cast<bool>(lookup_count == face_count * 3);
                 }
@@ -479,7 +536,7 @@ namespace qcodex::asset_readers::ff25::native {
                     const auto width = std::size_t(std::bit_width(lookup_count - 1));
                     const auto required = (face_count * width * 3 + 31) / 32 * 4;
                     std::uint32_t read_10;
-                    if (!u32(table, 24, read_10, operation_failure)) {
+                    if (!u32(table, meshlet.at("packed_offset"), read_10, operation_failure)) {
                         return false;
                     }
                     const auto start = packed_base + read_10;
@@ -507,23 +564,23 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
 
-                const auto table = tables.subspan(n * 32, 32);
+                const auto table = tables.subspan(n * meshlet_stride, meshlet_stride);
                 std::uint32_t fw;
-                if (!u32(table, 16, fw, operation_failure)) {
+                if (!u32(table, meshlet.at("face_word"), fw, operation_failure)) {
                     return false;
                 }
                 std::uint32_t lw;
-                if (!u32(table, 20, lw, operation_failure)) {
+                if (!u32(table, meshlet.at("lookup_word"), lw, operation_failure)) {
                     return false;
                 }
-                const auto face_count = std::size_t((fw >> 24) + 1);
-                const auto lookup_count = std::size_t((lw >> 24) + 1);
-                bool condition_read_16 = static_cast<bool>((fw & 0xffffff) != mesh.triangles.size());
+                const auto face_count = std::size_t((fw >> count_shift) + count_bias);
+                const auto lookup_count = std::size_t((lw >> count_shift) + count_bias);
+                bool condition_read_16 = static_cast<bool>((fw & first_mask) != mesh.triangles.size());
                 if (!condition_read_16) {
-                    bool condition_read_15 = static_cast<bool>((lw & 0xffffff) != lookup_start);
+                    bool condition_read_15 = static_cast<bool>((lw & first_mask) != lookup_start);
                     if (!condition_read_15) {
                         std::uint32_t read_13;
-                        if (!u32(table, 24, read_13, operation_failure)) {
+                        if (!u32(table, meshlet.at("packed_offset"), read_13, operation_failure)) {
                             return false;
                         }
                         bool condition_read_14 = static_cast<bool>(read_13 != packed_start);
@@ -542,17 +599,21 @@ namespace qcodex::asset_readers::ff25::native {
                 }
 
                 qcodex::asset_readers::ff25::native::fastfile::ByteSpan lookup;
-                if (!range(draw.lookup, lookup_base + lookup_start * 2, lookup_count * 2, lookup, operation_failure)) {
+                if (!range(draw.lookup,
+                        lookup_base + lookup_start * lookup_stride,
+                        lookup_count * lookup_stride,
+                        lookup,
+                        operation_failure)) {
                     return false;
                 }
                 lookup_start += lookup_count;
                 const auto width = std::size_t(std::bit_width(lookup_count - 1));
                 std::uint32_t read_17;
-                if (!u32(table, 28, read_17, operation_failure)) {
+                if (!u32(table, meshlet.at("packed_format"), read_17, operation_failure)) {
                     return false;
                 }
                 const auto delta = std::size_t(read_17);
-                const bool direct = delta & 16;
+                const bool direct = (delta & direct_mode) != 0;
                 if (delta > 31 || (!direct && (delta < 1 || delta > width))) {
                     operation_failure = diagnostics::Failure{"semantic_unknown",
                         qcodex::localization::message("message.world-geometry.unsupported_world_index_mode")};
@@ -613,7 +674,7 @@ namespace qcodex::asset_readers::ff25::native {
                             return false;
                         }
                         std::uint16_t read_18;
-                        if (!u16(lookup, std::size_t(local[corner]) * 2, read_18, operation_failure)) {
+                        if (!u16(lookup, std::size_t(local[corner]) * lookup_stride, read_18, operation_failure)) {
                             return false;
                         }
                         triangle[corner] = read_18;
@@ -640,7 +701,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint32_t read_19;
-            if (!u32(ugb, 0x28, read_19, operation_failure)) {
+            if (!u32(ugb, draw_layout.wire.at("positions"), read_19, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan positions;
@@ -648,45 +709,45 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             float read_20;
-            if (!finite(ugb, 0, read_20, operation_failure)) {
+            if (!finite(ugb, draw_layout.wire.at("position_origin") + 0 * sizeof(float), read_20, operation_failure)) {
                 return false;
             }
             float read_21;
-            if (!finite(ugb, 4, read_21, operation_failure)) {
+            if (!finite(ugb, draw_layout.wire.at("position_origin") + 1 * sizeof(float), read_21, operation_failure)) {
                 return false;
             }
             float read_22;
-            if (!finite(ugb, 8, read_22, operation_failure)) {
+            if (!finite(ugb, draw_layout.wire.at("position_origin") + 2 * sizeof(float), read_22, operation_failure)) {
                 return false;
             }
             float read_23;
-            if (!finite(bounds, 0, read_23, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("center") + 0 * sizeof(float), read_23, operation_failure)) {
                 return false;
             }
             float read_24;
-            if (!finite(bounds, 4, read_24, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("center") + 1 * sizeof(float), read_24, operation_failure)) {
                 return false;
             }
             float read_25;
-            if (!finite(bounds, 8, read_25, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("center") + 2 * sizeof(float), read_25, operation_failure)) {
                 return false;
             }
             float read_26;
-            if (!finite(bounds, 12, read_26, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("half_extent") + 0 * sizeof(float), read_26, operation_failure)) {
                 return false;
             }
             float read_27;
-            if (!finite(bounds, 16, read_27, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("half_extent") + 1 * sizeof(float), read_27, operation_failure)) {
                 return false;
             }
             float read_28;
-            if (!finite(bounds, 20, read_28, operation_failure)) {
+            if (!finite(bounds, bounds_layout.at("half_extent") + 2 * sizeof(float), read_28, operation_failure)) {
                 return false;
             }
             const asset::Vec3 origin = {read_20, read_21, read_22}, center = {read_23, read_24, read_25},
                               extent = {read_26, read_27, read_28};
             float scale;
-            if (!finite(ugb, 0xc, scale, operation_failure)) {
+            if (!finite(ugb, draw_layout.wire.at("position_scale"), scale, operation_failure)) {
                 return false;
             }
             if (scale <= 0 || std::ranges::any_of(extent, [](float v) {
@@ -697,6 +758,8 @@ namespace qcodex::asset_readers::ff25::native {
                         "message.world-geometry.world_quantization_scale_or_bounds_is_invalid")};
                 return false;
             }
+            const auto axis_bits = draw_layout.constants.at("position_axis_bits");
+            const auto axis_mask = (std::uint64_t{1} << axis_bits) - 1;
             for (std::size_t n = 0; n < vertices; ++n) {
                 std::uint64_t packed;
                 if (!u64(positions, n * 8, packed, operation_failure)) {
@@ -704,7 +767,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 asset::Vec3 p;
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    p[axis] = static_cast<float>((packed >> (axis * 21)) & 0x1fffff) * scale + origin[axis];
+                    p[axis] = static_cast<float>((packed >> (axis * axis_bits)) & axis_mask) * scale + origin[axis];
                     const auto tolerance = scale * 4.0f +
                         8.0f * std::numeric_limits<float>::epsilon() * (std::abs(center[axis]) + extent[axis]);
                     if (!std::isfinite(p[axis]) || p[axis] < center[axis] - extent[axis] - tolerance ||
@@ -718,9 +781,49 @@ namespace qcodex::asset_readers::ff25::native {
                 mesh.positions.push_back(p);
             }
             WorldSnapshot snapshot;
-            if (!world_vertex_inputs(row, ugb, bounds, draw.vertices, vertices, snapshot, operation_failure)) {
+            if (!world_vertex_inputs(
+                    row, ugb, bounds, draw.vertices, vertices, draw_layout.wire, snapshot, operation_failure)) {
                 return false;
             }
+            const auto &draw_wire = draw_layout.wire;
+            const WorldMeshEvidenceLayout evidence{.surface_size = surface_layout.size,
+                .draw_size = draw_wire.size,
+                .bounds_size = bounds_layout.size,
+                .vertex_count = surface_layout.at("vertex_count"),
+                .face_count = surface_layout.at("face_count"),
+                .meshlet_count = surface_layout.at("meshlet_count"),
+                .material_index = surface_layout.at("material_index"),
+                .packed_base = surface_layout.at("packed_base"),
+                .index_source = surface_layout.at("index_source"),
+                .meshlet_base = surface_layout.at("meshlet_base"),
+                .lookup_base = surface_layout.at("lookup_base"),
+                .draw_vertex_count = draw_wire.at("vertex_count"),
+                .packed_offset = draw_wire.at("packed_offset"),
+                .packed_bytes = draw_wire.at("packed_bytes"),
+                .vertex_source = draw_wire.at("vertex_source"),
+                .vertex_layers = draw_wire.at("vertex_layers"),
+                .qtangents = draw_wire.at("qtangents"),
+                .uv = draw_wire.at("uv"),
+                .colors = draw_wire.at("colors"),
+                .layer_frames = draw_wire.at("layer_frames"),
+                .displacement = draw_wire.at("displacement"),
+                .meshlet_stride = meshlet_stride,
+                .lookup_stride = lookup_stride,
+                .face_word = meshlet.at("face_word"),
+                .lookup_word = meshlet.at("lookup_word"),
+                .table_packed_offset = meshlet.at("packed_offset"),
+                .packed_format = meshlet.at("packed_format"),
+                .count_shift = static_cast<std::uint32_t>(count_shift),
+                .count_bias = static_cast<std::uint32_t>(count_bias),
+                .first_mask = static_cast<std::uint32_t>(first_mask),
+                .direct_mode = static_cast<std::uint32_t>(direct_mode),
+                .partition_source = partition_source,
+                .partition_count = partition_count};
+            if (evidence != legacy_world_mesh_evidence_layout()) {
+                snapshot.source_layout = evidence;
+            }
+            snapshot.index_layout = draw.index_layout;
+            snapshot.packed_layout = draw.packed_layout;
             if (snapshot.qtangents.state == "decoded") {
                 mesh.normals.emplace();
                 mesh.tangents.emplace();
@@ -745,7 +848,7 @@ namespace qcodex::asset_readers::ff25::native {
                 source_packed = binary(data);
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_29;
-            if (!range(draw.lookup, lookup_base, lookup_start * 2, read_29, operation_failure)) {
+            if (!range(draw.lookup, lookup_base, lookup_start * lookup_stride, read_29, operation_failure)) {
                 return false;
             }
             auto &indices = snapshot.native_indices;
@@ -784,11 +887,12 @@ namespace qcodex::asset_readers::ff25::native {
 
     bool read_world_shared_vertices(const fastfile::PackageGraph &graph,
         fastfile::zone::View surface_table,
+        const FeatureRecord &layout,
         std::uint32_t source_slot,
         fastfile::ByteSpan &output,
         diagnostics::Failure &failure) {
         Draw draw;
-        if (!shared_draw(graph, surface_table, source_slot, draw, failure)) {
+        if (!shared_draw(graph, surface_table, layout, source_slot, draw, failure)) {
             return false;
         }
         output = draw.vertices;
@@ -810,59 +914,70 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_1;
-        if (!graph.bytes(body, read_1, operation_failure)) {
+        WorldSourceLayout layout;
+        if (!world_source_layout(graph, body, layout, operation_failure)) {
             return false;
         }
-        qcodex::asset_readers::ff25::native::WorldSourceLayout layout_input_value;
-        if (!world_source_layout(std::move(read_1).size(), layout_input_value, operation_failure)) {
-            return false;
-        }
-        auto layout = std::move(layout_input_value);
         qcodex::asset_readers::ff25::native::fastfile::zone::View surfaces;
-        if (!graph.subview(body, 0xd8, 0x180, surfaces, operation_failure)) {
+        if (!graph.subview(body,
+                layout.draw_inputs->offset,
+                layout.draw_inputs->element->wire.size,
+                surfaces,
+                operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan h;
         if (!graph.bytes(surfaces, h, operation_failure)) {
             return false;
         }
-        std::uint32_t read_2;
-        if (!u32(h, 0, read_2, operation_failure)) {
+        const auto &inputs = *layout.draw_inputs->element;
+        const auto &surface_table = *inputs.child("surfaces");
+        const auto &bounds_table = *inputs.child("surface_bounds");
+        const auto &partitions = *inputs.child("surface_partitions");
+        const auto &draw_table = *inputs.child("surface_draw");
+        const auto &materials = *inputs.child("materials");
+        const auto &material_slot = *materials.element->child("material");
+        const auto partition_source = inputs.constants.at("partition_source");
+        const auto &surface_wire = surface_table.element->wire;
+        const auto &draw_wire = draw_table.element->wire;
+        std::uint32_t count, ugb_count, material_count;
+        if (!u32(h, surface_table.count_offset, count, operation_failure) ||
+            !u32(h, draw_table.count_offset, ugb_count, operation_failure) ||
+            !u32(h, materials.count_offset, material_count, operation_failure)) {
             return false;
         }
-        const auto count = std::size_t(read_2);
-        std::uint32_t read_3;
-        if (!u32(h, 8, read_3, operation_failure)) {
-            return false;
-        }
-        const auto ugb_count = std::size_t(read_3);
-        std::uint32_t read_4;
-        if (!u32(h, 0xc, read_4, operation_failure)) {
-            return false;
-        }
-        const auto material_count = std::size_t(read_4);
-        ByteSpan rows;
-        if (!array(graph, surfaces, 0x78, count * 40, rows, operation_failure)) {
-            return false;
-        }
-        ByteSpan bounds;
-        if (!array(graph, surfaces, 0x88, count * 24, bounds, operation_failure)) {
-            return false;
-        }
-        ByteSpan zone_ids;
-        if (!array(graph, surfaces, 0x98, count * 2, zone_ids, operation_failure)) {
-            return false;
-        }
-        ByteSpan ugb;
-        if (!array(graph, surfaces, 0xc0, ugb_count * 128, ugb, operation_failure)) {
+        ByteSpan rows, bounds, zone_ids, ugb;
+        if (!array(graph,
+                surfaces,
+                surface_table.offset,
+                std::size_t(count) * surface_table.stride,
+                rows,
+                operation_failure) ||
+            !array(graph,
+                surfaces,
+                bounds_table.offset,
+                std::size_t(count) * bounds_table.stride,
+                bounds,
+                operation_failure) ||
+            !array(graph,
+                surfaces,
+                partitions.offset,
+                std::size_t(count) * partitions.stride,
+                zone_ids,
+                operation_failure) ||
+            !array(graph,
+                surfaces,
+                draw_table.offset,
+                std::size_t(ugb_count) * draw_table.stride,
+                ugb,
+                operation_failure)) {
             return false;
         }
         WorldGeometry out;
         if (material_count) {
             if (diagnostics::Failure attempt_3_failure; ![&]() -> bool {
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> refs;
-                if (!graph.resolve(surfaces, 0xa0, refs, attempt_3_failure)) {
+                if (!graph.resolve(surfaces, materials.offset, refs, attempt_3_failure)) {
                     return false;
                 }
                 if (!refs) {
@@ -872,7 +987,8 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!graph.subview(*refs, 0, material_count * 8, read_1, attempt_3_failure)) {
+                if (!graph.subview(
+                        *refs, 0, std::size_t(material_count) * materials.stride, read_1, attempt_3_failure)) {
                     return false;
                 }
                 if (qcodex::asset_readers::ff25::native::fastfile::ByteSpan validated_bytes;
@@ -888,7 +1004,11 @@ namespace qcodex::asset_readers::ff25::native {
                     diagnostics::Failure attempt_2_failure;
                     const bool attempt_2 = [&]() -> bool {
                         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_1;
-                        if (!graph.asset_field(*refs, n * 8, 10, read_1, attempt_2_failure)) {
+                        if (!graph.asset_field(*refs,
+                                n * materials.stride + material_slot.offset,
+                                material_slot.kind,
+                                read_1,
+                                attempt_2_failure)) {
                             return false;
                         }
                         out.materials.push_back(std::move(read_1));
@@ -984,7 +1104,7 @@ namespace qcodex::asset_readers::ff25::native {
         zone_order.reserve(count);
         for (std::size_t n = 0; n < count; ++n) {
             std::uint16_t zone_id;
-            if (!u16(zone_ids, n * 2, zone_id, operation_failure)) {
+            if (!u16(zone_ids, n * partitions.stride, zone_id, operation_failure)) {
                 return false;
             }
             zone_order.push_back(zone_id);
@@ -1004,7 +1124,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             std::uint16_t read_5;
-            if (!u16(zone_ids, n * 2, read_5, operation_failure)) {
+            if (!u16(zone_ids, n * partitions.stride, read_5, operation_failure)) {
                 return false;
             }
             const auto next_zone = std::uint32_t(read_5);
@@ -1013,23 +1133,23 @@ namespace qcodex::asset_readers::ff25::native {
                 external_owner.reset();
                 active_zone = next_zone;
             }
-            const auto row = rows.subspan(n * 40, 40);
+            const auto row = rows.subspan(n * surface_table.stride, surface_table.stride);
             std::uint16_t read_6;
-            if (!u16(zone_ids, n * 2, read_6, operation_failure)) {
+            if (!u16(zone_ids, n * partitions.stride, read_6, operation_failure)) {
                 return false;
             }
             const auto zone = std::uint32_t(read_6);
             std::uint32_t read_7;
-            if (!u32(row, 0xc, read_7, operation_failure)) {
+            if (!u32(row, surface_wire.at("draw_index"), read_7, operation_failure)) {
                 return false;
             }
             const auto ugb_index = std::size_t(read_7);
             std::uint16_t read_8;
-            if (!u16(row, 0x20, read_8, operation_failure)) {
+            if (!u16(row, surface_wire.at("index_source"), read_8, operation_failure)) {
                 return false;
             }
             const auto indices = std::uint32_t(read_8);
-            std::uint32_t vertices = 0xffff;
+            std::uint32_t vertices = static_cast<std::uint32_t>(partition_source);
             bool needs_zone = true;
             if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
                 if (ugb_index >= ugb_count) {
@@ -1038,14 +1158,14 @@ namespace qcodex::asset_readers::ff25::native {
                             "message.world-geometry.world_surface_ugb_index_exceeds_declaration")};
                     return false;
                 }
-                const auto ugb_row = ugb.subspan(ugb_index * 128, 128);
+                const auto ugb_row = ugb.subspan(ugb_index * draw_table.stride, draw_table.stride);
                 std::uint32_t read_1;
-                if (!u32(ugb_row, 0x14, read_1, attempt_1_failure)) {
+                if (!u32(ugb_row, draw_wire.at("vertex_source"), read_1, attempt_1_failure)) {
                     return false;
                 }
                 vertices = read_1;
-                needs_zone = indices == 0xffff || vertices == 0xffff;
-                if (needs_zone && zone >= 2016) {
+                needs_zone = indices == partition_source || vertices == partition_source;
+                if (needs_zone && zone >= layout.transient_count) {
                     attempt_1_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message(
                             "message.world-geometry.world_transient_slot_exceeds_original_array")};
@@ -1055,7 +1175,7 @@ namespace qcodex::asset_readers::ff25::native {
                                         const Draw *&operation_output,
                                         diagnostics::Failure &operation_failure) -> bool {
                     const Cached *selected = nullptr;
-                    if (source == 0xffff) {
+                    if (source == partition_source) {
                         const Cached *value;
                         if (!cache(zones,
                                 zone,
@@ -1063,8 +1183,8 @@ namespace qcodex::asset_readers::ff25::native {
                                     diagnostics::Failure &operation_failure) -> bool {
                             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> view;
                             if (!graph.asset_field(body,
-                                    layout.transient_slots + std::size_t(zone) * 8,
-                                    42,
+                                    layout.transient_slots + std::size_t(zone) * layout.transient_stride,
+                                    layout.transient_kind,
                                     view,
                                     operation_failure)) {
                                 return false;
@@ -1116,7 +1236,7 @@ namespace qcodex::asset_readers::ff25::native {
                                 [&](std::optional<Draw> &operation_output,
                                     diagnostics::Failure &operation_failure) -> bool {
                             Draw draw;
-                            if (!shared_draw(graph, surfaces, source, draw, operation_failure)) {
+                            if (!shared_draw(graph, surfaces, inputs, source, draw, operation_failure)) {
                                 return false;
                             }
                             operation_output = std::optional<Draw>(std::move(draw));
@@ -1149,9 +1269,13 @@ namespace qcodex::asset_readers::ff25::native {
                     vertex_draw->packed,
                     vertex_draw->packed_unresolved,
                     index_draw->index_source,
-                    vertex_draw->packed_source};
+                    vertex_draw->packed_source,
+                    index_draw->meshlet_layout,
+                    index_draw->lookup_stride,
+                    index_draw->index_layout,
+                    vertex_draw->packed_layout};
                 std::uint32_t material;
-                if (!u32(row, 0x10, material, attempt_1_failure)) {
+                if (!u32(row, surface_wire.at("material_index"), material, attempt_1_failure)) {
                     return false;
                 }
                 if (material >= material_count) {
@@ -1162,11 +1286,16 @@ namespace qcodex::asset_readers::ff25::native {
                 std::optional<asset::MeshData> mesh;
                 if (!surface(row,
                         ugb_row,
-                        bounds.subspan(n * 24, 24),
+                        bounds.subspan(n * bounds_table.stride, bounds_table.stride),
+                        surface_wire,
+                        *draw_table.element,
+                        bounds_table.element->wire,
                         draw,
                         static_cast<std::uint32_t>(n),
                         material,
                         zone,
+                        static_cast<std::uint32_t>(partition_source),
+                        static_cast<std::uint32_t>(layout.transient_count),
                         mesh,
                         attempt_1_failure,
                         stop)) {
@@ -1214,7 +1343,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 if (coverage) {
                     std::uint32_t read_9;
-                    if (!u32(row, 0x10, read_9, operation_failure)) {
+                    if (!u32(row, surface_wire.at("material_index"), read_9, operation_failure)) {
                         return false;
                     }
                     coverage->units.push_back({*root,

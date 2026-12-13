@@ -1,3 +1,4 @@
+#include "model_record.hpp"
 #include <qcodex/serialization/cbor.hpp>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/localization/message.hpp>
@@ -51,8 +52,12 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
 
+        const auto &layouts = memory.model_layouts();
+        const auto &root = layouts.model;
+        const auto &skeletal = layouts.skeletal;
+        const auto lod_stride = layouts.lod.size;
         qcodex::asset_readers::ff24::native::ByteSpan header;
-        if (!memory.bytes(at, 232, header, operation_failure)) {
+        if (!memory.bytes(at, root.size, header, operation_failure)) {
             return false;
         }
         asset::ModelSourceData result;
@@ -76,27 +81,35 @@ namespace qcodex::asset_readers::ff24::native {
             result.properties.push_back({"scalar_channel_values", std::move(scalar_channels.value_bytes)});
             result.properties.push_back({"scalar_channel_matrix", std::move(scalar_channels.matrix_bytes)});
         }
-        if (header[18]) {
+        if (header[root.count_at("lods")]) {
             qcodex::asset_readers::ff24::native::Bytes lods_input_value;
-            if (!material_array(memory, at + 0x98, std::size_t(header[18]) * 72, lods_input_value, operation_failure)) {
+            if (!material_array(memory,
+                    at + root.at("lods"),
+                    std::size_t(header[root.count_at("lods")]) * lod_stride,
+                    lods_input_value,
+                    operation_failure)) {
                 return false;
             }
             auto lods = std::move(lods_input_value);
             ByteSpan read_1;
-            if (!range(lods, std::size_t(model.selected_lod) * 72, 72, read_1, operation_failure)) {
+            if (!range(lods, std::size_t(model.selected_lod) * lod_stride, lod_stride, read_1, operation_failure)) {
                 return false;
             }
             result.properties.push_back({"lods", copied(std::move(read_1))});
         }
         qcodex::asset_readers::ff24::native::Bytes read_2_input_value;
-        if (!material_array(memory, at + 0x90, model.material_keys.size() * 8, read_2_input_value, operation_failure)) {
+        if (!material_array(memory,
+                at + root.at("materials"),
+                model.material_keys.size() * layouts.model_child("materials").stride,
+                read_2_input_value,
+                operation_failure)) {
             return false;
         }
         auto read_2 = std::move(read_2_input_value);
         result.properties.push_back({"material_handles", std::move(read_2)});
         if (model.skeleton) {
             std::optional<std::size_t> bone_at;
-            if (!memory.resolve(at + 0x70, 128, bone_at, operation_failure)) {
+            if (!memory.resolve(at + root.at("skeleton"), skeletal.size, bone_at, operation_failure)) {
                 return false;
             }
             if (!bone_at) {
@@ -106,7 +119,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             qcodex::asset_readers::ff24::native::ByteSpan read_3;
-            if (!memory.bytes(*bone_at, 128, read_3, operation_failure)) {
+            if (!memory.bytes(*bone_at, skeletal.size, read_3, operation_failure)) {
                 return false;
             }
             result.skeleton_properties.push_back({"header", copied(std::move(read_3))});
@@ -146,33 +159,36 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto count = skeleton.bones.size();
             const auto roots = std::size_t(skeleton.root_count);
-            qcodex::asset_readers::ff24::native::Bytes parents_input_value;
-            if (!material_array(memory, *bone_at + 0x48, (count - roots) * 2, parents_input_value, operation_failure)) {
+            const auto parent_stride = layouts.skeleton_child("parents").stride;
+            const auto rotation_stride = layouts.skeleton_child("local_rotations").stride;
+            const auto translation_stride = layouts.skeleton_child("local_translations").stride;
+            const auto identifier_stride = layouts.skeleton_child("bone_identifiers").stride;
+            const auto matrix_stride = layouts.base_matrix.size;
+            Bytes parents, rotations, translations, reference, identifiers;
+            if (!material_array(memory,
+                    *bone_at + skeletal.at("parents"),
+                    (count - roots) * parent_stride,
+                    parents,
+                    operation_failure) ||
+                !material_array(memory,
+                    *bone_at + skeletal.at("local_rotations"),
+                    (count - roots) * rotation_stride,
+                    rotations,
+                    operation_failure) ||
+                !material_array(memory,
+                    *bone_at + skeletal.at("local_translations"),
+                    (count - roots) * translation_stride,
+                    translations,
+                    operation_failure) ||
+                !material_array(
+                    memory, *bone_at + skeletal.at("base_mat"), count * matrix_stride, reference, operation_failure) ||
+                !material_array(memory,
+                    *bone_at + skeletal.at("bone_identifiers"),
+                    count * identifier_stride,
+                    identifiers,
+                    operation_failure)) {
                 return false;
             }
-            auto parents = std::move(parents_input_value);
-            qcodex::asset_readers::ff24::native::Bytes rotations_input_value;
-            if (!material_array(
-                    memory, *bone_at + 0x50, (count - roots) * 8, rotations_input_value, operation_failure)) {
-                return false;
-            }
-            auto rotations = std::move(rotations_input_value);
-            qcodex::asset_readers::ff24::native::Bytes translations_input_value;
-            if (!material_array(
-                    memory, *bone_at + 0x58, (count - roots) * 12, translations_input_value, operation_failure)) {
-                return false;
-            }
-            auto translations = std::move(translations_input_value);
-            qcodex::asset_readers::ff24::native::Bytes reference_input_value;
-            if (!material_array(memory, *bone_at + 0x68, count * 32, reference_input_value, operation_failure)) {
-                return false;
-            }
-            auto reference = std::move(reference_input_value);
-            qcodex::asset_readers::ff24::native::Bytes identifiers_input_value;
-            if (!material_array(memory, *bone_at + 0x70, count * 4, identifiers_input_value, operation_failure)) {
-                return false;
-            }
-            auto identifiers = std::move(identifiers_input_value);
             for (std::size_t n = 0; n < count; ++n) {
                 if ((stop).stop_requested()) {
                     operation_failure = diagnostics::cancellation_failure();
@@ -180,11 +196,11 @@ namespace qcodex::asset_readers::ff24::native {
                 }
 
                 std::uint32_t read_4;
-                if (!u32(identifiers, n * 4, read_4, operation_failure)) {
+                if (!u32(identifiers, n * identifier_stride, read_4, operation_failure)) {
                     return false;
                 }
                 ByteSpan read_5;
-                if (!range(reference, n * 32, 32, read_5, operation_failure)) {
+                if (!range(reference, n * matrix_stride, matrix_stride, read_5, operation_failure)) {
                     return false;
                 }
                 std::vector<asset::SourceProperty> fields = {
@@ -195,17 +211,18 @@ namespace qcodex::asset_readers::ff24::native {
                 if (n >= roots) {
                     const auto local = n - roots;
                     std::uint16_t read_6;
-                    if (!u16(parents, local * 2, read_6, operation_failure)) {
+                    if (!u16(parents, local * parent_stride, read_6, operation_failure)) {
                         return false;
                     }
                     fields.push_back({"parents", std::vector<std::uint16_t>{read_6}});
                     ByteSpan read_7;
-                    if (!range(rotations, local * 8, 8, read_7, operation_failure)) {
+                    if (!range(rotations, local * rotation_stride, rotation_stride, read_7, operation_failure)) {
                         return false;
                     }
                     fields.push_back({"rotations", copied(std::move(read_7))});
                     ByteSpan read_8;
-                    if (!range(translations, local * 12, 12, read_8, operation_failure)) {
+                    if (!range(
+                            translations, local * translation_stride, translation_stride, read_8, operation_failure)) {
                         return false;
                     }
                     fields.push_back({"translations", copied(std::move(read_8))});
@@ -224,6 +241,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             const auto &h = record.header;
+            const auto &wire = snapshot_layout(record);
             bool condition_read_13 = static_cast<bool>(!mesh.skin);
             if (condition_read_13) {
                 bool condition_read_12 = static_cast<bool>(h[0x12]);

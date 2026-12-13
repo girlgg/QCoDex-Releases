@@ -22,6 +22,7 @@ namespace qcodex::cli {
             : args.front() == "measurement-start"       ? DiagnosticOperation::measurement_start
             : args.front() == "measurement-stop"        ? DiagnosticOperation::measurement_stop
             : args.front() == "measurement-report"      ? DiagnosticOperation::measurement_report
+            : args.front() == "layout-package-check"    ? DiagnosticOperation::layout_package_check
                                                         : DiagnosticOperation::renderdoc_status;
         const auto invalid = []() {
             return CommandLine{Command::invalid, "Invalid diagnostic option or missing value"};
@@ -45,6 +46,9 @@ namespace qcodex::cli {
                 continue;
             }
             std::filesystem::path *path = nullptr;
+            if (out.operation == DiagnosticOperation::layout_package_check && key == "--directory") {
+                path = &out.layout_package;
+            }
             if (out.operation == DiagnosticOperation::replay) {
                 if (key == "--installation") {
                     path = &out.installation;
@@ -97,6 +101,9 @@ namespace qcodex::cli {
         if (out.operation == DiagnosticOperation::measurement_start && out.output.empty()) {
             return invalid();
         }
+        if (out.operation == DiagnosticOperation::layout_package_check && out.layout_package.empty()) {
+            return invalid();
+        }
         return command;
     }
     int run_diagnostics(
@@ -114,6 +121,13 @@ namespace qcodex::cli {
             return succeeded ? 0 : 1;
         };
         switch (request.operation) {
+        case DiagnosticOperation::layout_package_check: {
+            diagnostics::Failure failure;
+            if (!application::check_fastfile_layout_package(request.layout_package, result, failure)) {
+                return report_failure(errors, failure);
+            }
+            break;
+        }
         case DiagnosticOperation::memory_status: {
             diagnostics::Failure failure;
             if (!services.memory) {

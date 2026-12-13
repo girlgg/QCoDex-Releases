@@ -3,6 +3,8 @@
 #include "roster.hpp"
 #include "../catalog/types.hpp"
 #include "../name_rules.hpp"
+#include "../native/serialization/structured_layouts.hpp"
+#include <qcodex/asset_readers/iw_fastfile/structured_data.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/io/path.hpp>
 #include <algorithm>
@@ -75,7 +77,7 @@ namespace qcodex::asset_readers::ff24::roster {
             operation_failure = diagnostics::Failure{"invalid_identity", "Unknown IW FF24 roster kind"};
             return false;
         }
-        const auto &type = catalog_detail::types[kind];
+        const auto &type = records.root_layout(kind);
         if (type.key_offset) {
             qcodex::asset_readers::ff24::native::ByteSpan read_1;
             if (!records.bytes(at + *type.key_offset, 8, read_1, operation_failure)) {
@@ -169,25 +171,33 @@ namespace qcodex::asset_readers::ff24::roster {
             return true;
         }
         if (ref.type_id == "native:24:000000de") {
+            const auto &skin = source.records.root_layout(222).structured->layout;
             native::ByteSpan bytes;
-            return source.records.bytes(header + 8, 8, bytes, failure) && native::u64(bytes, 0, output, failure);
+            return source.records.bytes(header, skin.size, bytes, failure) &&
+                native::u64(bytes, skin.at("display_key"), output, failure);
         }
         if (ref.type_id != "native:24:000000dd") {
             failure = {"unsupported_names", "This FF24 type has no declared localized name binding"};
             return false;
         }
+        const auto &actor = *source.records.root_layout(221).structured;
+        const auto &skins = *actor.child("skins");
+        const auto &slot = *skins.element->child("skin");
+        const auto &skin_layout = source.records.root_layout(slot.kind).structured->layout;
         native::ByteSpan bytes;
-        std::uint64_t count, selected;
-        if (!source.records.bytes(header, 88, bytes, failure) || !native::u64(bytes, 8, count, failure) ||
-            !native::u64(bytes, 24, selected, failure)) {
+        std::uint64_t selected;
+        if (!source.records.bytes(header, actor.layout.size, bytes, failure) ||
+            !native::u64(bytes, actor.layout.at("default_skin_key"), selected, failure)) {
             return false;
         }
+        const auto count = iw_fastfile::data_word(bytes.subspan(skins.count_offset, skins.count_width));
         if (count > 4096) {
             failure = {"invalid_content", "FF24 operator skin selection count exceeds its native limit"};
             return false;
         }
         std::optional<std::size_t> array;
-        if (!source.records.resolve(header + 16, static_cast<std::size_t>(count) * 8, array, failure)) {
+        if (!source.records.resolve(
+                header + skins.offset, static_cast<std::size_t>(count) * skins.stride, array, failure)) {
             return false;
         }
         if (count && !array) {
@@ -197,18 +207,20 @@ namespace qcodex::asset_readers::ff24::roster {
         std::size_t matches = 0;
         for (std::size_t index = 0; array && index < count; ++index) {
             std::optional<std::size_t> skin;
-            if (!source.records.resolve_asset(*array + index * 8, 222, 80, skin, failure)) {
+            if (!source.records.resolve_asset(
+                    *array + index * skins.stride + slot.offset, slot.kind, skin_layout.size, skin, failure)) {
                 return false;
             }
             if (!skin) {
                 continue;
             }
             std::uint64_t identity;
-            if (!key(source.records, *skin, 222, identity, failure)) {
+            if (!key(source.records, *skin, slot.kind, identity, failure)) {
                 return false;
             }
             if (selected && identity == (selected & mask)) {
-                if (!source.records.bytes(*skin + 8, 8, bytes, failure) || !native::u64(bytes, 0, output, failure)) {
+                if (!source.records.bytes(*skin, skin_layout.size, bytes, failure) ||
+                    !native::u64(bytes, skin_layout.at("display_key"), output, failure)) {
                     return false;
                 }
                 ++matches;

@@ -118,9 +118,13 @@ namespace qcodex::cli {
             write_help(output);
             output
                 << "\n  session --script FILE|- [--data-root PATH]\n    One JSON array of ordinary CLI arguments per "
-                   "line; services are reused.\n  measurement-start --output-directory PATH [--label LABEL] [--tools PATH]\n  measurement-stop\n "
+                   "line; services are reused.\n  mcp --attach\n    Serve MCP over stdio for the current editor.\n"
+                   "  ui --automation\n    Enable the editor's local automation connection at startup.\n"
+                   "  measurement-start --output-directory PATH [--label LABEL] [--tools PATH]\n  measurement-stop\n "
                    " "
-                   "measurement-report\n  memory-status [--reclaim]\n  renderdoc-status\n  "
+                   "measurement-report\n  memory-status [--reclaim]\n"
+                   "  layout-package-check --directory <path>   Validate an unpacked FastFile layout release\n"
+                   "  renderdoc-status\n  "
                    "renderdoc-replay "
                    "--installation PATH --capture PATH --output-directory PATH\n";
             return 0;
@@ -267,6 +271,10 @@ namespace qcodex::cli {
             if (request.command == Command::version) {
                 write_version(std::cout, QCODEX_VERSION);
                 continue;
+            }
+            if (request.command == Command::mcp_attach) {
+                return report_command_failure(
+                    diagnostics::Failure{"invalid_arguments", "Start mcp --attach as a separate process"});
             }
             request.data_root = root_path;
             code = execute(request, std::cout, std::cerr, cancellation.token());

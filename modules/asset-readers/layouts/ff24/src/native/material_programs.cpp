@@ -11,15 +11,13 @@ namespace qcodex::asset_readers::ff24::native {
         using namespace rules;
         /// @brief 判断 PS 描述符是否原生声明无正文。文件缺失或读取失败不属于此形态。
         bool null_pixel_program(const MaterialShader &shader) {
-            if (shader.stage != "ps" || shader.header.size() != 88) {
-                return false;
-            }
-            const ByteSpan header(shader.header);
-            const auto is_zero = [](std::uint8_t byte) {
-                return byte == 0;
-            };
-            return std::ranges::all_of(header.subspan(32, 4), is_zero) &&
-                std::ranges::all_of(header.subspan(48, 8), is_zero);
+            const auto &coordinates = shader.coordinates();
+            std::uint32_t declared;
+            std::uint64_t stream_key;
+            diagnostics::Failure failure;
+            return shader.stage == "ps" && shader.header.size() == coordinates.size &&
+                u32(shader.header, coordinates.declared, declared, failure) && declared == 0 &&
+                u64(shader.header, coordinates.stream_key, stream_key, failure) && stream_key == 0;
         }
         /// @brief 共享原始层贴图偏移的色程序；来源资格仍分别核对。
         bool multichannel_layer_shader(std::string_view pixel) {
@@ -43,7 +41,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldd591_file_pose_reference: the actual World v3 file-pose reference request and complete source are required; old World, Model2, standalone and native_fields do not supply current Source32 or this reference frame");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 8 || fields.table_28.size() != 7) {
+            if (!fields.has_header() || fields.table_38.size() != 8 || fields.table_28.size() != 7) {
                 return reject("WorldD591 needs its own original8C/7T/192B record");
             }
             Input native(fields);
@@ -51,16 +49,15 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (packet_bytes != 192 || !colour || !depth || !stage_matches(*colour, "ps", local_worldd591_pixel) ||
                 !stage_matches(*colour, "vs", local_worldd591_vertex) ||
-                !stage_matches(*depth, "ps", "7d42a120b1b2ec75") ||
-                !stage_matches(*depth, "vs", "0000000000000000") ||
-                colour->header.size() != 168 || depth->header.size() != 168 ||
+                !stage_matches(*depth, "ps", "7d42a120b1b2ec75") || !stage_matches(*depth, "vs", "0000000000000000") ||
+                !colour->has_header() || !depth->has_header() ||
                 !std::equal(colour->header.begin() + 104,
                     colour->header.begin() + 110,
                     std::array<std::uint8_t, 6>{0, 0, 6, 37, 0, 43}.begin()) ||
@@ -499,8 +496,10 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldD591 full own43/10 technique arguments, Source32 and signed3D Source80 declaration differ");
             }
             std::uint64_t raster, blend, depth_raster, depth_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend != 0 || depth_raster != 0xe01u || depth_blend != 0xffffffee00000000ull) {
@@ -532,8 +531,8 @@ namespace qcodex::asset_readers::ff24::native {
                 constexpr std::array<std::uint32_t, 5> offsets{164, 168, 172, 176, 184};
                 constexpr std::array<std::uint8_t, 5> formats{37, 47, 7, 48, 37};
                 if (!native.texture(texture_resources[i], offsets[i], result.images[i], issue) ||
-                    result.images[i] >= fields.images.size() || fields.images[result.images[i]].header.size() != 64 ||
-                    fields.images[result.images[i]].header[42] != formats[i]) {
+                    result.images[i] >= fields.images.size() || !fields.images[result.images[i]].has_header() ||
+                    fields.images[result.images[i]].format() != formats[i]) {
                     return reject(
                         "WorldD591 required original R0/R4/R8/R27/R29 declaration or own native image format differs");
                 }
@@ -754,7 +753,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldA32E requires its own colour24 PS/VS, 692-byte/32-constant/36-texture record, original groups5/69/74, premultiplied state and enabled optical/plane controls"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36 ||
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36 ||
                 fields.values.size() != 12 || fields.images.size() != 7) {
                 return reject();
             }
@@ -764,19 +763,19 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *colour = native.technique(24);
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 692 || !colour || native.technique(0) ||
-                !stage_matches(*colour, "ps", worlda32e_pixel) ||
-                !stage_matches(*colour, "vs", "4afbad7a4a304a24") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 5 || colour->header[107] != 69 || colour->header[108] ||
-                colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "ps", worlda32e_pixel) || !stage_matches(*colour, "vs", "4afbad7a4a304a24") ||
+                !colour->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 5 || colour->argument_group(3) != 69 || colour->argument_group(4) ||
+                colour->argument_group(5) != 74 || colour->table_98.size() != 592) {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -827,14 +826,14 @@ namespace qcodex::asset_readers::ff24::native {
          * @note 两个 PS、记录长度、C99 和 R74/R75 各由自身 caller 核验；不授予像素或帧输入。
          */
         bool world_direction_colour_source(const MaterialTechnique &colour, diagnostics::Failure &failure) {
-            if (!stage_matches(colour, "vs", "0000000000000000") ||
-                colour.header.size() != 168 || colour.header[104] || colour.header[105] || colour.header[106] != 4 ||
-                colour.header[107] != 6 || colour.header[108] != 1 || colour.header[109] != 11 ||
-                colour.table_98.size() != 88) {
+            if (!stage_matches(colour, "vs", "0000000000000000") || !colour.has_header() || colour.argument_group(0) ||
+                colour.argument_group(1) || colour.argument_group(2) != 4 || colour.argument_group(3) != 6 ||
+                colour.argument_group(4) != 1 || colour.argument_group(5) != 11 || colour.table_98.size() != 88) {
                 return false;
             }
             std::uint64_t raster, blend;
-            if (!u64(colour.header, 136, raster, failure) || !u64(colour.header, 144, blend, failure)) {
+            if (!u64(colour.header, colour.coordinates().raster, raster, failure) ||
+                !u64(colour.header, colour.coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend) {
@@ -868,7 +867,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldE8E3 requires its own colour24/VS48e394, absent pre0,1C/1T/56B record, exact0/4/6/1/11 arguments/c01/0 state, original C99@36 and R74@52 declaration"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 1 || fields.table_28.size() != 1) {
+            if (!fields.has_header() || fields.table_38.size() != 1 || fields.table_28.size() != 1) {
                 return reject();
             }
             Input native(fields);
@@ -876,7 +875,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -893,7 +892,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             std::uint32_t image;
             if (!native.texture(74, 52, image, issue) || image >= fields.images.size() ||
-                fields.images[image].header.size() != 64 || fields.images[image].header[42] != 45) {
+                !fields.images[image].has_header() || fields.images[image].format() != 45) {
                 return reject();
             }
             return true;
@@ -907,7 +906,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World0F48 requires its own full colour24/VS48e394, absent pre0,1C/2T/60B record, original4/6/1/11 arguments/c01/0 state, C99=(f32one,7,0,0)@36 and separate R74@52/R75@56 declarations"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 1 || fields.table_28.size() != 2) {
+            if (!fields.has_header() || fields.table_38.size() != 1 || fields.table_28.size() != 2) {
                 return reject();
             }
             Input native(fields);
@@ -915,7 +914,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -934,8 +933,8 @@ namespace qcodex::asset_readers::ff24::native {
                 std::uint32_t image;
                 const auto format = row ? 42u : 45u;
                 if (!native.texture(std::uint8_t(74 + row), std::uint32_t(52 + 4 * row), image, issue) ||
-                    image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != format) {
+                    image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != format) {
                     return reject();
                 }
             }
@@ -952,7 +951,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldB81C requires its own complete PS/VS, no-pre0/sixpass22..27,32C/36T/692B,colour6/70/76,c01/28050, exact source declarations and C0/C1 two-material profile; this does not grant a native sampler or executable algorithm"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject();
             }
             Input native(fields);
@@ -960,7 +959,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 692 || native.technique(0) || !fields.techset ||
@@ -1053,15 +1052,16 @@ namespace qcodex::asset_readers::ff24::native {
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
                 if (!pass || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header.size() != 168 ||
-                    pass->table_98.size() != expected.argument_bytes || pass->header[104] != expected.vc ||
-                    pass->header[105] != expected.vi || pass->header[106] != expected.pc ||
-                    pass->header[107] != expected.pi || pass->header[108] != expected.other ||
-                    pass->header[109] != expected.total) {
+                    !stage_matches(*pass, "vs", expected.vertex) || !pass->has_header() ||
+                    pass->table_98.size() != expected.argument_bytes || pass->argument_group(0) != expected.vc ||
+                    pass->argument_group(1) != expected.vi || pass->argument_group(2) != expected.pc ||
+                    pass->argument_group(3) != expected.pi || pass->argument_group(4) != expected.other ||
+                    pass->argument_group(5) != expected.total) {
                     return reject();
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -1243,8 +1243,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::array<std::uint32_t, 3>{29u, 636u, 37u}}) {
                 std::uint32_t slot;
                 if (!native.texture(static_cast<std::uint8_t>(expected[0]), expected[1], slot, issue) ||
-                    slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != expected[2]) {
+                    slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != expected[2]) {
                     return reject();
                 }
                 if (expected[0] == 38u) {
@@ -1253,13 +1253,12 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto &image = fields.images[film_carrier];
             std::uint64_t key;
-            std::uint32_t extent, depth_layers;
-            if (!u64(image.header, 0, key, failure) || !u32(image.header, 32, extent, failure) ||
-                !u32(image.header, 36, depth_layers, failure)) {
+            std::array<std::uint16_t, 4> dimensions;
+            if (!image.asset_key(key, failure) || !image.dimensions(dimensions, failure)) {
                 return false;
             }
-            if (key != 0x1c1bdb59bc3b4f51ull || extent != 0x00010001u || depth_layers != 0x00010001u ||
-                image.header[44] != 1 || !image.stream_rows.empty()) {
+            if (key != 0x1c1bdb59bc3b4f51ull || dimensions != std::array<std::uint16_t, 4>{1, 1, 1, 1} ||
+                image.mip_count() != 1 || !image.stream_rows.empty()) {
                 return reject();
             }
             return true;
@@ -1275,7 +1274,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World235F requires its own complete PS/VS, no-pre0/sixpass22..27,32C/36T/692B,colour6/70/76,c01/580b0, exact source declarations and C0 absorbing-film profile and inactive C1/C2/C3 fields; this does not grant a native sampler or executable algorithm"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject();
             }
             Input native(fields);
@@ -1283,7 +1282,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 692 || native.technique(0) || !fields.techset ||
@@ -1376,15 +1375,16 @@ namespace qcodex::asset_readers::ff24::native {
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
                 if (!pass || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header.size() != 168 ||
-                    pass->table_98.size() != expected.argument_bytes || pass->header[104] != expected.vc ||
-                    pass->header[105] != expected.vi || pass->header[106] != expected.pc ||
-                    pass->header[107] != expected.pi || pass->header[108] != expected.other ||
-                    pass->header[109] != expected.total) {
+                    !stage_matches(*pass, "vs", expected.vertex) || !pass->has_header() ||
+                    pass->table_98.size() != expected.argument_bytes || pass->argument_group(0) != expected.vc ||
+                    pass->argument_group(1) != expected.vi || pass->argument_group(2) != expected.pc ||
+                    pass->argument_group(3) != expected.pi || pass->argument_group(4) != expected.other ||
+                    pass->argument_group(5) != expected.total) {
                     return reject();
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -1562,8 +1562,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::array<std::uint32_t, 3>{38u, 672u, 6u}}) {
                 std::uint32_t slot;
                 if (!native.texture(static_cast<std::uint8_t>(expected[0]), expected[1], slot, issue) ||
-                    slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != expected[2]) {
+                    slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != expected[2]) {
                     return reject();
                 }
                 if (expected[0] == 38u) {
@@ -1572,13 +1572,12 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto &image = fields.images[film_carrier];
             std::uint64_t key;
-            std::uint32_t extent, depth_layers;
-            if (!u64(image.header, 0, key, failure) || !u32(image.header, 32, extent, failure) ||
-                !u32(image.header, 36, depth_layers, failure)) {
+            std::array<std::uint16_t, 4> dimensions;
+            if (!image.asset_key(key, failure) || !image.dimensions(dimensions, failure)) {
                 return false;
             }
-            if (key != 0x3a4020e2f9c29befull || extent != 0x00010001u || depth_layers != 0x00010001u ||
-                image.header[44] != 1 || !image.stream_rows.empty()) {
+            if (key != 0x3a4020e2f9c29befull || dimensions != std::array<std::uint16_t, 4>{1, 1, 1, 1} ||
+                image.mip_count() != 1 || !image.stream_rows.empty()) {
                 return reject();
             }
             return true;
@@ -1594,7 +1593,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World7A7C requires its own complete PS/VS, no-pre0/sixpass22..27,31C/32T/660B,colour5/70/75,c01/580b0, exact Source153 declaration and enabled C65 RGB/native exposure words with inactive C1/C2/C3 fields; this does not supply native RGBA, frame values or an executable algorithm"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 31 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 31 || fields.table_28.size() != 32) {
                 return reject();
             }
             Input native(fields);
@@ -1602,7 +1601,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 660 || native.technique(0) || !fields.techset ||
@@ -1695,15 +1694,16 @@ namespace qcodex::asset_readers::ff24::native {
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
                 if (!pass || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header.size() != 168 ||
-                    pass->table_98.size() != expected.argument_bytes || pass->header[104] != expected.vc ||
-                    pass->header[105] != expected.vi || pass->header[106] != expected.pc ||
-                    pass->header[107] != expected.pi || pass->header[108] != expected.other ||
-                    pass->header[109] != expected.total) {
+                    !stage_matches(*pass, "vs", expected.vertex) || !pass->has_header() ||
+                    pass->table_98.size() != expected.argument_bytes || pass->argument_group(0) != expected.vc ||
+                    pass->argument_group(1) != expected.vi || pass->argument_group(2) != expected.pc ||
+                    pass->argument_group(3) != expected.pi || pass->argument_group(4) != expected.other ||
+                    pass->argument_group(5) != expected.total) {
                     return reject();
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -1876,8 +1876,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::array<std::uint32_t, 3>{38u, 640u, 7u}}) {
                 std::uint32_t slot;
                 if (!native.texture(static_cast<std::uint8_t>(expected[0]), expected[1], slot, issue) ||
-                    slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != expected[2]) {
+                    slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != expected[2]) {
                     return reject();
                 }
             }
@@ -1894,7 +1894,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldF00C requires its own full colour24/VS59de, absent pre0,33C/32T/692B record, exact6/70/76 arguments/state and original C0/C4/C8/C12/C16/C36/C48/C49/C50/C64 plus enabled image declarations"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 33 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 33 || fields.table_28.size() != 32) {
                 return reject();
             }
             Input native(fields);
@@ -1902,20 +1902,20 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 692 || !colour || native.technique(0) ||
-                !stage_matches(*colour, "ps", worldf00c_pixel) ||
-                !stage_matches(*colour, "vs", "5469553b1507972f") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 70 || colour->header[108] ||
-                colour->header[109] != 76 || colour->table_98.size() != 608) {
+                !stage_matches(*colour, "ps", worldf00c_pixel) || !stage_matches(*colour, "vs", "5469553b1507972f") ||
+                !colour->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 70 || colour->argument_group(4) ||
+                colour->argument_group(5) != 76 || colour->table_98.size() != 608) {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -1996,8 +1996,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::array<std::uint32_t, 3>{38, 672, 7}}) {
                 std::uint32_t slot;
                 if (!native.texture(static_cast<std::uint8_t>(declaration[0]), declaration[1], slot, issue) ||
-                    slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != declaration[2]) {
+                    slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != declaration[2]) {
                     return reject();
                 }
             }
@@ -2014,7 +2014,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World60C5 requires its own complete colour24/pre0 stages, original32C/32T/676B record, exact arguments/states, R12 declaration and file control words"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
                 return reject();
             }
             Input native(fields);
@@ -2022,7 +2022,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -2030,17 +2030,19 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 676 || !colour || !prepass || !stage_matches(*colour, "ps", world60c5_pixel) ||
                 !stage_matches(*colour, "vs", "40d7ee8740c6c61c") ||
                 !stage_matches(*prepass, "ps", "0000000000000000") ||
-                !stage_matches(*prepass, "vs", "0000000000000000") ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 3 || prepass->header[107] != 11 || prepass->header[108] ||
-                prepass->header[109] != 14 || colour->table_98.size() != 488 || prepass->table_98.size() != 112) {
+                !stage_matches(*prepass, "vs", "0000000000000000") || !colour->has_header() || !prepass->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != 55 || colour->argument_group(4) || colour->argument_group(5) != 61 ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 3 ||
+                prepass->argument_group(3) != 11 || prepass->argument_group(4) || prepass->argument_group(5) != 14 ||
+                colour->table_98.size() != 488 || prepass->table_98.size() != 112) {
                 return reject();
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend || pre_raster != 0xe00u || pre_blend != 0xffffffee00000000ull) {
@@ -2154,12 +2156,12 @@ namespace qcodex::asset_readers::ff24::native {
                 !native.texture(12, 596, image, issue) || image >= fields.images.size()) {
                 return reject();
             }
-            const auto &header = fields.images[image].header;
+            const auto &image_evidence = fields.images[image];
             std::uint64_t image_key;
-            if (header.size() != 64 || !u64(header, 0, image_key, failure)) {
+            if (!image_evidence.has_header() || !image_evidence.asset_key(image_key, failure)) {
                 return reject();
             }
-            if (image_key != 0x2af31e123c8dc178ull || header[42] != 42) {
+            if (image_key != 0x2af31e123c8dc178ull || image_evidence.format() != 42) {
                 return reject();
             }
             return true;
@@ -2175,7 +2177,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World66CA requires its own colour24/pre0 complete PS/VS, original31C/32T/660B packet, argument groups/states, Source153 binding and enabled native RGB-gain words"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 31 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 31 || fields.table_28.size() != 32) {
                 return reject();
             }
             Input native(fields);
@@ -2185,23 +2187,25 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 660 || !colour || !prepass || !stage_matches(*colour, "ps", world66ca_pixel) ||
                 !stage_matches(*colour, "vs", "41e3fba6d846ce41") ||
                 !stage_matches(*prepass, "vs", "0000000000000000") ||
-                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != 56 || colour->header[108] ||
-                colour->header[109] != 62 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != 62 * 8 || prepass->table_98.size() != 10 * 8) {
+                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") || !colour->has_header() || !prepass->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != 56 || colour->argument_group(4) || colour->argument_group(5) != 62 ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 2 ||
+                prepass->argument_group(3) != 8 || prepass->argument_group(4) || prepass->argument_group(5) != 10 ||
+                colour->table_98.size() != 62 * 8 || prepass->table_98.size() != 10 * 8) {
                 return reject();
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -2240,7 +2244,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World83CB requires its own colour24/pre0 complete PS/VS, original37C/32T/756B packet, argument groups/states and actual wave/topdown declarations"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 37 || fields.table_28.size() != 32 ||
+            if (!fields.has_header() || fields.table_38.size() != 37 || fields.table_28.size() != 32 ||
                 fields.values.size() != 17 || fields.images.size() != 6) {
                 return reject();
             }
@@ -2251,23 +2255,25 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 756 || !colour || !prepass || !stage_matches(*colour, "ps", world83cb_pixel) ||
                 !stage_matches(*colour, "vs", "32ffb050c028fb12") ||
                 !stage_matches(*prepass, "vs", "0000000000000000") ||
-                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 3 || prepass->header[107] != 10 || prepass->header[108] ||
-                prepass->header[109] != 13 || colour->table_98.size() != 61 * 8 || prepass->table_98.size() != 13 * 8) {
+                !stage_matches(*prepass, "ps", "7d42a120b1b2ec75") || !colour->has_header() || !prepass->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != 55 || colour->argument_group(4) || colour->argument_group(5) != 61 ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 3 ||
+                prepass->argument_group(3) != 10 || prepass->argument_group(4) || prepass->argument_group(5) != 13 ||
+                colour->table_98.size() != 61 * 8 || prepass->table_98.size() != 13 * 8) {
                 return reject();
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x0808080002002801ull || blend || pre_raster != 0xe01u ||
@@ -2404,7 +2410,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World8315 requires its own colour24/pre0 complete PS/VS, original400-byte/18-constant/19-texture record, argument groups, states and enabled displacement controls"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 18 || fields.table_28.size() != 19 ||
+            if (!fields.has_header() || fields.table_38.size() != 18 || fields.table_28.size() != 19 ||
                 fields.values.size() != 15 || fields.images.size() != 8) {
                 return reject();
             }
@@ -2415,23 +2421,25 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 400 || !colour || !prepass || !stage_matches(*colour, "ps", world8315_pixel) ||
                 !stage_matches(*colour, "vs", "0000000000000000") ||
                 !stage_matches(*prepass, "vs", "0000000000000000") ||
-                !stage_matches(*prepass, "ps", "0000000000000000") ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 51 || colour->header[108] ||
-                colour->header[109] != 58 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 4 || prepass->header[107] != 11 || prepass->header[108] ||
-                prepass->header[109] != 15 || colour->table_98.size() != 464 || prepass->table_98.size() != 120) {
+                !stage_matches(*prepass, "ps", "0000000000000000") || !colour->has_header() || !prepass->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != 51 || colour->argument_group(4) || colour->argument_group(5) != 58 ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 4 ||
+                prepass->argument_group(3) != 11 || prepass->argument_group(4) || prepass->argument_group(5) != 15 ||
+                colour->table_98.size() != 464 || prepass->table_98.size() != 120) {
                 return reject();
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -2480,24 +2488,24 @@ namespace qcodex::asset_readers::ff24::native {
                     "WorldD734 needs its own complete colour24 PS/VS,33C/36T/708B,5/69/74 arguments, dual-source state and active original C48/C50 transport declarations"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 33 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 33 || fields.table_28.size() != 36) {
                 return reject();
             }
             const auto *colour = native.technique(24);
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 708 || !colour || native.technique(0) ||
-                !stage_matches(*colour, "ps", worldd734_pixel) ||
-                !stage_matches(*colour, "vs", "10e1ae7961212983") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 5 || colour->header[107] != 69 || colour->header[108] ||
-                colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "ps", worldd734_pixel) || !stage_matches(*colour, "vs", "10e1ae7961212983") ||
+                !colour->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 5 || colour->argument_group(3) != 69 || colour->argument_group(4) ||
+                colour->argument_group(5) != 74 || colour->table_98.size() != 592) {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -2559,7 +2567,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world_reference_request: this programme needs the explicit World source-local/reference-geometry preview request. Model2, older snapshots, standalone materials and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("World95e requires its original30-constant/32-texture record");
             }
             Input native(fields);
@@ -2567,7 +2575,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -2582,19 +2590,21 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 644 || !colour || !prepass || !stage_matches(*colour, "ps", colour_pixel) ||
                 !stage_matches(*colour, "vs", colour_vertex) ||
                 !stage_matches(*prepass, "ps", local_world95e_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world95e_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != colour_arguments || colour->header[108] ||
-                colour->header[109] != 6u + colour_arguments || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != (6u + colour_arguments) * 8u ||
-                prepass->table_98.size() != 80) {
+                !stage_matches(*prepass, "vs", local_world95e_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != colour_arguments ||
+                colour->argument_group(4) || colour->argument_group(5) != 6u + colour_arguments ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 2 ||
+                prepass->argument_group(3) != 8 || prepass->argument_group(4) || prepass->argument_group(5) != 10 ||
+                colour->table_98.size() != (6u + colour_arguments) * 8u || prepass->table_98.size() != 80) {
                 return reject(
                     "World local response needs its own colour24/pre0 PS/VS, argument groups and 644-byte layout");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -2867,7 +2877,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world2b24_reference_request: own file-local output requires the explicit World reference policy and complete frozen World identity; Model2, standalone and native_fields do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
+            if (!fields.has_header() || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
                 return reject("World2B24 requires its own9-constant/11-texture original record");
             }
             Input native(fields);
@@ -2875,7 +2885,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -2883,18 +2893,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 224 || !colour || !prepass || !stage_matches(*colour, "ps", local_world2b24_pixel) ||
                 !stage_matches(*colour, "vs", local_world2b24_vertex) ||
                 !stage_matches(*prepass, "ps", local_world2b24_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world2b24_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 5 || colour->header[107] != 48 || colour->header[108] ||
-                colour->header[109] != 53 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 3 || prepass->header[107] != 10 || prepass->header[108] ||
-                prepass->header[109] != 13 || colour->table_98.size() != 424 || prepass->table_98.size() != 104) {
+                !stage_matches(*prepass, "vs", local_world2b24_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 5 || colour->argument_group(3) != 48 || colour->argument_group(4) ||
+                colour->argument_group(5) != 53 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 3 || prepass->argument_group(3) != 10 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 13 || colour->table_98.size() != 424 || prepass->table_98.size() != 104) {
                 return reject(
                     "World2B24 needs complete own2b24/1a7e colour24 and301bd/af78 pre0, original5/48/53 and3/10/13 groups and224B packet");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend || pre_raster != 0xe00u || pre_blend != 0xffffffee00000000ull) {
@@ -2938,8 +2950,8 @@ namespace qcodex::asset_readers::ff24::native {
             for (std::size_t row = 0; row < image_resources.size(); ++row) {
                 std::uint32_t image;
                 if (!native.texture(image_resources[row], std::uint32_t(180 + 4 * row), image, issue) ||
-                    image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != formats[row]) {
+                    image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != formats[row]) {
                     return reject(
                         "native_world2b24_image_declarations: own11 R0/R4/R12/R38 and inactive original declarations differ; real source resolution and enabled pixels remain mandatory");
                 }
@@ -2965,7 +2977,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "World54F0 needs its own full54f026/145b309 colour24 and d847fdd/468bc699 pre0,9C/11T/224B,5/48/53 and3/10/13 complete arguments,811/e11 states and all nine original words/image declarations"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
+            if (!fields.has_header() || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
                 return reject();
             }
             Input native(fields);
@@ -2973,7 +2985,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -2981,17 +2993,19 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 224 || !colour || !prepass || !stage_matches(*colour, "ps", world54f0_pixel) ||
                 !stage_matches(*colour, "vs", "0000000000000000") ||
                 !stage_matches(*prepass, "ps", "0000000000000000") ||
-                !stage_matches(*prepass, "vs", "0000000000000000") ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 5 || colour->header[107] != 48 || colour->header[108] ||
-                colour->header[109] != 53 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 3 || prepass->header[107] != 10 || prepass->header[108] ||
-                prepass->header[109] != 13 || colour->table_98.size() != 424 || prepass->table_98.size() != 104) {
+                !stage_matches(*prepass, "vs", "0000000000000000") || !colour->has_header() || !prepass->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 48 || colour->argument_group(4) || colour->argument_group(5) != 53 ||
+                prepass->argument_group(0) || prepass->argument_group(1) || prepass->argument_group(2) != 3 ||
+                prepass->argument_group(3) != 10 || prepass->argument_group(4) || prepass->argument_group(5) != 13 ||
+                colour->table_98.size() != 424 || prepass->table_98.size() != 104) {
                 return reject();
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x811u || blend || pre_raster != 0xe11u || pre_blend != 0xffffffee00000000ull ||
@@ -3023,8 +3037,8 @@ namespace qcodex::asset_readers::ff24::native {
             for (std::size_t row = 0; row < image_resources.size(); ++row) {
                 std::uint32_t image;
                 if (!native.texture(image_resources[row], std::uint32_t(180 + 4 * row), image, issue) ||
-                    image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != formats[row]) {
+                    image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != formats[row]) {
                     return reject();
                 }
             }
@@ -3044,7 +3058,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world432d_reference_request: own source-local World request and complete frozen World reference are required; standalone, Model2 and native-field export do not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 16 || fields.table_28.size() != 18) {
+            if (!fields.has_header() || fields.table_38.size() != 16 || fields.table_28.size() != 18) {
                 return reject("World432D requires its own16-constant/18-texture original record");
             }
             Input native(fields);
@@ -3052,7 +3066,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -3060,18 +3074,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 364 || !colour || !prepass || !stage_matches(*colour, "ps", local_world432d_pixel) ||
                 !stage_matches(*colour, "vs", local_world432d_vertex) ||
                 !stage_matches(*prepass, "ps", local_world432d_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world432d_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 5 || colour->header[107] != 52 || colour->header[108] ||
-                colour->header[109] != 57 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 7 || prepass->header[108] ||
-                prepass->header[109] != 9 || colour->table_98.size() != 456 || prepass->table_98.size() != 72) {
+                !stage_matches(*prepass, "vs", local_world432d_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 5 || colour->argument_group(3) != 52 || colour->argument_group(4) ||
+                colour->argument_group(5) != 57 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 2 || prepass->argument_group(3) != 7 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 9 || colour->table_98.size() != 456 || prepass->table_98.size() != 72) {
                 return reject(
                     "World432D needs complete own432d/1a7e colour24 and resource-free CF511/862c pre0, original5/52/57 and2/7/9 groups and364B packet");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -3236,8 +3252,7 @@ namespace qcodex::asset_readers::ff24::native {
                     return reject("World432D needs its six actual original R0/R4/R38 and R1/R5/R39 declarations");
                 }
                 for (const auto image : {base_image, layer_image}) {
-                    if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                        fields.images[image].header[42] != formats[lane]) {
+                    if (image >= fields.images.size() || fields.images[image].format() != formats[lane]) {
                         return reject("World432D own required native colour/normal/angular image format differs");
                     }
                 }
@@ -3263,7 +3278,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world8fc_reference_request: own8fc needs the explicit World source-local/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
+            if (!fields.has_header() || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
                 return reject("World8fc needs its original9-constant/11-texture source layout");
             }
             Input native(fields);
@@ -3271,7 +3286,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -3279,18 +3294,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 224 || !colour || !prepass || !stage_matches(*colour, "ps", local_world8fc_pixel) ||
                 !stage_matches(*colour, "vs", local_world8fc_vertex) ||
                 !stage_matches(*prepass, "ps", local_world8fc_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world8fc_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 5 || colour->header[107] != 48 || colour->header[108] ||
-                colour->header[109] != 53 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 7 || prepass->header[108] ||
-                prepass->header[109] != 9 || colour->table_98.size() != 424 || prepass->table_98.size() != 72) {
+                !stage_matches(*prepass, "vs", local_world8fc_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 5 || colour->argument_group(3) != 48 || colour->argument_group(4) ||
+                colour->argument_group(5) != 53 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 2 || prepass->argument_group(3) != 7 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 9 || colour->table_98.size() != 424 || prepass->table_98.size() != 72) {
                 return reject(
                     "World8fc needs its complete own8fc/1a7e colour24 and resource-free cf51/862c pre0 identities, original argument groups and224B packet");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -3404,7 +3421,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world7df5_reference_request: own PS7DF5 needs the explicit World source-local/reference-geometry request; standalone materials, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("World7DF5 requires its original30-constant/36-texture record");
             }
             Input native(fields);
@@ -3412,7 +3429,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -3420,18 +3437,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 660 || !colour || !prepass || !stage_matches(*colour, "ps", local_world7df5_pixel) ||
                 !stage_matches(*colour, "vs", local_world7df5_vertex) ||
                 !stage_matches(*prepass, "ps", local_world7df5_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world7df5_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
+                !stage_matches(*prepass, "vs", local_world7df5_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 2 || prepass->argument_group(3) != 8 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
                 return reject(
                     "World7DF5 needs its complete own colour24 PS/VS, actual pre0 PS/VS, argument groups and660-byte layout");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -3515,7 +3534,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldfe11_reference_request: own World source-local, file-smodel-source v2 and independent source-absent-colour capabilities with complete WorldRef are required; old World v1, Model2 and native_fields do not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("WorldFE11 requires its own original30C/32T record");
             }
             Input native(fields);
@@ -3523,7 +3542,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -3531,17 +3550,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 644 || !colour || !depth || !stage_matches(*colour, "ps", local_worldfe11_pixel) ||
                 !stage_matches(*colour, "vs", local_worldfe11_vertex) ||
                 !stage_matches(*depth, "ps", local_worldfe11_pre_pixel) ||
-                !stage_matches(*depth, "vs", local_worldfe11_pre_vertex) || colour->header.size() != 168 ||
-                depth->header.size() != 168 || colour->header[104] || colour->header[105] || colour->header[106] != 6 ||
-                colour->header[107] != 55 || colour->header[108] || colour->header[109] != 61 || depth->header[104] ||
-                depth->header[105] || depth->header[106] != 3 || depth->header[107] != 11 || depth->header[108] ||
-                depth->header[109] != 14 || colour->table_98.size() != 488 || depth->table_98.size() != 112) {
+                !stage_matches(*depth, "vs", local_worldfe11_pre_vertex) || !colour->has_header() ||
+                !depth->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || depth->argument_group(0) || depth->argument_group(1) ||
+                depth->argument_group(2) != 3 || depth->argument_group(3) != 11 || depth->argument_group(4) ||
+                depth->argument_group(5) != 14 || colour->table_98.size() != 488 || depth->table_98.size() != 112) {
                 return reject(
                     "WorldFE11 own complete FE11/9d28 and d2e633/d1ee,6/55/61 and3/11/14 groups or644B packet differs");
             }
             std::uint64_t raster, blend, depth_raster, depth_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                 return false;
             }
             if (raster != 0x811u || blend || depth_raster != 0xe11u || depth_blend != 0xffffffee00000000ull) {
@@ -3706,8 +3728,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             for (const auto &[image, format] :
                 {std::pair{emission_image, 37u}, std::pair{result.coverage_image, 7u}, std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worldfe11_image_domain: own original intrinsic, coverage or eager angular image declaration differs");
                 }
@@ -3740,7 +3761,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "WorldB167 requires its own explicit World file-local/reference-geometry request and complete source; standalone, Model2 and native_fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("WorldB167 requires own30C/36T/660B original record");
             }
             Input native(fields);
@@ -3748,7 +3769,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 660 || !fields.techset ||
@@ -3889,11 +3910,11 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || !stage_matches(*pass, "vs", expected.vertex) || pass->header.size() != 168 ||
-                    pass->table_98.size() != expected.argument_bytes || pass->header[104] != expected.vc ||
-                    pass->header[105] != expected.vi || pass->header[106] != expected.pc ||
-                    pass->header[107] != expected.pi || pass->header[108] != expected.other ||
-                    pass->header[109] != expected.total) {
+                if (!pass || !stage_matches(*pass, "vs", expected.vertex) || !pass->has_header() ||
+                    pass->table_98.size() != expected.argument_bytes || pass->argument_group(0) != expected.vc ||
+                    pass->argument_group(1) != expected.vi || pass->argument_group(2) != expected.pc ||
+                    pass->argument_group(3) != expected.pi || pass->argument_group(4) != expected.other ||
+                    pass->argument_group(5) != expected.total) {
                     return reject("WorldB167 own complete pass/VS, group or argument layout differs");
                 }
                 if (!expected.pixel.empty()) {
@@ -3909,7 +3930,8 @@ namespace qcodex::asset_readers::ff24::native {
                     }
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -4126,8 +4148,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{alternate_image, 37u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != format) {
                     return reject(
                         "native_worldb167_image_domain: own normalized native colour/normal/E/absorption/angular/R29 format differs; source preparation and pixels remain actual requirements");
                 }
@@ -4164,7 +4186,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worlde7f5_reference_request: own file-local opaque response requires the explicit World source-local/reference-geometry request with complete WorldRef; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject("WorldE7F5 requires its own original32C/36T record");
             }
             Input native(fields);
@@ -4172,7 +4194,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -4180,17 +4202,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 692 || !colour || !depth || !stage_matches(*colour, "ps", local_worlde7f5_pixel) ||
                 !stage_matches(*colour, "vs", local_worlde7f5_vertex) ||
                 !stage_matches(*depth, "ps", local_worlde7f5_pre_pixel) ||
-                !stage_matches(*depth, "vs", local_worlde7f5_pre_vertex) || colour->header.size() != 168 ||
-                depth->header.size() != 168 || colour->header[104] || colour->header[105] || colour->header[106] != 6 ||
-                colour->header[107] != 55 || colour->header[108] || colour->header[109] != 61 || depth->header[104] ||
-                depth->header[105] || depth->header[106] != 2 || depth->header[107] != 8 || depth->header[108] ||
-                depth->header[109] != 10 || colour->table_98.size() != 488 || depth->table_98.size() != 80) {
+                !stage_matches(*depth, "vs", local_worlde7f5_pre_vertex) || !colour->has_header() ||
+                !depth->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || depth->argument_group(0) || depth->argument_group(1) ||
+                depth->argument_group(2) != 2 || depth->argument_group(3) != 8 || depth->argument_group(4) ||
+                depth->argument_group(5) != 10 || colour->table_98.size() != 488 || depth->table_98.size() != 80) {
                 return reject(
                     "WorldE7F5 own complete colour/prepass PS/VS,6/55/61 and2/8/10 groups or692B packet differs");
             }
             std::uint64_t raster, blend, depth_raster, depth_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || depth_raster != 0xe01u || depth_blend != 0xffffffee00000000ull) {
@@ -4356,8 +4381,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{alternate_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worlde7f5_image_domain: own original colour/normal/angular or enabled R29 prefix declaration differs");
                 }
@@ -4366,7 +4390,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (result.absorption_image >= fields.images.size()) {
                 return reject("WorldE7F5 required R34 original image declaration is unavailable");
             }
-            if (!u64(fields.images[result.absorption_image].header, 0, absorption_key, failure)) {
+            if (!fields.images[result.absorption_image].asset_key(absorption_key, failure)) {
                 return false;
             }
             if ((absorption_key & 0x7fffffffffffffffull) != 0x4d4d904c0e2c4a49ull) {
@@ -4393,7 +4417,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world8c3a_reference_request: own file-local optical output requires the independent World source-local and source-absent-colour requests with complete WorldRef; standalone, Model2 and native-field export do not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject("World8C3A requires its own original32C/36T record");
             }
             Input native(fields);
@@ -4401,19 +4425,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 692 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world8c3a_pixel) ||
-                !stage_matches(*colour, "vs", local_world8c3a_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world8c3a_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World8C3A own complete PS/VS, absent pre0,5/69/74 groups or692B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -4573,8 +4599,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{alternate_image, 37u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world8c3a_optical_image_domain: own normalized optical or enabled prefix image format differs from the independently proved source domain");
                 }
@@ -4600,7 +4625,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldf0df_reference_request: own file-local optical output requires the independent World source-local and source-absent-colour requests; standalone, Model2 and native-field export do not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("WorldF0DF requires its own original30C/36T record");
             }
             Input native(fields);
@@ -4608,19 +4633,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 660 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_worldf0df_pixel) ||
-                !stage_matches(*colour, "vs", local_worldf0df_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_worldf0df_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("WorldF0DF own complete PS/VS, absent pre0,5/69/74 groups or660B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -4694,8 +4721,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.absorption_image, emissive ? 36u : 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worldf0df_optical_image_domain: own native normalized colour/normal/absorption/angular format differs from the independently bounded source");
                 }
@@ -4704,7 +4730,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (emissive) {
                 std::uint32_t image;
                 if (!native.texture(8, 548, image, issue) || image >= fields.images.size() ||
-                    fields.images[image].header.size() <= 42 || fields.images[image].header[42] != 37u) {
+                    fields.images[image].format() != 37u) {
                     return reject(
                         "WorldF0DF intrinsic E requires its own native R8@548 declaration and normalized image");
                 }
@@ -4738,7 +4764,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldd5bfc4_reference_request: own source-local thin response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("WorldD5BFC4 needs its original30C/36T record");
             }
             Input native(fields);
@@ -4746,19 +4772,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 660 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_worldd5bfc4_pixel) ||
-                !stage_matches(*colour, "vs", local_worldd5bfc4_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_worldd5bfc4_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("WorldD5BFC4 own complete PS/VS, no-pre0,5/69/74 groups or660B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -4820,8 +4848,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{result.absorption_image, 36u},
                      std::pair{angular_image, 7u},
                      std::pair{coverage_image, 42u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worldd5bfc4_optical_image_domain: original normalized R0/R4/R12/R34/R38 format differs from the independently bounded source");
                 }
@@ -4845,7 +4872,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldf4a8_reference_request: own file-local output requires the explicit complete World file/reference-geometry request; Model2, standalone and native_fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
+            if (!fields.has_header() || fields.table_38.size() != 9 || fields.table_28.size() != 11) {
                 return reject("WorldF4A8 requires its original9C/11T record");
             }
             Input native(fields);
@@ -4853,7 +4880,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 224 || native.technique(0) || !fields.techset ||
@@ -4909,14 +4936,17 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header[104] || pass->header[105] ||
-                    pass->header[106] != 5 || pass->header[107] != expected.images || pass->header[108] ||
-                    pass->header[109] != expected.images + 5 || pass->table_98.size() != expected.argument_bytes) {
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
+                    !stage_matches(*pass, "vs", expected.vertex) || pass->argument_group(0) ||
+                    pass->argument_group(1) || pass->argument_group(2) != 5 ||
+                    pass->argument_group(3) != expected.images || pass->argument_group(4) ||
+                    pass->argument_group(5) != expected.images + 5 ||
+                    pass->table_98.size() != expected.argument_bytes) {
                     return reject("WorldF4A8 own complete pass PS/VS, argument groups or table differs");
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != 0x28050u) {
@@ -5002,8 +5032,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{emission_image, 37u},
                      std::pair{result.coverage_image, 42u},
                      std::pair{angular_image, 7u}}) {
-                if (slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != format) {
+                if (slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != format) {
                     return reject(
                         "WorldF4A8 own normalized colour/emission/BC4-coverage/angular image declaration differs; unrequested native pixels are not a missing stream");
                 }
@@ -5038,7 +5068,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world4fc1_reference_request: own source-local RGB response requires the explicit World file/reference-geometry request with complete source; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("World4FC1 requires its original30C/36T record");
             }
             Input native(fields);
@@ -5046,7 +5076,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 660 || native.technique(0) || !fields.techset ||
@@ -5138,15 +5168,19 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header[104] != expected.vertex_constants ||
-                    pass->header[105] != expected.vertex_images || pass->header[106] != expected.pixel_constants ||
-                    pass->header[107] != expected.pixel_images || pass->header[108] != expected.other_constants ||
-                    pass->header[109] != expected.total || pass->table_98.size() != expected.argument_bytes) {
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
+                    !stage_matches(*pass, "vs", expected.vertex) ||
+                    pass->argument_group(0) != expected.vertex_constants ||
+                    pass->argument_group(1) != expected.vertex_images ||
+                    pass->argument_group(2) != expected.pixel_constants ||
+                    pass->argument_group(3) != expected.pixel_images ||
+                    pass->argument_group(4) != expected.other_constants || pass->argument_group(5) != expected.total ||
+                    pass->table_98.size() != expected.argument_bytes) {
                     return reject("World4FC1 original complete pass22..27 PS/VS, groups or argument size differs");
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -5357,8 +5391,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u},
                      std::pair{alternate_image, 37u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world4fc1_optical_image_domain: original normalized R0/R4/R34/R38/R29 format differs from own bounded domain");
                 }
@@ -5380,7 +5413,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldfa19_reference_request: own file-local ordinary response needs the explicit full-source World reference request; Model2, standalone and native-fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("WorldFA19 requires its original30C/32T record");
             }
             Input native(fields);
@@ -5388,7 +5421,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 644 || native.technique(0)) {
@@ -5671,18 +5704,19 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
                     !stage_matches(*pass, "vs", expected.vertex) ||
                     pass->table_98.size() != expected.arguments.size() * 8u) {
                     return reject("WorldFA19 own six complete pass PS/VS identities or argument extent differs");
                 }
                 for (std::size_t lane = 0; lane < expected.groups.size(); ++lane) {
-                    if (pass->header[104u + lane] != expected.groups[lane]) {
+                    if (pass->argument_group(lane) != expected.groups[lane]) {
                         return reject("WorldFA19 original pass argument groups differ");
                     }
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != 0x580b0ull) {
@@ -5767,8 +5801,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             for (const auto &[image, format] :
                 {std::pair{colour_image, 48u}, std::pair{normal_image, 47u}, std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worldfa19_image_domain: own normalized image formats differ; actual source resolution and native pixels remain required");
                 }
@@ -5789,7 +5822,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world6bd6_reference_request: own file-local ordinary response needs the explicit full-source World reference request; Model2, standalone and native-fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("World6BD6 requires its original30C/32T record");
             }
             Input native(fields);
@@ -5797,7 +5830,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 644 || native.technique(0)) {
@@ -6080,18 +6113,19 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
                     !stage_matches(*pass, "vs", expected.vertex) ||
                     pass->table_98.size() != expected.arguments.size() * 8u) {
                     return reject("World6BD6 own six complete pass PS/VS identities or argument extent differs");
                 }
                 for (std::size_t lane = 0; lane < expected.groups.size(); ++lane) {
-                    if (pass->header[104u + lane] != expected.groups[lane]) {
+                    if (pass->argument_group(lane) != expected.groups[lane]) {
                         return reject("World6BD6 original pass argument groups differ");
                     }
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != 0x28050ull) {
@@ -6179,8 +6213,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.coverage_image, 42u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world6bd6_image_domain: own normalized image formats differ; actual source resolution and pixel lower bound remain required");
                 }
@@ -6203,7 +6236,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldcf85_reference_request: own source-local single-MRT ordinary response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
                 return reject("WorldCF85 needs its original32C/32T record");
             }
             Input native(fields);
@@ -6211,19 +6244,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 676 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_worldcf85_pixel) ||
-                !stage_matches(*colour, "vs", local_worldcf85_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 6 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 75 || colour->table_98.size() != 600) {
+                !stage_matches(*colour, "vs", local_worldcf85_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 75 ||
+                colour->table_98.size() != 600) {
                 return reject("WorldCF85 own complete PS/VS, no-pre0,6/69/75 groups or676B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -6299,16 +6334,18 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
-                    !stage_matches(*pass, "vs", expected.vertex) || pass->header[104] || pass->header[105] ||
-                    pass->header[106] != expected.constants || pass->header[107] != expected.images ||
-                    pass->header[108] || pass->header[109] != expected.constants + expected.images ||
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
+                    !stage_matches(*pass, "vs", expected.vertex) || pass->argument_group(0) ||
+                    pass->argument_group(1) || pass->argument_group(2) != expected.constants ||
+                    pass->argument_group(3) != expected.images || pass->argument_group(4) ||
+                    pass->argument_group(5) != expected.constants + expected.images ||
                     pass->table_98.size() != expected.argument_bytes) {
                     return reject(
                         "WorldCF85 own full alternative pass identities/argument groups differ; metadata does not invent unretained shader bodies");
                 }
                 std::uint64_t pass_raster, pass_blend;
-                if (!u64(pass->header, 136, pass_raster, failure) || !u64(pass->header, 144, pass_blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, pass_raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, pass_blend, failure)) {
                     return false;
                 }
                 if (pass_raster != expected.raster || pass_blend != 0x28050u) {
@@ -6369,8 +6406,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{result.coverage_image, 42u},
                      std::pair{angular_image, 7u},
                      std::pair{alternate_image, 37u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_worldcf85_image_domain: own normalized R0/R4/R12/R38 format differs; required pixel/source validation remains separate");
                 }
@@ -6392,7 +6428,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world803a_reference_request: own source-local scalar dual-source response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("World803A needs its original30C/32T record");
             }
             Input native(fields);
@@ -6400,19 +6436,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 644 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world803a_pixel) ||
-                !stage_matches(*colour, "vs", local_world803a_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world803a_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World803A own complete PS/VS, no-pre0,5/69/74 groups or644B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -6472,8 +6510,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.coverage_image, 42u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world803a_image_domain: own normalized R0/R4/R12/R38 format differs; required pixel/source validation remains separate");
                 }
@@ -6494,7 +6531,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world583b_reference_request: own source-local premultiplied response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("World583B needs its original30C/32T record");
             }
             Input native(fields);
@@ -6502,19 +6539,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 644 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world583b_pixel) ||
-                !stage_matches(*colour, "vs", local_world583b_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world583b_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World583B own complete PS/VS, no-pre0,5/69/74 groups or644B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -6575,8 +6614,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{result.coverage_image, 42u},
                      std::pair{alternate_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world583b_image_domain: own normalized R0/R4/R12/R29/R38 format differs; required pixel/source validation remains separate");
                 }
@@ -6601,7 +6639,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world976c_reference_request: own file-local optical response needs the explicit complete World file/reference source; Model2, standalone and native_fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("World976C requires its original30C/36T material record");
             }
             Input native(fields);
@@ -6609,7 +6647,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 660 || native.technique(0) || !fields.techset ||
@@ -6665,14 +6703,15 @@ namespace qcodex::asset_readers::ff24::native {
             }};
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
-                if (!pass || pass->header.size() != 168 || !stage_matches(*pass, "ps", expected.pixel) ||
+                if (!pass || !pass->has_header() || !stage_matches(*pass, "ps", expected.pixel) ||
                     !stage_matches(*pass, "vs", expected.vertex) || pass->table_98.size() != expected.argument_bytes ||
                     !std::equal(expected.groups.begin(), expected.groups.end(), pass->header.begin() + 104)) {
                     return reject(
                         "World976C own complete pass identity, six groups or argument extent differs; unretained alternative bodies are not substituted");
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != 0x580b0ull) {
@@ -6858,8 +6897,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (slot >= fields.images.size() || fields.images[slot].header.size() != 64 ||
-                    fields.images[slot].header[42] != format) {
+                if (slot >= fields.images.size() || !fields.images[slot].has_header() ||
+                    fields.images[slot].format() != format) {
                     return reject(
                         "native_world976c_original_image_inputs: own enabled BC1_SRGB colour/absorption, BC7_UNORM normal or RGBA8_SRGB mask declaration differs; actual native pixels remain independently required");
                 }
@@ -6880,7 +6919,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worlde137_reference_request: own bounded RGB response requires the explicit World file reference with complete WorldRef; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("WorldE137 requires its own original30C/36T record");
             }
             Input native(fields);
@@ -6888,19 +6927,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 660 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_worlde137_pixel) ||
-                !stage_matches(*colour, "vs", local_worlde137_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_worlde137_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("WorldE137 own full PS/VS, no pre0,5/69/74 groups or660B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc00u || blend != 0x580b0u) {
@@ -7105,8 +7146,8 @@ namespace qcodex::asset_readers::ff24::native {
             }
             for (const auto &[image, format] :
                 {std::pair{colour_image, 48u}, std::pair{normal_image, 47u}, std::pair{result.absorption_image, 37u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != format) {
                     return reject(
                         "WorldE137 own normalized R0/R4/R34 format differs; required native pixels and leases remain separate");
                 }
@@ -7126,9 +7167,9 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "WorldE137 original R38 import identity differs; highbit and source selection are not rewritten");
             }
-            if (angular_source.header.size() == 64) {
+            if (angular_source.has_header()) {
                 std::uint64_t resolved_key;
-                if (!u64(angular_source.header, 0, resolved_key, failure)) {
+                if (!angular_source.asset_key(resolved_key, failure)) {
                     return false;
                 }
                 if (resolved_key != (angular_key & 0x7fffffffffffffffull)) {
@@ -7154,7 +7195,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world631c_reference_request: own source-local RGB thin response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject("World631C needs its original32C/36T record");
             }
             Input native(fields);
@@ -7162,19 +7203,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 692 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world631c_pixel) ||
-                !stage_matches(*colour, "vs", local_world631c_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world631c_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World631C own complete PS/VS, no-pre0,5/69/74 groups or692B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -7252,8 +7295,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{result.absorption_image, 36u},
                      std::pair{alternate_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world631c_image_domain: own finite UNORM R0/R4/R29/R34/R38 source format differs; original pixels and source leases remain required");
                 }
@@ -7278,7 +7320,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world6e49_reference_request: own source-local thin response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("World6E49 needs its original30C/36T record");
             }
             Input native(fields);
@@ -7286,19 +7328,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 660 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world6e49_pixel) ||
-                !stage_matches(*colour, "vs", local_world6e49_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world6e49_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World6E49 own complete PS/VS, no-pre0,5/69/74 groups or660B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -7369,8 +7413,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world6e49_optical_image_domain: original normalized R0/R4/R34/R38 format differs from the independently bounded source");
                 }
@@ -7393,7 +7436,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "World3511 requires its explicit World source-local/reference-geometry request and complete source; standalone, Model2 and native_fields do not grant it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 36) {
                 return reject("World3511 requires own30C/36T/660B original record");
             }
             Input native(fields);
@@ -7401,7 +7444,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet;
-            if (!u32(fields.header, 108, packet, failure)) {
+            if (!fields.descriptor_word(packet, failure)) {
                 return false;
             }
             if (packet != 660 || !fields.techset || native.technique(0) ||
@@ -7494,15 +7537,16 @@ namespace qcodex::asset_readers::ff24::native {
             for (const auto &expected : passes) {
                 const auto *pass = native.technique(expected.kind);
                 if (!pass || !stage_matches(*pass, "vs", expected.vertex) ||
-                    !stage_matches(*pass, "ps", expected.pixel) || pass->header.size() != 168 ||
-                    pass->table_98.size() != expected.argument_bytes || pass->header[104] != expected.vc ||
-                    pass->header[105] != expected.vi || pass->header[106] != expected.pc ||
-                    pass->header[107] != expected.pi || pass->header[108] != expected.other ||
-                    pass->header[109] != expected.total) {
+                    !stage_matches(*pass, "ps", expected.pixel) || !pass->has_header() ||
+                    pass->table_98.size() != expected.argument_bytes || pass->argument_group(0) != expected.vc ||
+                    pass->argument_group(1) != expected.vi || pass->argument_group(2) != expected.pc ||
+                    pass->argument_group(3) != expected.pi || pass->argument_group(4) != expected.other ||
+                    pass->argument_group(5) != expected.total) {
                     return reject("World3511 own complete pass PS/VS, groups or argument layout differs");
                 }
                 std::uint64_t raster, blend;
-                if (!u64(pass->header, 136, raster, failure) || !u64(pass->header, 144, blend, failure)) {
+                if (!u64(pass->header, pass->coordinates().raster, raster, failure) ||
+                    !u64(pass->header, pass->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 if (raster != expected.raster || blend != expected.blend) {
@@ -7710,8 +7754,8 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() != 64 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || !fields.images[image].has_header() ||
+                    fields.images[image].format() != format) {
                     return reject(
                         "native_world3511_image_domain: own normalized colour/normal/absorption/angular declaration differs; current pixels remain required");
                 }
@@ -7733,7 +7777,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world7f9d_reference_request: own source-local thin response requires the explicit World file/reference-geometry request; standalone, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 36) {
                 return reject("World7F9D needs its original32C/36T record");
             }
             Input native(fields);
@@ -7741,19 +7785,21 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != 692 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_world7f9d_pixel) ||
-                !stage_matches(*colour, "vs", local_world7f9d_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 5 || colour->header[107] != 69 ||
-                colour->header[108] || colour->header[109] != 74 || colour->table_98.size() != 592) {
+                !stage_matches(*colour, "vs", local_world7f9d_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 5 ||
+                colour->argument_group(3) != 69 || colour->argument_group(4) || colour->argument_group(5) != 74 ||
+                colour->table_98.size() != 592) {
                 return reject("World7F9D own complete PS/VS, no-pre0,5/69/74 groups or692B packet differs");
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -7813,8 +7859,7 @@ namespace qcodex::asset_readers::ff24::native {
                      std::pair{normal_image, 47u},
                      std::pair{result.absorption_image, 37u},
                      std::pair{angular_image, 7u}}) {
-                if (image >= fields.images.size() || fields.images[image].header.size() <= 42 ||
-                    fields.images[image].header[42] != format) {
+                if (image >= fields.images.size() || fields.images[image].format() != format) {
                     return reject(
                         "native_world7f9d_optical_image_domain: original normalized R0/R4/R34/R38 format differs from the independently bounded source");
                 }
@@ -7902,8 +7947,8 @@ namespace qcodex::asset_readers::ff24::native {
             }
             // 原权重为 R50.rgb×COLOR.yzw，UNORM 保证缺色参考分支下的 cutoff/fold/E0 有限域。
             const auto weight_image = *result.base.colour_preload;
-            if (weight_image >= fields.images.size() || fields.images[weight_image].header.size() != 64 ||
-                fields.images[weight_image].header[42] != 48u) {
+            if (weight_image >= fields.images.size() || !fields.images[weight_image].has_header() ||
+                fields.images[weight_image].format() != 48u) {
                 return reject(
                     "World7DF5 original R50 weight needs its normalized BC7_SRGB declaration; metadata cannot supply a unit mask or pixel payload");
             }
@@ -7920,11 +7965,11 @@ namespace qcodex::asset_readers::ff24::native {
                 failure = {"material_input_unsupported", std::move(detail)};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
                 return reject("Masked WorldD0C9 needs its own original32C/32T record");
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -7932,17 +7977,19 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 676 || !colour || !prepass || !stage_matches(*colour, "ps", local_worldd0c9_pixel) ||
                 !stage_matches(*colour, "vs", local_worldd0c9_vertex) ||
                 !stage_matches(*prepass, "ps", local_worldd0c9_masked_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_worldd0c9_masked_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 3 || prepass->header[107] != 11 || prepass->header[108] ||
-                prepass->header[109] != 14 || colour->table_98.size() != 488 || prepass->table_98.size() != 112) {
+                !stage_matches(*prepass, "vs", local_worldd0c9_masked_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 3 || prepass->argument_group(3) != 11 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 14 || colour->table_98.size() != 488 || prepass->table_98.size() != 112) {
                 return reject("Masked WorldD0C9 complete own colour/pre0 identities, groups or676B packet differ");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend || pre_raster != 0xe00u || pre_blend != 0xffffffee00000000ull) {
@@ -8002,7 +8049,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldd0c9_reference_request: own PSD0C9 needs the explicit World source-local/reference-geometry request; standalone materials, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
                 return reject("WorldD0C9 requires its original32-constant/32-texture record");
             }
             Input native(fields);
@@ -8010,7 +8057,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -8018,18 +8065,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 676 || !colour || !prepass || !stage_matches(*colour, "ps", local_worldd0c9_pixel) ||
                 !stage_matches(*colour, "vs", local_worldd0c9_vertex) ||
                 !stage_matches(*prepass, "ps", local_worldd0c9_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_worldd0c9_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
+                !stage_matches(*prepass, "vs", local_worldd0c9_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 2 || prepass->argument_group(3) != 8 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
                 return reject(
                     "WorldD0C9 needs its complete own colour24 PS/VS, actual pre0 PS/VS, argument groups and676-byte layout");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend || pre_raster != 0xe00u || pre_blend != 0xffffffee00000000ull) {
@@ -8101,7 +8150,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worlda02f_reference_request: own A02F needs the actual World source-local request and frozen complete World reference; standalone, Model2 and native-field export do not create it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 16 || fields.table_28.size() != 17) {
+            if (!fields.has_header() || fields.table_38.size() != 16 || fields.table_28.size() != 17) {
                 return reject("WorldA02F requires its own16-constant/17-texture original record");
             }
             Input native(fields);
@@ -8109,26 +8158,29 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
-            if (packet_bytes != 360 || !colour || !prepass || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || !stage_matches(*colour, "ps", local_worlda02f_pixel) ||
+            if (packet_bytes != 360 || !colour || !prepass || !colour->has_header() || !prepass->has_header() ||
+                !stage_matches(*colour, "ps", local_worlda02f_pixel) ||
                 !stage_matches(*colour, "vs", local_worlda02f_vertex) ||
                 !stage_matches(*prepass, "ps", local_world8fc_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_worlda02f_pre_vertex) || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 5 || colour->header[107] != 52 || colour->header[108] ||
-                colour->header[109] != 57 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 7 || prepass->header[108] ||
-                prepass->header[109] != 9 || colour->table_98.size() != 456 || prepass->table_98.size() != 72) {
+                !stage_matches(*prepass, "vs", local_worlda02f_pre_vertex) || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 5 || colour->argument_group(3) != 52 ||
+                colour->argument_group(4) || colour->argument_group(5) != 57 || prepass->argument_group(0) ||
+                prepass->argument_group(1) || prepass->argument_group(2) != 2 || prepass->argument_group(3) != 7 ||
+                prepass->argument_group(4) || prepass->argument_group(5) != 9 || colour->table_98.size() != 456 ||
+                prepass->table_98.size() != 72) {
                 return reject(
                     "WorldA02F needs complete own PSa02f/VS6446, actual resource-free preCF511/4fdb,360B layout and original colour/pre argument groups");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -8226,7 +8278,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world81445_reference_request: own three-layer World source-local request and full frozen World reference are required; standalone, Model2 and native-field export do not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 23 || fields.table_28.size() != 24) {
+            if (!fields.has_header() || fields.table_38.size() != 23 || fields.table_28.size() != 24) {
                 return reject("World81445 requires own23C/24T/500B record");
             }
             Input native(fields);
@@ -8234,12 +8286,12 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t bytes;
-            if (!u32(fields.header, 108, bytes, failure)) {
+            if (!fields.descriptor_word(bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
-            if (bytes != 500 || !colour || !prepass || colour->header.size() != 168 || prepass->header.size() != 168 ||
+            if (bytes != 500 || !colour || !prepass || !colour->has_header() || !prepass->has_header() ||
                 !stage_matches(*colour, "ps", local_world81445_pixel) ||
                 !stage_matches(*colour, "vs", local_world81445_vertex) ||
                 !stage_matches(*prepass, "ps", local_world8fc_pre_pixel) ||
@@ -8787,8 +8839,10 @@ namespace qcodex::asset_readers::ff24::native {
                     "World81445 complete original stage arguments or own colour5/52/57-pre2/7/9 groups differ");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend != 0 || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -8876,8 +8930,9 @@ namespace qcodex::asset_readers::ff24::native {
                                    std::initializer_list<std::uint8_t> formats) {
                 std::uint32_t slot;
                 if (!native.texture(resource, offset, slot, issue) || slot >= fields.images.size() ||
-                    fields.images[slot].header.size() != 64 ||
-                    std::ranges::find(formats, fields.images[slot].header[42]) == formats.end()) {
+                    !fields.images[slot].has_header() || std::ranges::none_of(formats, [&](const auto format) {
+                    return fields.images[slot].format() == format;
+                })) {
                     return false;
                 }
                 target = slot;
@@ -8945,7 +9000,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_worldb350_reference_request: own B350 needs the actual World source-local request and frozen complete World reference; standalone, Model2 and native-field export do not create it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 16 || fields.table_28.size() != 17) {
+            if (!fields.has_header() || fields.table_38.size() != 16 || fields.table_28.size() != 17) {
                 return reject("WorldB350 requires its own16-constant/17-texture original record");
             }
             Input native(fields);
@@ -8953,26 +9008,29 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto *prepass = native.technique(0);
-            if (packet_bytes != 360 || !colour || !prepass || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || !stage_matches(*colour, "ps", local_worldb350_pixel) ||
+            if (packet_bytes != 360 || !colour || !prepass || !colour->has_header() || !prepass->has_header() ||
+                !stage_matches(*colour, "ps", local_worldb350_pixel) ||
                 !stage_matches(*colour, "vs", local_worldb350_vertex) ||
                 !stage_matches(*prepass, "ps", local_world8fc_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world8fc_pre_vertex) || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 5 || colour->header[107] != 52 || colour->header[108] ||
-                colour->header[109] != 57 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 7 || prepass->header[108] ||
-                prepass->header[109] != 9 || colour->table_98.size() != 456 || prepass->table_98.size() != 72) {
+                !stage_matches(*prepass, "vs", local_world8fc_pre_vertex) || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 5 || colour->argument_group(3) != 52 ||
+                colour->argument_group(4) || colour->argument_group(5) != 57 || prepass->argument_group(0) ||
+                prepass->argument_group(1) || prepass->argument_group(2) != 2 || prepass->argument_group(3) != 7 ||
+                prepass->argument_group(4) || prepass->argument_group(5) != 9 || colour->table_98.size() != 456 ||
+                prepass->table_98.size() != 72) {
                 return reject(
                     "WorldB350 needs complete own PSb350/VS6870, actual resource-free preCF511/862c,360B layout and original colour/pre argument groups");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -9098,7 +9156,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world3fd_reference_request: own PS3fd needs the explicit World source-local/reference-geometry request; standalone materials, Model2 and native-field export do not supply it");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 32 || fields.table_28.size() != 32) {
                 return reject("World3fd requires its original32-constant/32-texture record");
             }
             Input native(fields);
@@ -9106,7 +9164,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -9114,18 +9172,20 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != 676 || !colour || !prepass || !stage_matches(*colour, "ps", local_world3fd_pixel) ||
                 !stage_matches(*colour, "vs", local_world3fd_vertex) ||
                 !stage_matches(*prepass, "ps", local_world95e_pre_pixel) ||
-                !stage_matches(*prepass, "vs", local_world95e_pre_vertex) || colour->header.size() != 168 ||
-                prepass->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != 2 || prepass->header[107] != 8 || prepass->header[108] ||
-                prepass->header[109] != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
+                !stage_matches(*prepass, "vs", local_world95e_pre_vertex) || !colour->has_header() ||
+                !prepass->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 6 || colour->argument_group(3) != 55 || colour->argument_group(4) ||
+                colour->argument_group(5) != 61 || prepass->argument_group(0) || prepass->argument_group(1) ||
+                prepass->argument_group(2) != 2 || prepass->argument_group(3) != 8 || prepass->argument_group(4) ||
+                prepass->argument_group(5) != 10 || colour->table_98.size() != 488 || prepass->table_98.size() != 80) {
                 return reject(
                     "World3fd needs its complete own colour24 PS/VS, actual pre0 PS/VS, argument groups and676-byte layout");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || pre_raster != 0xe01u || pre_blend != 0xffffffee00000000ull) {
@@ -9351,7 +9411,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject(
                     "native_world_source31_request: masked D2D needs the independent World v2 original-row/packed-position and absent-colour capabilities; old v1 does not supply them");
             }
-            if (fields.header.size() != 120 || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
+            if (!fields.has_header() || fields.table_38.size() != 30 || fields.table_28.size() != 32) {
                 return reject("WorldD2D requires its own30-constant/32-texture source layout");
             }
             Input native(fields);
@@ -9359,7 +9419,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -9368,18 +9428,21 @@ namespace qcodex::asset_readers::ff24::native {
                 !stage_matches(*colour, "vs", local_worldd2d_vertex) ||
                 !stage_matches(*prepass, "ps", masked ? local_worldd2d_masked_pre_pixel : local_worldd2d_pre_pixel) ||
                 !stage_matches(*prepass, "vs", masked ? local_worldd2d_masked_pre_vertex : local_world95e_pre_vertex) ||
-                colour->header.size() != 168 || prepass->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != 55 || colour->header[108] ||
-                colour->header[109] != 61 || prepass->header[104] || prepass->header[105] ||
-                prepass->header[106] != (masked ? 3 : 2) || prepass->header[107] != (masked ? 11 : 8) ||
-                prepass->header[108] || prepass->header[109] != (masked ? 14 : 10) || colour->table_98.size() != 488 ||
+                !colour->has_header() || !prepass->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 6 || colour->argument_group(3) != 55 ||
+                colour->argument_group(4) || colour->argument_group(5) != 61 || prepass->argument_group(0) ||
+                prepass->argument_group(1) || prepass->argument_group(2) != (masked ? 3 : 2) ||
+                prepass->argument_group(3) != (masked ? 11 : 8) || prepass->argument_group(4) ||
+                prepass->argument_group(5) != (masked ? 14 : 10) || colour->table_98.size() != 488 ||
                 prepass->table_98.size() != (masked ? 112 : 80)) {
                 return reject(
                     "WorldD2D needs its full own colour24 D2D/e0aa and resource-free pre0 26502/e28f identities, argument groups and644B packet; its five masked-prepass sources are not aliases");
             }
             std::uint64_t raster, blend, pre_raster, pre_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(prepass->header, 136, pre_raster, failure) || !u64(prepass->header, 144, pre_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(prepass->header, prepass->coordinates().raster, pre_raster, failure) ||
+                !u64(prepass->header, prepass->coordinates().blend, pre_blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend || pre_raster != 0xe00u || pre_blend != 0xffffffee00000000ull) {
@@ -9770,7 +9833,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             const auto *profile = single_premultiplied_profile(configuration.pixel_shader);
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != profile->constants ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != profile->constants ||
                 fields.table_28.size() != 33 || configuration.texture_start != profile->texture_start ||
                 configuration.layers || configuration.distortion || configuration.height_weights ||
                 configuration.transmission || configuration.emission || configuration.tint_mask ||
@@ -9780,7 +9843,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != profile->packet_bytes) {
@@ -9793,14 +9856,15 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto argument_count = 6u + profile->pixel_images;
             if (!colour || native.technique(0) || !stage_matches(*colour, "ps", profile->pixel) ||
-                !stage_matches(*colour, "vs", profile->vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != profile->pixel_images ||
-                colour->header[108] || colour->header[109] != argument_count ||
-                colour->table_98.size() != 8u * argument_count) {
+                !stage_matches(*colour, "vs", profile->vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != profile->pixel_images || colour->argument_group(4) ||
+                colour->argument_group(5) != argument_count || colour->table_98.size() != 8u * argument_count) {
                 return reject();
             }
             std::uint64_t raster_state, blend_state;
-            if (!u64(colour->header, 136, raster_state, failure) || !u64(colour->header, 144, blend_state, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster_state, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend_state, failure)) {
                 return false;
             }
             const auto native_blend = profile->dual_source ? 0x580b0u : 0x28050u;
@@ -9910,7 +9974,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             const auto *profile = optical_emission_profile(configuration.pixel_shader);
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != profile->constants ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != profile->constants ||
                 fields.table_28.size() != 43 || configuration.texture_start != 36 + 16 * profile->constants ||
                 configuration.layers || configuration.distortion || configuration.height_weights ||
                 configuration.opacity || configuration.tint_mask || configuration.native_displacement ||
@@ -9920,7 +9984,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != profile->packet_bytes) {
@@ -9932,14 +9996,16 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *colour = native.technique(24);
             if (!colour || native.technique(0) || !stage_matches(*colour, "ps", profile->pixel) ||
-                !stage_matches(*colour, "vs", profile->vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 6 || colour->header[107] != profile->object_arguments ||
-                colour->header[108] || colour->header[109] != profile->object_arguments + 6 ||
+                !stage_matches(*colour, "vs", profile->vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 6 ||
+                colour->argument_group(3) != profile->object_arguments || colour->argument_group(4) ||
+                colour->argument_group(5) != profile->object_arguments + 6 ||
                 colour->table_98.size() != (profile->object_arguments + 6) * 8) {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -10060,18 +10126,18 @@ namespace qcodex::asset_readers::ff24::native {
                     "Layered transmission differs from its own PS/VS, record or qualified source branch"};
                 return false;
             };
-            if ((!second && configuration.pixel_shader != local_layered_transmission_pixel) ||
-                fields.header.size() != 120 || !configuration.layers || configuration.layers->fields.size() != 3 ||
-                !configuration.transmission || !configuration.transparent_profile || configuration.opacity ||
-                configuration.tint_mask || configuration.emission || configuration.distortion ||
-                configuration.height_weights || configuration.native_displacement || configuration.premultiplied ||
-                configuration.two_sided || !configuration.vertex_alpha || !configuration.color ||
-                !configuration.normal || fields.table_38.size() != (second ? 32u : 30u) ||
-                fields.table_28.size() != 37 || configuration.texture_start != (second ? 548u : 516u)) {
+            if ((!second && configuration.pixel_shader != local_layered_transmission_pixel) || !fields.has_header() ||
+                !configuration.layers || configuration.layers->fields.size() != 3 || !configuration.transmission ||
+                !configuration.transparent_profile || configuration.opacity || configuration.tint_mask ||
+                configuration.emission || configuration.distortion || configuration.height_weights ||
+                configuration.native_displacement || configuration.premultiplied || configuration.two_sided ||
+                !configuration.vertex_alpha || !configuration.color || !configuration.normal ||
+                fields.table_38.size() != (second ? 32u : 30u) || fields.table_28.size() != 37 ||
+                configuration.texture_start != (second ? 548u : 516u)) {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != (second ? 696u : 664u)) {
@@ -10086,9 +10152,10 @@ namespace qcodex::asset_readers::ff24::native {
                                        : "50817dca5fa0bb96";
             const auto group = second ? 81u : 79u;
             if (!colour || native.technique(0) || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
-                !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != group ||
-                colour->header[108] || colour->header[109] != group + 7 || colour->table_98.size() != (group + 7) * 8) {
+                !stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != group ||
+                colour->argument_group(4) || colour->argument_group(5) != group + 7 ||
+                colour->table_98.size() != (group + 7) * 8) {
                 return reject();
             }
             for (const auto &declaration : {std::array<std::uint8_t, 8>{4, 2, 33, 0, 33, 0, 2, 4},
@@ -10210,7 +10277,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Own PSf65c absorption/film source differs from its PS/VS, packet or qualified static first layer"};
                 return false;
             };
-            if (configuration.pixel_shader != local_absorption_film_pixel || fields.header.size() != 120 ||
+            if (configuration.pixel_shader != local_absorption_film_pixel || !fields.has_header() ||
                 fields.table_38.size() != 30 || fields.table_28.size() != 37 || configuration.texture_start != 516 ||
                 !configuration.layers || configuration.layers->fields.size() != 3 || !configuration.layers->fields[0] ||
                 configuration.layers->fields[1] || configuration.layers->fields[2] || configuration.layers->mask ||
@@ -10222,7 +10289,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 664) {
@@ -10235,12 +10302,11 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", local_absorption_film_pixel) ||
-                !stage_matches(*colour, "vs", "50817dca5fa0bb96") ||
-                !stage_matches(*depth, "ps", "7d42a120b1b2ec75") ||
-                !stage_matches(*depth, "vs", "4054d660ce2690b7") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 7 || colour->header[107] != 63 || colour->header[108] ||
-                colour->header[109] != 70 || colour->table_98.size() != 560) {
+                !stage_matches(*colour, "vs", "50817dca5fa0bb96") || !stage_matches(*depth, "ps", "7d42a120b1b2ec75") ||
+                !stage_matches(*depth, "vs", "4054d660ce2690b7") || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != 63 || colour->argument_group(4) || colour->argument_group(5) != 70 ||
+                colour->table_98.size() != 560) {
                 return reject();
             }
             for (const auto &declaration : {std::array<std::uint8_t, 8>{4, 2, 33, 0, 33, 0, 2, 4},
@@ -10338,7 +10404,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Own PSd886 anisotropic source differs from its PS/VS, packet, static first layer or original direction inputs"};
                 return false;
             };
-            if (configuration.pixel_shader != local_anisotropic_pixel || fields.header.size() != 120 ||
+            if (configuration.pixel_shader != local_anisotropic_pixel || !fields.has_header() ||
                 fields.table_38.size() != 33 || fields.table_28.size() != 34 || configuration.texture_start != 564 ||
                 !configuration.layers || configuration.layers->fields.size() != 3 || !configuration.layers->fields[0] ||
                 configuration.layers->fields[1] || configuration.layers->fields[2] || configuration.opacity ||
@@ -10348,7 +10414,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != 700) {
@@ -10361,11 +10427,11 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", local_anisotropic_pixel) ||
-                !stage_matches(*colour, "vs", "0000000000000000") ||
-                !stage_matches(*depth, "ps", r_PREPASS_PROP) ||
-                !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 ||
-                colour->header[108] || colour->header[109] != 71 || colour->table_98.size() != 71 * 8) {
+                !stage_matches(*colour, "vs", "0000000000000000") || !stage_matches(*depth, "ps", r_PREPASS_PROP) ||
+                !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != 64 || colour->argument_group(4) || colour->argument_group(5) != 71 ||
+                colour->table_98.size() != 71 * 8) {
                 return reject();
             }
             const std::array<std::uint8_t, 8> source33{4, 2, 33, 0, 33, 0, 2, 4};
@@ -10443,7 +10509,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Native emission source does not match its independently recovered PS/VS, record or enabled branch"};
                 return false;
             };
-            if ((!masked && configuration.pixel_shader != local_emission_pixel) || fields.header.size() != 120 ||
+            if ((!masked && configuration.pixel_shader != local_emission_pixel) || !fields.has_header() ||
                 configuration.layers || configuration.distortion || configuration.height_weights ||
                 configuration.transmission || configuration.premultiplied || configuration.native_displacement ||
                 configuration.vertex_alpha != masked || bool(configuration.opacity) != masked || !configuration.color ||
@@ -10453,7 +10519,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != (masked ? 936u : 916u)) {
@@ -10467,9 +10533,9 @@ namespace qcodex::asset_readers::ff24::native {
             const auto vertex = masked ? "4b6924b942194f2a"
                                        : "5972a6765e943fb5";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
-                !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
-                colour->header[109] != 71 || colour->table_98.size() != 568) {
+                !stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 64 ||
+                colour->argument_group(4) || colour->argument_group(5) != 71 || colour->table_98.size() != 568) {
                 return reject();
             }
             const std::array<std::uint8_t, 8> source33{4, 2, 33, 0, 33, 0, 2, 4};
@@ -10599,16 +10665,15 @@ namespace qcodex::asset_readers::ff24::native {
             if ((!extra && configuration.pixel_shader != r_PS_DISTORTED_SH) || !configuration.distortion ||
                 !configuration.layers || configuration.layers->fields.size() != 3 || !configuration.layers->fields[0] ||
                 configuration.layers->fields[1] || configuration.layers->fields[2] || configuration.transmission ||
-                configuration.premultiplied || fields.header.size() != 120 ||
-                fields.table_38.size() != (extra ? 47u : 34u) || fields.table_28.size() != (extra ? 40u : 38u) ||
-                configuration.texture_start != (extra ? 788u : 580u)) {
+                configuration.premultiplied || !fields.has_header() || fields.table_38.size() != (extra ? 47u : 34u) ||
+                fields.table_28.size() != (extra ? 40u : 38u) || configuration.texture_start != (extra ? 788u : 580u)) {
                 return false;
             }
             Input native(fields);
             diagnostics::Failure failure;
             RuleFailure issue;
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure) ||
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure) ||
                 packet_bytes != (extra ? 948u : 732u)) {
                 return false;
             }
@@ -10616,9 +10681,9 @@ namespace qcodex::asset_readers::ff24::native {
             const std::string_view vertex = extra ? "4d3612406c312748"
                                                   : "7eb923000f7f61cc";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
-                !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
-                colour->header[109] != 71 || colour->table_98.size() != 71 * 8) {
+                !stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 64 ||
+                colour->argument_group(4) || colour->argument_group(5) != 71 || colour->table_98.size() != 71 * 8) {
                 return false;
             }
             // 两个 technique 都来自同一 MaterialSnapshot::techset，深度图像仍读该原始记录。
@@ -11033,7 +11098,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             const auto *profile = ga_variant_profile(configuration.pixel_shader, configuration.opacity.has_value());
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != profile->constants ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != profile->constants ||
                 fields.table_28.size() != profile->textures ||
                 configuration.texture_start != 36 + 16 * profile->constants || configuration.layers ||
                 configuration.distortion || configuration.height_weights || configuration.transmission ||
@@ -11045,7 +11110,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != profile->packet_bytes) {
@@ -11061,23 +11126,24 @@ namespace qcodex::asset_readers::ff24::native {
                 !stage_matches(*colour, "vs", profile->vertex) ||
                 !(stage_matches(*depth, "ps", profile->depth_pixel) ||
                     (profile->pixel == r_PS_PROP && prop_reference_prepass(*depth))) ||
-                !stage_matches(*depth, "vs", profile->depth_vertex) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 7 ||
-                colour->header[107] != profile->object_arguments || colour->header[108] ||
-                colour->header[109] != 7 + profile->object_arguments ||
+                !stage_matches(*depth, "vs", profile->depth_vertex) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != profile->object_arguments || colour->argument_group(4) ||
+                colour->argument_group(5) != 7 + profile->object_arguments ||
                 colour->table_98.size() != (7u + profile->object_arguments) * 8u) {
                 return reject();
             }
             if (profile->constant_coverage_alpha) {
                 std::uint64_t depth_raster, depth_blend;
-                if (depth->header.size() != 168u || depth->table_98.size() != 16u * 8u) {
+                if (!depth->has_header() || depth->table_98.size() != 16u * 8u) {
                     return reject();
                 }
-                if (!u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+                if (!u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                    !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                     return false;
                 }
-                if (depth_raster != 0xe00u || depth_blend != 0xffffffee00000000ull || depth->header[106] != 4u ||
-                    depth->header[107] != 12u || depth->header[109] != 16u) {
+                if (depth_raster != 0xe00u || depth_blend != 0xffffffee00000000ull || depth->argument_group(2) != 4u ||
+                    depth->argument_group(3) != 12u || depth->argument_group(5) != 16u) {
                     return reject();
                 }
             }
@@ -11110,8 +11176,8 @@ namespace qcodex::asset_readers::ff24::native {
                 profile->pixel == "0000000000000000") {
                 const bool beer = profile->opaque_beer;
                 std::uint64_t raster_state, blend_state;
-                if (!u64(colour->header, 136, raster_state, failure) ||
-                    !u64(colour->header, 144, blend_state, failure)) {
+                if (!u64(colour->header, colour->coordinates().raster, raster_state, failure) ||
+                    !u64(colour->header, colour->coordinates().blend, blend_state, failure)) {
                     return false;
                 }
                 if (surface[0] != (beer ? 0x01e04cb0u : 0x01e028b0u) ||
@@ -11398,7 +11464,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             const auto *profile = weapon_optical_profile(configuration.pixel_shader);
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != 32 ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != 32 ||
                 fields.table_28.size() != profile->textures || configuration.texture_start != 548 ||
                 configuration.layers || configuration.distortion || configuration.height_weights ||
                 configuration.height_prepass || configuration.native_displacement || configuration.tint_mask ||
@@ -11409,15 +11475,16 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             if (packet_bytes != profile->packet_bytes || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", profile->pixel) || !stage_matches(*colour, "vs", profile->vertex) ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != profile->scene_arguments || colour->header[107] != profile->object_arguments ||
-                colour->header[108] || colour->header[109] != profile->scene_arguments + profile->object_arguments ||
+                !colour->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != profile->scene_arguments ||
+                colour->argument_group(3) != profile->object_arguments || colour->argument_group(4) ||
+                colour->argument_group(5) != profile->scene_arguments + profile->object_arguments ||
                 colour->table_98.size() != (profile->scene_arguments + profile->object_arguments) * 8u) {
                 return reject();
             }
@@ -11428,7 +11495,8 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint32_t raster, blend;
-            if (!u32(colour->header, 136, raster, failure) || !u32(colour->header, 144, blend, failure)) {
+            if (!u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -11545,7 +11613,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             constexpr std::string_view vertex = "737b17dbab591ada";
-            if (configuration.pixel_shader != local_weapon_two_surface_pixel || fields.header.size() != 120 ||
+            if (configuration.pixel_shader != local_weapon_two_surface_pixel || !fields.has_header() ||
                 fields.table_38.size() != 32 || fields.table_28.size() != 37 || configuration.texture_start != 548 ||
                 !configuration.layers || configuration.height_weights || configuration.height_prepass ||
                 configuration.distortion || configuration.native_displacement || configuration.opacity ||
@@ -11555,22 +11623,23 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, bytes, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto &profile = *configuration.transparent_profile;
             if (bytes != 696 || !colour || native.technique(0) ||
                 !stage_matches(*colour, "ps", local_weapon_two_surface_pixel) ||
-                !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 79 || colour->header[108] ||
-                colour->header[109] != 86 || colour->table_98.size() != 86 * 8 ||
+                !stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 79 ||
+                colour->argument_group(4) || colour->argument_group(5) != 86 || colour->table_98.size() != 86 * 8 ||
                 profile.pixel != local_weapon_two_surface_pixel || profile.vertex != vertex ||
                 profile.constants != 32 || profile.textures != 37 || profile.face_oriented || !profile.premultiplied) {
                 return reject();
             }
             std::uint32_t raster, blend;
-            if (!u32(colour->header, 136, raster, failure) || !u32(colour->header, 144, blend, failure)) {
+            if (!u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x28050u) {
@@ -11689,22 +11758,23 @@ namespace qcodex::asset_readers::ff24::native {
             const std::uint32_t textures = anisotropic ? 38u : 37u;
             const std::uint32_t texture_start = 36u + 16u * constants;
             std::uint32_t packet_bytes;
-            if (fields.header.size() != 120 || fields.table_38.size() != constants ||
-                fields.table_28.size() != textures || !u32(fields.header, 108, packet_bytes, failure) ||
-                packet_bytes != texture_start + 4u * textures || !colour || !depth ||
-                !stage_matches(*colour, "ps", pixel) ||
-                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") ||
-                !stage_matches(*depth, "ps", r_PREPASS) || !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) ||
-                colour->header.size() != 168 || depth->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 65 || colour->header[108] ||
-                colour->header[109] != 72 || colour->table_98.size() != 72 * 8 || depth->header[104] ||
-                depth->header[105] || depth->header[106] != 4 || depth->header[107] != 9 || depth->header[108] ||
-                depth->header[109] != 13 || depth->table_98.size() != 13 * 8) {
+            if (!fields.has_header() || fields.table_38.size() != constants || fields.table_28.size() != textures ||
+                !fields.descriptor_word(packet_bytes, failure) || packet_bytes != texture_start + 4u * textures ||
+                !colour || !depth || !stage_matches(*colour, "ps", pixel) ||
+                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") || !stage_matches(*depth, "ps", r_PREPASS) ||
+                !stage_matches(*depth, "vs", r_PREPASS_SH_TRIANGLES_VS) || !colour->has_header() ||
+                !depth->has_header() || colour->argument_group(0) || colour->argument_group(1) ||
+                colour->argument_group(2) != 7 || colour->argument_group(3) != 65 || colour->argument_group(4) ||
+                colour->argument_group(5) != 72 || colour->table_98.size() != 72 * 8 || depth->argument_group(0) ||
+                depth->argument_group(1) || depth->argument_group(2) != 4 || depth->argument_group(3) != 9 ||
+                depth->argument_group(4) || depth->argument_group(5) != 13 || depth->table_98.size() != 13 * 8) {
                 return reject();
             }
             std::uint64_t raster, blend, depth_raster, depth_blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                !u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                !u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                 return false;
             }
             if (raster != 0x801u || blend || depth_raster != 0xe01u || depth_blend != 0xffffffee00000000ull) {
@@ -11830,7 +11900,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Own PS538 scope source differs from its complete shaders, colour pass, packet or active input fields"};
                 return false;
             };
-            if (fields.header.size() != 120 || fields.table_38.size() != 34 || fields.table_28.size() != 34 ||
+            if (!fields.has_header() || fields.table_38.size() != 34 || fields.table_28.size() != 34 ||
                 configuration.texture_start != 580 || configuration.pixel_shader != local_scope_anisotropic_pixel ||
                 configuration.layers || configuration.height_weights || configuration.distortion ||
                 configuration.height_prepass || configuration.native_displacement || configuration.tint_mask ||
@@ -11841,19 +11911,20 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t packet;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
-            if (packet != 716 || native.technique(0) || !colour || colour->header.size() != 168 ||
+            if (packet != 716 || native.technique(0) || !colour || !colour->has_header() ||
                 !stage_matches(*colour, "ps", local_scope_anisotropic_pixel) ||
-                !stage_matches(*colour, "vs", "6b77ff19f65e2459") ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 79 ||
-                colour->header[108] || colour->header[109] != 86 || colour->table_98.size() != 86 * 8) {
+                !stage_matches(*colour, "vs", "6b77ff19f65e2459") || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 79 ||
+                colour->argument_group(4) || colour->argument_group(5) != 86 || colour->table_98.size() != 86 * 8) {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             const auto &profile = *configuration.transparent_profile;
@@ -11947,7 +12018,7 @@ namespace qcodex::asset_readers::ff24::native {
                     "Own PSdafc height-optical source differs from its complete shaders, pass, packet, four height curves, enabled fields or original images"};
                 return false;
             };
-            if (configuration.pixel_shader != local_weapon_height_optical_pixel || fields.header.size() != 120 ||
+            if (configuration.pixel_shader != local_weapon_height_optical_pixel || !fields.has_header() ||
                 fields.table_38.size() != 30 || fields.table_28.size() != 38 || configuration.texture_start != 516 ||
                 !configuration.layers || configuration.layers->fields.size() != 3 || configuration.layers->mask ||
                 configuration.layers->fields[0] || configuration.layers->fields[1] ||
@@ -11961,15 +12032,15 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
-            if (packet_bytes != 668 || native.technique(0) || !colour || colour->header.size() != 168 ||
+            if (packet_bytes != 668 || native.technique(0) || !colour || !colour->has_header() ||
                 !stage_matches(*colour, "ps", local_weapon_height_optical_pixel) ||
-                !stage_matches(*colour, "vs", "47c851fa4b3066a3") ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 8 || colour->header[107] != 81 ||
-                colour->header[108] || colour->header[109] != 89 || colour->table_98.size() != 89 * 8) {
+                !stage_matches(*colour, "vs", "47c851fa4b3066a3") || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 8 || colour->argument_group(3) != 81 ||
+                colour->argument_group(4) || colour->argument_group(5) != 89 || colour->table_98.size() != 89 * 8) {
                 return reject();
             }
             const auto &transparent = *configuration.transparent_profile;
@@ -11980,7 +12051,8 @@ namespace qcodex::asset_readers::ff24::native {
                 return reject();
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0xc01u || blend != 0x580b0u) {
@@ -12374,7 +12446,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             };
             const auto *profile = optical_variant_profile(configuration.pixel_shader);
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != profile->constants ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != profile->constants ||
                 fields.table_28.size() != 37 || configuration.texture_start != 36 + 16 * profile->constants ||
                 configuration.layers || configuration.distortion || configuration.height_weights ||
                 configuration.height_prepass || configuration.native_displacement || configuration.tint_mask ||
@@ -12393,7 +12465,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             if (packet_bytes != profile->packet_bytes) {
@@ -12401,15 +12473,16 @@ namespace qcodex::asset_readers::ff24::native {
             }
             const auto *colour = native.technique(24);
             if (!colour || native.technique(0) || !stage_matches(*colour, "ps", profile->pixel) ||
-                !stage_matches(*colour, "vs", profile->vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != profile->scene_arguments ||
-                colour->header[107] != profile->object_arguments || colour->header[108] ||
-                colour->header[109] != profile->scene_arguments + profile->object_arguments ||
+                !stage_matches(*colour, "vs", profile->vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != profile->scene_arguments ||
+                colour->argument_group(3) != profile->object_arguments || colour->argument_group(4) ||
+                colour->argument_group(5) != profile->scene_arguments + profile->object_arguments ||
                 colour->table_98.size() != (profile->scene_arguments + profile->object_arguments) * 8u) {
                 return reject();
             }
             std::uint32_t raster_state, blend_state;
-            if (!u32(colour->header, 136, raster_state, failure) || !u32(colour->header, 144, blend_state, failure)) {
+            if (!u32(colour->header, colour->coordinates().raster, raster_state, failure) ||
+                !u32(colour->header, colour->coordinates().blend, blend_state, failure)) {
                 return false;
             }
             if (raster_state != (profile->face_oriented ? 0xc00u : 0xc01u) ||
@@ -12624,7 +12697,7 @@ namespace qcodex::asset_readers::ff24::native {
             const std::string_view depth_pixel =
                 masked_prepass ? std::string_view(masked_prepass->front()) : std::string_view{};
             const auto *profile = opaque_optical_profile(configuration.pixel_shader, depth_pixel);
-            if (!profile || fields.header.size() != 120 || fields.table_38.size() != profile->constants ||
+            if (!profile || !fields.has_header() || fields.table_38.size() != profile->constants ||
                 fields.table_28.size() != profile->textures ||
                 configuration.texture_start != 36u + 16u * profile->constants || configuration.layers ||
                 configuration.distortion || configuration.height_weights || configuration.height_prepass ||
@@ -12635,7 +12708,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             Input native(fields);
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure)) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             const auto *colour = native.technique(24);
@@ -12643,31 +12716,33 @@ namespace qcodex::asset_readers::ff24::native {
             if (packet_bytes != profile->packet_bytes || !colour || !depth ||
                 !stage_matches(*colour, "ps", profile->pixel) || !stage_matches(*colour, "vs", profile->vertex) ||
                 !stage_matches(*depth, "ps", profile->depth_pixel) ||
-                !stage_matches(*depth, "vs", "7b8c44bfd0ad0828") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 7 || colour->header[107] != profile->object_arguments || colour->header[108] ||
-                colour->header[109] != 7u + profile->object_arguments ||
+                !stage_matches(*depth, "vs", "7b8c44bfd0ad0828") || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != profile->object_arguments || colour->argument_group(4) ||
+                colour->argument_group(5) != 7u + profile->object_arguments ||
                 colour->table_98.size() != (7u + profile->object_arguments) * 8u) {
                 return reject();
             }
             std::uint32_t raster, blend;
-            if (!u32(colour->header, 136, raster, failure) || !u32(colour->header, 144, blend, failure)) {
+            if (!u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                 return false;
             }
             if (raster != 0x800u || blend) {
                 return reject();
             }
             if (profile->depth_pixel == r_PREPASS_MASK34) {
-                if (depth->header.size() != 168) {
+                if (!depth->has_header()) {
                     return reject();
                 }
                 std::uint64_t depth_raster, depth_blend;
-                if (!u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+                if (!u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                    !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                     return false;
                 }
-                if (depth_raster != 0xe00u || depth_blend != 0xffffffee00000000ull || depth->header[104] ||
-                    depth->header[105] || depth->header[106] != 4 || depth->header[107] != 12 || depth->header[108] ||
-                    depth->header[109] != 16 || depth->table_98.size() != 16u * 8u) {
+                if (depth_raster != 0xe00u || depth_blend != 0xffffffee00000000ull || depth->argument_group(0) ||
+                    depth->argument_group(1) || depth->argument_group(2) != 4 || depth->argument_group(3) != 12 ||
+                    depth->argument_group(4) || depth->argument_group(5) != 16 || depth->table_98.size() != 16u * 8u) {
                     return reject();
                 }
             }
@@ -12776,7 +12851,7 @@ namespace qcodex::asset_readers::ff24::native {
                 ((displaced || beer) && !configuration.layers->fields[1]) ||
                 ((profile == 1 || profile == 3 || film) && configuration.layers->fields[1]) ||
                 bool(configuration.layers->fields[2]) != third_layer || configuration.distortion ||
-                configuration.transmission || configuration.premultiplied || fields.header.size() != 120 ||
+                configuration.transmission || configuration.premultiplied || !fields.has_header() ||
                 fields.table_38.size() !=
                     (displaced     ? 37u
                             : film ? 30u
@@ -12791,7 +12866,7 @@ namespace qcodex::asset_readers::ff24::native {
             diagnostics::Failure failure;
             RuleFailure issue;
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure) ||
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure) ||
                 // 7fa / AE 的四个吸收图像槽位于 angular maps 前，原始 packet 同样为 700B。
                 packet_bytes !=
                     (displaced              ? 764u
@@ -12810,9 +12885,9 @@ namespace qcodex::asset_readers::ff24::native {
                 : optical ? "0ed91ef3802562b8"
                           : "4b6924b942194f2a";
             if (!colour || !stage_matches(*colour, "ps", configuration.pixel_shader) ||
-                !stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-                colour->header[105] || colour->header[106] != 7 || colour->header[107] != 64 || colour->header[108] ||
-                colour->header[109] != 71 || colour->table_98.size() != 71 * 8) {
+                !stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+                colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 64 ||
+                colour->argument_group(4) || colour->argument_group(5) != 71 || colour->table_98.size() != 71 * 8) {
                 return false;
             }
             const auto *prepass = native.technique(0);
@@ -13356,12 +13431,13 @@ namespace qcodex::asset_readers::ff24::native {
                 const auto *colour = native.technique(24);
                 constexpr std::array<std::uint8_t, 6> depth_groups{0, 0, 4, 9, 0, 13};
                 std::uint64_t raster, blend, depth_raster, depth_blend;
-                if (!colour || colour->table_98.size() != 71u * 8u || prepass->header.size() != 168 ||
+                if (!colour || colour->table_98.size() != 71u * 8u || !prepass->has_header() ||
                     !std::equal(depth_groups.begin(), depth_groups.end(), prepass->header.begin() + 104) ||
-                    !u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                    !u64(prepass->header, 136, depth_raster, failure) ||
-                    !u64(prepass->header, 144, depth_blend, failure) || raster != 0x801u || blend ||
-                    depth_raster != 0xe01u || depth_blend != 0xffffffee00000000ull) {
+                    !u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                    !u64(colour->header, colour->coordinates().blend, blend, failure) ||
+                    !u64(prepass->header, prepass->coordinates().raster, depth_raster, failure) ||
+                    !u64(prepass->header, prepass->coordinates().blend, depth_blend, failure) || raster != 0x801u ||
+                    blend || depth_raster != 0xe01u || depth_blend != 0xffffffee00000000ull) {
                     return false;
                 }
                 const std::array<std::uint8_t, 8> source9_argument{
@@ -13392,8 +13468,7 @@ namespace qcodex::asset_readers::ff24::native {
                 if (!native.constant(9, 180, block, issue) || !words(block, optical, issue) ||
                     optical != std::array<std::uint32_t, 4>{0x00ffffffu, 0x781e03c0u, 0x78215b4du, 0x00003c00u} ||
                     !native.texture(35, 660, layer_absorption, issue) || layer_absorption >= fields.images.size() ||
-                    fields.images[layer_absorption].header.size() != 64 ||
-                    fields.images[layer_absorption].header[42] != 37) {
+                    !fields.images[layer_absorption].has_header() || fields.images[layer_absorption].format() != 37) {
                     return false;
                 }
             }
@@ -13673,7 +13748,7 @@ namespace qcodex::asset_readers::ff24::native {
          */
         bool reference_weapon_height_primary(
             const MaterialSnapshot &fields, const MaterialSurfaceConfiguration &configuration) {
-            if (configuration.pixel_shader != r_PS_WEAPON_HEIGHT || fields.header.size() != 120 ||
+            if (configuration.pixel_shader != r_PS_WEAPON_HEIGHT || !fields.has_header() ||
                 fields.table_38.size() != 30 || fields.table_28.size() != 34 || configuration.texture_start != 516 ||
                 !configuration.layers || configuration.layers->fields.size() != 3 || configuration.layers->fields[0] ||
                 configuration.layers->fields[1] || !configuration.layers->fields[2] || !configuration.height_weights ||
@@ -13686,23 +13761,22 @@ namespace qcodex::asset_readers::ff24::native {
             diagnostics::Failure failure;
             RuleFailure issue;
             std::uint32_t packet_bytes;
-            if (!native.initialize(failure) || !u32(fields.header, 108, packet_bytes, failure) || packet_bytes != 652) {
+            if (!native.initialize(failure) || !fields.descriptor_word(packet_bytes, failure) || packet_bytes != 652) {
                 return false;
             }
             const auto *colour = native.technique(24);
             const auto *depth = native.technique(0);
             if (!colour || !depth || !stage_matches(*colour, "ps", r_PS_WEAPON_HEIGHT) ||
-                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") ||
-                !stage_matches(*depth, "ps", r_PREPASS) ||
-                !stage_matches(*depth, "vs", "4054d660ce2690b7") ||
-                colour->header.size() != 168 || colour->header[104] || colour->header[105] ||
-                colour->header[106] != 7 || colour->header[107] != 65 || colour->header[108] ||
-                colour->header[109] != 72 || colour->table_98.size() != 72 * 8) {
+                !stage_matches(*colour, "vs", "3201b07e0e2fbd1a") || !stage_matches(*depth, "ps", r_PREPASS) ||
+                !stage_matches(*depth, "vs", "4054d660ce2690b7") || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != 65 || colour->argument_group(4) || colour->argument_group(5) != 72 ||
+                colour->table_98.size() != 72 * 8) {
                 return false;
             }
             std::uint64_t raster, blend;
-            if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure) ||
-                raster != 0x801u || blend) {
+            if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+                !u64(colour->header, colour->coordinates().blend, blend, failure) || raster != 0x801u || blend) {
                 return false;
             }
             const std::array<std::uint8_t, 8> source9{6, 2, 9, 0, 9, 0, 7, 1};
@@ -14111,7 +14185,7 @@ namespace qcodex::asset_readers::ff24::native {
             const std::size_t constants = atlas ? 32 : 33;
             const std::size_t textures = atlas ? 35 : 33;
             std::uint32_t packet_bytes;
-            if (diagnostics::Failure read_failure; !u32(native.header, 108, packet_bytes, read_failure)) {
+            if (diagnostics::Failure read_failure; !native.fields.descriptor_word(packet_bytes, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -14120,10 +14194,10 @@ namespace qcodex::asset_readers::ff24::native {
                 failure = Issue{"layout", "Native runtime-input material constant, texture or packet layout differs"};
                 return false;
             }
-            const auto &header = technique.header;
-            if (header.size() != 168 || header[104] != 0 || header[105] != 0 || header[106] != 7 ||
-                header[107] != (atlas ? 64 : 65) || header[108] != 0 || header[109] != (atlas ? 71 : 72) ||
-                technique.table_98.size() != std::size_t(header[109]) * 8) {
+            if (!technique.has_header() || technique.argument_group(0) != 0 || technique.argument_group(1) != 0 ||
+                technique.argument_group(2) != 7 || technique.argument_group(3) != (atlas ? 64 : 65) ||
+                technique.argument_group(4) != 0 || technique.argument_group(5) != (atlas ? 71 : 72) ||
+                technique.table_98.size() != std::size_t(technique.argument_group(5)) * 8) {
                 failure = Issue{"arguments", "Native runtime-input technique argument groups differ"};
                 return false;
             }
@@ -14140,7 +14214,8 @@ namespace qcodex::asset_readers::ff24::native {
             const std::array<std::uint8_t, 8> required = atlas ? std::array<std::uint8_t, 8>{6, 1, 26, 0, 26, 0, 7, 1}
                                                                : std::array<std::uint8_t, 8>{3, 2, 1, 0, 152, 0, 2, 4};
             std::size_t declarations = 0;
-            for (std::size_t at = std::size_t(header[106]) * 8; at < technique.table_98.size(); at += 8) {
+            for (std::size_t at = std::size_t(technique.argument_group(2)) * 8; at < technique.table_98.size();
+                at += 8) {
                 if (std::equal(required.begin(), required.end(), technique.table_98.begin() + at)) {
                     ++declarations;
                 }
@@ -14712,7 +14787,8 @@ namespace qcodex::asset_readers::ff24::native {
                 bool condition_read_78 = static_cast<bool>(native.table28.size() != textures);
                 if (!condition_read_78) {
                     std::uint32_t read_77;
-                    if (diagnostics::Failure read_77_failure; !u32(native.header, 108, read_77, read_77_failure)) {
+                    if (diagnostics::Failure read_77_failure;
+                        !native.fields.descriptor_word(read_77, read_77_failure)) {
                         operation_failure = read_77_failure;
                         return false;
                     }
@@ -15367,12 +15443,12 @@ namespace qcodex::asset_readers::ff24::native {
             };
             const auto *configuration =
                 admission.configuration ? std::get_if<MaterialEyeConfiguration>(&*admission.configuration) : nullptr;
-            if (admission.state != "candidate" || !configuration || !configuration->compact ||
-                fields.header.size() != 120 || fields.table_38.size() != 6 || fields.table_28.size() != 8) {
+            if (admission.state != "candidate" || !configuration || !configuration->compact || !fields.has_header() ||
+                fields.table_38.size() != 6 || fields.table_28.size() != 8) {
                 return reject();
             }
             std::uint32_t declared_bytes;
-            if (!u32(fields.header, 108, declared_bytes, failure)) {
+            if (!fields.descriptor_word(declared_bytes, failure)) {
                 return false;
             }
             if (declared_bytes != 164) {
@@ -15387,9 +15463,10 @@ namespace qcodex::asset_readers::ff24::native {
             if (!colour || !prepass || !rules::stage_matches(*colour, "ps", rules::eye_PS_COMPACT) ||
                 !rules::stage_matches(*colour, "vs", rules::eye_VS_COMPACT) ||
                 !rules::stage_matches(*prepass, "ps", rules::eye_PREPASS_PS) ||
-                !rules::stage_matches(*prepass, "vs", rules::eye_PREPASS_VS) || colour->header.size() != 168 ||
-                colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 48 ||
-                colour->header[108] || colour->header[109] != 55 || colour->table_98.size() != 55 * 8) {
+                !rules::stage_matches(*prepass, "vs", rules::eye_PREPASS_VS) || !colour->has_header() ||
+                colour->argument_group(0) || colour->argument_group(1) || colour->argument_group(2) != 7 ||
+                colour->argument_group(3) != 48 || colour->argument_group(4) || colour->argument_group(5) != 55 ||
+                colour->table_98.size() != 55 * 8) {
                 return reject();
             }
             const std::array<std::uint8_t, 8> source80{4, 2, 80, 0, 80, 0, 2, 8};
@@ -15454,21 +15531,21 @@ namespace qcodex::asset_readers::ff24::native {
     bool native_eye_primary_material(const MaterialSnapshot &fields, const MaterialAdmission &admission) {
         const auto *configuration =
             admission.configuration ? std::get_if<MaterialEyeConfiguration>(&*admission.configuration) : nullptr;
-        if (admission.state != "candidate" || !configuration || configuration->compact || fields.header.size() != 120 ||
+        if (admission.state != "candidate" || !configuration || configuration->compact || !fields.has_header() ||
             fields.table_38.size() != 8 || fields.table_28.size() != 8) {
             return false;
         }
         std::uint32_t declared_bytes;
         diagnostics::Failure failure;
-        if (!u32(fields.header, 108, declared_bytes, failure) || declared_bytes != 196) {
+        if (!fields.descriptor_word(declared_bytes, failure) || declared_bytes != 196) {
             return false;
         }
         const rules::Input native(fields);
         const auto *colour = native.technique(24);
         if (!colour || !rules::stage_matches(*colour, "ps", rules::eye_PS) ||
-            !rules::stage_matches(*colour, "vs", rules::eye_VS) || colour->header.size() != 168 ||
-            colour->header[104] || colour->header[105] || colour->header[106] != 7 || colour->header[107] != 49 ||
-            colour->header[108] || colour->header[109] != 56 || colour->table_98.size() != 56 * 8) {
+            !rules::stage_matches(*colour, "vs", rules::eye_VS) || !colour->has_header() || colour->argument_group(0) ||
+            colour->argument_group(1) || colour->argument_group(2) != 7 || colour->argument_group(3) != 49 ||
+            colour->argument_group(4) || colour->argument_group(5) != 56 || colour->table_98.size() != 56 * 8) {
             return false;
         }
         const std::array<std::uint8_t, 8> source80{4, 2, 80, 0, 80, 0, 2, 8};
@@ -15778,7 +15855,7 @@ namespace qcodex::asset_readers::ff24::native {
             (configuration->premultiplied && configuration->pixel_shader != rules::r_PS_PREMULTIPLIED &&
                 configuration->pixel_shader != rules::r_PS_PREMULTIPLIED_BASIC &&
                 configuration->pixel_shader != local_thin_alpha_pixel) ||
-            fields.header.size() != 120) {
+            !fields.has_header()) {
             return false;
         }
         // 每个完整 PS/VS 对分别核过表达式、记录与启用分支；不由常量数量猜测程序身份。
@@ -15936,16 +16013,17 @@ namespace qcodex::asset_readers::ff24::native {
         std::uint32_t declared_bytes;
         diagnostics::Failure header_failure;
         if (fields.table_38.size() != constants || fields.table_28.size() != textures ||
-            configuration->texture_start != texture_start || !u32(fields.header, 108, declared_bytes, header_failure) ||
+            configuration->texture_start != texture_start || !fields.descriptor_word(declared_bytes, header_failure) ||
             declared_bytes != packet_bytes) {
             return false;
         }
         const rules::Input native(fields);
         const auto *colour = native.technique(24);
         if (!colour || !rules::stage_matches(*colour, "ps", configuration->pixel_shader) ||
-            !rules::stage_matches(*colour, "vs", vertex) || colour->header.size() != 168 || colour->header[104] ||
-            colour->header[105] || colour->header[106] != prefix_arguments || colour->header[107] != object_arguments ||
-            colour->header[108] || colour->header[109] != prefix_arguments + object_arguments ||
+            !rules::stage_matches(*colour, "vs", vertex) || !colour->has_header() || colour->argument_group(0) ||
+            colour->argument_group(1) || colour->argument_group(2) != prefix_arguments ||
+            colour->argument_group(3) != object_arguments || colour->argument_group(4) ||
+            colour->argument_group(5) != prefix_arguments + object_arguments ||
             colour->table_98.size() != (prefix_arguments + object_arguments) * 8) {
             return false;
         }
@@ -16050,12 +16128,15 @@ namespace qcodex::asset_readers::ff24::native {
                 constexpr std::uint32_t local_inactive_controls = (1u << 1u) | (1u << 2u) | (1u << 7u) | (1u << 30u);
                 if ((!mapped_normal && !geometric_normal) ||
                     (control_words[0] & ~local_inactive_controls) != 0x0c02c040u || (control_words[1] & ~0x80u) != 0u ||
-                    control_words[2] != 0u || control_words[3] != 0u || !depth || depth->header.size() != 168u ||
-                    !rules::stage_matches(*depth, "vs", rules::r_PREPASS_SH_TRIANGLES_VS) || depth->header[104] ||
-                    depth->header[105] || depth->header[108] || !u64(colour->header, 136u, raster, header_failure) ||
-                    raster != 0x801u || !u64(colour->header, 144u, blend, header_failure) || blend != 0u ||
-                    !u64(depth->header, 136u, depth_raster, header_failure) || depth_raster != 0xe01u ||
-                    !u64(depth->header, 144u, depth_blend, header_failure) || depth_blend != 0xffffffee00000000ull) {
+                    control_words[2] != 0u || control_words[3] != 0u || !depth || !depth->has_header() ||
+                    !rules::stage_matches(*depth, "vs", rules::r_PREPASS_SH_TRIANGLES_VS) || depth->argument_group(0) ||
+                    depth->argument_group(1) || depth->argument_group(4) ||
+                    !u64(colour->header, colour->coordinates().raster, raster, header_failure) || raster != 0x801u ||
+                    !u64(colour->header, colour->coordinates().blend, blend, header_failure) || blend != 0u ||
+                    !u64(depth->header, depth->coordinates().raster, depth_raster, header_failure) ||
+                    depth_raster != 0xe01u ||
+                    !u64(depth->header, depth->coordinates().blend, depth_blend, header_failure) ||
+                    depth_blend != 0xffffffee00000000ull) {
                     return false;
                 }
                 const auto declared = [](const auto &table, const auto &row) {
@@ -16066,11 +16147,13 @@ namespace qcodex::asset_readers::ff24::native {
                     return count == 1;
                 };
                 const bool material_depth = rules::stage_matches(*depth, "ps", rules::r_PREPASS) &&
-                    depth->header[106] == 4u && depth->header[107] == 9u && depth->header[109] == 13u &&
-                    depth->table_98.size() == 13u * 8u && declared(depth->table_98, source9);
+                    depth->argument_group(2) == 4u && depth->argument_group(3) == 9u &&
+                    depth->argument_group(5) == 13u && depth->table_98.size() == 13u * 8u &&
+                    declared(depth->table_98, source9);
                 const bool geometric_depth = rules::stage_matches(*depth, "ps", rules::r_PREPASS_PROP) &&
-                    depth->header[106] == 2u && depth->header[107] == 8u && depth->header[109] == 10u &&
-                    depth->table_98.size() == 10u * 8u && declared(depth->table_98, vertex_source23);
+                    depth->argument_group(2) == 2u && depth->argument_group(3) == 8u &&
+                    depth->argument_group(5) == 10u && depth->table_98.size() == 10u * 8u &&
+                    declared(depth->table_98, vertex_source23);
                 if ((!material_depth && !geometric_depth) || !declared(colour->table_98, source9) ||
                     !declared(colour->table_98, source62)) {
                     return false;
@@ -16321,21 +16404,20 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         std::uint32_t packet;
-        if (!u32(fields.header, 108, packet, failure)) {
+        if (!fields.descriptor_word(packet, failure)) {
             return false;
         }
         const auto *colour = native.technique(24);
-        if (fields.header.size() != 120 || !fields.table_38.empty() || !fields.values.empty() ||
-            fields.table_28.size() != 2 || packet != 44 || !colour || native.technique(0) ||
-            !stage_matches(*colour, "ps", local_scope_colour_pixel) ||
-            !stage_matches(*colour, "vs", "18c0ffd19c52a16a") ||
-            colour->header.size() != 168 || colour->header[104] || colour->header[105] || colour->header[106] != 4 ||
-            colour->header[107] != 8 || colour->header[108] || colour->header[109] != 12 ||
-            colour->table_98.size() != 12 * 8) {
+        if (!fields.has_header() || !fields.table_38.empty() || !fields.values.empty() || fields.table_28.size() != 2 ||
+            packet != 44 || !colour || native.technique(0) || !stage_matches(*colour, "ps", local_scope_colour_pixel) ||
+            !stage_matches(*colour, "vs", "18c0ffd19c52a16a") || !colour->has_header() || colour->argument_group(0) ||
+            colour->argument_group(1) || colour->argument_group(2) != 4 || colour->argument_group(3) != 8 ||
+            colour->argument_group(4) || colour->argument_group(5) != 12 || colour->table_98.size() != 12 * 8) {
             return reject();
         }
         std::uint64_t raster, blend;
-        if (!u64(colour->header, 136, raster, failure) || !u64(colour->header, 144, blend, failure)) {
+        if (!u64(colour->header, colour->coordinates().raster, raster, failure) ||
+            !u64(colour->header, colour->coordinates().blend, blend, failure)) {
             return false;
         }
         if (raster != 0xc01u || blend != 0x10821u) {
@@ -16955,30 +17037,30 @@ namespace qcodex::asset_readers::ff24::native {
         }
         const auto *colour = input.technique(24);
         if (!fields.world_reference && !colour && fields.techset && fields.techset->key == "5de6a58cccbd61be" &&
-            fields.table_28.empty() && fields.table_38.empty() && fields.techset->header.size() == 48u) {
+            fields.table_28.empty() && fields.table_38.empty() &&
+            fields.techset->header.size() == fields.techset->coordinates().size) {
             constexpr std::array<std::uint32_t, 8> depth_kinds{0, 1, 2, 3, 8, 9, 10, 11};
-            constexpr std::array<std::uint8_t, 8> vertex_key{0xe8, 0x75, 0x31, 0x43, 0x5d, 0xe4, 0x25, 0x63};
-            constexpr std::array<std::uint8_t, 8> null_pixel_key{0x7c, 0x10, 0x10, 0xf4, 0x78, 0x53, 0x78, 0x41};
-            constexpr std::array<std::uint8_t, 16> depth_raster_and_blend{
-                0x01, 0x2c, 0, 0, 0, 0x02, 0, 0x02, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff};
+            constexpr std::uint64_t vertex_key = 0x6325e45d433175e8u;
+            constexpr std::uint64_t null_pixel_key = 0x41785378f410107cu;
             const auto original_depth_pass = [&](std::uint32_t kind) {
                 const auto *depth = input.technique(kind);
-                if (!depth || depth->header.size() != 168u || depth->table_98.size() != 10u * 8u ||
+                if (!depth || !depth->has_header() || depth->table_98.size() != 10u * 8u ||
                     depth->shaders.size() != 4u || !depth->shaders[0] || depth->shaders[1] || depth->shaders[2] ||
-                    !depth->shaders[3] || depth->header[106] != 2u || depth->header[107] != 8u ||
-                    !std::ranges::equal(depth_raster_and_blend, ByteSpan(depth->header).subspan(136, 16))) {
+                    !depth->shaders[3] || depth->argument_group(2) != 2u || depth->argument_group(3) != 8u) {
                     return false;
                 }
                 const auto &vertex = *depth->shaders[0];
                 const auto &pixel = *depth->shaders[3];
-                return vertex.stage == "vs" && vertex.header.size() >= vertex_key.size() &&
-                    std::ranges::equal(vertex_key, ByteSpan(vertex.header).first(vertex_key.size())) &&
-                    null_pixel_program(pixel) &&
-                    std::ranges::equal(null_pixel_key, ByteSpan(pixel.header).first(null_pixel_key.size()));
+                std::uint64_t raster, blend;
+                diagnostics::Failure issue;
+                return u64(depth->header, depth->coordinates().raster, raster, issue) &&
+                    raster == 0x0200020000002c01u && u64(depth->header, depth->coordinates().blend, blend, issue) &&
+                    blend == 0xffffffff00000000u && vertex.stage == "vs" && shader_native_key(vertex) == vertex_key &&
+                    null_pixel_program(pixel) && shader_native_key(pixel) == null_pixel_key;
             };
             std::uint32_t packet_bytes, technique_mask;
-            if (!u32(fields.header, 108, packet_bytes, failure) ||
-                !u32(fields.techset->header, 24, technique_mask, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure) ||
+                !u32(fields.techset->header, fields.techset->coordinates().first_mask, technique_mask, failure)) {
                 return false;
             }
             const auto pass_count = std::ranges::count_if(fields.techset->techniques, [](const auto &pass) {
@@ -17000,7 +17082,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 30u && fields.table_28.size() == 37u &&
-            colour->header.size() == 168u && !input.technique(0)) {
+            colour->has_header() && !input.technique(0)) {
             struct OpticalDrawProfile {
                 std::string_view pixel, vertex, rule;
                 std::uint32_t scene_arguments, object_arguments, raster, blend, surface_flags, control_x, control_y;
@@ -17053,8 +17135,9 @@ namespace qcodex::asset_readers::ff24::native {
             });
             if (profile != profiles.end()) {
                 std::uint32_t packet_bytes, raster, blend;
-                if (!u32(fields.header, 108, packet_bytes, failure) || !u32(colour->header, 136, raster, failure) ||
-                    !u32(colour->header, 144, blend, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure) ||
+                    !u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                    !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 const auto total_arguments = profile->scene_arguments + profile->object_arguments;
@@ -17062,9 +17145,10 @@ namespace qcodex::asset_readers::ff24::native {
                 rules::RuleFailure issue;
                 std::array<std::uint32_t, 4> surface, controls;
                 if (packet_bytes == 664u && raster == profile->raster && blend == profile->blend &&
-                    !colour->header[104] && !colour->header[105] && colour->header[106] == profile->scene_arguments &&
-                    colour->header[107] == profile->object_arguments && !colour->header[108] &&
-                    colour->header[109] == total_arguments && colour->table_98.size() == total_arguments * 8u &&
+                    !colour->argument_group(0) && !colour->argument_group(1) &&
+                    colour->argument_group(2) == profile->scene_arguments &&
+                    colour->argument_group(3) == profile->object_arguments && !colour->argument_group(4) &&
+                    colour->argument_group(5) == total_arguments && colour->table_98.size() == total_arguments * 8u &&
                     input.constant(0, 36, block, issue) && rules::words(block, surface, issue) &&
                     surface[0] == profile->surface_flags && input.constant(36, 484, block, issue) &&
                     rules::words(block, controls, issue) &&
@@ -17088,7 +17172,7 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
         }
-        if (!fields.world_reference && colour && colour->header.size() == 168u && colour->table_98.size() == 70u * 8u &&
+        if (!fields.world_reference && colour && colour->has_header() && colour->table_98.size() == 70u * 8u &&
             rules::stage_matches(*colour, "vs", "26af094c3a928c54")) {
             const bool prop_layout = fields.table_38.size() == 30u && fields.table_28.size() == 33u &&
                 rules::stage_matches(*colour, "ps", "75571d9a40f0b5af");
@@ -17104,17 +17188,17 @@ namespace qcodex::asset_readers::ff24::native {
                     *depth, "ps", "4466bd2b9b73387c") &&
                 depth->table_98.size() == 14u * 8u;
             constexpr std::array<std::uint8_t, 8> dither_image_argument{4, 2, 37, 0, 37, 0, 2, 4};
-            const bool shell_prepass = shell_layout && depth && depth->header.size() == 168u &&
-                rules::stage_matches(
-                    *depth, "ps", "49922f63199b29fa") &&
-                depth->header[106] == 3u && depth->header[107] == 11u && depth->table_98.size() == 14u * 8u &&
+            const bool shell_prepass = shell_layout && depth && depth->has_header() &&
+                rules::stage_matches(*depth, "ps", "49922f63199b29fa") && depth->argument_group(2) == 3u &&
+                depth->argument_group(3) == 11u && depth->table_98.size() == 14u * 8u &&
                 std::ranges::equal(dither_image_argument, ByteSpan(depth->table_98).subspan(24, 8));
             if ((dither_prepass || mask_prepass || shell_prepass) &&
                 rules::stage_matches(
                     *depth, "vs", "7b8c44bfd0ad0828")) {
                 std::uint32_t packet_bytes, raster, blend;
-                if (!u32(fields.header, 108, packet_bytes, failure) || !u32(colour->header, 136, raster, failure) ||
-                    !u32(colour->header, 144, blend, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure) ||
+                    !u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                    !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 rules::Block block;
@@ -17123,11 +17207,11 @@ namespace qcodex::asset_readers::ff24::native {
                 std::uint32_t coverage_image;
                 const auto surface_flags = shell_prepass ? 0x01e028b0u : (dither_prepass ? 0x01e00890u : 0x01e068b0u);
                 if (packet_bytes == (shell_prepass ? 668u : 648u) && raster == 0x801u && blend == 0u &&
-                    !colour->header[104] && !colour->header[105] && colour->header[106] == 7u &&
-                    colour->header[107] == 63u && !colour->header[108] && colour->header[109] == 70u &&
-                    input.constant(0, 36, block, issue) && rules::words(block, surface, issue) &&
-                    surface[0] == surface_flags && input.constant(36, 484, block, issue) &&
-                    rules::words(block, controls, issue) &&
+                    !colour->argument_group(0) && !colour->argument_group(1) && colour->argument_group(2) == 7u &&
+                    colour->argument_group(3) == 63u && !colour->argument_group(4) &&
+                    colour->argument_group(5) == 70u && input.constant(0, 36, block, issue) &&
+                    rules::words(block, surface, issue) && surface[0] == surface_flags &&
+                    input.constant(36, 484, block, issue) && rules::words(block, controls, issue) &&
                     controls ==
                         std::array<std::uint32_t, 4>{0x0c020040u, dither_prepass ? 0x000800f0u : 0x00080078u, 0u, 0u} &&
                     (!shell_prepass || input.texture(12, 580, coverage_image, issue))) {
@@ -17151,32 +17235,32 @@ namespace qcodex::asset_readers::ff24::native {
             }
         }
         if (!fields.world_reference && colour && fields.table_38.size() == 30u && fields.table_28.size() == 34u &&
-            colour->header.size() == 168u && colour->table_98.size() == 72u * 8u &&
+            colour->has_header() && colour->table_98.size() == 72u * 8u &&
             rules::stage_matches(*colour, "ps", "3153cca36957f07b") &&
             rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
             const auto *depth = input.technique(0);
             constexpr std::array<std::uint8_t, 8> source9{6, 2, 9, 0, 9, 0, 7, 1};
-            if (depth && depth->header.size() == 168u && depth->table_98.size() == 13u * 8u &&
-                depth->header[106] == 4u && depth->header[107] == 9u &&
+            if (depth && depth->has_header() && depth->table_98.size() == 13u * 8u && depth->argument_group(2) == 4u &&
+                depth->argument_group(3) == 9u &&
                 std::ranges::equal(source9, ByteSpan(depth->table_98).subspan(48, 8)) &&
-                rules::stage_matches(
-                    *depth, "ps", "6f30b47a7bfcc19b") &&
-                rules::stage_matches(
-                    *depth, "vs", "4054d660ce2690b7")) {
+                rules::stage_matches(*depth, "ps", "6f30b47a7bfcc19b") &&
+                rules::stage_matches(*depth, "vs", "4054d660ce2690b7")) {
                 std::uint32_t packet_bytes;
                 std::uint64_t colour_raster, colour_blend, depth_raster, depth_blend;
-                if (!u32(fields.header, 108, packet_bytes, failure) ||
-                    !u64(colour->header, 136, colour_raster, failure) ||
-                    !u64(colour->header, 144, colour_blend, failure) ||
-                    !u64(depth->header, 136, depth_raster, failure) || !u64(depth->header, 144, depth_blend, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure) ||
+                    !u64(colour->header, colour->coordinates().raster, colour_raster, failure) ||
+                    !u64(colour->header, colour->coordinates().blend, colour_blend, failure) ||
+                    !u64(depth->header, depth->coordinates().raster, depth_raster, failure) ||
+                    !u64(depth->header, depth->coordinates().blend, depth_blend, failure)) {
                     return false;
                 }
                 rules::Block block;
                 rules::RuleFailure issue;
                 std::array<std::uint32_t, 4> primary, overlay, controls;
                 if (packet_bytes == 652u && colour_raster == 0x801u && colour_blend == 0u && depth_raster == 0xe01u &&
-                    depth_blend == 0xffffffee00000000ull && colour->header[106] == 7u && colour->header[107] == 65u &&
-                    input.constant(0, 36, block, issue) && rules::words(block, primary, issue) &&
+                    depth_blend == 0xffffffee00000000ull && colour->argument_group(2) == 7u &&
+                    colour->argument_group(3) == 65u && input.constant(0, 36, block, issue) &&
+                    rules::words(block, primary, issue) &&
                     primary == std::array<std::uint32_t, 4>{0x01c01830u, 0u, 0x001e03c0u, 0u} &&
                     input.constant(3, 84, block, issue) && rules::words(block, overlay, issue) &&
                     overlay == std::array<std::uint32_t, 4>{0x21e42860u, 0x20u, 0x001e03c0u, 0u} &&
@@ -17218,15 +17302,16 @@ namespace qcodex::asset_readers::ff24::native {
                 rules::RuleFailure issue;
                 std::array<std::uint32_t, 4> controls, gains;
                 std::uint32_t packet_bytes;
-                if (!u32(fields.header, 108, packet_bytes, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure)) {
                     return false;
                 }
-                if (packet_bytes == 664u && colour->header.size() == 168u && !colour->header[104] &&
-                    !colour->header[105] && colour->header[106] == 7u && colour->header[107] == object_arguments &&
-                    !colour->header[108] && colour->header[109] == total_arguments &&
-                    colour->table_98.size() == total_arguments * 8u && input.constant(36, 484, control_block, issue) &&
-                    rules::words(control_block, controls, issue) && (controls[1] & 1u) &&
-                    input.constant(65, 516, gain_block, issue) && rules::words(gain_block, gains, issue) &&
+                if (packet_bytes == 664u && colour->has_header() && !colour->argument_group(0) &&
+                    !colour->argument_group(1) && colour->argument_group(2) == 7u &&
+                    colour->argument_group(3) == object_arguments && !colour->argument_group(4) &&
+                    colour->argument_group(5) == total_arguments && colour->table_98.size() == total_arguments * 8u &&
+                    input.constant(36, 484, control_block, issue) && rules::words(control_block, controls, issue) &&
+                    (controls[1] & 1u) && input.constant(65, 516, gain_block, issue) &&
+                    rules::words(gain_block, gains, issue) &&
                     std::ranges::any_of(std::span(gains).first<3>(), [](std::uint32_t word) {
                     const auto gain = std::bit_cast<float>(word);
                     return std::isfinite(gain) && gain > 0.f;
@@ -17253,9 +17338,8 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
         }
-        if (!fields.world_reference && colour && fields.table_38.size() == 30u && colour->header.size() == 168u &&
-            colour->table_98.size() == 70u * 8u &&
-            rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
+        if (!fields.world_reference && colour && fields.table_38.size() == 30u && colour->has_header() &&
+            colour->table_98.size() == 70u * 8u && rules::stage_matches(*colour, "vs", "3201b07e0e2fbd1a")) {
             const bool ps5d6c = fields.table_28.size() == 37u &&
                 rules::stage_matches(*colour, "ps", "79353ff17e642169");
             const bool ps8785 = fields.table_28.size() == 33u &&
@@ -17263,16 +17347,18 @@ namespace qcodex::asset_readers::ff24::native {
             if (ps5d6c || ps8785) {
                 constexpr std::array<std::uint8_t, 8> source100{3, 2, 0, 0, 100, 0, 2, 4};
                 std::uint32_t packet_bytes, raster, blend;
-                if (!u32(fields.header, 108, packet_bytes, failure) || !u32(colour->header, 136, raster, failure) ||
-                    !u32(colour->header, 144, blend, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure) ||
+                    !u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                    !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 rules::Block block;
                 rules::RuleFailure issue;
                 std::array<std::uint32_t, 4> surface, controls;
                 if (packet_bytes == (ps5d6c ? 664u : 648u) && raster == 0x801u && blend == 0u && input.technique(0) &&
-                    !colour->header[104] && !colour->header[105] && colour->header[106] == 7u &&
-                    colour->header[107] == 63u && !colour->header[108] && colour->header[109] == 70u &&
+                    !colour->argument_group(0) && !colour->argument_group(1) && colour->argument_group(2) == 7u &&
+                    colour->argument_group(3) == 63u && !colour->argument_group(4) &&
+                    colour->argument_group(5) == 70u &&
                     std::equal(source100.begin(), source100.end(), colour->table_98.begin() + 56u) &&
                     input.constant(0, 36, block, issue) && rules::words(block, surface, issue) &&
                     input.constant(36, 484, block, issue) && rules::words(block, controls, issue) &&
@@ -17295,7 +17381,7 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
         }
-        if (!fields.world_reference && colour && colour->header.size() == 168u && !input.technique(0)) {
+        if (!fields.world_reference && colour && colour->has_header() && !input.technique(0)) {
             struct Source90Profile {
                 std::string_view pixel, vertex, rule;
                 std::uint32_t textures, packet_bytes, surface_flags;
@@ -17343,17 +17429,18 @@ namespace qcodex::asset_readers::ff24::native {
             if (profile != profiles.end()) {
                 constexpr std::array<std::uint8_t, 8> source90{3, 2, 0, 0, 90, 0, 2, 4};
                 std::uint32_t packet_bytes, raster, blend;
-                if (!u32(fields.header, 108, packet_bytes, failure) || !u32(colour->header, 136, raster, failure) ||
-                    !u32(colour->header, 144, blend, failure)) {
+                if (!fields.descriptor_word(packet_bytes, failure) ||
+                    !u32(colour->header, colour->coordinates().raster, raster, failure) ||
+                    !u32(colour->header, colour->coordinates().blend, blend, failure)) {
                     return false;
                 }
                 rules::Block block;
                 rules::RuleFailure issue;
                 std::array<std::uint32_t, 4> surface, controls;
                 if (packet_bytes == profile->packet_bytes && raster == 0xc01u && blend == 0x28050u &&
-                    !colour->header[104] && !colour->header[105] && colour->header[106] == 6u &&
-                    colour->header[107] == profile->object_arguments && !colour->header[108] &&
-                    colour->header[109] == 6u + profile->object_arguments &&
+                    !colour->argument_group(0) && !colour->argument_group(1) && colour->argument_group(2) == 6u &&
+                    colour->argument_group(3) == profile->object_arguments && !colour->argument_group(4) &&
+                    colour->argument_group(5) == 6u + profile->object_arguments &&
                     std::equal(source90.begin(), source90.end(), colour->table_98.begin() + 48u) &&
                     input.constant(0, 36, block, issue) && rules::words(block, surface, issue) &&
                     surface[0] == profile->surface_flags && input.constant(36, 484, block, issue) &&
@@ -17388,7 +17475,7 @@ namespace qcodex::asset_readers::ff24::native {
             const auto *depth = input.technique(0);
             constexpr std::array<std::uint8_t, 8> source9_argument{6, 2, 9, 0, 9, 0, 7, 1};
             std::uint32_t packet_bytes;
-            if (!u32(fields.header, 108, packet_bytes, failure)) {
+            if (!fields.descriptor_word(packet_bytes, failure)) {
                 return false;
             }
             rules::Block block;

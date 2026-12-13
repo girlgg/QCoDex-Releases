@@ -1,0 +1,178 @@
+# FF24 XAnim loader and source view. Extents and offsets are bytes.
+
+schema_version = 1
+byte_frame_limit = 256
+constant_last_key_index = 0
+external_mask = 1
+script_parameter_tag = 1
+notify_alignment = 8
+parameter_alignment = 4
+
+[struct.XAnim]
+size = 208
+child_stream = 15
+read_order = ["bone_identifiers", "notifications", "delta_tracks", "primary_channels", "channel_mappings", "frame_indices", "secondary_identifiers", "secondary_values", "short_offsets", "byte_offsets", "channel_bitmap", "stream_records"]
+
+[struct.XAnim.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+bone_identifiers = { at = 0x08, width = 8, encoding = "u32 identifier[] token", hexadecimal = true, count = "bone_identifier_count" }
+frame_indices = { at = 0x10, width = 8, encoding = "presence token", hexadecimal = true, count = "index_count" }
+notifications = { at = 0x18, width = 8, encoding = "notification[32 B] token", hexadecimal = true, count = "notification_count" }
+delta_tracks = { at = 0x20, width = 8, encoding = "presence token", hexadecimal = true }
+primary_channels = { at = 0x28, width = 8, encoding = "presence token", hexadecimal = true }
+channel_mappings = { at = 0x30, width = 8, encoding = "u16[] token", hexadecimal = true }
+index_count = { at = 0x40, width = 4, encoding = "u32 LE" }
+framerate = { at = 0x44, width = 4, encoding = "f32 LE" }
+seconds_reciprocal = { at = 0x48, width = 4, encoding = "f32 LE" }
+byte_pool_count = { at = 0x4c, width = 4, encoding = "u32 LE" }
+short_pool_count = { at = 0x50, width = 2, encoding = "u16 LE" }
+int_pool_count = { at = 0x52, width = 2, encoding = "u16 LE" }
+numframes = { at = 0x56, width = 2, encoding = "u16 LE" }
+channel_count = { at = 0x58, width = 2, encoding = "u16 LE" }
+mapping_count = { at = 0x5a, width = 2, encoding = "u16 LE" }
+byte_5c = { at = 0x5c, width = 1, encoding = "u8", unknown_use = true }
+channel_count_class_0 = { at = 0x5e, width = 2, encoding = "u16 LE" }
+channel_count_class_1 = { at = 0x60, width = 2, encoding = "u16 LE" }
+channel_count_class_2 = { at = 0x62, width = 2, encoding = "u16 LE" }
+channel_count_class_3 = { at = 0x64, width = 2, encoding = "u16 LE" }
+channel_count_class_4 = { at = 0x66, width = 2, encoding = "u16 LE" }
+channel_count_class_5 = { at = 0x68, width = 2, encoding = "u16 LE" }
+channel_count_class_6 = { at = 0x6a, width = 2, encoding = "u16 LE" }
+channel_count_class_7 = { at = 0x6c, width = 2, encoding = "u16 LE" }
+channel_count_class_8 = { at = 0x6e, width = 2, encoding = "u16 LE" }
+bone_identifier_count = { at = 0x70, width = 2, encoding = "u16 LE" }
+notification_count = { at = 0x72, width = 1, encoding = "u8" }
+secondary_identifier_count = { at = 0x76, width = 2, encoding = "u16 LE" }
+secondary_identifiers = { at = 0x78, width = 8, encoding = "presence token", hexadecimal = true, count = "secondary_identifier_count" }
+secondary_values = { at = 0x80, width = 8, encoding = "presence token", hexadecimal = true }
+byte_pool_start = { at = 0x88, width = 4, encoding = "u32 LE" }
+short_pool_start = { at = 0x8c, width = 4, encoding = "u32 LE" }
+int_pool_start = { at = 0x90, width = 4, encoding = "u32 LE" }
+short_offsets = { at = 0x98, width = 8, encoding = "u32[] token", hexadecimal = true, count = "stream_count" }
+byte_offsets = { at = 0xa0, width = 8, encoding = "u32[] token", hexadecimal = true, count = "stream_count" }
+stream_count = { at = 0xac, width = 1, encoding = "u8" }
+channel_bitmap = { at = 0xb0, width = 8, encoding = "u32[] token", hexadecimal = true, count = "bitmap_word_count" }
+bitmap_word_count = { at = 0xb8, width = 4, encoding = "u32 LE" }
+bitmap_bit_count = { at = 0xbc, width = 4, encoding = "u32 LE" }
+stream_flags = { at = 0xc0, width = 1, encoding = "u8", hexadecimal = true }
+stream_records = { at = 0xc8, width = 8, encoding = "stream[16 B] token", hexadecimal = true, count = "stream_count" }
+
+[struct.XAnim.overlays]
+stream_flags_word = { at = 0xc0, width = 4, encoding = "u32 LE", hexadecimal = true, replaces = ["stream_flags"] }
+
+[struct.Notify]
+size = 32
+read_order = ["parameters"]
+
+[struct.Notify.fields]
+script_string_index = { at = 0, width = 4, encoding = "u32 LE" }
+normalized_frame = { at = 4, width = 4, encoding = "f32 LE" }
+backlink = { at = 8, width = 4, encoding = "u32 LE" }
+flags = { at = 12, width = 4, encoding = "u32 LE", hexadecimal = true }
+parameter_count = { at = 16, width = 4, encoding = "u32 LE" }
+parameters = { at = 24, width = 8, encoding = "parameter[] token", hexadecimal = true, count = "parameter_count" }
+
+[struct.NotifyParameter]
+size = 8
+
+[struct.NotifyParameter.fields]
+tag = { at = 0, width = 4, encoding = "u32 LE", hexadecimal = true }
+value = { at = 4, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[struct.StreamRecord]
+size = 16
+read_order = ["resident_bytes"]
+
+[struct.StreamRecord.fields]
+resident_bytes = { at = 0, width = 8, encoding = "presence token", hexadecimal = true, count = "resident_size" }
+resident_size = { at = 8, width = 4, encoding = "u32 LE" }
+
+[struct.StreamRecord.overlays]
+resource_key = { at = 0, width = 8, encoding = "u64 resource key", hexadecimal = true, replaces = ["resident_bytes"] }
+word_08 = { at = 8, width = 4, encoding = "u32 LE", replaces = ["resident_size"] }
+
+[struct.StreamRecord.projection_groups]
+external = ["resource_key", "word_08"]
+
+[struct.DeltaTracks]
+size = 24
+read_order = ["translation", "rotation_2d", "rotation_3d"]
+
+[struct.DeltaTracks.fields]
+translation = { at = 0, width = 8, encoding = "presence token", hexadecimal = true }
+rotation_2d = { at = 8, width = 8, encoding = "presence token", hexadecimal = true }
+rotation_3d = { at = 16, width = 8, encoding = "presence token", hexadecimal = true }
+
+[struct.PrimaryChannels]
+size = 48
+read_order = ["words", "values", "samples"]
+
+[struct.PrimaryChannels.fields]
+words = { at = 0, width = 8, encoding = "u32[] token", hexadecimal = true, count = "word_count" }
+values = { at = 8, width = 8, encoding = "f32[] token", hexadecimal = true, count = "value_count" }
+samples = { at = 16, width = 8, encoding = "u8[] token", hexadecimal = true, count = "sample_columns" }
+partition_end_0 = { at = 24, width = 2, encoding = "u16 LE" }
+partition_end_1 = { at = 26, width = 2, encoding = "u16 LE" }
+partition_end_2 = { at = 28, width = 2, encoding = "u16 LE" }
+partition_end_3 = { at = 30, width = 2, encoding = "u16 LE" }
+partition_end_4 = { at = 32, width = 2, encoding = "u16 LE" }
+partition_end_5 = { at = 34, width = 2, encoding = "u16 LE" }
+partition_end_6 = { at = 36, width = 2, encoding = "u16 LE" }
+partition_end_7 = { at = 38, width = 2, encoding = "u16 LE" }
+partition_end_8 = { at = 40, width = 2, encoding = "u16 LE" }
+word_count = { at = 42, width = 2, encoding = "u16 LE" }
+value_count = { at = 44, width = 2, encoding = "u16 LE" }
+sample_columns = { at = 46, width = 2, encoding = "u16 LE" }
+
+# 03b21860/03b20250/03b1fbf0/03b1fc70. The prefix selects the constant or sampled body.
+# Sampled bodies are followed by (last_key_index + 1) frame indices, then the sample array.
+[struct.DeltaTrackPrefix]
+size = 8
+
+[struct.DeltaTrackPrefix.fields]
+last_key_index = { at = 0, width = 2, encoding = "u16 LE" }
+compact_samples = { at = 2, width = 1, encoding = "u8", unknown_use = true }
+
+[struct.DynamicTranslation]
+size = 32
+read_order = ["samples"]
+
+[struct.DynamicTranslation.fields]
+mins_x = { at = 0, width = 4, encoding = "f32 LE" }
+mins_y = { at = 4, width = 4, encoding = "f32 LE" }
+mins_z = { at = 8, width = 4, encoding = "f32 LE" }
+scale_x = { at = 12, width = 4, encoding = "f32 LE" }
+scale_y = { at = 16, width = 4, encoding = "f32 LE" }
+scale_z = { at = 20, width = 4, encoding = "f32 LE" }
+samples = { at = 24, width = 8, encoding = "sample array token", hexadecimal = true }
+
+[struct.DynamicRotation]
+size = 8
+read_order = ["samples"]
+
+[struct.DynamicRotation.fields]
+samples = { at = 0, width = 8, encoding = "sample array token", hexadecimal = true }
+
+[struct.ConstantTranslation]
+size = 12
+
+[struct.ConstantTranslation.fields]
+value_0 = { at = 0, width = 4, encoding = "f32 LE" }
+value_1 = { at = 4, width = 4, encoding = "f32 LE" }
+value_2 = { at = 8, width = 4, encoding = "f32 LE" }
+
+[struct.ConstantRotation2D]
+size = 4
+
+[struct.ConstantRotation2D.fields]
+value_0 = { at = 0, width = 2, encoding = "i16 LE" }
+value_1 = { at = 2, width = 2, encoding = "i16 LE" }
+
+[struct.ConstantRotation3D]
+size = 8
+
+[struct.ConstantRotation3D.fields]
+value_0 = { at = 0, width = 2, encoding = "i16 LE" }
+value_1 = { at = 2, width = 2, encoding = "i16 LE" }
+value_2 = { at = 4, width = 2, encoding = "i16 LE" }
+value_3 = { at = 6, width = 2, encoding = "i16 LE" }

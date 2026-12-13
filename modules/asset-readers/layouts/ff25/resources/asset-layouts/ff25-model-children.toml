@@ -1,0 +1,157 @@
+# XModel 的私有组、流式载荷和引用行。字段名保留已知物理角色。
+schema_version = 1
+
+[struct.XModelChannelData]
+size = 56
+read_order = ["rows_08", "rows_10", "rows_18", "rows_20", "padded_payload", "tail_bytes"]
+[struct.XModelChannelData.fields]
+width = { at = 0, width = 2, encoding = "u16 LE" }
+rows = { at = 2, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count = "rows", count_width = 2, stride = 2, gated = true }
+rows_10 = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count = "rows", count_width = 2, stride = 4, gated = true }
+rows_18 = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count_terms = [{ field = "rows", add = 3, mask = 0xfffc }], stride = 4, gated = true, extent_before_reference = true, count_requires_slot = true }
+rows_20 = { at = 32, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count_terms = [{ field = "rows", add = 3, mask = 0xfffc }], stride = 4, gated = true, extent_before_reference = true, count_requires_slot = true }
+padded_payload = { at = 40, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count_terms = ["rows", { field = "width", add = 3, mask = 0xfffffffc }], count_product_width = 8, stride = 1, gated = true, extent_before_reference = true, count_requires_slot = true }
+tail_bytes = { at = 48, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e732b0, count_terms = [{ field = "width", scale = 4, add = 16, mask = 0xfffffff0 }], stride = 1, gated = true, extent_before_reference = true, count_requires_slot = true }
+
+[struct.XModelChannelRows]
+size = 24
+read_order = ["rows", "data"]
+[struct.XModelChannelRows.fields]
+width = { at = 0, width = 2, encoding = "u16 LE" }
+row_count = { at = 2, width = 2, encoding = "u16 LE" }
+rows = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73a10, count_terms = ["row_count", { field = "width", add = 3, mask = 0xfffc }], count_product_width = 8, stride = 2, gated = true, extent_before_reference = true, count_requires_slot = true }
+data = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73a10, count_terms = [{ field = "width", add = 3, mask = 0xfffc }], stride = 4, gated = true, extent_before_reference = true, count_requires_slot = true }
+
+[struct.XModelComponent]
+size = 32
+count_parent = "XModelComponentGroup"
+read_order = ["rows", "bytes", "indices"]
+[struct.XModelComponent.fields]
+count = { at = 0, width = 2, encoding = "u16 LE" }
+width = { at = 2, width = 2, encoding = "u16 LE" }
+rows = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73ba0, count = "count", count_width = 2, stride = 4, gated = true }
+bytes = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73ba0, count_terms = ["count", "width"], count_product_width = 8, stride = 1, gated = true, extent_before_reference = true, count_requires_slot = true }
+indices = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73ba0, count_terms = ["count"], count_divisor = { parent = true, when = { field = "flags", values = [0], invert = true }, value = 3 }, stride = 2, gated = true, extent_before_reference = true, count_requires_slot = true }
+
+[struct.XModelComponentSet]
+size = 24
+count_parent = "XModelComponentGroup"
+read_order = ["channels", "channel_rows", "component"]
+[struct.XModelComponentSet.fields]
+channels = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73840, fixed_count = 1, element = "XModelChannelData", gated = false }
+channel_rows = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73840, fixed_count = 1, element = "XModelChannelRows", gated = false }
+component = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73840, fixed_count = 1, element = "XModelComponent", gated = false, keep_count_scope = true }
+
+[struct.XModelComponentGroup]
+size = 16
+read_order = ["sets"]
+[struct.XModelComponentGroup.fields]
+flags = { at = 0, width = 1, encoding = "u8", hexadecimal = true }
+count = { at = 2, width = 2, encoding = "u16 LE" }
+sets = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e74410, count = "count", count_width = 2, element = "XModelComponentSet", gated = false }
+
+[struct.XModelComponentTable]
+size = 48
+read_order = ["groups", "rows_10", "rows_18", "rows_20"]
+[struct.XModelComponentTable.fields]
+group_count = { at = 0, width = 2, encoding = "u16 LE" }
+row_count = { at = 2, width = 2, encoding = "u16 LE" }
+groups = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e74050, count = "group_count", count_width = 2, element = "XModelComponentGroup", gated = false }
+rows_10 = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e74050, count = "row_count", count_width = 2, stride = 4, gated = false }
+rows_18 = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e74050, count = "row_count", count_width = 2, stride = 4, gated = false }
+rows_20 = { at = 32, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e74050, count = "count_28", count_width = 2, stride = 2, gated = false }
+count_28 = { at = 40, width = 2, encoding = "u16 LE" }
+
+[struct.XModelPacked]
+size = 56
+read_order = ["rows", "keys", "bytes"]
+[struct.XModelPacked.fields]
+rows = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e9b5e0, count = "row_count", count_width = 1, stride = 32, gated = true, stream = 13 }
+keys = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e9b5e0, count = "row_count", count_width = 1, stride = 8, gated = true, stream = 13 }
+bytes = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e9b5e0, count_terms = ["row_count", { field = "width", add = 1 }], count_product_width = 8, count_post_bias = 12, stride = 1, gated = true, stream = 13, extent_before_reference = true, count_requires_slot = true }
+row_count = { at = 48, width = 1, encoding = "u8" }
+width = { at = 49, width = 1, encoding = "u8" }
+
+[struct.XModelPackedCompact]
+size = 48
+read_order = ["rows", "keys"]
+[struct.XModelPackedCompact.fields]
+rows = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1d4e7e0, count = "row_count", count_width = 1, stride = 32, gated = true, stream = 13 }
+keys = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1d4e7e0, count = "row_count", count_width = 1, stride = 8, gated = true, stream = 13 }
+row_count = { at = 40, width = 1, encoding = "u8" }
+
+[struct.XModelBufferRow]
+size = 72
+read_order = ["buffer"]
+[struct.XModelBufferRow.fields]
+buffer = { at = 32, encoding = "embedded record", action = "buffer", record = "GpuBufferDescriptor", rva = 0x1e2d0c0 }
+
+[struct.XModelMaterialRow]
+size = 104
+read_order = ["material", "decal_mask"]
+[struct.XModelMaterialRow.fields]
+material = { at = 64, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+decal_mask = { at = 72, width = 8, encoding = "asset token", action = "asset", kind = 126, rva = 0x1e14d40 }
+
+[struct.XModelMaterialSlot]
+size = 8
+read_order = ["material"]
+[struct.XModelMaterialSlot.fields]
+material = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.XModelMaterialRows]
+size = 16
+read_order = ["rows"]
+[struct.XModelMaterialRows.fields]
+rows = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1f266b0, count = "count", count_width = 4, element = "XModelMaterialRow", gated = false }
+count = { at = 8, width = 4, encoding = "u32 LE" }
+
+[struct.XModelBounds]
+size = 40
+read_order = ["indices", "rows", "values"]
+[struct.XModelBounds.fields]
+count = { at = 0, width = 1, encoding = "u8" }
+width = { at = 2, width = 2, encoding = "u16 LE" }
+indices = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1f26310, count = "count", count_width = 1, stride = 4, gated = true }
+rows = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1f26310, count = "count", count_width = 1, stride = 4, gated = true, stream = 3 }
+values = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1f26310, count_terms = ["width", "count"], count_product_width = 8, stride = 4, gated = false, stream = 3, extent_before_reference = true, count_requires_slot = true }
+
+[struct.XModelBoundsChannelRow]
+size = 32
+count_parent = "XModelBoundsChannels"
+read_order = ["values", "indices"]
+[struct.XModelBoundsChannelRow.fields]
+values = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa3430, count_terms = [{ parent = "count" }, { parent = "width" }, { parent = "depth" }], count_product_width = 4, wrap_count_product = true, stride = 4, gated = true, extent_before_reference = true, count_requires_slot = true }
+indices = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa3430, count_terms = [{ parent = "width" }, { parent = "depth", add = 1 }], count_product_width = 8, stride = 8, gated = true, extent_before_reference = true, count_requires_slot = true }
+
+[struct.XModelBoundsChannels]
+size = 32
+read_order = ["keys", "primary", "secondary"]
+[struct.XModelBoundsChannels.fields]
+count = { at = 0, width = 4, encoding = "u32 LE" }
+width = { at = 4, width = 2, encoding = "u16 LE" }
+depth = { at = 6, width = 2, encoding = "u16 LE" }
+keys = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa2820, count = "count", count_width = 4, stride = 4, gated = true }
+primary = { at = 16, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa2820, fixed_count = 1, element = "XModelBoundsChannelRow", gated = true }
+secondary = { at = 24, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa2820, fixed_count = 1, element = "XModelBoundsChannelRow", gated = true }
+
+[struct.XModelBoundsDescriptor]
+size = 16
+read_order = ["bounds", "channels"]
+[struct.XModelBoundsDescriptor.fields]
+bounds = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa26a0, fixed_count = 1, element = "XModelBounds", gated = true }
+channels = { at = 8, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1fa26a0, fixed_count = 1, element = "XModelBoundsChannels", gated = true }
+
+[struct.XModelAdditionalAsset]
+size = 8
+read_order = ["asset"]
+[struct.XModelAdditionalAsset.fields]
+asset = { at = 0, width = 8, encoding = "asset token", action = "asset", kind = 241, rva = 0x1e72010 }
+
+[struct.XModelAdditionalAssets]
+size = 16
+read_order = ["assets"]
+[struct.XModelAdditionalAssets.fields]
+assets = { at = 0, width = 8, encoding = "array token", action = "array", alignment = 1, rva = 0x1e73070, count = "count", count_width = 1, element = "XModelAdditionalAsset", gated = false }
+count = { at = 12, width = 1, encoding = "u8" }

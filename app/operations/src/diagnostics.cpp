@@ -1,4 +1,5 @@
 #include <qcodex/application/diagnostics.hpp>
+#include <qcodex/asset_readers/layout_packages.hpp>
 #include <qcodex/serialization/json.hpp>
 namespace qcodex::application {
     namespace {
@@ -11,6 +12,14 @@ namespace qcodex::application {
             output = std::move(text);
             return true;
         }
+    }
+    bool check_fastfile_layout_package(
+        const std::filesystem::path &directory, std::string &output, diagnostics::Failure &failure) {
+        std::string digest;
+        if (!asset_readers::validate_fastfile_layout_package(directory, digest, failure)) {
+            return false;
+        }
+        return write(glz::obj{"schema", "qcodex.fastfile-layout-check/1", "manifest_sha256", digest}, output, failure);
     }
     bool capture_status(const DiagnosticServices &services, std::string &output, diagnostics::Failure &failure) {
         if (!services.capture) {

@@ -1,35 +1,56 @@
 #include "world_deformation.hpp"
+#include "feature_layouts.hpp"
 #include "geometry.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/serialization/cbor.hpp>
 
 namespace qcodex::asset_readers::ff25::native {
     namespace spline_source {
+        struct SnapshotV3 {
+            SnapshotV2 data;
+            SplineRecipe recipe;
+        };
         bool read(const asset::ProviderPayload &payload, Snapshot &output, diagnostics::Failure &failure) {
-            if (payload.provider_id != "native" || payload.format != "ff25.spline_mesh" || payload.version != 2u) {
-                failure = {"invalid_content", "Spline reference requires its retained native schema2 source"};
+            if (payload.provider_id != "native" || payload.format != "ff25.spline_mesh" ||
+                (payload.version != 2u && payload.version != 3u)) {
+                failure = {"invalid_content", "Spline reference requires its retained native frame source"};
                 return false;
             }
-            Snapshot candidate;
             constexpr glz::opts options{.format = glz::CBOR,
                 .error_on_unknown_keys = false,
                 .skip_null_members = false,
                 .error_on_missing_keys = true};
-            const auto error = glz::read<options>(candidate, payload.bytes);
-            if (error || error.count != payload.bytes.size()) {
-                failure = {"invalid_content", "Invalid retained spline reference source"};
-                return false;
+            SnapshotV2 candidate;
+            std::optional<SplineRecipe> recipe;
+            if (payload.version == 2u) {
+                const auto error = glz::read<options>(candidate, payload.bytes);
+                if (error || error.count != payload.bytes.size()) {
+                    failure = {"invalid_content", "Invalid retained spline reference source"};
+                    return false;
+                }
+            } else {
+                SnapshotV3 frozen;
+                const auto error = glz::read<options>(frozen, payload.bytes);
+                if (error || error.count != payload.bytes.size()) {
+                    failure = {"invalid_content", "Invalid retained spline reference source or layout"};
+                    return false;
+                }
+                candidate = std::move(frozen.data);
+                recipe = frozen.recipe;
             }
-            output = std::move(candidate);
+            output = {std::move(candidate), std::move(recipe)};
             return true;
         }
         bool retain(const Snapshot &source, asset::ProviderPayload &output, diagnostics::Failure &failure) {
             fastfile::Bytes wire;
-            if (const auto error = glz::write_cbor(source, wire)) {
+            const auto &stable = static_cast<const SnapshotV2 &>(source);
+            const auto error = source.recipe ? glz::write_cbor(SnapshotV3{stable, *source.recipe}, wire)
+                                             : glz::write_cbor(stable, wire);
+            if (error) {
                 failure = {"invalid_content", glz::format_error(error, wire)};
                 return false;
             }
-            output = {"native", "ff25.spline_mesh", 2u, std::move(wire)};
+            output = {"native", "ff25.spline_mesh", source.recipe ? 3u : 2u, std::move(wire)};
             return true;
         }
     }
@@ -305,13 +326,17 @@ namespace qcodex::asset_readers::ff25::native {
                 return {a, b, c, missing};
             }
         }
-        asset::Vec4 spline_reference_quaternion32(std::uint32_t packed) {
+        asset::Vec4 spline_reference_quaternion32(std::uint32_t packed, const SplineRecipe &recipe) {
             constexpr auto root_half = std::bit_cast<float>(0x3f3504f3u);
             const auto lane = [&](std::uint32_t shift) {
-                const auto ratio = spline_divide(float((packed >> shift) & 1023u), 1022.f);
+                const auto ratio = spline_divide(
+                    float((packed >> shift) & recipe.reference_mask), static_cast<float>(recipe.reference_divisor));
                 return spline_multiply(spline_subtract(spline_multiply(ratio, 2.f), 1.f), root_half);
             };
-            return spline_reference_quaternion(lane(2), lane(12), lane(22), packed & 3u);
+            return spline_reference_quaternion(lane(recipe.reference_shifts[0]),
+                lane(recipe.reference_shifts[1]),
+                lane(recipe.reference_shifts[2]),
+                packed & recipe.reference_slot_mask);
         }
         /** @brief 原 segment quaternion 的矩阵各节点，不合并独立乘加。 */
         Matrix spline_reference_matrix(const asset::Vec4 &q) {
@@ -352,16 +377,79 @@ namespace qcodex::asset_readers::ff25::native {
                 return {a, b, c, missing};
             }
         }
-        asset::Vec4 spline_quaternion32(std::uint32_t packed) {
+        asset::Vec4 spline_quaternion32(std::uint32_t packed, const SplineRecipe &recipe) {
             constexpr auto root_half = std::bit_cast<float>(0x3f3504f3u);
             const auto lane = [&](std::uint32_t shift) {
-                return (float((packed >> shift) & 1023u) / 1022.f * 2 - 1) * root_half;
+                return (float((packed >> shift) & recipe.reference_mask) /
+                               static_cast<float>(recipe.reference_divisor) * 2 -
+                           1) *
+                    root_half;
             };
-            return spline_quaternion(lane(2), lane(12), lane(22), packed & 3u);
+            return spline_quaternion(lane(recipe.reference_shifts[0]),
+                lane(recipe.reference_shifts[1]),
+                lane(recipe.reference_shifts[2]),
+                packed & recipe.reference_slot_mask);
         }
-        struct PackedField {
-            std::uint32_t word, shift, mask;
-        };
+        /// @brief 解码归档 v2 时使用的固定样条配方。当前盘面配方由来源配置传入。
+        constexpr SplineRecipe legacy_spline_recipe{.placement_size = 20,
+            .bounds_size = 24,
+            .segment_size = 88,
+            .bounds_center = 0,
+            .bounds_extent = 12,
+            .segment_translation = 48,
+            .fixed_angles = {0, 0, 0x80000000},
+            .segment_count = {16, 18, 63},
+            .orientation = {4, 22, 7},
+            .axial_scale = {0, 11, 1048575},
+            .axial_offset = {12, 0, 1048575},
+            .distance_start = {60, 0, 1048575},
+            .distance_length = {4, 0, 1048575},
+            .reference_first = {68, 0, UINT32_MAX},
+            .reference_last = {72, 0, UINT32_MAX},
+            .rotation_slot = {76, 0, 3},
+            .center = {{{4, 20, 63},
+                {4, 26, 31},
+                {8, 19, 31},
+                {8, 0, 524287},
+                {0, 16, 65535},
+                {12, 0, 65535},
+                {12, 16, 65535},
+                {16, 0, 65535},
+                {16, 16, 65535},
+                {80, 0, 65535},
+                {20, 0, 65535},
+                {80, 16, 65535}}},
+            .derivative = {{{20, 16, 65535},
+                {24, 0, 65535},
+                {24, 16, 65535},
+                {28, 0, 131071},
+                {32, 16, 65535},
+                {32, 0, 65535},
+                {36, 0, 1048575},
+                {40, 0, 1048575},
+                {44, 0, 262143}}},
+            .twist = {{{64, 0, 65535}, {64, 16, 65535}, {84, 0, 65535}, {84, 16, 65535}}},
+            .rotation = {{{76, 2, 32767}, {76, 17, 32767}, {0, 0, 65535}}},
+            .rotation_divisors = {32766, 32766, 65534},
+            .reference_shifts = {2, 12, 22},
+            .reference_mask = 1023,
+            .reference_slot_mask = 3,
+            .reference_divisor = 1022};
+
+        /// @brief 从一个范围已核验的盘面字提取连续低位。
+        bool spline_word(
+            fastfile::ByteSpan bytes, SplineBits field, std::uint32_t &output, diagnostics::Failure &failure) {
+            if (field.shift >= 32 || !field.mask || field.mask > (UINT32_MAX >> field.shift)) {
+                failure = {"invalid_content", "Spline source bit field exceeds a physical word"};
+                return false;
+            }
+            std::uint32_t value;
+            if (!geometry::u32(bytes, field.offset, value, failure)) {
+                return false;
+            }
+            output = (value >> field.shift) & field.mask;
+            return true;
+        }
         /** @brief 单个已解包88B段；系数和方向保持当前原生消费者的独立量化规则。 */
         struct SplineSegment {
             float start = 0, length = 0;
@@ -374,10 +462,12 @@ namespace qcodex::asset_readers::ff25::native {
         };
     }
     bool procedural_rest_geometry(const instance_pose::ProceduralPlacement &source,
+        const FeatureRecord &layout,
         asset::MeshData &mesh,
         diagnostics::Failure &failure,
         std::stop_token stop) {
-        if (source.row.bytes.size() != 96 || !source.index || mesh.payload.provider_id != "native" ||
+        const auto &wire_layout = layout.wire;
+        if (source.row.bytes.size() != wire_layout.size || !source.index || mesh.payload.provider_id != "native" ||
             mesh.payload.format != "ff25.mesh" || mesh.payload.version != 1) {
             failure = {"invalid_content", "Procedural reference geometry requires its original row and native mesh"};
             return false;
@@ -385,9 +475,14 @@ namespace qcodex::asset_readers::ff25::native {
         std::array<asset::Vec3, 4> points;
         asset::Vec3 up;
         float radius, coefficient;
+        const auto controls = wire_layout.at("control_points");
+        const auto axis = wire_layout.at("transverse_axis");
         for (std::size_t n = 0; n < 4; ++n) {
             for (std::size_t a = 0; a < 3; ++a) {
-                if (!geometry::f32(source.row.bytes, n * 12 + a * 4, points[n][a], failure) ||
+                if (!geometry::f32(source.row.bytes,
+                        controls + (n * points[n].size() + a) * sizeof(float),
+                        points[n][a],
+                        failure) ||
                     !std::isfinite(points[n][a])) {
                     failure = {"invalid_content", "Procedural curve control point is not finite"};
                     return false;
@@ -395,14 +490,14 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         for (std::size_t a = 0; a < 3; ++a) {
-            if (!geometry::f32(source.row.bytes, 48 + a * 4, up[a], failure) || !std::isfinite(up[a])) {
+            if (!geometry::f32(source.row.bytes, axis + a * sizeof(float), up[a], failure) || !std::isfinite(up[a])) {
                 failure = {"invalid_content", "Procedural curve transverse axis is not finite"};
                 return false;
             }
         }
-        if (!geometry::f32(source.row.bytes, 60, radius, failure) ||
-            !geometry::f32(source.row.bytes, 64, coefficient, failure) || !std::isfinite(radius) || radius <= 0 ||
-            !std::isfinite(coefficient)) {
+        if (!geometry::f32(source.row.bytes, wire_layout.at("radius"), radius, failure) ||
+            !geometry::f32(source.row.bytes, wire_layout.at("coefficient"), coefficient, failure) ||
+            !std::isfinite(radius) || radius <= 0 || !std::isfinite(coefficient)) {
             failure = {"invalid_content", "Procedural curve radius or coefficient is invalid"};
             return false;
         }
@@ -473,34 +568,50 @@ namespace qcodex::asset_readers::ff25::native {
         asset::MeshData &mesh,
         diagnostics::Failure &failure,
         std::stop_token stop,
-        bool packed_frame_reference) {
-        if (source.row.bytes.size() != 20 || source.bounds.bytes.size() != 24 ||
+        bool packed_frame_reference,
+        const SplineRecipe *recipe) {
+        const auto &layout = recipe ? *recipe : legacy_spline_recipe;
+        if (source.row.bytes.size() != layout.placement_size || source.bounds.bytes.size() != layout.bounds_size ||
             source.global_values.bytes.size() != 16 || source.global_coefficients.bytes.size() != 216 ||
-            source.segments.bytes.empty() || source.segments.bytes.size() % 88 ||
-            mesh.payload.provider_id != "native" || mesh.payload.format != "ff25.mesh" || mesh.payload.version != 1 ||
-            !mesh.normals || mesh.normals->size() != mesh.positions.size()) {
+            !layout.segment_size || source.segments.bytes.empty() ||
+            source.segments.bytes.size() % layout.segment_size || mesh.payload.provider_id != "native" ||
+            mesh.payload.format != "ff25.mesh" || mesh.payload.version != 1 || !mesh.normals ||
+            mesh.normals->size() != mesh.positions.size()) {
             failure = {"invalid_content", "Spline geometry requires its original declarations and native mesh"};
             return false;
         }
-        std::array<std::uint32_t, 5> words;
-        for (std::size_t n = 0; n < words.size(); ++n) {
-            if (!geometry::u32(source.row.bytes, n * 4, words[n], failure)) {
-                return false;
-            }
+        if (!layout.reference_divisor || layout.reference_slot_mask > 3 || layout.rotation_slot.mask > 3 ||
+            !std::ranges::all_of(layout.rotation_divisors,
+                [](std::uint32_t value) {
+            return value != 0;
+        }) ||
+            !std::ranges::all_of(layout.reference_shifts, [](std::uint32_t shift) {
+            return shift < 32;
+        })) {
+            failure = {"invalid_content", "Spline source orientation has invalid packing"};
+            return false;
         }
-        const bool fixed_reference = (words[0] & 0x80000000u) != 0;
+        std::uint32_t fixed, segment_count, orientation_kind, scale_word, offset_word;
+        if (!spline_word(source.row.bytes, layout.fixed_angles, fixed, failure) ||
+            !spline_word(source.row.bytes, layout.segment_count, segment_count, failure) ||
+            !spline_word(source.row.bytes, layout.orientation, orientation_kind, failure) ||
+            !spline_word(source.row.bytes, layout.axial_scale, scale_word, failure) ||
+            !spline_word(source.row.bytes, layout.axial_offset, offset_word, failure)) {
+            return false;
+        }
+        const bool fixed_reference = fixed != 0;
         if (packed_frame_reference && fixed_reference) {
             failure = {"semantic_unknown", "Spline packed-frame reference has not qualified the fixed-angle recipe"};
             return false;
         }
         if (source.reference_angles.bytes.size() != (fixed_reference ? 16 : 0) ||
-            source.segments.bytes.size() / 88 != ((words[4] >> 18) & 63u)) {
+            source.segments.bytes.size() / layout.segment_size != segment_count) {
             failure = {"invalid_content", "Spline reference branch or segment count differs from its source"};
             return false;
         }
-        const auto read_floats = [&](fastfile::ByteSpan bytes, std::span<float> values) {
+        const auto read_floats = [&](fastfile::ByteSpan bytes, std::span<float> values, std::size_t offset = 0) {
             for (std::size_t n = 0; n < values.size(); ++n) {
-                if (!geometry::f32(bytes, n * 4, values[n], failure) || !std::isfinite(values[n])) {
+                if (!geometry::f32(bytes, offset + n * 4, values[n], failure) || !std::isfinite(values[n])) {
                     failure = {"invalid_content", "Spline input coefficient is not finite"};
                     return false;
                 }
@@ -511,7 +622,9 @@ namespace qcodex::asset_readers::ff25::native {
         std::array<float, 4> values;
         std::array<float, 6> bounds;
         if (!read_floats(source.global_coefficients.bytes, globals) ||
-            !read_floats(source.global_values.bytes, values) || !read_floats(source.bounds.bytes, bounds)) {
+            !read_floats(source.global_values.bytes, values) ||
+            !read_floats(source.bounds.bytes, std::span(bounds).first<3>(), layout.bounds_center) ||
+            !read_floats(source.bounds.bytes, std::span(bounds).last<3>(), layout.bounds_extent)) {
             return false;
         }
         const auto extent = std::max({bounds[3], bounds[4], bounds[5]});
@@ -523,7 +636,7 @@ namespace qcodex::asset_readers::ff25::native {
         constexpr auto near_zero = std::bit_cast<float>(0xb33bbd2eu);
         constexpr auto near_zero_twice = std::bit_cast<float>(0xb3bbbd2eu);
         Matrix orientation{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-        switch ((words[1] >> 22) & 7u) {
+        switch (orientation_kind) {
         case 1:
             orientation = {{{-1, near_zero_twice, 0}, {-near_zero_twice, -1, 0}, {0, 0, 1}}};
             break;
@@ -556,93 +669,88 @@ namespace qcodex::asset_readers::ff25::native {
                 std::sin(yaw) * std::sin(pitch) * std::cos(roll) - std::cos(yaw) * std::sin(roll),
                 std::cos(pitch) * std::cos(roll)};
         }
-        constexpr std::array position_fields{PackedField{1, 20, 63},
-            PackedField{1, 26, 31},
-            PackedField{2, 19, 31},
-            PackedField{2, 0, 524287},
-            PackedField{0, 16, 65535},
-            PackedField{3, 0, 65535},
-            PackedField{3, 16, 65535},
-            PackedField{4, 0, 65535},
-            PackedField{4, 16, 65535},
-            PackedField{20, 0, 65535},
-            PackedField{5, 0, 65535},
-            PackedField{20, 16, 65535}};
-        constexpr std::array derivative_fields{PackedField{5, 16, 65535},
-            PackedField{6, 0, 65535},
-            PackedField{6, 16, 65535},
-            PackedField{7, 0, 131071},
-            PackedField{8, 16, 65535},
-            PackedField{8, 0, 65535},
-            PackedField{9, 0, 1048575},
-            PackedField{10, 0, 1048575},
-            PackedField{11, 0, 262143}};
-        constexpr std::array twist_fields{PackedField{16, 0, 65535},
-            PackedField{16, 16, 65535},
-            PackedField{21, 0, 65535},
-            PackedField{21, 16, 65535}};
         std::vector<SplineSegment> segments;
-        segments.reserve(source.segments.bytes.size() / 88);
-        for (std::size_t n = 0; n < source.segments.bytes.size() / 88; ++n) {
-            const auto raw = fastfile::ByteSpan(source.segments.bytes).subspan(n * 88, 88);
-            std::array<std::uint32_t, 22> packed;
-            for (std::size_t i = 0; i < packed.size(); ++i) {
-                if (!geometry::u32(raw, i * 4, packed[i], failure)) {
-                    return false;
+        segments.reserve(segment_count);
+        for (std::size_t n = 0; n < segment_count; ++n) {
+            const auto raw =
+                fastfile::ByteSpan(source.segments.bytes).subspan(n * layout.segment_size, layout.segment_size);
+            const auto read_words = [&](const auto &fields, auto &values) {
+                for (std::size_t i = 0; i < fields.size(); ++i) {
+                    if (!spline_word(raw, fields[i], values[i], failure)) {
+                        return false;
+                    }
                 }
+                return true;
+            };
+            std::array<std::uint32_t, 12> center;
+            std::array<std::uint32_t, 9> derivative;
+            std::array<std::uint32_t, 4> twist;
+            std::array<std::uint32_t, 3> rotation;
+            std::uint32_t start, length, reference_first, reference_last, rotation_slot;
+            if (!read_words(layout.center, center) || !read_words(layout.derivative, derivative) ||
+                !read_words(layout.twist, twist) || !read_words(layout.rotation, rotation) ||
+                !spline_word(raw, layout.distance_start, start, failure) ||
+                !spline_word(raw, layout.distance_length, length, failure) ||
+                !spline_word(raw, layout.reference_first, reference_first, failure) ||
+                !spline_word(raw, layout.reference_last, reference_last, failure) ||
+                !spline_word(raw, layout.rotation_slot, rotation_slot, failure)) {
+                return false;
             }
-            const auto parameter = [&](const PackedField &field, std::size_t global) {
+            const auto parameter = [&](std::uint32_t word, std::uint32_t mask, std::size_t global) {
                 if (packed_frame_reference) {
-                    const auto value =
-                        spline_divide(float((packed[field.word] >> field.shift) & field.mask), float(field.mask));
+                    const auto value = spline_divide(float(word), float(mask));
                     return spline_add(globals[global], spline_multiply(value, globals[global + 1]));
                 }
-                const auto value = float((packed[field.word] >> field.shift) & field.mask) / float(field.mask);
+                const auto value = float(word) / float(mask);
                 return globals[global] + value * globals[global + 1];
             };
             SplineSegment segment;
-            segment.start = float(packed[15] & 1048575u) / 1048575.f * globals[2];
-            segment.length = float(packed[1] & 1048575u) / 1048575.f * globals[3];
+            segment.start = float(start) / float(layout.distance_start.mask) * globals[2];
+            segment.length = float(length) / float(layout.distance_length.mask) * globals[3];
             if (packed_frame_reference) {
-                segment.start = spline_multiply(spline_divide(float(packed[15] & 1048575u), 1048575.f), globals[2]);
-                segment.length = spline_multiply(spline_divide(float(packed[1] & 1048575u), 1048575.f), globals[3]);
+                segment.start =
+                    spline_multiply(spline_divide(float(start), float(layout.distance_start.mask)), globals[2]);
+                segment.length =
+                    spline_multiply(spline_divide(float(length), float(layout.distance_length.mask)), globals[3]);
             }
             if (!std::isfinite(segment.start) || !std::isfinite(segment.length) || segment.length <= 0) {
                 failure = {"invalid_geometry", "Spline segment has an invalid source distance range"};
                 return false;
             }
-            for (std::size_t i = 0; i < position_fields.size(); ++i) {
-                segment.center[i / 3][i % 3] = parameter(position_fields[i], 4 + i * 2);
+            for (std::size_t i = 0; i < layout.center.size(); ++i) {
+                segment.center[i / 3][i % 3] = parameter(center[i], layout.center[i].mask, 4 + i * 2);
             }
-            for (std::size_t i = 0; i < derivative_fields.size(); ++i) {
-                segment.derivative[i / 3][i % 3] = parameter(derivative_fields[i], 28 + i * 2);
+            for (std::size_t i = 0; i < layout.derivative.size(); ++i) {
+                segment.derivative[i / 3][i % 3] = parameter(derivative[i], layout.derivative[i].mask, 28 + i * 2);
             }
-            for (std::size_t i = 0; i < twist_fields.size(); ++i) {
-                segment.twist[i] = parameter(twist_fields[i], 46 + i * 2);
+            for (std::size_t i = 0; i < layout.twist.size(); ++i) {
+                segment.twist[i] = parameter(twist[i], layout.twist[i].mask, 46 + i * 2);
             }
-            segment.reference_first = spline_quaternion32(packed[17]);
-            segment.reference_last = spline_quaternion32(packed[18]);
+            segment.reference_first = spline_quaternion32(reference_first, layout);
+            segment.reference_last = spline_quaternion32(reference_last, layout);
             constexpr auto root_half = std::bit_cast<float>(0x3f3504f3u);
-            const auto first = (float((packed[19] >> 2) & 32767u) / 32766.f * 2 - 1) * root_half;
-            const auto second = (float(packed[19] >> 17) / 32766.f * 2 - 1) * root_half;
-            const auto third = (float(packed[0] & 65535u) / 65534.f * 2 - 1) * root_half;
-            segment.rotation = quaternion_matrix(spline_quaternion(first, second, third, packed[19] & 3u));
+            const auto rotation_component = [&](std::size_t axis) {
+                return (float(rotation[axis]) / float(layout.rotation_divisors[axis]) * 2 - 1) * root_half;
+            };
+            segment.rotation = quaternion_matrix(
+                spline_quaternion(rotation_component(0), rotation_component(1), rotation_component(2), rotation_slot));
             if (packed_frame_reference) {
-                segment.reference_first = spline_reference_quaternion32(packed[17]);
-                segment.reference_last = spline_reference_quaternion32(packed[18]);
+                segment.reference_first = spline_reference_quaternion32(reference_first, layout);
+                segment.reference_last = spline_reference_quaternion32(reference_last, layout);
                 const auto native_lane = [&](std::uint32_t word, std::uint32_t divisor) {
                     return spline_multiply(
                         spline_subtract(spline_multiply(spline_divide(float(word), float(divisor)), 2.f), 1.f),
                         root_half);
                 };
                 segment.rotation = spline_reference_matrix(
-                    spline_reference_quaternion(native_lane((packed[19] >> 2u) & 32767u, 32766u),
-                        native_lane(packed[19] >> 17u, 32766u),
-                        native_lane(packed[0] & 65535u, 65534u),
-                        packed[19] & 3u));
+                    spline_reference_quaternion(native_lane(rotation[0], layout.rotation_divisors[0]),
+                        native_lane(rotation[1], layout.rotation_divisors[1]),
+                        native_lane(rotation[2], layout.rotation_divisors[2]),
+                        rotation_slot));
             }
             for (std::size_t a = 0; a < 3; ++a) {
-                if (!geometry::f32(raw, 48 + a * 4, segment.translation[a], failure) ||
+                if (!geometry::f32(
+                        raw, layout.segment_translation + a * sizeof(float), segment.translation[a], failure) ||
                     !std::isfinite(segment.translation[a])) {
                     failure = {"invalid_content", "Spline segment translation is not finite"};
                     return false;
@@ -652,11 +760,11 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto axial_scale = packed_frame_reference
             ? spline_add(globals[0],
-                  spline_multiply(spline_divide(float((words[0] >> 11u) & 1048575u), 1048575.f), globals[1]))
-            : globals[0] + float((words[0] >> 11) & 1048575u) / 1048575.f * globals[1];
+                  spline_multiply(spline_divide(float(scale_word), float(layout.axial_scale.mask)), globals[1]))
+            : globals[0] + float(scale_word) / float(layout.axial_scale.mask) * globals[1];
         const auto axial_offset = packed_frame_reference
-            ? spline_multiply(spline_divide(float(words[3] & 1048575u), 1048575.f), globals[2])
-            : float(words[3] & 1048575u) / 1048575.f * globals[2];
+            ? spline_multiply(spline_divide(float(offset_word), float(layout.axial_offset.mask)), globals[2])
+            : float(offset_word) / float(layout.axial_offset.mask) * globals[2];
         geometry::MeshSnapshot frame_input;
         asset::Vec3 source_center{}, source_extent{};
         float source_radius = 0.f;
@@ -675,12 +783,15 @@ namespace qcodex::asset_readers::ff25::native {
                     "Spline packed-frame reference requires inspected original positions and primary Q without skin"};
                 return false;
             }
+            const auto &evidence = geometry::index_layout(*indices);
             if (!geometry::validate_source_indices(*indices, mesh, failure) ||
-                !geometry::validate_native_vertices(frame_input.native_vertex_inputs, mesh.positions.size(), failure)) {
+                !geometry::validate_native_vertices(
+                    frame_input.native_vertex_inputs, evidence, mesh.positions.size(), failure)) {
                 return false;
             }
+            const auto &offsets = geometry::surface_evidence_offsets(evidence);
             float source_scale;
-            if (!geometry::f32(indices->surface_header.bytes, 0x3c, source_scale, failure)) {
+            if (!geometry::f32(indices->surface_header.bytes, offsets.position_scale, source_scale, failure)) {
                 return false;
             }
             if (source_scale != -1.f) {
@@ -689,8 +800,9 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                if (!geometry::f32(indices->surface_header.bytes, 0xc0 + axis * 4, source_center[axis], failure) ||
-                    !geometry::f32(indices->surface_header.bytes, 0xcc + axis * 4, source_extent[axis], failure) ||
+                if (!geometry::f32(indices->surface_header.bytes, offsets.center[axis], source_center[axis], failure) ||
+                    !geometry::f32(
+                        indices->surface_header.bytes, offsets.half_size[axis], source_extent[axis], failure) ||
                     !std::isfinite(source_center[axis]) || !std::isfinite(source_extent[axis]) ||
                     source_extent[axis] < 0.f) {
                     failure = {"invalid_geometry", "Spline original position bounds are not finite"};
@@ -966,24 +1078,28 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
         }
-        fastfile::Bytes wire;
+        asset::ProviderPayload payload;
         if (packed_frame_reference) {
-            spline_source::Snapshot snapshot{{mesh.payload.bytes}, source, std::move(generated_frames), {}};
-            if (const auto error = glz::write_cbor(snapshot, wire)) {
-                failure = {"invalid_content", glz::format_error(error, wire)};
+            spline_source::Snapshot snapshot{{{mesh.payload.bytes}, source, std::move(generated_frames), {}}, {}};
+            if (layout != legacy_spline_recipe) {
+                snapshot.recipe = layout;
+            }
+            if (!spline_source::retain(snapshot, payload, failure)) {
                 return false;
             }
         } else {
             curve_archive::SplineMesh snapshot{{mesh.payload.bytes}, source};
+            fastfile::Bytes wire;
             if (const auto error = glz::write_cbor(snapshot, wire)) {
                 failure = {"invalid_content", glz::format_error(error, wire)};
                 return false;
             }
+            payload = {"native", "ff25.spline_mesh", 1u, std::move(wire)};
         }
         mesh.positions = std::move(positions);
         mesh.normals = std::move(normals);
         mesh.tangents = std::move(tangents);
-        mesh.payload = {"native", "ff25.spline_mesh", packed_frame_reference ? 2u : 1u, std::move(wire)};
+        mesh.payload = std::move(payload);
         return true;
     }
 }

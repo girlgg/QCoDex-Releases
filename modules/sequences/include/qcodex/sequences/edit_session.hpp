@@ -43,6 +43,10 @@ namespace qcodex::sequence {
         bool can_redo() const {
             return !redo_history.empty();
         }
+        /** @brief 当前会话的单调修订；跨文档装入、编辑、撤销和保存更新。 */
+        std::uint64_t revision() const {
+            return document_revision;
+        }
         /** @brief 校验并打开文档，清空历史并重建 ID 高水位；失败保留原会话。 */
         bool load(Document, diagnostics::Failure &operation_failure);
         void reset();
@@ -74,5 +78,6 @@ namespace qcodex::sequence {
         Project saved_project;
         bool is_dirty = false;
         std::uint64_t next_id = 1;
+        std::uint64_t document_revision = 0;
     };
 } // namespace qcodex::sequence

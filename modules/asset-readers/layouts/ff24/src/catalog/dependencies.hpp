@@ -4,6 +4,8 @@
 #include "records.hpp"
 #include <qcodex/catalog/contracts.hpp>
 #include <map>
+#include <set>
+#include <span>
 #include <tuple>
 namespace qcodex::asset_readers::ff24::catalog_detail {
     struct ResolvedRecord {
@@ -33,6 +35,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::optional<std::size_t> owned_header,
             std::vector<const catalog::CatalogEntry *> &,
             diagnostics::Failure &);
+        /// @brief 分页预取当前来源的指定类型。实际绑定仍逐个核验拥有地址、世代和修订。
+        bool load_owned(std::span<const std::uint32_t> kinds, diagnostics::Failure &failure);
 
     private:
         const LoadedSource &source;
@@ -40,6 +44,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         const catalog::IReferences &catalog;
         std::stop_token stop;
         std::map<std::tuple<std::uint32_t, std::uint64_t, bool>, std::vector<catalog::CatalogEntry>> matches;
+        std::set<std::uint32_t> loaded_owned_kinds;
     };
     class Dependencies final {
     public:

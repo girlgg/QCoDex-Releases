@@ -118,6 +118,8 @@ namespace qcodex::sources {
             physical.asset_root = candidate.asset_root;
             physical.dependency_root = candidate.dependency_root;
             physical.text_encoding = candidate.text_encoding;
+            physical.text_encoding_from_settings = candidate.text_encoding_from_settings;
+            physical.format_layout = candidate.format_layout;
             if (!relative.empty() && *relative.begin() != L"..") {
                 member.ancestor_sources.push_back(std::move(physical));
             } else {
@@ -185,7 +187,8 @@ namespace qcodex::sources {
         }
     }
 
-    bool ResourceService::bind_context(source::SourceContext &context, diagnostics::Failure &failure) const {
+    bool ResourceService::bind_context(
+        source::SourceContext &context, const source::IFormatAdapter &adapter, diagnostics::Failure &failure) const {
         std::string directory;
         if (!io::encode_path(context.asset_root.filename(), directory, failure)) {
             return false;
@@ -198,8 +201,10 @@ namespace qcodex::sources {
         }
         if (selected != text_encodings.end()) {
             context.text_encoding = selected->second;
+            context.text_encoding_from_settings = true;
         }
         context.indexed_revision = indexed_revision;
+        context.format_layout = adapter.layout_for(context);
         return true;
     }
     bool ResourceService::indexed_member(const source::FormatIdentity &identity,
@@ -226,7 +231,7 @@ namespace qcodex::sources {
                 return true;
             }
             source::SourceContext context{identity, format.adapter_revision, root, installation_root, root};
-            if (!adapters[i]->validate_record(context, failure) || !bind_context(context, failure)) {
+            if (!adapters[i]->validate_record(context, failure) || !bind_context(context, *adapters[i], failure)) {
                 return false;
             }
             output = std::move(context);
@@ -386,7 +391,7 @@ namespace qcodex::sources {
                 context.probe_path = context.input;
                 context.input = context.asset_root;
                 context.discovered_files = manifest;
-                if (!bind_context(context, inspect_failure)) {
+                if (!bind_context(context, *adapter, inspect_failure)) {
                     return false;
                 }
                 inspect_output = std::move(context);
@@ -507,7 +512,7 @@ namespace qcodex::sources {
                 if (!installation_root.empty()) {
                     context.dependency_root = installation_root;
                 }
-                if (!bind_context(context, operation_failure)) {
+                if (!bind_context(context, *adapter, operation_failure)) {
                     return false;
                 }
                 operation_output = std::move(context);

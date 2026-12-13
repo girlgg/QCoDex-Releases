@@ -1,0 +1,77 @@
+# Material roots and ordered child loads at 01e6b4d0.
+schema_version = 1
+decal_discriminator = 0x01000000
+state_stream = 3
+movie_pool_mask = 2
+
+[struct.Material]
+size = 120
+child_stream = 15
+read_order = ["technique", "table_28", "images", "table_38", "values", "record_48", "movie"]
+
+[struct.Material.fields]
+registered_asset_key = { at = 0x00, width = 8, encoding = "u64 LE", hexadecimal = true }
+technique_discriminator = { at = 0x18, width = 8, encoding = "u64 LE", hexadecimal = true }
+technique = { at = 0x20, width = 8, encoding = "asset token", hexadecimal = true }
+table_28 = { at = 0x28, width = 8, encoding = "binding table token", hexadecimal = true, count = "table_28_count" }
+images = { at = 0x30, width = 8, encoding = "image[] token", hexadecimal = true, count = "image_count" }
+table_38 = { at = 0x38, width = 8, encoding = "binding table token", hexadecimal = true, count = "table_38_count" }
+values = { at = 0x40, width = 8, encoding = "constant value token", hexadecimal = true, count = "value_count" }
+record_48 = { at = 0x48, width = 8, encoding = "GPU state token", hexadecimal = true }
+movie = { at = 0x50, width = 8, encoding = "movie token", hexadecimal = true }
+gpu_word_58 = { at = 0x58, width = 4, encoding = "u32 LE", hexadecimal = true }
+layer_count = { at = 0x5c, width = 4, encoding = "u32 LE" }
+gpu_record_bytes = { at = 0x60, width = 4, encoding = "u32 LE" }
+gpu_flags = { at = 0x65, width = 1, encoding = "u8", hexadecimal = true }
+table_28_count = { at = 0x68, width = 1, encoding = "u8" }
+table_38_count = { at = 0x69, width = 1, encoding = "u8" }
+layer_texture_count = { at = 0x6a, width = 1, encoding = "u8" }
+layer_constant_count = { at = 0x6b, width = 1, encoding = "u8" }
+image_count = { at = 0x6d, width = 1, encoding = "u8" }
+value_count = { at = 0x6e, width = 1, encoding = "u8" }
+
+[struct.MaterialCompact]
+size = 112
+child_stream = 15
+read_order = ["technique", "table_28", "images", "table_38", "values", "record_48", "movie"]
+
+[struct.MaterialCompact.fields]
+registered_asset_key = { at = 0x00, width = 8, encoding = "u64 LE", hexadecimal = true }
+technique_discriminator = { at = 0x10, width = 8, encoding = "u64 LE", hexadecimal = true }
+technique = { at = 0x18, width = 8, encoding = "asset token", hexadecimal = true }
+table_28 = { at = 0x20, width = 8, encoding = "binding table token", hexadecimal = true, count = "table_28_count" }
+images = { at = 0x28, width = 8, encoding = "image[] token", hexadecimal = true, count = "image_count" }
+table_38 = { at = 0x30, width = 8, encoding = "binding table token", hexadecimal = true, count = "table_38_count" }
+values = { at = 0x38, width = 8, encoding = "constant value token", hexadecimal = true, count = "value_count" }
+record_48 = { at = 0x40, width = 8, encoding = "GPU state token", hexadecimal = true }
+movie = { at = 0x48, width = 8, encoding = "movie token", hexadecimal = true }
+gpu_word_58 = { at = 0x50, width = 4, encoding = "u32 LE", hexadecimal = true }
+layer_count = { at = 0x54, width = 4, encoding = "u32 LE" }
+gpu_record_bytes = { at = 0x58, width = 4, encoding = "u32 LE" }
+gpu_flags = { at = 0x5d, width = 1, encoding = "u8", hexadecimal = true }
+table_28_count = { at = 0x60, width = 1, encoding = "u8" }
+table_38_count = { at = 0x61, width = 1, encoding = "u8" }
+layer_texture_count = { at = 0x62, width = 1, encoding = "u8" }
+layer_constant_count = { at = 0x63, width = 1, encoding = "u8" }
+image_count = { at = 0x65, width = 1, encoding = "u8" }
+value_count = { at = 0x66, width = 1, encoding = "u8" }
+
+[struct.Binding]
+size = 2
+[struct.Binding.fields]
+resource = { at = 0, width = 1, encoding = "u8" }
+slot = { at = 1, width = 1, encoding = "u8" }
+
+[struct.ImageReference]
+size = 8
+[struct.ImageReference.fields]
+asset = { at = 0, width = 8, encoding = "image token", hexadecimal = true }
+
+[struct.ConstantValue]
+size = 16
+[struct.ConstantValue.fields]
+value = { at = 0, width = 16, encoding = "bytes", unknown_use = true }
+
+[struct.GpuState]
+size = 32
+[struct.GpuState.fields]

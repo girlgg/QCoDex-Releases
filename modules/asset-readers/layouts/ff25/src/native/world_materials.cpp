@@ -5,6 +5,7 @@
 #include "world_deformation.hpp"
 #include "material_packet.hpp"
 #include "read_progress.hpp"
+#include "shaders.hpp"
 #include <format>
 namespace qcodex::asset_readers::ff25::native {
     namespace world_material_records {
@@ -266,21 +267,29 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         const ByteSpan h = snapshot.header.bytes, d = dependency.bytes.bytes;
-        // 紧凑 TechSet 的四段 technique mask 后紧跟 +0x38 指针。
-        // 扩展表有五段，指针落在 +0x40。其余字节必须与绑定来源一致。
-        if ((h.size() != 0x48 && h.size() != 0x50) || d.size() != h.size()) {
+        const auto source = material_techsets.find(*binding->material);
+        if (source == material_techsets.end()) {
             return true;
         }
-        const auto technique_pointer = h.size() - 16;
-        const auto mask_count = (technique_pointer - 0x18) / sizeof(std::uint64_t);
-        if (snapshot.masks.size() != mask_count || snapshot.masks.front() != 512 ||
+        const TechsetLayouts *layouts;
+        if (!techset_layouts(graph, source->second, layouts, operation_failure)) {
+            return false;
+        }
+        const auto *root = layouts->root_for_size(h.size());
+        if (!root || d.size() != h.size()) {
+            return true;
+        }
+        const auto technique_pointer = root->at("techniques");
+        const auto &mask_field = root->fields.at("masks");
+        const auto mask_count = mask_field.width / sizeof(std::uint64_t);
+        if (snapshot.masks.empty() || snapshot.masks.size() != mask_count || snapshot.masks.front() != 512 ||
             !std::ranges::all_of(std::span(snapshot.masks).subspan(1), [](auto mask) {
             return mask == 0;
         })) {
             return true;
         }
         std::uint64_t key;
-        if (!u64(h, 0, key, operation_failure)) {
+        if (!u64(h, root->at("registered_asset_key"), key, operation_failure)) {
             return false;
         }
         if (std::format("{:016x}", key) != *family) {
@@ -293,7 +302,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         for (std::size_t n = 0; n < mask_count; ++n) {
             std::uint64_t mask;
-            if (!u64(h, 0x18 + n * 8, mask, operation_failure)) {
+            if (!u64(h, mask_field.offset + n * sizeof(std::uint64_t), mask, operation_failure)) {
                 return false;
             }
             if (mask != snapshot.masks[n]) {
@@ -305,8 +314,15 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const auto &technique = *snapshot.techniques[0];
         const ByteSpan header = technique.header.bytes;
-        constexpr std::array<std::uint8_t, 16> tail = {0, 0, 0, 2, 6, 0, 8, 1, 1, 11, 0, 0, 0, 0, 0, 0};
-        if (header.size() != 0xa8 || !std::ranges::equal(header.subspan(0x98), tail)) {
+        const auto &wire = layouts->technique;
+        constexpr std::array<std::uint8_t, 6> prefix = {0, 0, 0, 2, 6, 0};
+        constexpr std::array<std::uint8_t, 5> suffix = {};
+        if (header.size() != wire.size ||
+            !std::ranges::equal(header.subspan(wire.at("auxiliary_signature_prefix"), prefix.size()), prefix) ||
+            !std::ranges::equal(header.subspan(wire.at("auxiliary_signature_suffix_tail"), suffix.size()), suffix) ||
+            header[wire.at("auxiliary_signature_suffix_head")] != 11 || header[wire.at("shader_stage_mode")] != 0 ||
+            header[wire.at("color_attachment_count")] != 1 || header[wire.count_at("array_08")] != 1 ||
+            header[wire.count_at("array_80")] != 8) {
             return true;
         }
         const auto &shaders = technique.shaders;
@@ -406,14 +422,16 @@ namespace qcodex::asset_readers::ff25::native {
         bool a = false, b = false, c = false;
         for (const auto &item : technique.arrays) {
             const ByteSpan contents = item.bytes.bytes;
-            if (!a && item.offset == 8 && item.stride == 16 && item.count == 1 && contents.size() == 16) {
+            if (!a && item.offset == wire.at("array_08") && item.stride == layouts->technique_arrays[0].size &&
+                item.count == 1 && contents.size() == item.stride) {
                 a = true;
             }
-            if (!b && item.offset == 96 && item.stride == 8 && item.count == 1 &&
-                std::ranges::equal(contents, argument)) {
+            if (!b && item.offset == wire.at("array_60") && item.stride == layouts->technique_arrays[1].size &&
+                item.count == 1 && std::ranges::equal(contents, argument)) {
                 b = true;
             }
-            if (!c && item.offset == 128 && item.stride == 8 && item.count == 8) {
+            if (!c && item.offset == wire.at("array_80") && item.stride == layouts->technique_arrays[2].size &&
+                item.count == 8) {
                 c = water_body_vertex ? std::ranges::equal(contents, water_body_mp_binders) ||
                         std::ranges::equal(contents, water_body_mp_reindexed_binders) ||
                         std::ranges::equal(contents, water_body_sp_binders)

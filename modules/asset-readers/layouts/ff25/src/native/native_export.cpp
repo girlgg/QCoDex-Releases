@@ -1,3 +1,4 @@
+#include "model_record.hpp"
 #include <qcodex/localization/message.hpp>
 // Export the physical serialization graph before runtime arena rewriting.
 #include "native_export_files.hpp"
@@ -610,58 +611,73 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph->bytes(header, bytes, operation_failure)) {
             return false;
         }
+        const auto *source_layout = graph->model_layouts(header, operation_failure);
+        if (!source_layout) {
+            return false;
+        }
         switch (record.kind) {
         case 71: {
-            std::uint32_t read_5;
-            if (!fastfile::u32(bytes, 0x3c, read_5, operation_failure)) {
+            const auto *record_layout = source_layout->features.root_for_extent(record.kind, bytes.size());
+            if (!record_layout) {
+                operation_failure = {"unsupported_layout", "LuaFile export has no source layout"};
                 return false;
             }
-            if (!payload(*graph, header, 0x40, read_5, "script.luac", out.files, operation_failure)) {
+            const auto &field = *record_layout->child("bytes");
+            std::uint32_t size;
+            if (!fastfile::u32(bytes, field.count_offset, size, operation_failure) ||
+                !payload(*graph,
+                    header,
+                    field.offset,
+                    std::size_t(size) * field.stride,
+                    "script.luac",
+                    out.files,
+                    operation_failure)) {
                 return false;
             }
-
             break;
         }
-        case 64: {
-        }
+        case 64:
         case 65: {
-            std::uint32_t read_7;
-            if (!fastfile::u32(bytes, 8, read_7, operation_failure)) {
-                return false;
-            }
-            if (!payload(*graph,
+            const auto &field = source_layout->array_roots.at(record.kind).arrays.front();
+            std::uint32_t count;
+            if (!fastfile::u32(bytes, field.count_at, count, operation_failure) ||
+                !payload(*graph,
                     header,
-                    0x10,
-                    read_7,
+                    field.slot,
+                    std::size_t(count) * field.stride,
                     record.kind == 64 ? "script.gsc" : "script.gscgdb",
                     out.files,
                     operation_failure)) {
                 return false;
             }
-
             break;
         }
         case 63: {
+            const auto &layouts = *source_layout;
+            const auto &layout = layouts.rawfile;
             std::uint32_t compressed;
-            if (!fastfile::u32(bytes, 0xc, compressed, operation_failure)) {
+            if (!fastfile::u32(bytes, layout.at("packed_length"), compressed, operation_failure)) {
                 return false;
             }
             std::uint32_t plain;
-            if (!fastfile::u32(bytes, 0x10, plain, operation_failure)) {
+            if (!fastfile::u32(bytes, layout.at("plain_length"), plain, operation_failure)) {
                 return false;
             }
             std::uint32_t read_11;
-            if (!fastfile::u32(bytes, 8, read_11, operation_failure)) {
+            if (!fastfile::u32(bytes, layout.at("export_path_key"), read_11, operation_failure)) {
                 return false;
             }
             if (!payload(*graph,
                     header,
-                    0x18,
-                    compressed ? std::size_t(compressed) : std::size_t(plain) + 1,
+                    layout.at("buffer"),
+                    compressed ? std::size_t(compressed) : std::size_t(plain) + layouts.rawfile_plain_suffix,
                     rawfile_path(read_11),
                     out.files,
                     operation_failure,
-                    RawfileStorage{std::format("{:08x}", read_11), compressed, plain, !compressed})) {
+                    RawfileStorage{std::format("{:08x}", read_11),
+                        compressed,
+                        plain,
+                        !compressed && layouts.rawfile_plain_suffix != 0})) {
                 return false;
             }
 

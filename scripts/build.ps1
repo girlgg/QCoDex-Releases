@@ -5,12 +5,7 @@ param(
     [switch]$Fresh,
     [ValidateScript({ $_ -gt 0 })]
     [int]$Parallelism = [Environment]::ProcessorCount,
-    [string]$BuildDirectory,
-    [string]$QtRoot = $env:QCODEX_QT_ROOT,
-    [string]$LinguistRoot,
-    [string]$FbxSdkRoot = $env:QCODEX_FBX_SDK_ROOT,
-    [string]$OptixArchive = $env:QCODEX_OPTIX_ARCHIVE,
-    [string]$CudaArchive = $env:QCODEX_CUDA_ARCHIVE
+    [string]$BuildDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,19 +41,6 @@ Push-Location $projectRoot
 try {
     $configureArguments = @('--preset', $preset)
     if ($BuildDirectory) { $configureArguments += @('-B', $BuildDirectory) }
-    $dependencyPaths = [ordered]@{
-        QCODEX_QT_ROOT = $QtRoot
-        QCODEX_LINGUIST_ROOT = $LinguistRoot
-        QCODEX_FBX_SDK_ROOT = $FbxSdkRoot
-        QCODEX_OPTIX_ARCHIVE = $OptixArchive
-        QCODEX_CUDA_ARCHIVE = $CudaArchive
-    }
-    foreach ($dependency in $dependencyPaths.GetEnumerator()) {
-        if ($dependency.Value) {
-            $dependencyPath = (Resolve-Path -LiteralPath $dependency.Value).Path.Replace('\','/')
-            $configureArguments += "-D$($dependency.Key)=$dependencyPath"
-        }
-    }
     if ($Fresh) { $configureArguments += '--fresh' }
     & $cmake @configureArguments
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed with exit code $LASTEXITCODE." }

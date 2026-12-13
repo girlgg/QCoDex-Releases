@@ -14,7 +14,7 @@ GUI 和 Console 共用 EXE 同级 `config/memory.json`，现在只接受可选�
 
 `reserved` 是当前已登记成本，`used` 是显式观测值，`estimated` 是拥有对象或工作集估计；这些字段不能相加，也不是进程 RSS。`resource_bytes` 是随拥有型存储保持的成本，涵盖活动对象及可淘汰缓存；`workspace_bytes` 是其余独占准备和连接记录，二者之和为 `reserved`。最后一个拥有者销毁后结清成本；共享对象转交、缓存索引和文档引用不会重复登记同一所有者。
 
-`memory-status` 返回 `memory` 账本和独立 `cache` 索引统计，可在 `session` 的真实操作前后采样。`memory-status --reclaim` 显式回收当前空闲缓存和数据库允许释放的页，再报告结果。`process_peak_working_set` 是 Windows 报告的进程工作集峰值，独立于账本 `peak`。`cache.retained_bytes` 为各缓存根可达成本的估计，共享子对象可出现在不同根中，不能再加到账本上。回收后残余成本与进程 working set / private bytes 仍是不同口径；Qt、线程栈、驱动及部分第三方内部存储不由此完整分解。
+`memory-status` 返回 `memory` 账本和独立 `cache` 索引统计，可在 `session` 的真实操作前后采样。`memory-status --reclaim` 显式回收当前空闲缓存和数据库允许释放的页，再报告结果。`process_peak_working_set` 是 Windows 报告的进程工作集峰值，独立于账本 `peak`。`cache.retained_bytes` 为各缓存根可达成本的估计，共享子对象可出现在不同根中，不能再加到账本上。回收后残余成本与进程 working set / private bytes 仍是不同口径；桌面控件、线程栈、驱动及部分第三方内部存储不由此完整分解。
 
 ## 独立工作目标
 

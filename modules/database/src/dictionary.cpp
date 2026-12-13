@@ -421,6 +421,23 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                 return false;
             }
             result.manual = manual.number(0);
+            Query provenance;
+            if (!provenance.prepare(db,
+                    "SELECT blob FROM dictionary_inputs WHERE source_id=? ORDER BY path LIMIT 1",
+                    operation_failure) || !provenance.bind(1, id, operation_failure)) {
+                return false;
+            }
+            const auto input = provenance.step(operation_failure);
+            if (input == sqlite::Step::failed) {
+                return false;
+            }
+            constexpr std::string_view prefix = "github-release-cdb/1:";
+            if (input == sqlite::Step::row) {
+                const auto blob = provenance.text(0);
+                if (std::string_view(blob).starts_with(prefix)) {
+                    result.release_tag = blob.substr(prefix.size(), blob.find(':', prefix.size()) - prefix.size());
+                }
+            }
             operation_output = std::move(result);
             return true;
         }
@@ -456,7 +473,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
             result.ready = !source.text(2).empty();
             Query q;
             if (!q.prepare(db,
-                    "SELECT " + std::string(resolved_name_expression) +
+                    "SELECT " + effective_name_expression() + "," + std::string(effective_default_name_expression) +
                         ",COUNT(*),MAX(selected) FROM effective_dictionary WHERE source_id=? AND key_domain=? AND name_key=?",
                     operation_failure)) {
                 return false;
@@ -481,8 +498,8 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
                     return false;
                 }
                 const bool row = row_state == sqlite::Step::row;
-                if (row && q.number(1)) {
-                    result.names.push_back(names::Name{q.text(0), q.text(0), q.number(1), q.number(2) != 0});
+                if (row && q.number(2)) {
+                    result.names.push_back(names::Name{q.text(0), q.text(1), q.number(2), q.number(3) != 0});
                 } else {
                     result.names.emplace_back();
                 }
@@ -908,8 +925,25 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         auto &db = *prepared->connection;
         if (!db.execute(
                 "PRAGMA temp_store=FILE;CREATE TEMP TABLE incoming(key_domain TEXT NOT NULL,name_key INTEGER NOT NULL,name TEXT NOT NULL,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;CREATE TEMP TABLE dictionary_removed(key_domain TEXT,name_key INTEGER,name TEXT,selected INTEGER,PRIMARY KEY(key_domain,name_key,name)) WITHOUT ROWID;",
-                failure) ||
-            !prepared->staging.begin(db, false, failure) ||
+                failure)) {
+            return false;
+        }
+        auto &charge = *prepared->connection.get_deleter().charge;
+        const auto main_cache_bytes = charge.budget->policy().connection / 2;
+        constexpr std::uint64_t max_temp_cache_bytes = 512ull * 1024 * 1024;
+        memory::SystemHeadroom headroom;
+        auto temp_cache_bytes = main_cache_bytes;
+        if (memory::system_headroom(headroom)) {
+            const auto desired = std::min(max_temp_cache_bytes, std::min(headroom.commit, headroom.physical) / 8);
+            diagnostics::Failure growth_failure;
+            if (desired > temp_cache_bytes &&
+                charge.budget->grow(charge.pages, main_cache_bytes + desired, growth_failure)) {
+                temp_cache_bytes = desired;
+            }
+        }
+        // TEMP 后端创建后再设置页缓存。专用连接关闭时结清额度，缓存页仍按需申请。
+        const auto cache_sql = "PRAGMA temp.cache_size=-" + std::to_string(temp_cache_bytes / 1024);
+        if (!db.execute(cache_sql.c_str(), failure) || !prepared->staging.begin(db, false, failure) ||
             !prepared->insert.prepare(db, "INSERT OR IGNORE INTO temp.incoming VALUES(?,?,?)", failure)) {
             return false;
         }
@@ -917,6 +951,7 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         return true;
     }
     bool DictionaryImport::append(std::span<const DictionaryEntry> entries, diagnostics::Failure &failure) {
+        QCODEX_MEASURE_SCOPE(Database::StageDictionaryEntries);
         for (const auto &entry : entries) {
             auto &insert = impl->insert;
             if (!insert.bind(1, entry.domain, failure) || !insert.bind(2, entry.key, failure) ||
@@ -936,7 +971,8 @@ WHERE a.type_id=?1 AND a.key_domain=?2 AND a.name_key IS NOT NULL
         names::ImportReport &output,
         diagnostics::Failure &failure,
         std::stop_token stop,
-        const names::ProgressSink &progress) const {
+        const names::ProgressSink &progress,
+        bool allow_discarded_choices) const {
         auto &stage = *prepared.impl;
         auto &db = *stage.connection;
         if (stage.lease.state != state) {
@@ -1035,6 +1071,10 @@ SELECT (SELECT count(*) FROM temp.dictionary_added),
                 report.status.manual -= report.discarded_choices;
             }
         }
+        if (!allow_discarded_choices && report.discarded_choices) {
+            output = std::move(report);
+            return true;
+        }
         if (!db.execute(
                 "CREATE TEMP TABLE incoming_inputs(path TEXT PRIMARY KEY,blob TEXT NOT NULL,rules TEXT NOT NULL) WITHOUT ROWID;",
                 failure)) {
@@ -1067,15 +1107,24 @@ SELECT (SELECT count(*) FROM temp.dictionary_added),
         }
         if (report.content_changed) {
             QCODEX_MEASURE_SCOPE(Database::WriteDictionaryDelta);
+            // initial 只表示当前来源为空。持有主库写事务时再核验整张词条表。
+            std::int64_t has_entries = 1;
+            if (initial &&
+                !sqlite::read_scalar(db, "SELECT EXISTS(SELECT 1 FROM dictionary_entries)", has_entries, failure)) {
+                return false;
+            }
+            const bool build_text_index = !has_entries;
             if (!storage::begin_dictionary_search_delta(db, failure) ||
                 (!initial && !storage::record_dictionary_search_variants(db, expected.id, true, failure)) ||
+                (build_text_index && !db.execute("DROP INDEX IF EXISTS dictionary_text_lookup", failure)) ||
                 (report.removed_mappings && !execute(R"sql(
 DELETE FROM dictionary_entries WHERE (source_id,key_domain,name_key,name) IN
  (SELECT ?1,key_domain,name_key,name FROM temp.dictionary_removed)
 )sql")) ||
                 (report.added_mappings &&
                     !execute(
-                        "INSERT INTO dictionary_entries SELECT ?1,key_domain,name_key,name,0 FROM temp.dictionary_added"))) {
+                        "INSERT INTO dictionary_entries SELECT ?1,key_domain,name_key,name,0 FROM temp.dictionary_added")) ||
+                (build_text_index && !storage::create_dictionary_text_lookup(db, failure))) {
                 return false;
             }
             ++report.status.identity.generation;
@@ -1181,15 +1230,14 @@ INSERT INTO dictionary_inputs SELECT ?1,path,blob,rules FROM temp.incoming_input
         if (request.filter == "conflicts") {
             filter = " AND r.candidate_count>1";
         } else if (request.filter == "manual") {
-            filter =
-                " AND EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=r.source_id AND e.key_domain=r.key_domain AND e.name_key=r.name_key AND e.selected=1)";
+            filter = " AND r.manual=1";
         } else if (!request.filter.empty() && request.filter != "all") {
             operation_failure = diagnostics::Failure{"invalid_query", "Unknown dictionary filter"};
             return false;
         }
         storage::Query q;
         if (!q.prepare(db,
-                "SELECT r.name_key,r.name,r.candidate_count,EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=r.source_id AND e.key_domain=r.key_domain AND e.name_key=r.name_key AND e.selected=1) FROM resolved_dictionary r WHERE r.source_id=?1 AND r.key_domain=?2 AND (?3='' OR EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=r.source_id AND e.key_domain=r.key_domain AND e.name_key=r.name_key AND e.name LIKE ?4 ESCAPE '\\'))" +
+                "SELECT r.name_key,r.name,r.default_name,r.candidate_count,r.manual FROM resolved_dictionary r WHERE r.source_id=?1 AND r.key_domain=?2 AND (?3='' OR EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=r.source_id AND e.key_domain=r.key_domain AND e.name_key=r.name_key AND e.name LIKE ?4 ESCAPE '\\'))" +
                     filter + " ORDER BY r.name_key LIMIT ?5 OFFSET ?6",
                 operation_failure)) {
             return false;
@@ -1240,7 +1288,7 @@ INSERT INTO dictionary_inputs SELECT ?1,path,blob,rules FROM temp.incoming_input
                 result.next_cursor = cursor.token();
                 break;
             }
-            result.rows.push_back({q.number(0), {q.text(1), q.text(1), q.number(2), q.number(3) != 0}});
+            result.rows.push_back({q.number(0), {q.text(1), q.text(2), q.number(3), q.number(4) != 0}});
         }
         operation_output = std::move(result);
         return true;

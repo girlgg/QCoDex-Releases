@@ -266,6 +266,29 @@ namespace qcodex::materials {
             std::string(text), {{path, 1, static_cast<std::uint32_t>(std::count(text.begin(), text.end(), '\n') + 1)}}};
         return true;
     }
+    bool Compiler::program_source(
+        const ProgramKey &key, Source &operation_output, diagnostics::Failure &operation_failure) const {
+        const BundleScope *owner;
+        if (!impl->owner(key.algorithm, owner, operation_failure)) {
+            return false;
+        }
+        const auto found = owner->definitions.find({key.algorithm, key.program, {}});
+        if (found == owner->definitions.end()) {
+            operation_failure = {"material_config_invalid",
+                localization::message("message.compiler.unknown_material_program")};
+            return false;
+        }
+        const auto &definition = found->second;
+        Declaration effective;
+        if (!effective_program_manifest(*definition.manifest, key.variant, effective, operation_failure)) {
+            return false;
+        }
+        auto path = sibling(definition.manifest_path, effective.at("source").get_string());
+        const auto text = owner->read(path);
+        operation_output = Source{
+            std::string(text), {{std::move(path), 1, static_cast<std::uint32_t>(std::count(text.begin(), text.end(), '\n') + 1)}}};
+        return true;
+    }
     bool Compiler::select(std::string_view algorithm,
         std::string_view program,
         const Values &values,

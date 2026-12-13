@@ -7,6 +7,7 @@ namespace qcodex::asset {
 }
 
 namespace qcodex::asset_readers::ff25::native {
+    struct FeatureLayouts;
     /// @brief 已核验 VHM 高度页的原上传布局，包括行间和末尾的填充。
     struct WorldHeightPageLayout {
         std::uint16_t width = 0, height = 0;
@@ -14,7 +15,8 @@ namespace qcodex::asset_readers::ff25::native {
     };
 
     /// @brief 读取 VHM 原 R16_UNORM 资源声明，核验尺寸、步长与字节数。
-    bool read_world_height_page_layout(fastfile::ByteSpan metadata,
+    bool read_world_height_page_layout(const FeatureLayouts &layouts,
+        fastfile::ByteSpan metadata,
         std::uint32_t resource_flags,
         WorldHeightPageLayout &,
         diagnostics::Failure &);

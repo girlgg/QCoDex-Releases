@@ -2,6 +2,7 @@
 #include "weapons.hpp"
 #include "../name_exchange_rules.hpp"
 #include "../catalog/occurrence.hpp"
+#include "../native/model_record.hpp"
 #include <qcodex/io/path.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <format>
@@ -40,61 +41,75 @@ namespace qcodex::asset_readers::ff25::weapons {
 
     namespace {
         using Record = SnapshotIndex::Record;
-        struct WeaponFields {
-            std::size_t label, arrays, fixed, blueprints, blueprint_count;
-            bool inline_metadata;
-            std::ptrdiff_t model_shift = 0;
-        };
-        bool weapon_fields(
-            std::size_t header_bytes, WeaponFields &operation_output, diagnostics::Failure &operation_failure) {
-            if (header_bytes == 0x538) {
-                operation_output = WeaponFields{0x30, 0x60, 0x370, 0x3f8, 0x400, false};
-                return true;
+        /** @brief 借用蓝图实际来源中的根布局，供槽遍历和模型组装使用。 */
+        const native::FeatureRecord *blueprint_layout(
+            const ff::PackageGraph &graph, ff::zone::View header, diagnostics::Failure &failure) {
+            const auto *layouts = graph.model_layouts(header, failure);
+            if (!layouts) {
+                return nullptr;
             }
-            if (header_bytes == 0x1728 || header_bytes == 0x1690) {
-                operation_output = WeaponFields{0x28, 0x58, 0x368, 0x3f0, 0x3f8, true};
-                return true;
+            if (!layouts->feature_failure.code.empty()) {
+                failure = layouts->feature_failure;
+                return nullptr;
             }
-            if (header_bytes == 0x1710) {
-                operation_output = WeaponFields{0x28, 0x58, 0x368, 0x3f0, 0x3f8, true, 8};
-                return true;
+            const auto *record = layouts->features.root_for_extent(157, header.size);
+            if (!record) {
+                failure = {"unsupported_layout",
+                    localization::message("message.weapon-snapshot.weapon_blueprint_body_incomplete")};
             }
-            if (header_bytes == 0x1760) {
-                operation_output = WeaponFields{0x28, 0x58, 0x368, 0x3f0, 0x3f8, true, -8};
-                return true;
-            }
-            operation_failure = diagnostics::Failure{"unsupported_layout",
-                qcodex::localization::message("message.weapon-snapshot.weapon_field_layout_is_not_supported")};
-            return false;
+            return record;
         }
-        struct AttachmentFields {
-            std::size_t model, choice, conditional, mount, secondary_mount;
-        };
-        bool attachment_fields(
-            std::size_t header_bytes, AttachmentFields &operation_output, diagnostics::Failure &operation_failure) {
-            if (header_bytes == 0x9f0) {
-                operation_output = AttachmentFields{0x260, 0x270, 0x628, 0x6a0, 0x6a8};
-                return true;
+
+        /** @brief 以声明顺序访问蓝图中的普通部件和覆盖槽，各自按原位置编号。 */
+        template<class Visitor> bool visit_blueprint_slots(const native::FeatureRecord &layout, const Visitor &visit) {
+            for (const auto &field : layout.fields) {
+                if (field.name != "attachments" && field.name != "overrides") {
+                    continue;
+                }
+                const auto &target = *field.element->child("asset_00");
+                for (std::size_t index = 0; index < *field.fixed_count; ++index) {
+                    if (!visit(field.offset + index * field.stride + target.offset, target.kind, index)) {
+                        return false;
+                    }
+                }
             }
-            if (header_bytes == 0x6f0) {
-                operation_output = AttachmentFields{0x228, 0x238, 0x3e0, 0x480, 0x488};
-                return true;
+            return true;
+        }
+        /// @brief 按本次绑定记录的来源和实际根尺寸取得已核验的配装字段。
+        const native::WeaponProjection *weapon_layout(
+            const ff::PackageGraph &graph, ff::zone::View header, diagnostics::Failure &failure) {
+            const auto *profile = graph.model_layouts(header, failure);
+            if (!profile) {
+                return nullptr;
             }
-            if (header_bytes == 0x6f8) {
-                operation_output = AttachmentFields{0x228, 0x238, 0x3e0, 0x470, 0x478};
-                return true;
+            if (!profile->feature_failure.code.empty()) {
+                failure = profile->feature_failure;
+                return nullptr;
             }
-            if (header_bytes == 0x7f0) {
-                operation_output = AttachmentFields{0x330, 0x340, 0x4e8, 0x580, 0x588};
-                return true;
+            const auto found = profile->features.weapons.find(header.size);
+            if (found == profile->features.weapons.end()) {
+                failure = {"unsupported_layout",
+                    localization::message("message.weapon-snapshot.weapon_field_layout_is_not_supported")};
+                return nullptr;
             }
-            if (header_bytes == 0x9f8) {
-                operation_output = AttachmentFields{0x330, 0x340, 0x700, 0x798, 0x7a0};
-                return true;
+            return &found->second;
+        }
+        const native::FeatureRecord *attachment_layout(
+            const ff::PackageGraph &graph, ff::zone::View header, diagnostics::Failure &failure) {
+            const auto *profile = graph.model_layouts(header, failure);
+            if (!profile) {
+                return nullptr;
             }
-            operation_failure = diagnostics::Failure{"unsupported_layout",
-                qcodex::localization::message("message.weapon-snapshot.attachment_field_layout_is_not_supported")};
-            return false;
+            if (!profile->feature_failure.code.empty()) {
+                failure = profile->feature_failure;
+                return nullptr;
+            }
+            const auto *record = profile->features.root_for_extent(56, header.size);
+            if (!record) {
+                failure = {"unsupported_layout",
+                    localization::message("message.weapon-snapshot.attachment_field_layout_is_not_supported")};
+            }
+            return record;
         }
         ReferenceDiagnostic error(const diagnostics::Failure &failure) {
             return {failure.code, localization::render(failure.message, "en")};
@@ -233,7 +248,8 @@ namespace qcodex::asset_readers::ff25::weapons {
                             return false;
                         }
                         std::uint64_t read_4;
-                        if (!ff::zone::asset_identity(8, std::move(read_3), read_4, read_attempt_5_failure)) {
+                        const auto *layout = graph.model_layouts(*selected, read_attempt_5_failure);
+                        if (!layout || !ff::zone::asset_identity(8, read_3, layout, read_4, read_attempt_5_failure)) {
                             return false;
                         }
                         key = read_4 & mask;
@@ -329,9 +345,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         }
         bool entries(const ff::PackageGraph &graph,
             ff::zone::View parent,
-            std::size_t slot,
+            const native::WeaponReferenceArray &layout,
             std::size_t count,
-            std::uint32_t kind,
             std::span<const Record> records,
             std::vector<SlotReference> &operation_output,
             diagnostics::Failure &operation_failure,
@@ -341,13 +356,13 @@ namespace qcodex::asset_readers::ff25::weapons {
                 operation_output = std::move(rows);
                 return true;
             }
-            if (count > SIZE_MAX / 8) {
+            if (count > SIZE_MAX / layout.stride) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.weapon-snapshot.reference_array_length_overflow")};
                 return false;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> data;
-            if (!graph.resolve(parent, slot, data, operation_failure)) {
+            if (!graph.resolve(parent, layout.slot, data, operation_failure)) {
                 return false;
             }
             if (!data) {
@@ -357,7 +372,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-            if (!graph.subview(*data, 0, count * 8, read_1, operation_failure)) {
+            if (!graph.subview(*data, 0, count * layout.stride, read_1, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
@@ -370,15 +385,16 @@ namespace qcodex::asset_readers::ff25::weapons {
                     return false;
                 }
 
+                const auto slot = i * layout.stride + layout.entry;
                 std::optional<std::string> read_2;
-                if (!word(bytes, i * 8, read_2, operation_failure)) {
+                if (!word(bytes, slot, read_2, operation_failure)) {
                     return false;
                 }
                 SlotReference read_3;
                 if (!reference_row(graph,
                         *data,
-                        i * 8,
-                        kind,
+                        slot,
+                        layout.kind,
                         records,
                         SlotReference{.index = i, .raw = std::move(read_2)},
                         read_3,
@@ -437,16 +453,18 @@ namespace qcodex::asset_readers::ff25::weapons {
         }
         return true;
     }
-    bool name_key(ff::ByteSpan header, std::uint64_t &operation_output, diagnostics::Failure &operation_failure) {
-        WeaponFields fields;
-        if (!weapon_fields(header.size(), fields, operation_failure)) {
+    bool name_key(const ff::PackageGraph &graph,
+        ff::zone::View header,
+        std::uint64_t &operation_output,
+        std::size_t &internal_name_slot,
+        diagnostics::Failure &operation_failure) {
+        const auto *layout = weapon_layout(graph, header, operation_failure);
+        ff::ByteSpan bytes;
+        if (!layout || !graph.bytes(header, bytes, operation_failure) ||
+            !ff::u64(bytes, layout->label, operation_output, operation_failure)) {
             return false;
         }
-        std::uint64_t validation_value;
-        if (!ff::u64(header, fields.label, validation_value, operation_failure)) {
-            return false;
-        }
-        operation_output = validation_value;
+        internal_name_slot = layout->internal_name;
         return true;
     }
     void index_snapshot(const ff::PackageGraph &graph, SnapshotIndex &output) {
@@ -555,23 +573,23 @@ namespace qcodex::asset_readers::ff25::weapons {
                 return true;
             };
             const auto add_array = [&](ff::zone::View parent,
-                                       std::size_t slot,
+                                       const native::WeaponReferenceArray &layout,
                                        std::size_t count,
-                                       std::uint32_t kind,
                                        diagnostics::Failure &operation_failure) -> bool {
                 if (diagnostics::Failure read_attempt_3_failure; ![&]() -> bool {
                     if (!count) {
                         return true;
                     }
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> array;
-                    if (!graph.resolve(parent, slot, array, read_attempt_3_failure)) {
+                    if (!graph.resolve(parent, layout.slot, array, read_attempt_3_failure)) {
                         return false;
                     }
                     if (!array) {
                         return true;
                     }
                     qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                    if (!graph.subview(*array, 0, count * 8, read_1, read_attempt_3_failure)) {
+                    if (count > SIZE_MAX / layout.stride ||
+                        !graph.subview(*array, 0, count * layout.stride, read_1, read_attempt_3_failure)) {
                         return false;
                     }
                     if (qcodex::asset_readers::ff25::native::fastfile::ByteSpan validated_bytes;
@@ -584,7 +602,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                             return false;
                         }
 
-                        if (!add(*array, n * 8, kind, read_attempt_3_failure)) {
+                        if (!add(*array, n * layout.stride + layout.entry, layout.kind, read_attempt_3_failure)) {
                             return false;
                         }
                     }
@@ -611,37 +629,31 @@ namespace qcodex::asset_readers::ff25::weapons {
                     return false;
                 }
                 if (kind == 57) {
-                    WeaponFields fields;
-                    if (!weapon_fields(bytes.size(), fields, operation_failure)) {
+                    const auto *layout = weapon_layout(graph, header, operation_failure);
+                    if (!layout) {
                         return false;
                     }
-                    for (std::size_t slot = 0; slot < 17; ++slot) {
-                        const auto at = fields.arrays + slot * 16;
-                        std::uint32_t read_2;
-                        if (!ff::u32(bytes, at + 8, read_2, operation_failure)) {
-                            return false;
-                        }
-                        if (!add_array(header, at, read_2 & 0xffff, 56, operation_failure)) {
-                            return false;
-                        }
-
-                        if (!add(header, fields.fixed + slot * 8, 56, operation_failure)) {
+                    for (const auto &group : layout->attachment_groups) {
+                        std::uint32_t count;
+                        if (!ff::u32(bytes, group.alternatives.count, count, operation_failure) ||
+                            !add_array(
+                                header, group.alternatives, count & layout->attachment_count_mask, operation_failure) ||
+                            !add(header, group.fixed, group.alternatives.kind, operation_failure)) {
                             return false;
                         }
                     }
-                    std::uint32_t read_3;
-                    if (!ff::u32(bytes, fields.blueprint_count, read_3, operation_failure)) {
-                        return false;
-                    }
-                    if (!add_array(header, fields.blueprints, read_3, 157, operation_failure)) {
+                    std::uint32_t count;
+                    if (!ff::u32(bytes, layout->blueprints.count, count, operation_failure) ||
+                        !add_array(header, layout->blueprints, count, operation_failure)) {
                         return false;
                     }
 
-                } else if (kind == 157 && bytes.size() >= 0x1dc) {
-                    for (std::size_t at = 0x40; at <= 0x148; at += 8) {
-                        if (!add(header, at, at <= 0xc0 ? 56u : 158u, operation_failure)) {
-                            return false;
-                        }
+                } else if (kind == 157) {
+                    const auto *layout = blueprint_layout(graph, header, operation_failure);
+                    if (!layout || !visit_blueprint_slots(*layout, [&](auto slot, auto target, std::size_t) {
+                        return add(header, slot, target, operation_failure);
+                    })) {
+                        return false;
                     }
                 }
             }
@@ -704,117 +716,105 @@ namespace qcodex::asset_readers::ff25::weapons {
                 r.primary ? "current_occurrence" : "registered_dependency",
                 r.record->ordinal};
             if (kind == 157) {
+                const auto *layout = blueprint_layout(graph, r.header, operation_failure);
+                if (!layout) {
+                    return false;
+                }
                 BlueprintData blueprint;
-                if (bytes.size() != 0x200 && bytes.size() != 0x210 && bytes.size() != 0x218 && bytes.size() != 0x230) {
-                    operation_failure = diagnostics::Failure{"unsupported_layout",
-                        qcodex::localization::message("message.weapon-snapshot.weapon_blueprint_body_incomplete")};
-                    return false;
-                }
-                const bool extended = bytes.size() != 0x200;
-                const auto count_shift = bytes.size() == 0x230 ? 16u : bytes.size() == 0x218 ? 8u : 0u;
-                const auto first_extra = bytes.size() == 0x230 ? 0x1b0u : 0x1a8u;
-                std::optional<std::string> read_7;
-                if (!word(bytes, first_extra, read_7, operation_failure)) {
-                    return false;
-                }
-                std::uint32_t read_8;
-                if (!ff::u32(bytes, extended ? 0x1e0 + count_shift : 0x1d8, read_8, operation_failure)) {
-                    return false;
-                }
-                std::vector<ExtraAttachment> extra{{first_extra, std::move(read_7), read_8}};
-                if (extended) {
-                    std::optional<std::string> read_9;
-                    if (!word(bytes, first_extra + 8, read_9, operation_failure)) {
+                std::vector<ExtraAttachment> extra;
+                for (const auto name : {"extra_attachments", "second_extra_attachments"}) {
+                    const auto *field = layout->child(name);
+                    if (!field) {
+                        continue;
+                    }
+                    ExtraAttachment entry{.offset = field->offset};
+                    if (!word(bytes, field->offset, entry.raw, operation_failure) ||
+                        !ff::u32(bytes, field->count_offset, entry.count, operation_failure)) {
                         return false;
                     }
-                    std::uint32_t read_10;
-                    if (!ff::u32(bytes, 0x1e4 + count_shift, read_10, operation_failure)) {
-                        return false;
-                    }
-                    extra.push_back({first_extra + 8, std::move(read_9), read_10});
+                    extra.push_back(std::move(entry));
                 }
-                std::optional<std::string> read_11;
-                if (!word(bytes, 0x1a0, read_11, operation_failure)) {
+                std::optional<std::string> guard;
+                if (!word(bytes, layout->wire.at("extra_guard"), guard, operation_failure)) {
                     return false;
                 }
-                blueprint.extra_guard_fields = {std::move(read_11), std::move(extra)};
-                std::vector<SlotReference> slots;
-                for (std::size_t at = 0x40; at <= 0x148; at += 8) {
-                    const auto type = at <= 0xc0 ? 56u : 158u;
-                    std::optional<std::string> read_12;
-                    if (!word(bytes, at, read_12, operation_failure)) {
+                blueprint.extra_guard_fields = {std::move(guard), std::move(extra)};
+                if (!visit_blueprint_slots(*layout, [&](std::size_t offset, std::uint32_t target, std::size_t index) {
+                    std::optional<std::string> token;
+                    if (!word(bytes, offset, token, operation_failure)) {
                         return false;
                     }
-                    SlotReference read_13;
+                    SlotReference reference;
                     if (!reference_row(graph,
                             r.header,
-                            at,
-                            type,
+                            offset,
+                            target,
                             records,
-                            SlotReference{.slot = at <= 0xc0 ? (at - 0x40) / 8 : (at - 0xc8) / 8,
-                                .target_kind = type,
-                                .offset = std::format("0x{:x}", at),
-                                .raw = std::move(read_12)},
-                            read_13,
+                            SlotReference{.slot = index,
+                                .target_kind = target,
+                                .offset = std::format("0x{:x}", offset),
+                                .raw = std::move(token)},
+                            reference,
                             operation_failure)) {
                         return false;
                     }
-                    slots.push_back(std::move(read_13));
+                    blueprint.slots.push_back(std::move(reference));
+                    return true;
+                })) {
+                    return false;
                 }
-                blueprint.slots = std::move(slots);
-                ModelReference read_14;
                 if (!model(graph,
                         r.header,
-                        0x38,
+                        layout->wire.at("model"),
                         names,
                         anchor.ref,
                         catalog,
                         *source_index,
-                        read_14,
+                        blueprint.model_0x38,
                         operation_failure,
                         stop)) {
                     return false;
                 }
-                blueprint.model_0x38 = std::move(read_14);
                 item.blueprint = std::move(blueprint);
             }
             if (kind == 56) {
                 AttachmentData attachment;
-                AttachmentFields fields;
-                if (!attachment_fields(bytes.size(), fields, operation_failure)) {
+                const auto *layout = attachment_layout(graph, r.header, operation_failure);
+                if (!layout) {
                     return false;
                 }
+                const auto &fields = layout->wire;
                 std::optional<std::string> read_15;
-                if (!word(bytes, fields.choice, read_15, operation_failure)) {
+                if (!word(bytes, fields.at("model_choice"), read_15, operation_failure)) {
                     return false;
                 }
                 std::optional<std::string> read_16;
-                if (!word(bytes, fields.conditional, read_16, operation_failure)) {
+                if (!word(bytes, fields.at("default_override"), read_16, operation_failure)) {
                     return false;
                 }
                 std::optional<std::string> read_17;
-                if (!word(bytes, fields.mount, read_17, operation_failure)) {
+                if (!word(bytes, fields.at("mount_tag"), read_17, operation_failure)) {
                     return false;
                 }
                 std::optional<std::string> read_18;
-                if (!word(bytes, fields.secondary_mount, read_18, operation_failure)) {
+                if (!word(bytes, fields.at("secondary_mount_tag"), read_18, operation_failure)) {
                     return false;
                 }
                 attachment.branch_guard_fields = {
                     std::move(read_15), std::move(read_16), std::move(read_17), std::move(read_18), {}};
-                if (bytes.size() == 0x9f0) {
-                    attachment.branch_guard_fields.byte_0x8eb = bytes[0x8eb];
+                if (const auto flags = fields.fields.find("selection_flags"); flags != fields.fields.end()) {
+                    attachment.branch_guard_fields.byte_0x8eb = bytes[flags->second.offset];
                 }
-                // 0x6f0：装备枚举检查 +0x6a5，+0x3e0 非空时需要解析替换附件。
-                if (bytes.size() == 0x6f0 && zero(attachment.branch_guard_fields.default_override)) {
-                    attachment.branch_guard_fields.dual_wield = bytes[0x6a5] != 0;
+                const auto dual = fields.fields.find("dual_wield");
+                if (dual != fields.fields.end() && zero(attachment.branch_guard_fields.default_override)) {
+                    attachment.branch_guard_fields.dual_wield = bytes[dual->second.offset] != 0;
                 }
                 std::vector<ModelReference> refs;
-                for (std::size_t index = 0; index < 3; ++index) {
+                for (const auto name : native::attachment_model_fields) {
                     ModelReference ref;
                     if (!model(graph,
                             r.header,
-                            fields.model + index * 8,
+                            fields.at(name),
                             names,
                             anchor.ref,
                             catalog,
@@ -824,9 +824,9 @@ namespace qcodex::asset_readers::ff25::weapons {
                             stop)) {
                         return false;
                     }
-                    if (!index) {
+                    if (name == "world_model") {
                         ref.usage = "world";
-                    } else if (index == 1 && bytes.size() == 0x6f0) {
+                    } else if (name == "secondary_model" && dual != fields.fields.end()) {
                         ref.usage = "viewmodel";
                     }
                     refs.push_back(std::move(ref));
@@ -836,43 +836,60 @@ namespace qcodex::asset_readers::ff25::weapons {
             }
             if (kind == 57) {
                 WeaponData weapon;
-                WeaponFields fields;
-                if (!weapon_fields(bytes.size(), fields, operation_failure)) {
+                const auto *layout = weapon_layout(graph, r.header, operation_failure);
+                if (!layout) {
                     return false;
                 }
                 std::optional<std::string> read_19;
-                if (!word(bytes, fields.label, read_19, operation_failure)) {
+                if (!word(bytes, layout->label, read_19, operation_failure)) {
                     return false;
                 }
                 weapon.name_key = std::move(read_19);
-                if (bytes.size() == 0x1760) {
+                if (layout->hand_animations.front()) {
                     const ff::LoadedZone *zone;
                     if (!graph.origin(r.header, zone, operation_failure)) {
                         return false;
                     }
                     const auto &refs = zone->session->storage().asset_references;
                     for (std::size_t hand = 0; hand < weapon.hand_animation_keys.size(); ++hand) {
-                        // 此布局的左、右手包分别在 +0x860 / +0x868。
-                        const auto offset = 0x860 + 8 * hand;
+                        const auto &field = *layout->hand_animations[hand];
+                        const auto offset = field.offset;
                         std::uint64_t wire;
                         if (!ff::u64(bytes, offset, wire, operation_failure)) {
                             return false;
                         }
                         const auto at = refs.find({r.header.allocation, r.header.offset + offset});
                         // 只记录同一原始字段的声明；包发生项及其成员在播放时另行核验。
-                        if (at != refs.end() && at->second.kind == 87 && (wire & mask) != 0 &&
+                        if (at != refs.end() && at->second.kind == field.kind && (wire & mask) != 0 &&
                             (wire & mask) == (at->second.key & mask)) {
                             weapon.hand_animation_keys[hand] = std::format("{:016x}", wire & mask);
                         }
                     }
                 }
-                std::vector<ModelReference> refs;
-                if (fields.inline_metadata) {
-                    for (const auto original : {0x900, 0x908, 0x910, 0x940, 0x948, 0x950}) {
+                std::optional<ff::zone::View> model_record{r.header};
+                WeaponMetadata metadata;
+                if (const auto *field = layout->metadata) {
+                    if (!graph.resolve(r.header, field->offset, model_record, operation_failure)) {
+                        return false;
+                    }
+                    if (model_record) {
+                        const auto &record = field->element->wire;
+                        ff::zone::View header;
+                        ff::ByteSpan metadata_bytes;
+                        if (!graph.subview(*model_record, 0, record.size, header, operation_failure) ||
+                            !graph.bytes(header, metadata_bytes, operation_failure)) {
+                            return false;
+                        }
+                        metadata.native_class = metadata_bytes[record.at("model_type")];
+                        metadata.inventory_type = metadata_bytes[record.at("model_flags")];
+                    }
+                }
+                if (model_record) {
+                    for (std::size_t index = 0; index < layout->model_candidates.size(); ++index) {
                         ModelReference value;
                         if (!model(graph,
-                                r.header,
-                                static_cast<std::size_t>(original - fields.model_shift),
+                                *model_record,
+                                layout->model_candidates[index],
                                 names,
                                 anchor.ref,
                                 catalog,
@@ -882,73 +899,40 @@ namespace qcodex::asset_readers::ff25::weapons {
                                 stop)) {
                             return false;
                         }
-                        if (original == 0x900) {
+                        if (index == 0) {
                             value.usage = "base";
-                        } else if (original == 0x940 && bytes.size() == 0x1760) {
+                        } else if (index == layout->viewmodel_slot) {
                             value.usage = "viewmodel";
                         }
-                        refs.push_back(std::move(value));
+                        metadata.model_references.push_back(std::move(value));
                     }
-                    weapon.metadata = WeaponMetadata{{}, {}, std::move(refs)};
-                } else {
-                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_21;
-                    if (!graph.resolve(r.header, 0x18, read_21, operation_failure)) {
-                        return false;
-                    }
-                    if (const auto metadata = std::move(read_21)) {
-                        qcodex::asset_readers::ff25::native::fastfile::zone::View read_20;
-                        if (!graph.subview(*metadata, 0, 0x11e0, read_20, operation_failure)) {
-                            return false;
-                        }
-                        qcodex::asset_readers::ff25::native::fastfile::ByteSpan meta;
-                        if (!graph.bytes(std::move(read_20), meta, operation_failure)) {
-                            return false;
-                        }
-                        for (const auto at : {0x420, 0x428, 0x430, 0x460, 0x468, 0x470}) {
-                            ModelReference value;
-                            if (!model(graph,
-                                    *metadata,
-                                    at,
-                                    names,
-                                    anchor.ref,
-                                    catalog,
-                                    *source_index,
-                                    value,
-                                    operation_failure,
-                                    stop)) {
-                                return false;
-                            }
-                            if (at == 0x420) {
-                                value.usage = "base";
-                            }
-                            refs.push_back(std::move(value));
-                        }
-                        weapon.metadata = WeaponMetadata{meta[0x11cb], meta[0x11cd], std::move(refs)};
-                    }
+                    weapon.metadata = std::move(metadata);
                 }
                 std::vector<AttachmentArray> arrays;
                 std::vector<SlotReference> fixed;
-                for (std::size_t slot = 0; slot < 17; ++slot) {
-                    const auto at = fields.arrays + slot * 16;
+                for (std::size_t slot = 0; slot < layout->attachment_groups.size(); ++slot) {
+                    const auto &group = layout->attachment_groups[slot];
                     std::uint32_t read_22;
-                    if (!ff::u32(bytes, at + 8, read_22, operation_failure)) {
+                    if (!ff::u32(bytes, group.alternatives.count, read_22, operation_failure)) {
                         return false;
                     }
-                    const auto count = read_22 & 0xffff;
+                    const auto count = read_22 & layout->attachment_count_mask;
                     std::optional<std::string> reference;
-                    if (!word(bytes, at, reference, operation_failure)) {
+                    if (!word(bytes, group.alternatives.slot, reference, operation_failure)) {
                         return false;
                     }
-                    std::uint32_t read_23;
-                    if (!ff::u32(bytes, at + 8, read_23, operation_failure)) {
-                        return false;
-                    }
-                    AttachmentArray row{slot, reference, read_23, count, {}, {}};
+                    AttachmentArray row{slot, reference, read_22, count, {}, {}};
                     if (!zero(reference) && count) {
                         if (diagnostics::Failure read_attempt_2_failure; ![&]() -> bool {
                             std::vector<SlotReference> read_1;
-                            if (!entries(
-                                    graph, r.header, at, count, 56, records, read_1, read_attempt_2_failure, stop)) {
+                            if (!entries(graph,
+                                    r.header,
+                                    group.alternatives,
+                                    count,
+                                    records,
+                                    read_1,
+                                    read_attempt_2_failure,
+                                    stop)) {
                                 return false;
                             }
                             row.entries = std::move(read_1);
@@ -963,7 +947,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                         }
                     }
                     arrays.push_back(std::move(row));
-                    const auto offset = fields.fixed + slot * 8;
+                    const auto offset = group.fixed;
                     std::optional<std::string> read_24;
                     if (!word(bytes, offset, read_24, operation_failure)) {
                         return false;
@@ -972,7 +956,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                     if (!reference_row(graph,
                             r.header,
                             offset,
-                            56,
+                            group.alternatives.kind,
                             records,
                             SlotReference{
                                 .slot = slot, .offset = std::format("0x{:x}", offset), .raw = std::move(read_24)},
@@ -986,7 +970,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 weapon.default_attachments = std::move(fixed);
 
                 std::optional<std::string> matched_name;
-                if (!cstring(graph, r.header, 8, matched_name, operation_failure)) {
+                if (!cstring(graph, r.header, layout->internal_name, matched_name, operation_failure)) {
                     return false;
                 }
                 if (matched_name && (name_exchange::asset_hash(*matched_name) & mask) == (*r.record->name_key & mask)) {
@@ -994,11 +978,11 @@ namespace qcodex::asset_readers::ff25::weapons {
                 }
 
                 std::uint32_t count;
-                if (!ff::u32(bytes, fields.blueprint_count, count, operation_failure)) {
+                if (!ff::u32(bytes, layout->blueprints.count, count, operation_failure)) {
                     return false;
                 }
                 std::optional<std::string> read_26;
-                if (!word(bytes, fields.blueprints, read_26, operation_failure)) {
+                if (!word(bytes, layout->blueprints.slot, read_26, operation_failure)) {
                     return false;
                 }
                 ReferenceArray blueprints{std::move(read_26), count, {}, {}};
@@ -1006,9 +990,8 @@ namespace qcodex::asset_readers::ff25::weapons {
                     std::vector<SlotReference> read_1;
                     if (!entries(graph,
                             r.header,
-                            fields.blueprints,
+                            layout->blueprints,
                             count,
-                            157,
                             records,
                             read_1,
                             read_attempt_1_failure,

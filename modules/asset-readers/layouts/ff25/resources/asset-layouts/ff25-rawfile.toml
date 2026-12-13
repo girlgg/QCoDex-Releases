@@ -1,0 +1,15 @@
+# FF25 kind 63 loader 0x1E9A370. Packed length takes precedence when nonzero.
+schema_version = 1
+plain_suffix_bytes = 1
+
+[struct.RawFile]
+size = 32
+child_stream = 15
+read_order = ["buffer"]
+
+[struct.RawFile.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+export_path_key = { at = 8, width = 4, encoding = "u32 LE", hexadecimal = true }
+packed_length = { at = 12, width = 4, encoding = "i32 LE" }
+plain_length = { at = 16, width = 4, encoding = "i32 LE" }
+buffer = { at = 24, width = 8, encoding = "rawfile reference token", hexadecimal = true }

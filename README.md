@@ -13,22 +13,21 @@ Download the Windows x64 portable ZIP from [Releases](https://github.com/girlgg/
 - Select your own game installation. The Windows portable ZIP includes the Oodle 8 x64 runtime required by some asset sources.
 - Back up your existing `config/`, `data/` and projects before upgrading. The release page lists any version-specific upgrade steps.
 
-Starting with 0.5.5, the portable app can check for updates under **Help → Check for Updates**. When upgrading from 0.5.4 or earlier, extract the full ZIP into a new writable folder and migrate your backed-up data. See [portable deployment and updates](docs/dependency-deployment.md#部署).
+Starting with 0.5.5, the portable app can check for updates under **Window → Check for Updates**. When upgrading from 0.5.4 or earlier, extract the full ZIP into a new writable folder and migrate your backed-up data. See [portable deployment and updates](docs/dependency-deployment.md#部署).
 
 QCoDex supports image, model, material, animation and map previews, plus exports for supported models, images and audio. Features depend on the source format and the available assets. Some Frostbite / BF6 previews are partial. See [preview support](docs/preview-documents.md), [desktop controls](docs/ui-operations.md) and [CLI exports](docs/export-cli.md).
 
 ## Build from source
 
-Install MSVC x64 with the Windows SDK, PowerShell 7 and Python 3.11 or later. Prepare a Vulkan-enabled Qt 6.12.0 kit with the required notices and Qt Linguist tools. Install Autodesk FBX SDK 2020.3.7 for VS 2022 and obtain the fixed NVIDIA OptiX and CUDA archives. [Dependency setup](docs/dependency-deployment.md) lists the sources and exact versions.
+Install Visual Studio C++ tools with C++23 support (VS 2022 17.13 or later), the Windows SDK, CMake 3.28 or later, Ninja, PowerShell 7 and Python 3.11 or later. Fixed dependencies are unpacked from repository archives. See [dependency setup](docs/dependency-deployment.md).
 
-Run this from the repository root with your local paths.
+Run from the repository root:
 
 ```powershell
-pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
-    -OptixArchive <OptiX-tar.gz> -CudaArchive <CUDA-zip>
+pwsh -File scripts/build.ps1
 ```
 
-If Linguist is installed separately, pass `-LinguistRoot <tools-prefix>`. The Release build writes both executables to `out/build/windows-release/bin/`. Use `-Configuration Debug` for a Debug build.
+The Release build writes both executables to `out/build/windows-release/bin/`. Use `-Configuration Debug` for a Debug build.
 
 For a local source build to read Oodle-compressed assets, place a lawfully obtained Oodle 8 x64 `oo2core_8_win64.dll` next to the executables.
 

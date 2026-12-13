@@ -449,11 +449,18 @@ namespace qcodex::render {
         const DrawVisibility *&operation_output,
         diagnostics::Failure &operation_failure,
         std::span<const MeshViewState> states) {
-        if (this->view && *this->view == view && std::ranges::equal(this->states, states)) {
+        // 缺省与尾部的显式可见项等价。高亮只写着色状态，不改变可见范围。
+        const auto last_hidden = std::find_if(states.rbegin(), states.rend(), [](const MeshViewState &state) {
+            return !state.visible;
+        });
+        states = states.first(last_hidden.base() - states.begin());
+        if (this->view && *this->view == view &&
+            std::ranges::equal(visibility_mask, states, {}, {}, &MeshViewState::visible)) {
             operation_output = &draws;
             return true;
         }
         QCODEX_MEASURE_SCOPE(Render::UpdateVisibility);
+        this->view.reset();
         draws.ranges.resize(bindings.size());
         draws.active.resize(bindings.size());
         std::unordered_set<const InstanceSet *> seen;
@@ -497,8 +504,10 @@ namespace qcodex::render {
             }
             return sum;
         }());
+        visibility_mask.clear();
+        std::ranges::transform(states, std::back_inserter(visibility_mask), &MeshViewState::visible);
         this->view = view;
-        this->states.assign(states.begin(), states.end());
+        ++generation;
         operation_output = &draws;
         return true;
     }

@@ -25,7 +25,6 @@ namespace qcodex::asset_readers::ff24::native::rules {
         const MaterialTechnique *technique(std::uint32_t kind) const;
         explicit Input(const MaterialSnapshot &value) : fields(value) {}
         const MaterialSnapshot &fields;
-        Bytes header;
         std::vector<std::uint16_t> table28, table38;
         std::vector<Block> values;
     };

@@ -4,22 +4,27 @@
 #include "types.hpp"
 #include "animation_data.hpp"
 #include "../native/images.hpp"
+#include "../native/material_layout.hpp"
+#include "../native/shader_layouts.hpp"
 #include "../native/physics_asset.hpp"
 #include "../native/physics_library.hpp"
 #include "../native/scriptstrings.hpp"
 #include "../native/sndasset.hpp"
+#include "../native/sound_table_layouts.hpp"
 #include "../native/sun_shadow.hpp"
 #include "../native/serialization/rawfile.hpp"
+#include "../native/serialization/string_table.hpp"
 #include "../native/serialization/source_state.hpp"
+#include "../native/serialization/structured_layouts.hpp"
 #include <qcodex/asset_readers/iw_fastfile/physics_asset_data.hpp>
-#include <qcodex/asset_readers/iw_fastfile/mayhem_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/native_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/physics_debug_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/physics_pipeline_data.hpp>
 #include <qcodex/asset_readers/iw_fastfile/physics_shape_data.hpp>
-#include <qcodex/asset_readers/iw_fastfile/physics_sfx_data.hpp>
-#include <qcodex/asset_readers/iw_fastfile/physics_vfx_data.hpp>
+#include <qcodex/asset_readers/iw_fastfile/physics_event_data.hpp>
 #include "../native/model_record.hpp"
+#include "../native/text_layout.hpp"
+#include "../native/xanim_layout.hpp"
 #include <qcodex/asset_readers/iw_fastfile/surface_topology.hpp>
 #include <qcodex/asset_readers/model/encoding.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -29,49 +34,12 @@
 #include <climits>
 #include <cmath>
 #include <format>
+#include <set>
+#include <unordered_map>
 
 namespace qcodex::asset_readers::ff24::catalog_detail {
     namespace {
         using iw_fastfile::SourceWord;
-        /// @brief FF24 全局声音表的已核验行。字段编码来自本类型的原始表及对应消费者。
-        constexpr SourceWord volume_modifier_row[] = {
-            {"lookup_key", 0, 8, "u64 LE", true}, {"source_value", 8, 4, "f32 LE"}};
-        constexpr SourceWord entity_channel_row[] = {{"lookup_key", 0, 8, "u64 LE", true},
-            {"counter_bound", 8, 4, "u32 LE"},
-            {"selector_0c", 12, 1, "u8"},
-            {"selector_0d", 13, 1, "u8"},
-            {"gate_0e", 14, 1, "u8"},
-            {"gate_0f", 15, 1, "u8"}};
-        constexpr SourceWord context_type_row[] = {{"lookup_key", 0, 8, "u64 LE", true},
-            {"value_count", 8, 1, "u8"},
-            {"first_value_index", 9, 1, "u8"},
-            {"candidate_group_gate", 10, 1, "u8"},
-            {"candidate_group_priority", 11, 1, "u8"},
-            {"candidate_collapse_gate", 12, 1, "u8"}};
-        constexpr SourceWord context_value_row[] = {{"lookup_key", 0, 8, "u64 LE", true}, {"type_index", 8, 1, "u8"}};
-        constexpr SourceWord whizby_row[] = {{"lookup_key", 0, 8, "u64 LE", true},
-            {"first_threshold", 8, 4, "f32 LE"},
-            {"second_threshold", 12, 4, "f32 LE"},
-            {"third_threshold", 16, 4, "f32 LE"},
-            {"value_14", 20, 4, "f32 LE"},
-            {"value_18", 24, 4, "f32 LE"},
-            {"value_1c", 28, 4, "f32 LE"},
-            {"secondary_value_24", 36, 4, "f32 LE"},
-            {"secondary_value_28", 40, 4, "f32 LE"},
-            {"secondary_value_2c", 44, 4, "f32 LE"},
-            {"gate_threshold", 48, 4, "f32 LE"},
-            {"secondary_threshold_34", 52, 4, "f32 LE"},
-            {"secondary_threshold_38", 56, 4, "f32 LE"},
-            {"secondary_threshold_3c", 60, 4, "f32 LE"},
-            {"divisor", 64, 4, "f32 LE"},
-            {"threshold_44", 68, 4, "f32 LE"}};
-        constexpr SourceWord bulletcrack_row[] = {{"lookup_key", 0, 8, "u64 LE", true},
-            {"threshold", 8, 4, "f32 LE"},
-            {"subtracted_value", 12, 4, "f32 LE"},
-            {"value_10", 16, 4, "f32 LE"},
-            {"value_14", 20, 4, "f32 LE"},
-            {"value_18", 24, 4, "f32 LE"}};
-
         /// @brief 使用已物化的 FF24 正文核验字段、别名及 CString，不持有宿主指针。
         struct DataAccess {
             const native::serialization::Memory &memory;
@@ -165,9 +133,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             ReferenceCandidates *candidates;
             asset::SourceRecord &record;
 
+            EventAccess(DataAccess access, ReferenceCandidates *candidates, asset::SourceRecord &record)
+                : DataAccess(access), candidates(candidates), record(record) {
+                for (std::size_t index = 0; index < record.dependencies.size(); ++index) {
+                    dependency_indices.emplace(record.dependencies[index].asset_id, index);
+                }
+            }
+
             bool material_reference(
                 std::size_t row, native::ByteSpan wire, asset::DataValue &output, diagnostics::Failure &failure) const {
-                return typed_reference(row, wire, 200, 520, 8, "materialsfxtable token", output, failure);
+                return typed_reference(row,
+                    wire,
+                    200,
+                    memory.sound_table_layouts().material_sfx.size,
+                    8,
+                    "materialsfxtable token",
+                    output,
+                    failure);
             }
 
             bool effect_reference(
@@ -183,8 +165,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return typed_reference(row,
                     wire,
                     visual ? 2 : 1,
-                    16,
-                    0,
+                    memory.physics_event_layouts().root.size,
+                    memory.physics_event_layouts().root.at("registered_asset_key"),
                     visual ? "physicsvfxeventasset token" : "physicssfxeventasset token",
                     output,
                     failure);
@@ -199,7 +181,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return typed_reference(row,
                     wire,
                     surface_set ? 8 : 11,
-                    types[surface_set ? 8 : 11].size,
+                    memory.root_layout(surface_set ? 8 : 11).size,
                     0,
                     surface_set ? "xmodelsurfs token" : "material token",
                     output,
@@ -210,7 +192,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             /// @brief Mayhem 的三个模型槽使用 FF24 kind 9 的布局和稳定发生项。
             bool mayhem_model_reference(
                 std::size_t row, native::ByteSpan wire, asset::DataValue &output, diagnostics::Failure &failure) const {
-                return typed_reference(row, wire, 9, types[9].size, 0, "xmodel token", output, failure, true);
+                return typed_reference(row,
+                    wire,
+                    9,
+                    memory.root_layout(9).size,
+                    memory.root_layout(9).key_offset,
+                    "xmodel token",
+                    output,
+                    failure,
+                    true);
             }
 
             /// @brief 只解析原生直接引用，按实际种类核验稳定发生项。
@@ -220,34 +210,41 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 const char *encoding,
                 asset::DataValue &output,
                 diagnostics::Failure &failure) const {
-                return typed_reference(
-                    row, wire, kind, types[kind].size, types[kind].key_offset, encoding, output, failure);
+                const auto &type = memory.root_layout(kind);
+                return typed_reference(row, wire, kind, type.size, type.key_offset, encoding, output, failure);
             }
 
-            /// @brief 读取 kind 10 复用的 32 B 通知和 8 B 脚本属性序列。
+            /// @brief 使用 XAnim 的通知和脚本属性布局投影 Mayhem 的实际参数绑定。
             bool mayhem_notification(const iw_fastfile::NativeData<EventAccess, std::size_t> &reader,
                 native::ByteSpan wire,
                 asset::DataValue &output,
                 diagnostics::Failure &failure,
                 std::stop_token stop) const {
                 using namespace iw_fastfile;
-                constexpr SourceWord layout[] = {{"script_string_index", 0, 4, "u32 LE"},
-                    {"parameter_count", 16, 4, "u32 LE"},
-                    {"parameters", 24, 8, "8 B parameter[] token", true}};
-                auto fields = reader.fields(wire, layout);
-                const auto count = static_cast<std::size_t>(data_word(wire.subspan(16, 4)));
-                if (!reader.array(native_slot(fields, 24),
+                const auto &layouts = memory.animation_layout();
+                const auto &notify = layouts.notify;
+                const auto &parameter = layouts.parameter;
+                const auto count_at = notify.count_at("parameters");
+                const auto slot = notify.at("parameters");
+                auto fields = reader.fields(wire, notify.words);
+                const auto count = static_cast<std::size_t>(data_word(wire.subspan(count_at, 4)));
+                if (!reader.array(native_slot(fields, slot),
                         count,
-                        8,
+                        parameter.size,
                         stop,
                         failure,
-                        [](const auto &row, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &) {
-                    constexpr SourceWord attribute[] = {
-                        {"tag", 0, 4, "u32 LE"}, {"script_string_index", 4, 4, "u32 LE"}};
-                    const auto visible = data_word(raw.first(4)) == 1 ? 2u : 1u;
+                        [&](const auto &row, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &) {
+                    const auto tag = std::ranges::find(parameter.words, "tag", &SourceWord::name);
+                    const auto word = std::ranges::find(parameter.words, "value", &SourceWord::name);
+                    SourceWord attribute[] = {*tag, *word};
+                    attribute[1].name = "script_string_index";
+                    const auto visible =
+                        data_word(raw.subspan(tag->offset, tag->width)) == layouts.script_parameter_tag ? 2u : 1u;
                     value.value = row.fields(raw, std::span{attribute}.first(visible));
                     return true;
-                })) {
+                },
+                        asset::DataReadRule{
+                            .count_offset = count_at, .count_width = 4, .alignment = layouts.parameter_alignment})) {
                     return false;
                 }
                 output.value = std::move(fields);
@@ -284,7 +281,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         value.diagnostic = asset::DataDiagnostic{binding_failure.code, binding_failure.message};
                         record.record.diagnostics.push_back({binding_failure.code, binding_failure.message});
                     } else if (target) {
-                        auto key = types[kind].fixed_key.value_or(0);
+                        auto key = memory.root_layout(kind).fixed_key.value_or(0);
                         if (key_offset) {
                             native::ByteSpan key_bytes;
                             if (!memory.bytes(*target + *key_offset, 8, key_bytes, failure)) {
@@ -300,7 +297,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             if (matches.size() == 1 || (model_slot && (key >> 63) && !matches.empty())) {
                                 const auto &ref = matches.front()->ref;
                                 value.value = std::make_shared<const asset::AssetRef>(ref);
-                                if (std::ranges::find(record.dependencies, ref) == record.dependencies.end()) {
+                                const auto known = dependency_indices.equal_range(ref.asset_id);
+                                if (std::none_of(known.first, known.second, [&](const auto &entry) {
+                                    return record.dependencies[entry.second] == ref;
+                                })) {
+                                    dependency_indices.emplace(ref.asset_id, record.dependencies.size());
                                     record.dependencies.push_back(ref);
                                 }
                             }
@@ -315,104 +316,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 output = iw_fastfile::with_encoding(std::move(value), 0, encoding, wire);
                 return true;
             }
+
+        private:
+            /// @brief 原始页保留遇到依赖的顺序，对同一资产 ID 仍核对完整引用身份。
+            mutable std::unordered_multimap<std::string, std::size_t> dependency_indices;
         };
 
         constexpr SourceWord key_layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true}};
-        // kind 10 的 80/56 B 范围来自 structured_gameplay_animation。比较阈值由 48DE3E3 核验。
-        constexpr SourceWord mayhem_root[] = {key_layout[0],
-            {"model_08", 8, 8, "xmodel token", true},
-            {"model_10", 16, 8, "xmodel token", true},
-            {"model_count", 24, 4, "u32 LE"},
-            {"models", 32, 8, "xmodel[] token", true},
-            {"animation_count", 40, 4, "u32 LE"},
-            {"animations", 48, 8, "56 B record[] token", true},
-            {"mapping_count", 56, 4, "u32 LE"},
-            {"mapping", 64, 8, "8 B record[] token", true},
-            {"model_10_threshold", 72, 4, "f32 LE"}};
-        constexpr SourceWord mayhem_animation[] = {{"data", 0, 8, "descriptor token", true},
-            {"count_08", 8, 4, "u32 LE"},
-            {"count_0c", 12, 4, "u32 LE"},
-            {"ratio_divisor", 16, 4, "f32 LE"},
-            {"input_multiplier", 20, 4, "f32 LE"},
-            {"notification_count", 24, 4, "u32 LE"},
-            {"request_gate", 28, 4, "u32 LE"},
-            {"math_gate", 32, 1, "u8"},
-            {"data_selector", 33, 1, "u8"},
-            {"first_stream_selector", 34, 1, "u8"},
-            {"record_factor", 35, 1, "u8"},
-            {"second_sample_gate", 37, 1, "u8"},
-            {"notifications", 40, 8, "notification[] presence", true},
-            {"channels", 48, 8, "descriptor token", true}};
-        constexpr SourceWord mayhem_mapping[] = {{"model_index", 0, 4, "u32 LE"}, {"animation_index", 4, 4, "u32 LE"}};
-        constexpr SourceWord named_layout[] = {key_layout[0], {"name", 8, 8, "CString token", true}};
-        constexpr SourceWord material_layout[] = {key_layout[0],
-            {"technique_selector", 16, 4, "u32 LE", true},
-            {"binding_count", 24, 1, "u8"},
-            {"constant_index_count", 25, 1, "u8"},
-            {"image_count", 27, 1, "u8"},
-            {"value_count", 28, 1, "u8"},
-            {"technique", 32, 8, "asset token", true},
-            {"image_bindings", 40, 8, "2 B binding[] token", true},
-            {"images", 48, 8, "image[] token", true},
-            {"constant_indices", 56, 8, "u16[] token", true},
-            {"values", 64, 8, "16 B record[] token", true},
-            // 572A5F2 的 type 11 分支按原 32 位描述符索引读取。
-            {"descriptor_index", 108, 4, "u32 LE"}};
-        constexpr SourceWord image_layout[] = {key_layout[0],
-            {"flags", 20, 4, "u32 LE", true},
-            {"width", 32, 2, "u16 LE"},
-            {"height", 34, 2, "u16 LE"},
-            {"depth", 36, 2, "u16 LE"},
-            {"array_layers", 38, 2, "u16 LE"},
-            {"internal_format", 42, 1, "u8"},
-            {"mip_count", 44, 1, "u8"}};
-        constexpr SourceWord compute_shader_layout[] = {named_layout[0],
-            named_layout[1],
-            {"variant_10", 16, 8, "80 B record token", true},
-            {"variant_18", 24, 8, "80 B record token", true},
-            {"variant_count", 32, 4, "u32 LE"},
-            {"variants", 40, 8, "80 B record slot[] token", true}};
-        constexpr SourceWord library_shader_layout[] = {named_layout[0],
-            named_layout[1],
-            {"payload", 24, 8, "bytes token", true},
-            {"payload_bytes", 32, 4, "u32 LE"},
-            {"record_count", 64, 4, "u32 LE"},
-            {"records", 72, 8, "72 B record slot[] token", true}};
-        constexpr SourceWord physics_layout[] = {key_layout[0],
-            {"material", 8, 1, "u8"},
-            {"body_quality", 9, 1, "u8"},
-            {"motion_properties", 10, 1, "u8"},
-            {"reflection_type", 11, 1, "u8"},
-            {"payload_bytes", 12, 4, "u32 LE"},
-            {"payload", 16, 8, "TAG0 token", true}};
-        constexpr SourceWord string_table_layout[] = {key_layout[0],
-            {"column_count", 8, 4, "u32 LE"},
-            {"row_count", 12, 4, "u32 LE"},
-            {"columns", 24, 8, "column[] token", true}};
-        constexpr SourceWord physics_asset_layout[] = {key_layout[0],
-            {"payload", 8, 8, "TAG0 token", true},
-            {"payload_bytes", 16, 4, "u32 LE"},
-            // 0297AA37 按 u32 比较类别值；使用偏移描述名，保留未恢复的原符号边界。
-            {"category_18", 24, 4, "u32 LE"},
-            {"count_1c", 28, 4, "i32 LE"},
-            {"array_28", 40, 8, "array token", true},
-            {"array_30", 48, 8, "array token", true},
-            {"sfx_a_count", 56, 1, "i8"},
-            {"vfx_a_count", 57, 1, "i8"},
-            {"sfx_b_count", 58, 1, "i8"},
-            {"vfx_b_count", 59, 1, "i8"},
-            {"sfx_a", 64, 8, "physicssfxeventasset[] token", true},
-            {"vfx_a", 72, 8, "physicsvfxeventasset[] token", true},
-            {"sfx_b", 80, 8, "physicssfxeventasset[] token", true},
-            {"vfx_b", 88, 8, "physicsvfxeventasset[] token", true},
-            {"record_count", 96, 4, "i32 LE"},
-            {"records", 104, 8, "32 B record[] token", true},
-            // 396c88d / 6511e35 / 5395058 等实际实例路径对这些槽递增、递减。
-            // 名称描述存储用途和偏移，不宣称已恢复游戏原符号或具体使用方类别。
-            {"runtime_counter_70", 112, 4, "u32 LE", true},
-            {"runtime_counter_74", 116, 4, "u32 LE", true},
-            {"runtime_counter_78", 120, 4, "u32 LE", true}};
-
         /** @brief 展开 FF24 物理资产的原生槽，目标按自己的计数和步长组织。 */
         bool physics_asset_fields(const EventAccess &access,
             std::size_t header,
@@ -422,15 +332,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using namespace iw_fastfile;
-            fields = physics_fields(original, physics_asset_layout);
+            const auto &layouts = access.memory.physics_asset_layouts();
+            fields = physics_fields(original, layouts.root.words);
             locate_fields(fields, access.position(header));
-            auto &payload = physics_slot(fields, 8);
-            const auto size = static_cast<std::size_t>(data_word(original.subspan(16, 4)));
-            asset::DataReadRule payload_rule{.count_offset = 16,
+            const auto &payload_layout = layouts.array("payload");
+            auto &payload = physics_slot(fields, payload_layout.slot);
+            const auto size = static_cast<std::size_t>(data_word(original.subspan(*payload_layout.count_at, 4)));
+            asset::DataReadRule payload_rule{.count_offset = *payload_layout.count_at,
                 .count_width = 4,
                 .count = size,
                 .stride = 1,
-                .alignment = 16,
+                .alignment = payload_layout.alignment,
                 .condition = "Nonzero presence slot",
                 .offset_base = "Local FastFile payload; TAG0 offsets are relative to their source block"};
             if (!data_word(payload.encoding->bytes)) {
@@ -438,7 +350,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 payload.state = asset::DataFieldState::empty_reference;
             } else if (size) {
                 std::optional<std::size_t> target;
-                if (!access.resolve(header, 8, size, target, failure)) {
+                if (!access.resolve(header, payload_layout.slot, size, target, failure)) {
                     return false;
                 }
                 if (target) {
@@ -450,7 +362,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (!access.original(*target, bytes, failure)) {
                         return false;
                     }
-                    auto value = native::physics_asset::payload_fields(bytes, stop);
+                    auto value = native::physics_asset::payload_fields(layouts.legacy_payload, bytes, stop);
                     if (reflection) {
                         diagnostics::Failure issue;
                         asset::DataValue declared;
@@ -469,12 +381,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
             }
             payload.read_rule = std::make_shared<const asset::DataReadRule>(std::move(payload_rule));
-            for (const std::size_t offset : {40, 48}) {
+            for (const auto name : physics_asset_ff24_arrays) {
+                const auto &array = layouts.array(name);
+                const bool category = name == "array_28";
                 const auto element =
-                    [offset](std::size_t, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &) {
-                    if (offset == 40) {
-                        // 0297AA3E…0297AA4A 读取原 4 B 类别元素，与 8/9 比较。
-                        value.value = data_word(raw);
+                    [&](std::size_t, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &) {
+                    if (category) {
+                        // 0297AA3E…0297AA4A 读取类别元素并与 8/9 比较。
+                        value.value = data_word(raw.subspan(array.row->at("category"), 4));
                     } else {
                         value.value = asset::DataRawRange{raw.size()};
                         value.state = asset::DataFieldState::unknown_bytes;
@@ -483,50 +397,53 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 };
                 if (!physics_array(access,
                         header,
-                        physics_slot(fields, offset),
-                        physics_i32(original, 28),
-                        4,
-                        offset == 40 ? "u32 LE category" : "bytes[4]",
+                        physics_slot(fields, array.slot),
+                        physics_i32(original, *array.count_at),
+                        array.row->size,
+                        category ? "u32 LE category" : "raw record bytes",
                         element,
                         failure,
                         stop,
-                        {.count_offset = 28, .count_width = 4, .alignment = 4})) {
+                        {.count_offset = *array.count_at, .count_width = 4, .alignment = array.alignment})) {
                     return false;
                 }
             }
-            for (std::size_t index = 0; index < 4; ++index) {
-                const bool visual = index % 2 != 0;
+            for (const auto name : physics_asset_event_slots) {
+                const auto &array = layouts.array(name);
+                const auto at = array.row->at("asset");
+                const bool visual = name.starts_with("vfx_");
                 const auto event =
                     [&](std::size_t slot, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &issue) {
-                    return access.physics_event_reference(slot, raw, visual, value, issue);
+                    return access.physics_event_reference(slot + at, raw.subspan(at, 8), visual, value, issue);
                 };
                 if (!physics_array(access,
                         header,
-                        physics_slot(fields, 64 + index * 8),
-                        std::bit_cast<std::int8_t>(original[56 + index]),
-                        8,
+                        physics_slot(fields, array.slot),
+                        std::bit_cast<std::int8_t>(original[*array.count_at]),
+                        array.row->size,
                         visual ? "physicsvfxeventasset token" : "physicssfxeventasset token",
                         event,
                         failure,
                         stop,
-                        {.count_offset = 56 + index, .count_width = 1, .alignment = 8})) {
+                        {.count_offset = *array.count_at, .count_width = 1, .alignment = array.alignment})) {
                     return false;
                 }
             }
             const auto record =
                 [&](std::size_t row, native::ByteSpan raw, asset::DataValue &value, diagnostics::Failure &issue) {
-                return physics_effect_record(access, row, raw, value, issue, stop);
+                return physics_effect_record(access, row, raw, layouts, value, issue, stop);
             };
+            const auto &records = layouts.array("records");
             return physics_array(access,
                 header,
-                physics_slot(fields, 104),
-                physics_i32(original, 96),
-                32,
-                "32 B record",
+                physics_slot(fields, records.slot),
+                physics_i32(original, *records.count_at),
+                records.row->size,
+                "Effect record",
                 record,
                 failure,
                 stop,
-                {.count_offset = 96, .count_width = 4, .alignment = 8});
+                {.count_offset = *records.count_at, .count_width = 4, .alignment = records.alignment});
         }
 
         /// @brief 从已绑定的 FF24 材质原根读取槽、表和数组，不请求 shader 或渲染准备。
@@ -537,77 +454,56 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using namespace iw_fastfile;
+            const auto &layout = access.memory.material_layout();
+            const auto &root = layout.root;
             const NativeData bound{access, header};
-            const auto decal = data_word(wire.subspan(16, 4)) == 0x00800000;
-            auto &technique = native_slot(fields, 32);
+            const auto selector = root.at("technique_selector");
+            const auto technique_field = root.at("technique");
+            const auto decal = data_word(wire.subspan(selector, 4)) == layout.decal_selector;
+            const auto source = wire.subspan(technique_field, 8);
+            const auto encoding = decal ? "decalvolumematerial token" : "techset token";
             asset::DataValue source_reference;
-            if (!access.native_asset_reference(header + 32,
-                    wire.subspan(32, 8),
-                    decal ? 131 : 20,
-                    decal ? "decalvolumematerial token" : "techset token",
-                    source_reference,
-                    failure)) {
+            if (!access.native_asset_reference(
+                    header + technique_field, source, decal ? 131 : 20, encoding, source_reference, failure)) {
                 return false;
             }
-            technique = located(with_encoding(std::move(source_reference),
-                                    32,
-                                    decal ? "decalvolumematerial token" : "techset token",
-                                    wire.subspan(32, 8)),
-                access.position(header + 32));
+            auto &technique = native_slot(fields, technique_field);
+            technique = located(with_encoding(std::move(source_reference), technique_field, encoding, source),
+                access.position(header + technique_field));
             technique.read_rule = std::make_shared<const asset::DataReadRule>(asset::DataReadRule{
-                .condition = "u32 at +0x10 equals 0x00800000", .branch = decal ? "decalvolumematerial" : "techset"});
-            const auto bindings =
-                [](const auto &row, native::ByteSpan bytes, asset::DataValue &value, diagnostics::Failure &) {
-                constexpr SourceWord layout[] = {{"binding_key", 0, 1, "u8"}, {"image_slot_index", 1, 1, "u8"}};
-                value.value = row.fields(bytes, layout);
-                return true;
+                .condition = std::format("u32 at +{:#x} equals {:#010x}", selector, layout.decal_selector),
+                .branch = decal ? "decalvolumematerial" : "techset"});
+
+            const auto array = [&](native::MaterialChild child, const iw_fastfile::RecordLayout &row, auto project) {
+                const auto index = static_cast<std::size_t>(child);
+                const auto name = native::material_children[index];
+                const auto count = root.count_at(name);
+                return bound.array(native_slot(fields, root.at(name)),
+                    wire[count],
+                    row.size,
+                    stop,
+                    failure,
+                    project,
+                    asset::DataReadRule{
+                        .count_offset = count, .count_width = 1, .alignment = layout.alignments[index - 1]});
+            };
+            const auto project = [](const iw_fastfile::RecordLayout &record) {
+                return [&record](
+                           const auto &row, native::ByteSpan bytes, asset::DataValue &value, diagnostics::Failure &) {
+                    value.value = row.fields(bytes, record.words);
+                    return true;
+                };
             };
             const auto images =
                 [&](const auto &row, native::ByteSpan bytes, asset::DataValue &value, diagnostics::Failure &issue) {
-                return access.native_asset_reference(row.base, bytes, 21, "image token", value, issue);
+                const auto field = layout.image.at("asset");
+                return access.native_asset_reference(
+                    row.base + field, bytes.subspan(field, 8), 21, "image token", value, issue);
             };
-            const auto index =
-                [](const auto &, native::ByteSpan bytes, asset::DataValue &value, diagnostics::Failure &) {
-                value = with_encoding({data_word(bytes)}, 0, "u16 LE", bytes);
-                return true;
-            };
-            const auto values =
-                [](const auto &, native::ByteSpan bytes, asset::DataValue &value, diagnostics::Failure &) {
-                value.value = asset::DataRawRange{bytes.size()};
-                value.state = asset::DataFieldState::unknown_bytes;
-                return true;
-            };
-            if (!bound.array(native_slot(fields, 40),
-                    wire[24],
-                    2,
-                    stop,
-                    failure,
-                    bindings,
-                    asset::DataReadRule{.count_offset = 24, .count_width = 1, .alignment = 1}) ||
-                !bound.array(native_slot(fields, 48),
-                    wire[27],
-                    8,
-                    stop,
-                    failure,
-                    images,
-                    asset::DataReadRule{.count_offset = 27, .count_width = 1, .alignment = 8}) ||
-                !bound.array(native_slot(fields, 56),
-                    wire[25],
-                    2,
-                    stop,
-                    failure,
-                    index,
-                    asset::DataReadRule{.count_offset = 25, .count_width = 1, .alignment = 1}) ||
-                !bound.array(native_slot(fields, 64),
-                    wire[28],
-                    16,
-                    stop,
-                    failure,
-                    values,
-                    asset::DataReadRule{.count_offset = 28, .count_width = 1, .alignment = 4})) {
-                return false;
-            }
-            return true;
+            return array(native::MaterialChild::image_bindings, layout.image_binding, project(layout.image_binding)) &&
+                array(native::MaterialChild::images, layout.image, images) &&
+                array(native::MaterialChild::constant_indices, layout.constant_index, project(layout.constant_index)) &&
+                array(native::MaterialChild::values, layout.value, project(layout.value));
         }
 
         /** @brief 原生 shader 的字段视图直接消费已绑定的字节来源。
@@ -625,14 +521,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             using Reader = NativeData<DataAccess, std::size_t>;
             using Value = asset::DataValue;
             const Reader header_reader{access, header};
-            const auto name =
-                [&](const Reader &reader, asset::DataValue::Object &members, diagnostics::Failure &issue) {
+            const auto &layouts = access.memory.shader_layouts();
+            const auto &root = library ? layouts.library : layouts.compute;
+            const auto &record = library ? layouts.library_record : layouts.compute_record;
+            const auto children = library ? std::span<const std::string_view>(native::library_shader_children)
+                                          : std::span<const std::string_view>(native::compute_shader_children);
+            const std::string_view table = library ? "records" : "variants";
+            const auto name = [&](const Reader &reader,
+                                  const RecordLayout &layout,
+                                  asset::DataValue::Object &members,
+                                  diagnostics::Failure &issue) {
+                const auto offset = layout.at("name");
                 std::string text;
                 bool present;
-                if (!access.string(reader.base, 8, text, present, issue)) {
+                if (!access.string(reader.base, offset, text, present, issue)) {
                     return false;
                 }
-                auto &slot = native_slot(members, 8);
+                auto &slot = native_slot(members, offset);
                 if (present) {
                     slot.summary = asset::DataSymbol{data_word(slot.encoding->bytes), {}};
                     slot.value = std::move(text);
@@ -643,16 +548,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             };
             const auto payload = [&](const Reader &reader,
+                                     const RecordLayout &layout,
                                      asset::DataValue::Object &members,
                                      native::ByteSpan bytes,
                                      diagnostics::Failure &issue) {
-                const auto size = static_cast<std::size_t>(data_word(bytes.subspan(32, 4)));
-                auto &slot = native_slot(members, 24);
-                asset::DataReadRule rule{.count_offset = 32,
+                const auto count_offset = layout.count_at("payload");
+                const auto size = static_cast<std::size_t>(data_word(bytes.subspan(count_offset, 4)));
+                auto &slot = native_slot(members, layout.at("payload"));
+                asset::DataReadRule rule{.count_offset = count_offset,
                     .count_width = 4,
                     .count = size,
                     .stride = 1,
-                    .alignment = 4,
+                    .alignment = layouts.payload_alignment,
                     .offset_base = "Local FastFile reference"};
                 std::optional<std::size_t> target;
                 if (!reader.target(slot, size, target, issue)) {
@@ -693,74 +600,67 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             };
             const auto project =
                 [&](const Reader &reader, native::ByteSpan bytes, Value &value, diagnostics::Failure &issue) {
-                constexpr SourceWord layout[] = {
-                    named_layout[1], {"payload", 24, 8, "bytes token", true}, {"payload_bytes", 32, 4, "u32 LE"}};
-                auto members = reader.fields(bytes, layout);
-                if (!name(reader, members, issue) || !payload(reader, members, bytes, issue)) {
-                    return false;
+                auto members = reader.fields(bytes, record.words);
+                for (const auto step : record.read_order) {
+                    const bool ok = native::shader_record_children[step] == "name"
+                        ? name(reader, record, members, issue)
+                        : payload(reader, record, members, bytes, issue);
+                    if (!ok) {
+                        return false;
+                    }
                 }
                 value.value = std::move(members);
                 return true;
             };
-            if (!name(header_reader, fields, failure)) {
-                return false;
-            }
-            if (library) {
-                if (!payload(header_reader, fields, wire, failure)) {
-                    return false;
-                }
-            } else {
-                for (const auto offset : {16u, 24u}) {
-                    if (!header_reader.array(native_slot(fields, offset),
-                            1,
-                            80,
-                            stop,
-                            failure,
-                            project,
-                            asset::DataReadRule{.alignment = 8})) {
-                        return false;
-                    }
-                }
-            }
             const auto indirect =
                 [&](const Reader &reader, native::ByteSpan bytes, Value &value, diagnostics::Failure &issue) {
-                value = with_encoding({asset::DataSymbol{data_word(bytes), {}}}, 0, "record token", bytes);
-                return reader.array(
-                    value, 1, library ? 72 : 80, stop, issue, project, asset::DataReadRule{.alignment = 8});
+                const auto &layout = layouts.record_slot;
+                const auto &field = layout.fields.at("record");
+                const auto token = bytes.subspan(field.offset, field.width);
+                value = with_encoding({asset::DataSymbol{data_word(token), {}}}, field.offset, field.encoding, token);
+                return reader.array(value,
+                    1,
+                    record.size,
+                    stop,
+                    issue,
+                    project,
+                    asset::DataReadRule{.alignment = layouts.record_alignment});
             };
-            const auto count_offset = library ? 64u : 32u;
-            return header_reader.array(native_slot(fields, library ? 72 : 40),
-                static_cast<std::size_t>(data_word(wire.subspan(count_offset, 4))),
-                8,
-                stop,
-                failure,
-                indirect,
-                asset::DataReadRule{.count_offset = count_offset, .count_width = 4, .alignment = 8});
-        }
-
-        std::span<const SourceWord> record_layout(std::uint32_t kind) {
-            switch (kind) {
-            case 0:
-                return physics_layout;
-            case 3:
-                return physics_asset_layout;
-            case 9:
-                return native::model_record::model_layout;
-            case 11:
-                return material_layout;
-            case 12:
-                return compute_shader_layout;
-            case 14:
-                return library_shader_layout;
-            case 21:
-                return image_layout;
-            case 71:
-                return string_table_layout;
-            case 193:
-                return native::sndasset::fields;
-            default:
-                return key_layout;
+            for (const auto step : root.read_order) {
+                const auto field = children[step];
+                const bool read = [&] {
+                    if (field == "name") {
+                        return name(header_reader, root, fields, failure);
+                    }
+                    if (field == "payload") {
+                        return payload(header_reader, root, fields, wire, failure);
+                    }
+                    auto &slot = native_slot(fields, root.at(field));
+                    if (field == table) {
+                        const auto count_offset = root.count_at(field);
+                        return header_reader.array(slot,
+                            static_cast<std::size_t>(data_word(wire.subspan(count_offset, 4))),
+                            layouts.record_slot.size,
+                            stop,
+                            failure,
+                            indirect,
+                            asset::DataReadRule{.count_offset = count_offset,
+                                .count_width = 4,
+                                .alignment = layouts.pointer_table_alignment});
+                    }
+                    return header_reader.array(slot,
+                        1,
+                        record.size,
+                        stop,
+                        failure,
+                        project,
+                        asset::DataReadRule{.alignment = layouts.record_alignment});
+                }();
+                if (!read) {
+                    return false;
+                }
             }
+            return true;
         }
 
         /** @brief 投影 FF24 字符串表字典和经原生 getter 核对的行索引。 */
@@ -772,13 +672,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop) {
             using Span = std::span<const std::uint8_t>;
             using asset::DataValue;
+            using native::serialization::string_table::Encoding;
+            const auto &layout = reader.memory.string_table_layout();
+            const auto &column_layout = layout.column;
             Span root;
-            if (!reader.bytes(header, 0, 40, root, failure)) {
+            if (!reader.bytes(header, 0, layout.root.size, root, failure)) {
                 return false;
             }
-            const auto columns = data_word(root.subspan(8, 4));
-            const auto rows = data_word(root.subspan(12, 4));
-            // Qt 的表格索引为 int；乘积受该格式自身的列头和 u16 行索引限制。
+            const auto columns = data_word(root.subspan(layout.root.count_at("columns"), 4));
+            const auto rows = data_word(root.subspan(layout.root.at("row_count"), 4));
+            // 保留原始表格的维度与 u16 行索引边界。
             if (columns > INT_MAX || rows > UINT16_MAX) {
                 failure = {"invalid_content", "String table dimensions exceed the native index range"};
                 return false;
@@ -786,7 +689,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             auto result = std::make_shared<asset::DataTable>();
             result->rows = static_cast<std::size_t>(rows);
             std::optional<std::size_t> column_storage;
-            if (!reader.resolve(header, 24, columns * 40, column_storage, failure)) {
+            if (!reader.resolve(
+                    header, layout.root.at("columns"), columns * column_layout.size, column_storage, failure)) {
                 return false;
             }
             if (columns && !column_storage) {
@@ -798,17 +702,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto head = reader.at(*column_storage, column * 40, 40);
+                const auto head = reader.at(*column_storage, column * column_layout.size, column_layout.size);
                 Span fields;
-                if (!reader.bytes(head, 0, 40, fields, failure)) {
+                if (!reader.bytes(head, 0, column_layout.size, fields, failure)) {
                     return false;
                 }
-                const auto tag = fields[0];
-                const auto count = data_word(fields.subspan(2, 2));
-                const auto index_count = data_word(fields.subspan(4, 2));
-                const bool strings = tag == 1 || tag == 9 || tag == 10;
-                const std::size_t width = tag == 4 ? 1 : tag == 3 || tag == 8 ? 4 : 8;
-                const bool supported = strings || (tag >= 2 && tag <= 8);
+                const auto tag = fields[column_layout.at("tag")];
+                const auto count = data_word(fields.subspan(column_layout.count_at("values"), 2));
+                const auto index_count = data_word(fields.subspan(column_layout.count_at(layout.display_indices), 2));
+                const auto &value_layout = layout.values[tag];
+                const auto width = value_layout.stride;
+                const bool supported = value_layout.encoding != Encoding::unknown;
                 asset::DataColumn data{std::format("[{}]", column), {}, {}};
                 std::optional<std::size_t> indices, values;
                 if (rows > index_count) {
@@ -816,8 +720,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 if (supported &&
-                    (!reader.resolve(head, 16, rows * 2, indices, failure) ||
-                        !reader.resolve(head, 32, count * width, values, failure))) {
+                    (!reader.resolve(head,
+                         column_layout.at(layout.display_indices),
+                         rows * layout.index_stride,
+                         indices,
+                         failure) ||
+                        !reader.resolve(head, column_layout.at("values"), count * width, values, failure))) {
                     return false;
                 }
                 if (!supported) {
@@ -831,12 +739,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (rows) {
                     Span row_indices;
-                    if (!reader.bytes(*indices, 0, rows * 2, row_indices, failure)) {
+                    if (!reader.bytes(*indices, 0, rows * layout.index_stride, row_indices, failure)) {
                         return false;
                     }
                     data.indices.reserve(static_cast<std::size_t>(rows));
                     for (std::size_t index = 0; index < rows; ++index) {
-                        const auto value = data_word(row_indices.subspan(index * 2, 2));
+                        const auto value = data_word(row_indices.subspan(index * layout.index_stride, 2));
                         if (value >= count) {
                             failure = {"invalid_content", "String table dictionary index is out of range"};
                             return false;
@@ -851,7 +759,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     const auto offset = index * width;
-                    if (strings) {
+                    if (value_layout.encoding == Encoding::cstring) {
                         std::string value;
                         bool present;
                         if (!reader.string(*values, offset, value, present, failure)) {
@@ -865,15 +773,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     const auto word = data_word(bytes);
-                    switch (tag) {
-                    case 2:
+                    switch (value_layout.encoding) {
+                    case Encoding::i64:
                         data.values.push_back(DataValue{std::bit_cast<std::int64_t>(word)});
                         break;
-                    case 3:
+                    case Encoding::f32:
                         data.values.push_back(
                             DataValue{double(std::bit_cast<float>(static_cast<std::uint32_t>(word)))});
                         break;
-                    case 4:
+                    case Encoding::boolean:
                         data.values.push_back(word <= 1 ? DataValue{word != 0} : DataValue{word});
                         break;
                     default:
@@ -895,34 +803,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return {asset::DataSymbol{number, {}}};
         }
 
-        /// @brief 投影 FF24 kind 4 的固定头，使用已核对的粒子积分器消费布局。
-        DataValue::Object physics_pipeline_fields(native::ByteSpan root) {
-            using iw_fastfile::pipeline_float;
-            using iw_fastfile::with_encoding;
-            const auto flag = [root](const char *name, std::size_t offset) {
-                const auto bytes = root.subspan(offset, 1);
-                return asset::DataField{name, with_encoding({std::uint64_t(bytes.front())}, offset, "u8", bytes)};
-            };
-            const auto key = root.first(8);
-            const auto capacity = root.subspan(0x08, 4);
-            // FF24 RVA 0x0586B283 比较粒子容量，随后按有符号条件跳转。
-            const auto count = std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(data_word(capacity)));
-            // FF24 的粒子体接触路径在 RVA 0x05EA47A3 和 0x05EA477C 消费摩擦与恢复系数。
-            DataValue::Object fields{{"registered_asset_key", with_encoding(symbol(data_word(key)), 0, "u64 LE", key)},
-                {"particle_capacity", with_encoding({std::int64_t(count)}, 0x08, "i32 LE", capacity)},
-                pipeline_float(root, "friction", 0x0c),
-                pipeline_float(root, "restitution", 0x10),
-                flag("particle_particle_collider_enabled", 0x14),
-                flag("use_custom_body_contact_report_threshold", 0x15),
-                iw_fastfile::source_alignment_padding(0x16, root.subspan(0x16, 2)),
-                pipeline_float(root, "body_contact_report_threshold", 0x18),
-                flag("suppress_rotational_state", 0x1c),
-                iw_fastfile::source_alignment_padding(0x1d, root.subspan(0x1d, 3))};
-            // FF24 RVA 0x039AC660 按 +0x20 选择原生积分器。
-            iw_fastfile::append_pipeline_integrator(fields, root, 0x20);
-            return fields;
-        }
-
         /// @brief FF24 从 TAG0 的 TYPE/ITEM 定位已有形状及其原比例。
         bool physics_shape_record(const EventAccess &access,
             std::size_t header,
@@ -931,45 +811,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             using namespace iw_fastfile;
-            constexpr SourceWord layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
-                {"payload_bytes", 8, 4, "u32 LE"},
-                // 32 位长度结束后，按 8 B 对齐载荷引用。
-                {"", 12, 4, "bytes", false, true},
-                {"tag0_payload", 16, 8, "TAG0 token", true},
-                {"shape_tuple_cache", 24, 8, "runtime slot", true},
-                {"sound_alias_key", 32, 8, "u64 LE", true},
-                {"materialsfxtable", 40, 8, "materialsfxtable token", true}};
-            auto fields = source_words(original.first(48), layout);
+            const auto &layouts = access.memory.physics_fx_layouts();
+            const auto &layout = layouts.shape;
+            const auto &wire = layouts.payload;
+            auto fields = source_words(original, layout.words);
+            const auto sound = layout.at("materialsfxtable");
+            const auto sound_raw = original.subspan(sound, 8);
             asset::DataValue material;
-            if (!access.material_reference(header + 40, original.subspan(40, 8), material, failure)) {
+            if (!access.material_reference(header + sound, sound_raw, material, failure)) {
                 return false;
             }
-            fields.back().data =
-                with_encoding(std::move(material), 40, "materialsfxtable token", original.subspan(40, 8));
-            // 0x586bfff 读取 contact.impulse，0x586c2d2 将插值结果交给音频音高参数。
-            constexpr std::array floats{
-                "event_impulse_min", "event_impulse_max", "pitch_multiplier_min", "pitch_multiplier_max"};
-            for (std::size_t i = 0; i < floats.size(); ++i) {
-                const auto at = 48 + 4 * i;
-                fields.push_back(source_float(floats[i], original.subspan(at, 4), at));
-            }
-            for (const auto &[name, at] :
-                {std::pair{"event_min_interval_ms", 64u}, {"event_trigger_count_limit", 68u}}) {
-                const auto raw = original.subspan(at, 4);
-                fields.push_back({name,
-                    with_encoding({std::int64_t(std::bit_cast<std::int32_t>(std::uint32_t(data_word(raw))))},
-                        at,
-                        "i32 LE",
-                        raw)});
-            }
-            constexpr std::array direction{"drag_axis_x", "drag_axis_y", "drag_axis_z", "drag_axis_weight"};
-            for (std::size_t i = 0; i < direction.size(); ++i) {
-                const auto at = 72 + 4 * i;
-                fields.push_back(source_float(direction[i], original.subspan(at, 4), at));
-            }
-            const auto size = data_word(original.subspan(8, 4));
+            const auto field = std::ranges::find(fields, "materialsfxtable", &asset::DataField::name);
+            field->data = with_encoding(std::move(material), sound, "materialsfxtable token", sound_raw);
+            const auto size = data_word(original.subspan(layout.count_at("tag0_payload"), 4));
             std::optional<std::size_t> target;
-            if (!access.resolve(header, 16, size, target, failure)) {
+            if (!access.resolve(header, layout.at("tag0_payload"), size, target, failure)) {
                 return false;
             }
             if (target) {
@@ -983,12 +839,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return invalid_shape(failure, "FF24 physics shape payload has no hkTuple root");
                 }
                 const auto base = doc.items[1].offset;
-                if (base > doc.data.size() || doc.data.size() - base < 32) {
+                if (base > doc.data.size() || doc.data.size() - base < wire.shapes.size) {
                     return invalid_shape(failure, "FF24 physics shape tuple array descriptors are truncated");
                 }
+                const auto array_at = [&](std::string_view name) {
+                    return base + wire.shapes.at(name);
+                };
+                const auto displacement_at = wire.relative64.at("displacement");
                 std::uint32_t shape_array = 0, scale_array = 0;
-                if (!native::tag0::referenced_item(doc, base, shape_array, failure) ||
-                    !native::tag0::referenced_item(doc, base + 16, scale_array, failure)) {
+                if (!native::tag0::referenced_item(doc, array_at("shapes") + displacement_at, shape_array, failure) ||
+                    !native::tag0::referenced_item(doc, array_at("scales") + displacement_at, scale_array, failure)) {
                     return false;
                 }
                 if (!shape_array || !scale_array) {
@@ -996,22 +856,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 const auto &items = doc.items[shape_array];
                 const auto &scales = doc.items[scale_array];
-                if (items.count != scales.count || native::tag0::type_extent(doc, items.type) != 8 ||
-                    native::tag0::type_extent(doc, scales.type) != 4 || doc.types[scales.type].name != "float") {
+                if (items.count != scales.count ||
+                    native::tag0::type_extent(doc, items.type) != wire.relative_slot.size ||
+                    native::tag0::type_extent(doc, scales.type) != wire.scale.size ||
+                    doc.types[scales.type].name != "float") {
                     return invalid_shape(failure, "FF24 physics shape ITEM array extents disagree");
                 }
                 // hkArray 控制字保留盘面值，读取元素仍使用 TAG0 ITEM 的数量和偏移。
                 asset::DataValue::Object array_fields;
-                for (const auto &[name, at] : {std::pair{"shapes", base + 0x08}, std::pair{"scales", base + 0x18}}) {
-                    const auto size_bytes = doc.data.subspan(at, 4);
+                for (const auto name : {"shapes", "scales"}) {
+                    const auto at = array_at(name);
+                    const auto size_at = at + wire.relative64.at("count");
+                    const auto capacity_at = at + wire.relative64.at("capacityAndFlags");
+                    const auto size_bytes = doc.data.subspan(size_at, 4);
                     const auto size_word = static_cast<std::uint32_t>(data_word(size_bytes));
-                    const auto capacity_bytes = doc.data.subspan(at + 4, 4);
+                    const auto capacity_bytes = doc.data.subspan(capacity_at, 4);
                     array_fields.push_back({std::format("{}.m_size", name),
-                        with_encoding(
-                            {std::int64_t(std::bit_cast<std::int32_t>(size_word))}, at, "i32 LE · DATA", size_bytes)});
+                        with_encoding({std::int64_t(std::bit_cast<std::int32_t>(size_word))},
+                            size_at,
+                            "i32 LE · DATA",
+                            size_bytes)});
                     array_fields.push_back({std::format("{}.m_capacityAndFlags", name),
                         with_encoding({asset::DataSymbol{data_word(capacity_bytes), {}}},
-                            at + 4,
+                            capacity_at,
                             "u32 LE · DATA",
                             capacity_bytes)});
                 }
@@ -1024,7 +891,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     std::uint32_t id = 0;
-                    if (!native::tag0::referenced_item(doc, items.offset + i * 8, id, failure)) {
+                    if (!native::tag0::referenced_item(doc,
+                            items.offset + i * wire.relative_slot.size + wire.relative_slot.at("displacement"),
+                            id,
+                            failure)) {
                         return false;
                     }
                     if (!id || doc.items[id].count != 1) {
@@ -1032,29 +902,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     const auto &item = doc.items[id];
                     const auto &name = doc.types[item.type].name;
-                    const std::uint32_t kind = name == "hknpConvexShape" ? 0
-                        : name == "hknpCylinderShape"                    ? 3
-                        : name == "hknpBoxShape"                         ? 5
-                                                                         : 255;
+                    const auto variant = std::ranges::find(wire.variants, name, &PhysicsShapeVariant::tag0_name);
                     const auto extent = native::tag0::type_extent(doc, item.type);
-                    if (!extent || *extent < 120 || doc.data[item.offset + 24] != kind) {
+                    if (variant == wire.variants.end() || !extent || *extent < wire.object.size ||
+                        item.offset > doc.data.size() || *extent > doc.data.size() - item.offset ||
+                        doc.data[item.offset + wire.object.at("type")] != variant->code) {
                         return invalid_shape(
                             failure, "FF24 physics shape dynamic type does not match its declared object");
                     }
-                    const ShapeObject view{.flag_layout = ShapeFlagLayout::ff24,
-                        .kind = kind,
+                    const ShapeObject view{.variant = *variant,
                         .index = i,
                         .offset = item.offset,
                         .extent = *extent,
-                        .hull = 0x40,
-                        .radius = 0x20,
-                        .properties = 0x30,
-                        .user_data = 0x28,
-                        .penetration = 0x70,
-                        .expansion = 0,
-                        .mutation_signals = 0,
-                        .scale_offset = scales.offset + i * 4};
-                    if (!append_physics_shape(doc.data, view, preview, shapes, access.record.data_partial, failure)) {
+                        .scale_offset = scales.offset + i * wire.scale.size};
+                    if (!append_physics_shape(
+                            doc.data, view, wire, preview, shapes, access.record.data_partial, failure)) {
                         return false;
                     }
                 }
@@ -1422,13 +1284,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             using namespace iw_fastfile;
             using asset::DataFieldState;
             const NativeData reader{access, header};
-            auto &slot = native_slot(fields, 16);
-            asset::DataReadRule rule{.count_offset = 12,
+            const auto &layout = access.memory.physics_library_layout();
+            const auto count_at = layout.root.count_at("payload");
+            auto &slot = native_slot(fields, layout.root.at("payload"));
+            asset::DataReadRule rule{.count_offset = count_at,
                 .count_width = 4,
-                .count = static_cast<std::size_t>(data_word(original.subspan(12, 4))),
+                .count = static_cast<std::size_t>(data_word(original.subspan(count_at, 4))),
                 .stride = 1,
-                .alignment = 16,
-                .condition = "TAG0 selectors: first nonzero at +0x09, +0x08, +0x0a, +0x0b",
+                .alignment = layout.payload_alignment,
+                .condition = "First nonzero TAG0 selector in layout priority",
                 .offset_base = "Local FastFile reference; TAG0 ITEM offsets are relative to DATA"};
             std::optional<std::size_t> target;
             if (!reader.target(slot, rule.count, target, failure)) {
@@ -1446,7 +1310,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 physics::Library library;
                 DataValue payload;
                 diagnostics::Failure issue;
-                if (physics::read_source(original, raw, library, issue, stop)) {
+                if (physics::read_source(layout, original, raw, library, issue, stop)) {
                     constexpr std::array branches{"BodyQuality", "Material", "MotionProperties", "Reflection Type"};
                     rule.branch = branches[static_cast<std::size_t>(library.branch)];
                     if (!physics_data(library, payload, partial, failure, stop)) {
@@ -1482,50 +1346,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            // native/xanim.cpp 和 serialization/structured_animation.cpp 共用的原生偏移。
-            constexpr SourceWord layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
-                {"bone_identifiers", 0x08, 8, "u32 identifier[] token", true},
-                {"frame_indices", 0x10, 8, "presence token", true},
-                {"notifications", 0x18, 8, "notification[32 B] token", true},
-                {"delta_tracks", 0x20, 8, "presence token", true},
-                {"primary_channels", 0x28, 8, "presence token", true},
-                {"channel_mappings", 0x30, 8, "u16[] token", true},
-                {"index_count", 0x40, 4, "u32 LE"},
-                {"framerate", 0x44, 4, "f32 LE"},
-                {"seconds_reciprocal", 0x48, 4, "f32 LE"},
-                {"byte_pool_count", 0x4c, 4, "u32 LE"},
-                {"short_pool_count", 0x50, 2, "u16 LE"},
-                {"int_pool_count", 0x52, 2, "u16 LE"},
-                {"numframes", 0x56, 2, "u16 LE"},
-                {"channel_count", 0x58, 2, "u16 LE"},
-                {"mapping_count", 0x5a, 2, "u16 LE"},
-                {"channel_count_class_0", 0x5e, 2, "u16 LE"},
-                {"channel_count_class_1", 0x60, 2, "u16 LE"},
-                {"channel_count_class_2", 0x62, 2, "u16 LE"},
-                {"channel_count_class_3", 0x64, 2, "u16 LE"},
-                {"channel_count_class_4", 0x66, 2, "u16 LE"},
-                {"channel_count_class_5", 0x68, 2, "u16 LE"},
-                {"channel_count_class_6", 0x6a, 2, "u16 LE"},
-                {"channel_count_class_7", 0x6c, 2, "u16 LE"},
-                {"channel_count_class_8", 0x6e, 2, "u16 LE"},
-                {"bone_identifier_count", 0x70, 2, "u16 LE"},
-                {"notification_count", 0x72, 1, "u8"},
-                {"secondary_identifier_count", 0x76, 2, "u16 LE"},
-                {"secondary_identifiers", 0x78, 8, "presence token", true},
-                {"secondary_values", 0x80, 8, "presence token", true},
-                {"byte_pool_start", 0x88, 4, "u32 LE"},
-                {"short_pool_start", 0x8c, 4, "u32 LE"},
-                {"int_pool_start", 0x90, 4, "u32 LE"},
-                {"short_offsets", 0x98, 8, "u32[] token", true},
-                {"byte_offsets", 0xa0, 8, "u32[] token", true},
-                {"stream_count", 0xac, 1, "u8"},
-                {"channel_bitmap", 0xb0, 8, "u32[] token", true},
-                {"bitmap_word_count", 0xb8, 4, "u32 LE"},
-                {"bitmap_bit_count", 0xbc, 4, "u32 LE"},
-                {"stream_flags", 0xc0, 1, "u8", true},
-                {"stream_records", 0xc8, 8, "stream[16 B] token", true}};
-            auto fields = iw_fastfile::source_words(root, layout);
-            const bool external = (root[0xc0] & 1) != 0;
+            const auto &layouts = reader.memory.animation_layout();
+            const auto &layout = layouts.root;
+            const auto &notify = layouts.notify;
+            const auto &stream = layouts.stream;
+            const auto &parameter_layout = layouts.parameter;
+            auto fields = iw_fastfile::source_words(root, layout.words);
+            const bool external = (root[layout.at("stream_flags")] & layouts.external_mask) != 0;
             const auto table =
                 [&](std::size_t slot, std::size_t count, std::size_t stride, std::span<const SourceWord> row_layout) {
                 auto &value = std::ranges::find_if(fields, [slot](const auto &field) {
@@ -1560,50 +1387,51 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     const auto row = bytes.subspan(index * stride, stride);
                     auto row_fields = iw_fastfile::source_words(row, row_layout);
-                    if (slot == 0x18) {
-                        const auto script_index = data_word(row.first(4));
+                    if (slot == layout.at("notifications")) {
+                        const auto script_index = data_word(row.subspan(notify.at("script_string_index"), 4));
                         if (script_index < reader.memory.scriptstrings.size() &&
                             reader.memory.scriptstrings[static_cast<std::size_t>(script_index)]) {
-                            row_fields[0].data.value = asset::DataSymbol{
-                                script_index, *reader.memory.scriptstrings[static_cast<std::size_t>(script_index)]};
+                            std::ranges::find(row_fields, "script_string_index", &asset::DataField::name)->data.value =
+                                asset::DataSymbol{
+                                    script_index, *reader.memory.scriptstrings[static_cast<std::size_t>(script_index)]};
                         }
-                        auto &parameters = std::ranges::find_if(row_fields, [](const auto &field) {
-                            return field.data.encoding->offset == 24;
-                        })->data;
-                        const auto count = static_cast<std::size_t>(data_word(row.subspan(16, 4)));
+                        auto &parameters = std::ranges::find(row_fields, "parameters", &asset::DataField::name)->data;
+                        const auto parameter_count =
+                            static_cast<std::size_t>(data_word(row.subspan(notify.count_at("parameters"), 4)));
                         if (!iw_fastfile::source_array(reader,
                                 *rows + index * stride,
-                                24,
-                                count,
-                                8,
+                                notify.at("parameters"),
+                                parameter_count,
+                                parameter_layout.size,
                                 parameters,
                                 failure,
                                 stop,
                                 [&](std::size_t, auto raw, DataValue &value, diagnostics::Failure &) {
-                            constexpr SourceWord layout[] = {
-                                {"tag", 0, 4, "u32 LE", true}, {"value", 4, 4, "u32 LE", true}};
-                            auto fields = iw_fastfile::source_words(raw, layout);
-                            const auto name = data_word(raw.subspan(4, 4));
-                            if (data_word(raw.first(4)) == 1 && name < reader.memory.scriptstrings.size() &&
-                                reader.memory.scriptstrings[name]) {
-                                fields[1].data.value = asset::DataSymbol{name, *reader.memory.scriptstrings[name]};
+                            auto words = iw_fastfile::source_words(raw, parameter_layout.words);
+                            const auto name = data_word(raw.subspan(parameter_layout.at("value"), 4));
+                            if (data_word(raw.subspan(parameter_layout.at("tag"), 4)) == layouts.script_parameter_tag &&
+                                name < reader.memory.scriptstrings.size() && reader.memory.scriptstrings[name]) {
+                                std::ranges::find(words, "value", &asset::DataField::name)->data.value =
+                                    asset::DataSymbol{name, *reader.memory.scriptstrings[name]};
                             }
-                            value.value = std::move(fields);
+                            value.value = std::move(words);
                             return true;
                         })) {
                             return false;
                         }
                     }
-                    if (slot == 0xc8 && !external) {
-                        const auto wire = row.first(8);
-                        auto &resident = row_fields[0].data;
+                    if (slot == layout.at("stream_records") && !external) {
+                        const auto resident_slot = stream.at("resident_bytes");
+                        const auto wire = row.subspan(resident_slot, 8);
+                        auto &resident = std::ranges::find(row_fields, "resident_bytes", &asset::DataField::name)->data;
                         if (!data_word(wire)) {
                             resident.value = std::monostate{};
                         } else {
-                            const auto size = static_cast<std::size_t>(data_word(row.subspan(8, 4)));
+                            const auto size =
+                                static_cast<std::size_t>(data_word(row.subspan(stream.count_at("resident_bytes"), 4)));
                             std::optional<std::size_t> data;
                             if (size) {
-                                if (!reader.resolve(*rows + index * stride, 0, size, data, failure)) {
+                                if (!reader.resolve(*rows + index * stride, resident_slot, size, data, failure)) {
                                     return false;
                                 }
                                 if (!data) {
@@ -1633,20 +1461,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             };
             constexpr SourceWord identifiers[] = {{"identifier", 0, 4, "u32 LE", true}};
-            constexpr SourceWord notifications[] = {{"script_string_index", 0, 4, "u32 LE"},
-                {"normalized_frame", 4, 4, "f32 LE"},
-                {"backlink", 8, 4, "u32 LE"},
-                {"flags", 12, 4, "u32 LE", true},
-                {"parameter_count", 16, 4, "u32 LE"},
-                {"parameters", 24, 8, "8 B parameter[] token", true}};
-            const SourceWord streams[] = {{external ? "resource_key" : "resident_bytes",
-                                              0,
-                                              8,
-                                              external ? "u64 resource key" : "presence token",
-                                              true},
-                {external ? "word_08" : "resident_size", 8, 4, "u32 LE"}};
-            if (!table(0x08, data_word(root.subspan(0x70, 2)), 4, identifiers) ||
-                !table(0x18, root[0x72], 32, notifications) || !table(0xc8, root[0xac], 16, streams)) {
+            const auto &streams = external ? stream.projections.at("external") : stream.words;
+            if (!table(layout.at("bone_identifiers"),
+                    data_word(root.subspan(layout.count_at("bone_identifiers"), 2)),
+                    4,
+                    identifiers) ||
+                !table(layout.at("notifications"), root[layout.count_at("notifications")], notify.size, notify.words) ||
+                !table(layout.at("stream_records"), root[layout.count_at("stream_records")], stream.size, streams)) {
                 return false;
             }
             if (!animation_children(reader, header, root, fields, failure, stop)) {
@@ -1665,129 +1486,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &failure,
         std::stop_token stop) {
         using namespace iw_fastfile;
-        constexpr SourceWord root_layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true},
-            {"surfaces", 8, 8, "surface array token", true},
-            {"geometry_stream_key", 0x10, 8, "u64 LE", true},
-            // 04DB6EB0 将 root+0x10 作为 key_ref；04DB8880 在 key_ref+8 写入 u32/u16/u16 查找缓存。
-            {"stream_cache_entry_index", 0x18, 4, "u32 LE"},
-            {"stream_cache_archive_slot", 0x1c, 2, "u16 LE"},
-            {"stream_cache_registration_tag", 0x1e, 2, "u16 LE"},
-            {"shared_buffer", 0x20, 8, "buffer token", true},
-            {"surface_count", 0x28, 2, "u16 LE"},
-            {"alignment_padding", 0x2a, 2, "bytes", false, true},
-            {"bone_mask_0", 0x2c, 4, "u32 LE", true},
-            {"bone_mask_1", 0x30, 4, "u32 LE", true},
-            {"bone_mask_2", 0x34, 4, "u32 LE", true},
-            {"bone_mask_3", 0x38, 4, "u32 LE", true},
-            {"bone_mask_4", 0x3c, 4, "u32 LE", true},
-            {"bone_mask_5", 0x40, 4, "u32 LE", true},
-            {"bone_mask_6", 0x44, 4, "u32 LE", true},
-            {"bone_mask_7", 0x48, 4, "u32 LE", true},
-            {"alignment_padding", 0x4c, 4, "bytes", false, true}};
-        constexpr SourceWord surface_layout[] = {{"flags", 0, 2, "u16 LE", true},
-            {"base_triangle_count", 2, 2, "u16 LE"},
-            {"base_cluster_count", 4, 2, "u16 LE"},
-            {"total_cluster_count", 6, 2, "u16 LE"},
-            {"base_vertex_count", 8, 4, "u32 LE"},
-            {"index_byte_count", 0x0c, 4, "u32 LE"},
-            {"rigid_count", 0x12, 1, "u8"},
-            {"subdivision_count", 0x13, 1, "u8"},
-            {"runtime_word_0x14", 0x14, 4, "u32 LE", true},
-            {"vertex_count", 0x18, 4, "u32 LE"},
-            {"triangle_count", 0x1c, 4, "u32 LE"},
-            // 03759BF2 读取匹配键低 u32；数量折叠值另占高 u32，不推定键生成算法。
-            {"geometry_match_word", 0x20, 4, "u32 LE"},
-            {"skin_group_1_vertices", 0x24, 2, "u16 LE"},
-            {"skin_group_2_vertices", 0x26, 2, "u16 LE"},
-            {"skin_group_3_vertices", 0x28, 2, "u16 LE"},
-            {"skin_group_4_vertices", 0x2a, 2, "u16 LE"},
-            {"skin_group_5_vertices", 0x2c, 2, "u16 LE"},
-            {"skin_group_6_vertices", 0x2e, 2, "u16 LE"},
-            {"skin_group_7_vertices", 0x30, 2, "u16 LE"},
-            {"skin_group_8_vertices", 0x32, 2, "u16 LE"},
-            {"skin_byte_count", 0x34, 4, "u32 LE"},
-            {"auxiliary_stream_byte_count", 0x38, 4, "u32 LE"},
-            {"position_scale", 0x3c, 4, "f32 LE"},
-            {"position_offset", 0x40, 4, "u32 LE"},
-            {"uv_offset", 0x44, 4, "u32 LE"},
-            {"frame_offset", 0x48, 4, "u32 LE"},
-            {"cluster_lookup_offset", 0x4c, 4, "u32 LE"},
-            {"cluster_table_offset", 0x50, 4, "u32 LE"},
-            {"index_bits_offset", 0x54, 4, "u32 LE"},
-            {"color_offset", 0x58, 4, "u32 LE"},
-            {"stream_offset_0x5c", 0x5c, 4, "u32 LE", true},
-            {"stream_offset_0x60", 0x60, 4, "u32 LE", true},
-            {"stream_offset_0x64", 0x64, 4, "u32 LE", true},
-            {"stream_offset_0x68", 0x68, 4, "u32 LE", true},
-            {"skin_offset", 0x6c, 4, "u32 LE"},
-            {"auxiliary_stream_offset", 0x70, 4, "u32 LE", true},
-            {"alignment_padding", 0x74, 4, "bytes", false, true},
-            {"shared_buffer", 0x78, 8, "buffer token", true},
-            {"rigid_groups", 0x80, 8, "array token", true},
-            {"subdivision", 0x88, 8, "array token", true},
-            {"bone_mask_0", 0x90, 4, "u32 LE", true},
-            {"bone_mask_1", 0x94, 4, "u32 LE", true},
-            {"bone_mask_2", 0x98, 4, "u32 LE", true},
-            {"bone_mask_3", 0x9c, 4, "u32 LE", true},
-            {"bone_mask_4", 0xa0, 4, "u32 LE", true},
-            {"bone_mask_5", 0xa4, 4, "u32 LE", true},
-            {"bone_mask_6", 0xa8, 4, "u32 LE", true},
-            {"bone_mask_7", 0xac, 4, "u32 LE", true},
-            {"bounds_center_x", 0xb0, 4, "f32 LE"},
-            {"bounds_center_y", 0xb4, 4, "f32 LE"},
-            {"bounds_center_z", 0xb8, 4, "f32 LE"},
-            {"bounds_half_size_x", 0xbc, 4, "f32 LE"},
-            {"bounds_half_size_y", 0xc0, 4, "f32 LE"},
-            {"bounds_half_size_z", 0xc4, 4, "f32 LE"},
-            {"rigid_bounds", 0xc8, 8, "array token", true},
-            {"blend_shape", 0xd0, 8, "descriptor token", true},
-            {"alignment_padding", 0xd8, 8, "bytes", false, true}};
-        constexpr SourceWord buffer_layout[] = {{"inline_data", 0, 8, "buffer token", true},
-            {"byte_count", 8, 4, "u32 LE"},
-            {"flags", 0x0c, 1, "u8", true},
-            {"alignment_padding", 0x0d, 3, "bytes", false, true}};
-        constexpr SourceWord rigid_layout[] = {{"joint", 0, 2, "u16 LE"},
-            {"vertex_count", 2, 2, "u16 LE"},
-            {"triangle_start", 4, 2, "u16 LE"},
-            {"triangle_count", 6, 2, "u16 LE"},
-            {"cluster_start", 8, 2, "u16 LE"},
-            {"cluster_count", 10, 2, "u16 LE"}};
-        constexpr SourceWord subdivision_layout[] = {{"additional_vertex_count", 0x0, 4, "u32 LE"},
-            {"base_vertex_count", 0x4, 4, "u32 LE"},
-            {"additional_triangle_count", 0x8, 4, "u32 LE"},
-            {"base_triangle_count", 0xc, 4, "u32 LE"},
-            {"additional_cluster_count", 0x10, 2, "u16 LE"},
-            {"base_cluster_count", 0x12, 2, "u16 LE"},
-            {"face_count", 0x14, 4, "u32 LE"},
-            {"quad_count", 0x18, 4, "u32 LE"},
-            {"face_points_bytes", 0x1c, 4, "u32 LE"},
-            {"edge_count", 0x20, 4, "u32 LE"},
-            {"edge_partition_1_end", 0x24, 4, "u32 LE"},
-            {"edge_partition_2_end", 0x28, 4, "u32 LE"},
-            {"vertex_count", 0x2c, 4, "u32 LE"},
-            {"fixed_vertex_record_count", 0x30, 4, "u32 LE"},
-            {"vertex_points_bytes", 0x34, 4, "u32 LE"},
-            {"normal_count", 0x38, 4, "u32 LE"},
-            {"normals_bytes", 0x3c, 4, "u32 LE"},
-            {"facePoints", 0x40, 8, "data token", true},
-            {"edgePoints", 0x48, 8, "data token", true},
-            {"vertexPoints", 0x50, 8, "data token", true},
-            {"normals", 0x58, 8, "data token", true},
-            {"face_points_runtime_handle", 0x60, 4, "u32 LE", true},
-            {"edge_points_runtime_handle", 0x64, 4, "u32 LE", true},
-            {"vertex_points_runtime_handle", 0x68, 4, "u32 LE", true},
-            {"normals_runtime_handle", 0x6c, 4, "u32 LE", true}};
-        constexpr SourceWord blend_layout[] = {{"controls", 0, 8, "array token", true},
-            {"buffer_offset", 8, 4, "u32 LE"},
-            {"byte_count", 0xc, 4, "u32 LE"},
-            {"control_count", 0x10, 2, "u16 LE"},
-            {"model_weight_count", 0x12, 2, "u16 LE"},
-            {"vertex_count_0", 0x14, 2, "u16 LE"},
-            {"vertex_count_1", 0x16, 2, "u16 LE"},
-            {"vertex_count_2", 0x18, 2, "u16 LE"},
-            {"control_bound", 0x1a, 2, "u16 LE"},
-            // 03B25D05 / 03ADFBB0：16 B 对齐、32 B 描述；末个 u16 结束于 0x1c。
-            {"alignment_padding", 0x1c, 4, "bytes", false, true}};
+        const auto &layouts = reader.memory.model_layouts();
+        const auto &root_layout = layouts.surface_set;
+        const auto &surface_layout = layouts.surface;
+        const auto &subdivision = layouts.subdivision;
         const auto slot = [](asset::DataValue::Object &fields, std::string_view name) -> asset::DataValue & {
             return std::ranges::find(fields, name, &asset::DataField::name)->data;
         };
@@ -1801,8 +1503,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             if (target) {
-                std::array<std::uint8_t, 32> wire;
-                auto bytes = std::span(wire).first(size);
+                native::Bytes bytes(size);
                 if (!reader.original(*target, bytes, failure)) {
                     return false;
                 }
@@ -1812,13 +1513,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             return true;
         };
-        auto fields = source_words(original, root_layout);
-        if (!descriptor(header, 0x20, 16, buffer_layout, slot(fields, "shared_buffer"))) {
+        auto fields = source_words(original, root_layout.words);
+        if (!descriptor(header,
+                root_layout.at("shared_buffer"),
+                layouts.buffer.size,
+                layouts.buffer.words,
+                slot(fields, "shared_buffer"))) {
             return false;
         }
-        const auto count = data_word(original.subspan(0x28, 2));
+        const auto count = data_word(original.subspan(root_layout.count_at("surfaces"), 2));
         std::optional<std::size_t> target;
-        if (!reader.resolve(header, 8, count * 224, target, failure)) {
+        if (!reader.resolve(header, root_layout.at("surfaces"), count * surface_layout.size, target, failure)) {
             return false;
         }
         asset::DataValue::Array surfaces;
@@ -1827,19 +1532,32 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            const auto at = *target + i * 224;
-            std::array<std::uint8_t, 224> wire;
+            const auto at = *target + i * surface_layout.size;
+            native::Bytes wire(surface_layout.size);
             if (!reader.original(at, wire, failure)) {
                 return false;
             }
-            auto surface = NativeData{reader, at}.fields(wire, surface_layout);
-            if (!descriptor(at, 0x78, 16, buffer_layout, slot(surface, "shared_buffer")) ||
-                !descriptor(at, 0xd0, 32, blend_layout, slot(surface, "blend_shape"))) {
+            auto surface = NativeData{reader, at}.fields(wire, surface_layout.words);
+
+            if (!descriptor(at,
+                    surface_layout.at("shared_buffer"),
+                    layouts.buffer.size,
+                    layouts.buffer.words,
+                    slot(surface, "shared_buffer")) ||
+                !descriptor(at,
+                    surface_layout.at("blend_shape"),
+                    layouts.blend.size,
+                    layouts.blend.words,
+                    slot(surface, "blend_shape"))) {
                 return false;
             }
-            for (const auto &[name, offset, stride, length] : {std::tuple{"rigid_groups", 0x80u, 12u, wire[0x12]},
-                     std::tuple{"subdivision", 0x88u, 112u, wire[0x13]},
-                     std::tuple{"rigid_bounds", 0xc8u, 12u, wire[0x12]}}) {
+
+            for (const auto &[name, elements] : {std::pair{std::string_view{"rigid_groups"}, &layouts.rigid},
+                     std::pair{std::string_view{"subdivision"}, &subdivision},
+                     std::pair{std::string_view{"rigid_bounds"}, &layouts.rigid_bounds}}) {
+                const auto offset = surface_layout.at(name);
+                const auto stride = elements->size;
+                const auto length = wire[surface_layout.count_at(name)];
                 std::optional<std::size_t> array;
                 if (!reader.resolve(at, offset, static_cast<std::size_t>(stride) * length, array, failure)) {
                     return false;
@@ -1851,41 +1569,47 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 asset::DataValue::Array records;
                 for (std::size_t n = 0; n < length; ++n) {
-                    std::array<std::uint8_t, 112> row;
-                    auto bytes = std::span(row).first(stride);
+                    native::Bytes bytes(stride);
                     if (!reader.original(*array + n * stride, bytes, failure)) {
                         return false;
                     }
-                    if (offset == 0x80) {
-                        records.push_back({source_words(bytes, rigid_layout)});
-                    } else if (offset == 0x88) {
+                    if (name == "rigid_groups") {
+                        records.push_back({source_words(bytes, layouts.rigid.words)});
+                    } else if (name == "subdivision") {
                         auto values =
-                            NativeData{reader, reader.at(*array, n * stride, stride)}.fields(bytes, subdivision_layout);
+                            NativeData{reader, reader.at(*array, n * stride, stride)}.fields(bytes, subdivision.words);
                         const auto word = [&](std::size_t at) {
-                            return data_word(bytes.subspan(at, 4));
+                            return data_word(native::ByteSpan(bytes).subspan(at, 4));
                         };
-                        const SurfaceTopologyLayout topology{word(4),
-                            word(0),
-                            word(0x14),
-                            word(0x18),
-                            word(0x20),
-                            word(0x2c),
-                            word(0x30),
-                            word(0x38),
-                            {0x40, 0x40 + 8, 0x40 + 16, 0x40 + 24},
-                            {word(0x1c) & ~std::size_t{3},
-                                std::size_t(static_cast<std::uint32_t>(word(0x20)) * 2u) * 4,
-                                word(0x34) & ~std::size_t{3},
-                                word(0x3c) & ~std::size_t{3}}};
+                        const SurfaceTopologyLayout topology{word(subdivision.at("base_vertex_count")),
+                            word(subdivision.at("additional_vertex_count")),
+                            word(subdivision.at("face_count")),
+                            word(subdivision.at("quad_count")),
+                            word(subdivision.count_at("edgePoints")),
+                            word(subdivision.at("vertex_count")),
+                            word(subdivision.at("fixed_vertex_record_count")),
+                            word(subdivision.at("normal_count")),
+                            {subdivision.at("facePoints"),
+                                subdivision.at("edgePoints"),
+                                subdivision.at("vertexPoints"),
+                                subdivision.at("normals")},
+                            {word(subdivision.count_at("facePoints")) & ~std::size_t{3},
+                                std::size_t(static_cast<std::uint32_t>(word(subdivision.count_at("edgePoints"))) * 2u) *
+                                    4,
+                                word(subdivision.count_at("vertexPoints")) & ~std::size_t{3},
+                                word(subdivision.count_at("normals")) & ~std::size_t{3}}};
                         if (!surface_topology(
                                 reader, reader.at(*array, n * stride, stride), topology, values, failure, stop)) {
                             return false;
                         }
                         records.push_back({std::move(values)});
                     } else {
-                        asset::DataValue::Object components;
-                        for (std::size_t component = 0; component < 6; ++component) {
-                            const auto raw = bytes.subspan(component * 2, 2);
+                        auto components = source_words(bytes, layouts.rigid_bounds.words);
+                        for (const auto &component : layouts.rigid_bounds.words) {
+                            if (component.format != "f16 LE" || component.width != 2) {
+                                continue;
+                            }
+                            const auto raw = native::ByteSpan(bytes).subspan(component.offset, component.width);
                             const auto bits = static_cast<std::uint16_t>(data_word(raw));
                             const auto value = model::half_float(bits);
                             asset::DataValue number;
@@ -1897,8 +1621,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                         : value < 0   ? "-Infinity"
                                                       : "Infinity"};
                             }
-                            components.push_back({std::format("component_{}", component),
-                                with_encoding(std::move(number), component * 2, "binary16 LE", raw)});
+                            slot(components, component.name) =
+                                with_encoding(std::move(number), component.offset, "binary16 LE", raw);
                         }
                         records.push_back({std::move(components)});
                     }
@@ -1919,6 +1643,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         return true;
     }
 
+    namespace {
+        /** @brief 使用模型原生子体声明投影已绑定的辅助记录及其源范围。 */
+        bool project_model_children(const EventAccess &access,
+            std::size_t header,
+            native::ByteSpan original,
+            asset::DataValue::Object &fields,
+            diagnostics::Failure &failure,
+            std::stop_token stop);
+    }
+
     template<std::uint32_t kind>
     bool project_data_record(const LoadedSource &source,
         const asset::AssetRef &ref,
@@ -1934,7 +1668,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         const DataAccess reader{source.records};
         native::ByteSpan bytes;
-        if (!reader.bytes(header, 0, types[kind].size, bytes, failure)) {
+        if (!reader.bytes(header, 0, source.records.root_layout(kind).size, bytes, failure)) {
             return false;
         }
         auto data = std::make_shared<asset::DataValue>();
@@ -1968,8 +1702,37 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!physics_asset_fields(access, header, original, reflection, fields, failure, stop)) {
                 return false;
             }
+        } else if constexpr (kind == 0) {
+            fields = iw_fastfile::NativeData{reader, header}.fields(
+                original, source.records.physics_library_layout().root.words);
+        } else if constexpr (kind == 9) {
+            fields =
+                iw_fastfile::NativeData{reader, header}.fields(original, source.records.model_layouts().model.words);
+        } else if constexpr (kind == 71) {
+            fields = iw_fastfile::NativeData{reader, header}.fields(
+                original, source.records.string_table_layout().root.words);
+        } else if constexpr (kind == 11) {
+            fields =
+                iw_fastfile::NativeData{reader, header}.fields(original, source.records.material_layout().root.words);
+        } else if constexpr (kind == 12 || kind == 14) {
+            const auto &layouts = source.records.shader_layouts();
+            const auto &layout = kind == 12 ? layouts.compute : layouts.library;
+            fields = iw_fastfile::NativeData{reader, header}.fields(original, layout.words);
+        } else if constexpr (kind == 21) {
+            fields = iw_fastfile::NativeData{reader, header}.fields(original, source.records.image_layout().root.words);
+        } else if constexpr (kind == 193) {
+            const auto &sound = source.records.sound_layout();
+            const auto &layout = sound.root;
+            const auto root = native::ByteSpan(original);
+            const bool inline_resident = data_word(root.subspan(layout.at("resident_backing"), 8)) &&
+                (data_word(root.subspan(layout.at("resident_flags"), 4)) & sound.backing_inline_mask);
+            fields = iw_fastfile::NativeData{reader, header}.fields(
+                original, inline_resident ? layout.projections.at("resident_inline") : layout.words);
+        } else if constexpr (kind == 200) {
+            fields = iw_fastfile::NativeData{reader, header}.fields(
+                original, source.records.sound_table_layouts().material_sfx.words);
         } else {
-            fields = iw_fastfile::NativeData{reader, header}.fields(original, record_layout(kind));
+            fields = iw_fastfile::NativeData{reader, header}.fields(original, key_layout);
         }
         if (kind == 11) {
             using namespace iw_fastfile;
@@ -1996,13 +1759,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             const EventAccess access{{source.records}, candidates ? &*candidates : nullptr, result};
             using Reader = iw_fastfile::NativeData<DataAccess, std::size_t>;
-            const auto bind = [&access](const Reader &row,
+            const auto &model = source.records.model_layouts();
+            const auto &collision = source.records.physics_asset_layouts().model_collision;
+            auto layout = model.projection;
+            layout.physics_slot = model.model.at("physics");
+            layout.collision_dependencies = collision.record.at("dependencies");
+            layout.collision = collision.record.words;
+            layout.collision_dependency = collision.dependency.words;
+            const auto bind = [&access, &layout](const Reader &row,
                                   std::size_t offset,
                                   auto wire,
                                   std::uint32_t kind,
                                   asset::DataValue &value,
                                   diagnostics::Failure &issue) {
-                constexpr auto &layout = native::model_record::layout;
                 if (kind == layout.surface_kind || kind == layout.material_kind) {
                     return access.model_reference(
                         row.source.at(row.base, offset, 8), wire, value, issue, kind == layout.surface_kind);
@@ -2013,26 +1782,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 value.state = token ? asset::DataFieldState::unbound_reference : asset::DataFieldState::empty_reference;
                 return true;
             };
-            if (!iw_fastfile::project_model_data(Reader{reader, header},
-                    original,
-                    native::model_record::layout,
-                    bind,
-                    result.lease,
-                    *data,
-                    failure,
-                    stop)) {
+            if (!iw_fastfile::project_model_data(
+                    Reader{reader, header}, original, layout, bind, result.lease, *data, failure, stop)) {
                 return false;
             }
             fields = std::move(std::get<asset::DataValue::Object>(data->value));
+            if (!project_model_children(access, header, original, fields, failure, stop)) {
+                return false;
+            }
             result.record.bytes = original;
         }
         if (kind == 9) {
             std::string name;
             bool present;
-            if (!reader.string(header, 8, name, present, failure)) {
+            if (!reader.string(header, source.records.model_layouts().model.at("name"), name, present, failure)) {
                 return false;
             }
-            fields[1].data.value = present ? asset::DataValue{std::move(name)}.value : asset::DataValue{}.value;
+            const auto field = std::ranges::find(fields, "name", &asset::DataField::name);
+            field->data.value = present ? asset::DataValue{std::move(name)}.value : asset::DataValue{}.value;
         }
         if (kind == 193) {
             result.record.bytes = original;
@@ -2058,16 +1825,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 candidates.emplace(source, ref, *references, stop);
             }
             const EventAccess access{{source.records}, candidates ? &*candidates : nullptr, result};
-            const bool projected = kind == 1
-                ? iw_fastfile::physics_sfx_data(
-                      access, header, original, true, *data, result.data_partial, failure, stop)
-                : iw_fastfile::physics_vfx_data(access, header, original, *data, result.data_partial, failure, stop);
+            const bool projected = iw_fastfile::physics_event_data(access,
+                header,
+                original,
+                source.records.physics_event_layouts(),
+                kind == 2,
+                *data,
+                result.data_partial,
+                failure,
+                stop);
             if (!projected) {
                 return false;
             }
         } else if (kind == 4) {
             result.record.bytes = original;
-            auto pipeline = physics_pipeline_fields(original);
+            auto pipeline = iw_fastfile::physics_pipeline_fields(original, source.records.physics_fx_layouts());
             result.data_partial = iw_fastfile::pipeline_has_raw_fields(pipeline);
             data->value = std::move(pipeline);
         } else if (kind == 5) {
@@ -2082,26 +1854,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
         } else if (kind == 6) {
             result.record.bytes = original;
-            if (!iw_fastfile::physics_debug_data(reader, header, original, true, *data, failure, stop)) {
+            const auto &layout = source.records.physics_debug_layouts();
+            if (!iw_fastfile::physics_debug_data(reader, header, original, layout, *data, failure, stop)) {
                 return false;
             }
         } else if (kind == 7) {
             result.record.bytes = original;
             if (!xanim_record_fields(reader, header, original, *data, failure, stop)) {
-                return false;
-            }
-            result.data_partial = true;
-        } else if (kind == 10) {
-            result.record.bytes = original;
-            std::optional<ReferenceCandidates> candidates;
-            if (references) {
-                candidates.emplace(source, ref, *references, stop);
-            }
-            const EventAccess access{{source.records}, candidates ? &*candidates : nullptr, result};
-            using namespace iw_fastfile;
-            constexpr MayhemLayout layout{mayhem_root, mayhem_animation, mayhem_mapping, 32, true, true, 64, 4, 2};
-            const MayhemProjection<EventAccess, std::size_t> projection{access, layout, result.lease, stop};
-            if (!projection.project({access, header}, original, *data, failure)) {
                 return false;
             }
             result.data_partial = true;
@@ -2113,12 +1872,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             result.data_partial = iw_fastfile::surface_has_raw_fields(*data);
         } else if (kind == 200) {
             result.record.bytes = original;
-            constexpr std::size_t count = 64, stride = 8;
-            const auto wire = native::ByteSpan(original).subspan(8);
+            constexpr std::size_t stride = 8;
+            const auto &layout = source.records.sound_table_layouts().material_sfx;
+            const auto &array = layout.fields.find("surface_sound_alias_keys")->second;
+            const auto wire = native::ByteSpan(original).subspan(array.offset, array.width);
+            const auto count = wire.size() / stride;
             const auto root_position = reader.position(header);
             auto table_position = root_position;
             if (table_position) {
-                table_position->offset += 8;
+                table_position->offset += array.offset;
             }
             asset::DataValue::Array aliases;
             aliases.reserve(count);
@@ -2132,11 +1894,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 aliases.push_back(iw_fastfile::located(std::move(key), position));
             }
-            fields.erase(fields.begin() + 1, fields.end());
-            auto table = iw_fastfile::with_encoding({std::move(aliases)}, 8, "u64 LE[64]", wire);
+            auto table =
+                iw_fastfile::with_encoding({std::move(aliases)}, array.offset, std::format("u64 LE[{}]", count), wire);
             table.read_rule = std::make_shared<const asset::DataReadRule>(asset::DataReadRule{
                 .count = count, .stride = stride, .offset_base = "Fixed inline table", .target = table_position});
-            fields.push_back({"surface_sound_alias_keys", std::move(table)});
+            iw_fastfile::native_slot(fields, array.offset) = std::move(table);
             iw_fastfile::locate_fields(fields, root_position);
             data->value = std::move(fields);
         } else if (kind == 71) {
@@ -2152,80 +1914,31 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     }
 
     namespace {
-        /// @brief kind 28 的本地96B行。原始成员位于已证对齐范围，偏移来自同一登记对象的消费者。
-        constexpr SourceWord occlusion_row[] = {{"f32_at_08", 8, 4, "f32 LE", false, false, true},
-            {"f32_at_0c", 12, 4, "f32 LE", false, false, true},
-            {"f32_at_10", 16, 4, "f32 LE", false, false, true},
-            {"f32_at_14", 20, 4, "f32 LE", false, false, true},
-            {"f32_at_18", 24, 4, "f32 LE", false, false, true},
-            {"f32_at_1c", 28, 4, "f32 LE", false, false, true},
-            {"f32_at_20", 32, 4, "f32 LE", false, false, true},
-            {"f32_at_24", 36, 4, "f32 LE", false, false, true},
-            {"f32_at_28", 40, 4, "f32 LE", false, false, true},
-            {"f32_at_2c", 44, 4, "f32 LE", false, false, true},
-            {"f32_at_30", 48, 4, "f32 LE", false, false, true},
-            {"f32_at_34", 52, 4, "f32 LE", false, false, true},
-            {"f32_at_38", 56, 4, "f32 LE", false, false, true},
-            {"f32_at_3c", 60, 4, "f32 LE", false, false, true},
-            {"f32_at_40", 64, 4, "f32 LE", false, false, true},
-            {"f32_at_44", 68, 4, "f32 LE", false, false, true},
-            {"f32_at_48", 72, 4, "f32 LE", false, false, true},
-            {"f32_at_4c", 76, 4, "f32 LE", false, false, true},
-            {"f32_at_50", 80, 4, "f32 LE", false, false, true},
-            {"f32_at_54", 84, 4, "f32 LE", false, false, true},
-            {"query_mode", 88, 1, "u8"}};
-
-        std::span<const SourceWord> sound_global_row(std::uint32_t kind, std::size_t slot, std::size_t stride) {
-            switch (kind) {
-            case 22:
-                return slot == 16 && stride == 16 ? std::span{volume_modifier_row} : std::span<const SourceWord>{};
-            case 23:
-                return slot == 8 && stride == 16 ? std::span{entity_channel_row} : std::span<const SourceWord>{};
-            case 24:
-                if (stride == 16) {
-                    if (slot == 0) {
-                        return context_type_row;
-                    }
-                    if (slot == 8) {
-                        return context_value_row;
-                    }
-                }
-                return {};
-            case 25:
-                return slot == 0 && stride == 72 ? std::span{whizby_row} : std::span<const SourceWord>{};
-            case 26:
-                return slot == 0 && stride == 32 ? std::span{bulletcrack_row} : std::span<const SourceWord>{};
-            case 28:
-                return slot == 0 && stride == 96 ? std::span{occlusion_row} : std::span<const SourceWord>{};
-            default:
-                return {};
-            }
-        }
-
         /// @brief kind 29 的独立固定根。0592fef0 路径在同一 singleton 中按24B步长取行。
         asset::DataValue::Object sound_surface_info(
             const EventAccess &access, std::size_t root, native::ByteSpan wire) {
             using namespace iw_fastfile;
-            constexpr SourceWord fields[] = {{"interpolation_start", 8, 4, "f32 LE"},
-                {"interpolation_end", 12, 4, "f32 LE"},
-                {"distance_divisor", 16, 4, "f32 LE"}};
-            constexpr std::size_t stride = 24;
+            const auto &layout = access.memory.sound_table_layouts();
+            const auto &array = layout.surface_info.fields.find("records")->second;
+            const auto &row = layout.surface_row;
+            const auto bytes = wire.subspan(array.offset, array.width);
             asset::DataValue::Array rows;
-            rows.reserve(wire.size() / stride);
-            for (std::size_t offset = 0; offset < wire.size(); offset += stride) {
-                auto members = source_words(wire.subspan(offset, stride), fields);
-                locate_fields(members, access.position(root + offset));
+            rows.reserve(bytes.size() / row.size);
+            for (std::size_t offset = 0; offset < bytes.size(); offset += row.size) {
+                auto members = source_words(bytes.subspan(offset, row.size), row.words);
+                locate_fields(members, access.position(root + array.offset + offset));
                 rows.push_back({std::move(members)});
             }
-            auto value = with_encoding({std::move(rows)}, 0, "24 B record[64]", wire);
-            const auto position = access.position(root);
+            auto value = with_encoding({std::move(rows)}, array.offset, array.encoding, bytes);
+            const auto position = access.position(root + array.offset);
             value.read_rule =
-                std::make_shared<const asset::DataReadRule>(asset::DataReadRule{.count = wire.size() / stride,
-                    .stride = stride,
-                    .offset_base = "Inline at root +0x0",
+                std::make_shared<const asset::DataReadRule>(asset::DataReadRule{.count = bytes.size() / row.size,
+                    .stride = row.size,
+                    .offset_base = std::format("Inline at root +0x{:x}", array.offset),
                     .target = position});
-            asset::DataValue::Object result{{"records", std::move(value)}};
-            locate_fields(result, position);
+            auto result = source_words(wire, layout.surface_info.words);
+            native_slot(result, array.offset) = std::move(value);
+            locate_fields(result, access.position(root));
             return result;
         }
 
@@ -2263,96 +1976,63 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return located(std::move(value), position);
         }
 
-        /// @brief FF24 声道映射的两个原位布局由根 +8 的实际存储字节选择。
-        asset::DataValue::Object speaker_map_fields(
-            native::ByteSpan wire, std::optional<asset::DataPosition> position) {
+        /// @brief FF24 声道映射根据根的实际存储标志选择几何输入或固定声道系数。
+        asset::DataValue::Object speaker_map_fields(const native::SoundTableLayouts &layouts,
+            native::ByteSpan wire,
+            std::optional<asset::DataPosition> position) {
             using namespace iw_fastfile;
-            constexpr SourceWord gate{"fixed_coefficients_gate", 8, 1, "u8"};
-            constexpr SourceWord geometry[] = {key_layout[0],
-                gate,
-                {"geometric_inputs", 12, 48, "16 B record[3]"},
-                {"vector_transform_selector", 60, 1, "u8"}};
-            constexpr SourceWord channels[] = {key_layout[0],
-                gate,
-                {"one_input_two_outputs", 12, 8, "f32 LE[1][2]"},
-                {"two_inputs_two_outputs", 20, 16, "f32 LE[2][2]"},
-                {"one_input_six_outputs", 36, 24, "f32 LE[1][6]"},
-                {"two_inputs_six_outputs", 60, 48, "f32 LE[2][6]"},
-                {"one_input_eight_outputs", 108, 32, "f32 LE[1][8]"},
-                {"two_inputs_eight_outputs", 140, 64, "f32 LE[2][8]"},
-                {"one_input_sixteen_outputs", 204, 64, "f32 LE[1][16]"},
-                {"two_inputs_sixteen_outputs", 268, 128, "f32 LE[2][16]"}};
-            constexpr SourceWord vector[] = {{"component_0", 0, 4, "f32 LE"},
-                {"component_1", 4, 4, "f32 LE"},
-                {"component_2", 8, 4, "f32 LE"},
-                {"output3_factor", 12, 4, "f32 LE"}};
-            constexpr std::string_view coefficient_names[] = {"output_0",
-                "output_1",
-                "output_2",
-                "output_3",
-                "output_4",
-                "output_5",
-                "output_6",
-                "output_7",
-                "output_8",
-                "output_9",
-                "output_10",
-                "output_11",
-                "output_12",
-                "output_13",
-                "output_14",
-                "output_15"};
-            if (!wire[8]) {
-                auto fields = source_words(wire, geometry);
-                native_slot(fields, 12) = inline_rows(wire,
-                    12,
-                    48,
-                    16,
-                    vector,
+            const auto &root = layouts.speaker_map;
+            const auto gate = root.at("fixed_coefficients_gate");
+            if (!wire[gate]) {
+                const auto &input = root.fields.find("geometric_inputs")->second;
+                auto fields = source_words(wire, root.words);
+                native_slot(fields, input.offset) = inline_rows(wire,
+                    input.offset,
+                    input.width,
+                    layouts.speaker_vector.size,
+                    layouts.speaker_vector.words,
                     position,
-                    "16 B record[3]",
-                    "+0x08 is zero; one single-input record followed by two paired-input records");
+                    input.encoding,
+                    std::format(
+                        "+0x{:02x} is zero; one single-input record followed by two paired-input records", gate));
                 locate_fields(fields, position);
                 return fields;
             }
-            std::array<SourceWord, 16> coefficients;
-            for (std::size_t i = 0; i < coefficients.size(); ++i) {
-                coefficients[i] = SourceWord{coefficient_names[i], i * 4, 4, "f32 LE"};
-            }
-            auto fields = source_words(wire, channels);
-            constexpr std::size_t output_counts[] = {2, 2, 6, 6, 8, 8, 16, 16};
-            for (std::size_t i = 0; i < std::size(output_counts); ++i) {
-                const auto &layout = channels[i + 2];
-                const auto count = output_counts[i];
-                native_slot(fields, layout.offset) = inline_rows(wire,
-                    layout.offset,
-                    layout.width,
-                    count * 4,
-                    std::span(coefficients).first(count),
+            auto fields = source_words(wire, root.projections.at("fixed_coefficients"));
+            const auto &scalar = layouts.speaker_coefficient;
+            const auto &gain = scalar.fields.find("gain")->second;
+            for (const auto &matrix : layouts.matrices) {
+                const auto &array = root.fields.find(matrix.field)->second;
+                std::vector<std::string> names;
+                std::vector<SourceWord> coefficients;
+                names.reserve(matrix.outputs);
+                coefficients.reserve(matrix.outputs);
+                for (std::size_t lane = 0; lane < matrix.outputs; ++lane) {
+                    names.push_back(std::format("output_{}", lane));
+                    coefficients.push_back({names.back(), lane * scalar.size + gain.offset, gain.width, gain.encoding});
+                }
+                native_slot(fields, array.offset) = inline_rows(wire,
+                    array.offset,
+                    array.width,
+                    matrix.outputs * scalar.size,
+                    coefficients,
                     position,
-                    std::string(layout.format),
-                    "+0x08 is nonzero");
+                    array.encoding,
+                    std::format("+0x{:02x} is nonzero", gate));
             }
             locate_fields(fields, position);
             return fields;
         }
 
         /// @brief FF24 固定对象的已证编码，跳过提交源本身没有布局依据的字节。
-        std::optional<asset::DataValue::Object> fixed_root_members(
-            std::uint32_t kind, native::ByteSpan wire, std::optional<asset::DataPosition> position) {
+        std::optional<asset::DataValue::Object> fixed_root_members(std::uint32_t kind,
+            const native::SoundTableLayouts &sound,
+            native::ByteSpan wire,
+            std::optional<asset::DataPosition> position) {
             using namespace iw_fastfile;
             constexpr SourceWord rumble_fields[] = {
                 key_layout[0], {"points", 8, 128, "8 B record[16]"}, {"point_count", 136, 2, "u16 LE"}};
             constexpr SourceWord point[] = {{"abscissa", 0, 4, "f32 LE"}, {"ordinate", 4, 4, "f32 LE"}};
-            constexpr SourceWord sound_event[] = {key_layout[0],
-                {"alias_key", 8, 8, "u64 LE", true},
-                {"context_hash_selector", 16, 1, "u8"},
-                {"byte_11", 17, 1, "u8", false, false, true},
-                {"byte_12", 18, 1, "u8", false, false, true},
-                {"byte_13", 19, 1, "u8", false, false, true},
-                {"byte_14", 20, 1, "u8", false, false, true},
-                {"word_18", 24, 8, "u64 LE", true, false, true},
-                {"byte_20", 32, 1, "u8", false, false, true}};
             constexpr SourceWord controls[] = {
                 key_layout[0], {"control_gate", 8, 1, "u8"}, {"controls", 12, 176, "44 B record[4]"}};
             constexpr SourceWord control[] = {{"enabled", 0, 1, "u8"},
@@ -2391,7 +2071,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 {"tuple_output2", 44, 4, "f32 LE"},
                 {"threshold_output6", 48, 4, "f32 LE"},
                 {"tuple_output4", 52, 4, "f32 LE"}};
-            constexpr SourceWord sound_preset[] = {key_layout[0], {"submix_lookup_key", 8, 8, "u64 LE", true}};
             asset::DataValue::Object fields;
             switch (kind) {
             case 91:
@@ -2400,7 +2079,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     wire, 8, 128, 8, point, position, "8 B record[16]", "The u16 at +0x88 selects the active prefix");
                 break;
             case 188:
-                fields = source_words(wire, sound_event);
+                fields = source_words(wire, sound.sound_event.words);
                 break;
             case 196:
                 fields = source_words(wire, controls);
@@ -2411,9 +2090,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 native_slot(fields, 8) = inline_rows(wire, 8, 168, 56, group, position, "56 B record[3]");
                 break;
             case 217:
-                return speaker_map_fields(wire, position);
+                return speaker_map_fields(sound, wire, position);
             case 245:
-                fields = source_words(wire, sound_preset);
+                fields = source_words(wire, sound.master_preset.words);
                 break;
             default:
                 return {};
@@ -2431,17 +2110,43 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop;
             std::uint32_t kind;
             std::vector<std::size_t> parents;
+            std::optional<std::uint64_t> root_selection;
 
             bool members(std::size_t base,
                 native::ByteSpan wire,
                 asset::DataValue &output,
                 diagnostics::Failure &failure,
-                std::optional<std::size_t> key_offset = {}) {
+                std::optional<std::size_t> key_offset = {},
+                std::span<const iw_fastfile::SourceWord> declaration = {},
+                const native::serialization::StructuredRecord *record = nullptr,
+                std::optional<asset::DataPosition> origin = {},
+                std::optional<std::size_t> link_offset = {}) {
                 using namespace iw_fastfile;
                 using asset::DataFieldState;
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
+                }
+                if (!origin) {
+                    origin = access.position(base);
+                }
+                if (parents.empty() && record && record->root_selector) {
+                    root_selection =
+                        data_word(wire.subspan(record->root_selector->offset, record->root_selector->width));
+                }
+                const auto nested_origin = [&](std::size_t offset) {
+                    auto result = origin;
+                    if (result) {
+                        result->offset += offset;
+                    }
+                    return result;
+                };
+                const auto &layouts = access.memory.observed_layouts;
+                if (declaration.empty()) {
+                    const auto captured = layouts.find({base, wire.size()});
+                    if (captured != layouts.end()) {
+                        declaration = captured->second->words;
+                    }
                 }
                 native::ByteSpan node_variant;
                 if (parents.empty() && kind == 225 && wire.size() == 128) {
@@ -2460,23 +2165,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!node_variant.empty()) {
                     observed.insert_or_assign(
                         8, Field{.kind = Kind::unsigned_integer, .width = 4, .name = "variant_selector"});
-                }
-                if (parents.empty() && kind == 50) {
-                    if (auto name = observed.find(8); name != observed.end() && name->second.kind == Kind::cstring) {
-                        name->second.name = "name";
-                    }
-                }
-                if (parents.empty() && kind == 22) {
-                    observed.insert_or_assign(
-                        0, Field{.kind = Kind::floating_point, .width = 4, .name = "ratio_divisor"});
-                    observed.insert_or_assign(
-                        4, Field{.kind = Kind::floating_point, .width = 4, .name = "ratio_numerator"});
-                }
-                if (parents.empty() && kind == 55) {
-                    observed.insert_or_assign(16, Field{.kind = Kind::floating_point, .width = 4});
-                    observed.insert_or_assign(
-                        20, Field{.kind = Kind::floating_point, .width = 4, .name = "weighted_divisor_parameter"});
-                    observed.insert_or_assign(24, Field{.kind = Kind::floating_point, .width = 4});
                 }
                 if (parents.empty() && kind == 218) {
                     // 两个原始 u64 处于独立键域。实际 type 39 槽继续由原读取规则投影。
@@ -2501,7 +2189,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (offset < end || offset >= wire.size() || field.width > wire.size() - offset) {
                         continue;
                     }
-                    if (offset > end) {
+                    if (record && !declaration.empty()) {
+                        const auto declared = std::ranges::lower_bound(declaration, offset, {}, &SourceWord::offset);
+                        // 内嵌子体在下方由自己的布局投影，父级只补充直接槽的实际绑定。
+                        if (declared == declaration.end() || declared->offset != offset ||
+                            declared->width != field.width || declared->alignment_padding ||
+                            declared->format == "embedded record" ||
+                            (field.kind == Kind::unsigned_integer && key_offset != offset) ||
+                            field.kind == Kind::floating_point) {
+                            continue;
+                        }
+                    } else if (offset > end) {
                         result.push_back(source_range("Bytes", end, wire.subspan(end, offset - end)));
                     }
                     const auto raw = wire.subspan(offset, field.width);
@@ -2526,7 +2224,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             field.kind == Kind::cstring ? "CString token" : "FastFile token",
                             raw);
                         diagnostics::Failure issue;
-                        if (!reference(Reader{access, base}, raw, field, value, issue)) {
+                        if (link_offset == offset && field.kind == Kind::array) {
+                            value.state = number ? DataFieldState::decoded : DataFieldState::empty_reference;
+                        } else if (!reference(Reader{access, base}, wire, raw, field, value, issue, record)) {
                             if (issue.kind == diagnostics::FailureKind::cancelled) {
                                 parents.pop_back();
                                 failure = std::move(issue);
@@ -2542,13 +2242,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     result.push_back({std::move(label), std::move(value)});
                     end = offset + field.width;
                 }
-                if (end < wire.size()) {
+                if ((!record || declaration.empty()) && end < wire.size()) {
                     result.push_back(source_range("Bytes", end, wire.subspan(end)));
                 }
                 if (!node_variant.empty()) {
                     const auto selector = data_word(wire.subspan(8, 4));
                     asset::DataValue variant;
-                    if (!members(base + wire.size(), node_variant, variant, failure)) {
+                    if (!members(base + wire.size(),
+                            node_variant,
+                            variant,
+                            failure,
+                            {},
+                            {},
+                            nullptr,
+                            nested_origin(wire.size()))) {
                         parents.pop_back();
                         return false;
                     }
@@ -2559,17 +2266,123 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                                                  : "No selected payload"});
                     result.push_back({"variant_storage", std::move(variant), {}, asset::DataFieldRole::member});
                 }
+                if (!declaration.empty()) {
+                    auto declared = source_words(wire, declaration);
+                    for (auto &field : declared) {
+                        const auto offset = field.data.encoding->offset;
+                        if (field.native_role() != asset::DataFieldRole::member || !offset) {
+                            continue;
+                        }
+                        const auto *step = record ? record->child(field.name) : nullptr;
+                        if (step && step->action == native::serialization::StructuredAction::script_string) {
+                            const auto index = data_word(wire.subspan(*offset, field.data.encoding->size()));
+                            const auto &strings = access.memory.scriptstrings;
+                            if (index < strings.size() && strings[static_cast<std::size_t>(index)]) {
+                                field.data.value = asset::DataSymbol{index, *strings[static_cast<std::size_t>(index)]};
+                            }
+                            continue;
+                        }
+                        if (step && step->action == native::serialization::StructuredAction::inline_array) {
+                            asset::DataValue::Array rows;
+                            const auto count = *step->fixed_count;
+                            rows.reserve(count);
+                            for (std::size_t index = 0; index < count; ++index) {
+                                const auto at = *offset + index * step->stride;
+                                asset::DataValue value;
+                                const auto raw = wire.subspan(at, step->stride);
+                                if (!members(base + at,
+                                        raw,
+                                        value,
+                                        failure,
+                                        {},
+                                        step->element->layout.words,
+                                        step->element,
+                                        nested_origin(at))) {
+                                    parents.pop_back();
+                                    return false;
+                                }
+                                rows.push_back(
+                                    with_encoding(std::move(value), index * step->stride, "inline structure", raw));
+                            }
+                            const auto raw = wire.subspan(*offset, field.data.encoding->size());
+                            field.data = with_encoding({std::move(rows)}, *offset, "inline array", raw);
+                            field.data.read_rule = std::make_shared<const asset::DataReadRule>(
+                                asset::DataReadRule{.count = count, .stride = step->stride});
+                            continue;
+                        }
+                        if (step && step->action == native::serialization::StructuredAction::variant) {
+                            const auto selector = data_word(wire.subspan(step->selector_offset, step->selector_width));
+                            if (const auto *branch = step->alternative(selector)) {
+                                const auto raw = wire.subspan(*offset, field.data.encoding->size());
+                                asset::DataValue value;
+                                if (!members(base + *offset,
+                                        raw,
+                                        value,
+                                        failure,
+                                        {},
+                                        branch->layout.words,
+                                        branch,
+                                        nested_origin(*offset))) {
+                                    parents.pop_back();
+                                    return false;
+                                }
+                                field.data = with_encoding(std::move(value), *offset, "inline variant", raw);
+                            }
+                            continue;
+                        }
+                        if (field.data.encoding->format == "embedded record") {
+                            const auto *embedded =
+                                step && step->action == native::serialization::StructuredAction::embedded
+                                ? step->element
+                                : nullptr;
+                            const auto nested = layouts.find({base + *offset, field.data.encoding->size()});
+                            if (nested != layouts.end()) {
+                                const auto raw = wire.subspan(*offset, nested->second->size);
+                                asset::DataValue value;
+                                if (!members(base + *offset,
+                                        raw,
+                                        value,
+                                        failure,
+                                        {},
+                                        embedded ? std::span<const iw_fastfile::SourceWord>{embedded->layout.words}
+                                                 : std::span<const iw_fastfile::SourceWord>{},
+                                        embedded,
+                                        nested_origin(*offset))) {
+                                    parents.pop_back();
+                                    return false;
+                                }
+                                field.data = with_encoding(std::move(value), *offset, "inline structure", raw);
+                            }
+                            continue;
+                        }
+                        const auto native = observed.find(*offset);
+                        if (native == observed.end() || native->second.width != field.data.encoding->size() ||
+                            (native->second.kind == Kind::unsigned_integer && key_offset != offset) ||
+                            native->second.kind == Kind::floating_point) {
+                            continue;
+                        }
+                        const auto actual = std::ranges::find_if(result, [&](const auto &item) {
+                            return item.data.encoding && item.data.encoding->offset == offset;
+                        });
+                        if (actual != result.end()) {
+                            field.data = std::move(actual->data);
+                        }
+                    }
+                    result = std::move(declared);
+                }
                 parents.pop_back();
-                locate_fields(result, access.position(base));
+                locate_fields(result, origin);
                 output.value = std::move(result);
                 return true;
             }
 
             bool reference(const Reader &reader,
+                native::ByteSpan parent,
                 native::ByteSpan raw,
                 const Field &field,
                 asset::DataValue &slot,
-                diagnostics::Failure &failure) {
+                diagnostics::Failure &failure,
+                const native::serialization::StructuredRecord *record) {
                 using namespace iw_fastfile;
                 using asset::DataFieldState;
                 const auto offset = *slot.encoding->offset;
@@ -2580,7 +2393,49 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     .alignment = field.alignment,
                     .condition = std::string(field.count_expression),
                     .branch = std::string(field.branch)};
+                const native::serialization::StructuredField *planned = nullptr;
+                const native::serialization::StructuredField::PayloadBranch *payload_branch = nullptr;
                 if (field.kind == Kind::array) {
+                    if (record) {
+                        const auto step =
+                            std::ranges::find(record->fields, offset, &native::serialization::StructuredField::offset);
+                        if (step != record->fields.end() &&
+                            (step->action == native::serialization::StructuredAction::array ||
+                                step->action == native::serialization::StructuredAction::indexed_array ||
+                                step->action == native::serialization::StructuredAction::linked_records ||
+                                step->action == native::serialization::StructuredAction::data_reference ||
+                                step->action == native::serialization::StructuredAction::streamed_payload ||
+                                step->action == native::serialization::StructuredAction::payload ||
+                                step->action == native::serialization::StructuredAction::selected_payload ||
+                                step->action == native::serialization::StructuredAction::notifications)) {
+                            planned = &*step;
+                            if (step->action == native::serialization::StructuredAction::selected_payload) {
+                                if (step->selector_width) {
+                                    payload_branch = step->payload_for(
+                                        data_word(parent.subspan(step->selector_offset, step->selector_width)));
+                                    rule.condition = step->nonzero_selector
+                                        ? std::format("selector +0x{:x} != 0", step->selector_offset)
+                                        : std::format("selector +0x{:x}", step->selector_offset);
+                                } else if (root_selection) {
+                                    payload_branch = step->payload_for(*root_selection);
+                                }
+                            }
+                            if (planned->count_width) {
+                                rule.count_offset = planned->count_offset;
+                                rule.count_width = planned->count_width;
+                            }
+                            if (payload_branch) {
+                                rule.alignment = payload_branch->alignment;
+                            } else if (planned->action != native::serialization::StructuredAction::notifications &&
+                                planned->action != native::serialization::StructuredAction::data_reference &&
+                                planned->action != native::serialization::StructuredAction::streamed_payload) {
+                                rule.alignment = planned->alignment;
+                            }
+                            if (!planned->count_expression.empty()) {
+                                rule.condition = planned->count_expression;
+                            }
+                        }
+                    }
                     rule.offset_base = "Local FastFile reference";
                     slot.read_rule = std::make_shared<const asset::DataReadRule>(rule);
                 }
@@ -2591,8 +2446,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (field.kind == Kind::asset) {
                     asset::DataValue target;
-                    if (!access.native_asset_reference(
-                            reader.base + offset, raw, field.asset_kind, "asset token", target, failure)) {
+                    const auto resolved = kind == 10 && field.asset_kind == 9
+                        ? access.mayhem_model_reference(reader.base + offset, raw, target, failure)
+                        : access.native_asset_reference(
+                              reader.base + offset, raw, field.asset_kind, "asset token", target, failure);
+                    if (!resolved) {
                         return false;
                     }
                     slot = with_encoding(
@@ -2660,6 +2518,59 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!target) {
                     return true;
                 }
+                if (planned && planned->action == native::serialization::StructuredAction::linked_records) {
+                    asset::DataValue::Array rows;
+                    std::set<std::size_t> visited;
+                    const auto first = access.position(*target);
+                    std::vector<std::uint8_t> bytes(planned->stride);
+                    while (target) {
+                        if (stop.stop_requested()) {
+                            failure = diagnostics::cancellation_failure();
+                            return false;
+                        }
+                        if (!visited.insert(*target).second) {
+                            failure = {"invalid_content", "FF24 original definition chain contains a cycle"};
+                            return false;
+                        }
+                        const auto position = access.position(*target);
+                        asset::DataValue row;
+                        if (!access.original(*target, bytes, failure) ||
+                            !members(*target,
+                                bytes,
+                                row,
+                                failure,
+                                {},
+                                planned->element->layout.words,
+                                planned->element,
+                                position,
+                                planned->next_offset)) {
+                            return false;
+                        }
+                        rows.push_back(located(with_encoding(std::move(row), 0, "linked record", bytes), position));
+                        if (!access.resolve(*target, planned->next_offset, planned->stride, target, failure)) {
+                            return false;
+                        }
+                    }
+                    rule.count = rows.size();
+                    rule.stride = planned->stride;
+                    rule.target = first;
+                    slot.read_rule = std::make_shared<const asset::DataReadRule>(std::move(rule));
+                    slot.summary = asset::DataSymbol{data_word(raw), {}};
+                    slot.value = std::move(rows);
+                    return true;
+                }
+                if (kind == 10 && planned &&
+                    planned->action == native::serialization::StructuredAction::notifications) {
+                    return reader.array(slot,
+                        field.count,
+                        field.stride,
+                        stop,
+                        failure,
+                        [&](const Reader &row, native::ByteSpan wire, asset::DataValue &value, auto &issue) {
+                        return access.mayhem_notification(row, wire, value, issue, stop);
+                    },
+                        rule);
+                }
                 const auto position = access.position(*target);
                 if (position && position->stream == 11) {
                     slot.state = DataFieldState::initialization;
@@ -2669,8 +2580,77 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     slot.read_rule = std::make_shared<const asset::DataReadRule>(std::move(rule));
                     return true;
                 }
-                const auto row_layout =
-                    parents.size() == 1 ? sound_global_row(kind, offset, field.stride) : std::span<const SourceWord>{};
+                std::span<const SourceWord> row_layout;
+                std::span<const SourceWord> row_declaration;
+                const native::serialization::StructuredRecord *row_record = nullptr;
+                auto display_count = field.count;
+                auto display_stride = field.stride;
+                if (planned && planned->element &&
+                    (planned->stride == field.stride ||
+                        (planned->count_width == 8 && field.stride == 1 && size % planned->stride == 0))) {
+                    const auto selector = planned->selector_width
+                        ? data_word(parent.subspan(planned->selector_offset, planned->selector_width))
+                        : 0;
+                    row_record = planned->array_element(selector);
+                    row_declaration = row_record->layout.words;
+                    display_count = size / planned->stride;
+                    display_stride = planned->stride;
+                    rule.count = display_count;
+                    rule.stride = display_stride;
+                }
+                if (payload_branch && field.count == 1 && field.stride == payload_branch->element->layout.size) {
+                    row_record = payload_branch->element;
+                    row_declaration = row_record->layout.words;
+                }
+                if (record && record->tree_children && offset == record->tree_children->slot &&
+                    size % record->layout.size == 0) {
+                    row_record = record;
+                    row_declaration = row_record->layout.words;
+                    display_stride = record->layout.size;
+                    display_count = size / display_stride;
+                    rule.count_offset = record->tree_children->count_offset;
+                    rule.count_width = record->tree_children->count_width;
+                }
+                const auto &shaders = access.memory.shader_layouts();
+                const auto shader_descriptor = kind == 20 && parents.size() == 3 &&
+                    std::ranges::any_of(native::technique_stages, [&](const auto stage) {
+                    return shaders.technique.at(stage) == offset;
+                });
+                if (kind == 20 && parents.size() == 1 && offset == shaders.techset.at("techniques")) {
+                    row_declaration = shaders.technique_slot.words;
+                } else if (kind == 20 && parents.size() == 2 && offset == shaders.technique_slot.at("record")) {
+                    row_declaration = shaders.technique.words;
+                } else if (kind == 20 && parents.size() == 3) {
+                    for (std::size_t index = 0; index < shaders.technique_rows.size(); ++index) {
+                        if (shaders.technique.at(native::technique_arrays[index]) == offset) {
+                            row_layout = shaders.technique_rows[index].words;
+                            break;
+                        }
+                    }
+                }
+                const auto &sound = access.memory.sound_table_layouts();
+                if (const auto *global = sound.global(kind)) {
+                    if (parents.size() == 1) {
+                        const auto array = std::ranges::find_if(global->arrays, [&](const auto &child) {
+                            return global->root.at(child.field) == offset && child.row->size == field.stride;
+                        });
+                        if (array != global->arrays.end()) {
+                            if (array->read_names || array->target_kind) {
+                                row_declaration = array->row->words;
+                            } else {
+                                row_layout = array->row->words;
+                            }
+                        }
+                    } else if (std::ranges::any_of(global->arrays, &native::SoundTableLayouts::Array::read_names)) {
+                        if (parents.size() == 2 && offset == sound.name_row.at("value_rows") &&
+                            field.stride == sound.name_value.size) {
+                            row_declaration = sound.name_value.words;
+                        } else if (parents.size() == 3 && offset == sound.name_value.at("names") &&
+                            field.stride == sound.name_pointer.size) {
+                            row_declaration = sound.name_pointer.words;
+                        }
+                    }
+                }
                 if (!row_layout.empty()) {
                     return reader.array(slot,
                         field.count,
@@ -2688,14 +2668,95 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 const auto first = access.memory.observed_fields.lower_bound(*target);
                 const auto &source = access.memory.observed_fields;
                 const auto backed = first != source.end() && first->first - *target < size;
-                if (backed && std::ranges::find(parents, *target) == parents.end()) {
+                const auto &layouts = access.memory.observed_layouts;
+                const auto row_observation = layouts.lower_bound({*target, 0});
+                const bool declared = row_observation != layouts.end() && row_observation->first.first - *target < size;
+                if (row_record && row_record->fields.empty() && display_count && !backed) {
+                    decltype(asset::DataEncoding::read_page) read;
+                    diagnostics::Failure contiguous_failure;
+                    if (access.open_original(*target, size, read, contiguous_failure)) {
+                        const auto words = row_record->layout.words;
+                        rule.count = display_count;
+                        rule.stride = display_stride;
+                        rule.target = position;
+                        if (position) {
+                            rule.stream = position->stream;
+                        }
+                        slot.read_rule = std::make_shared<const asset::DataReadRule>(std::move(rule));
+                        // 只读回调同时持有原始正文与该来源的布局加载器。
+                        slot.deferred_array = std::make_shared<const asset::DataValue::DeferredArray>(
+                            asset::DataValue::DeferredArray{display_count,
+                                [read = std::move(read),
+                                    words,
+                                    count = display_count,
+                                    stride = display_stride,
+                                    position,
+                                    lease = access.record.lease](
+                                    asset::DataValue &output, diagnostics::Failure &failure, std::stop_token cancel) {
+                            if (!lease->verify(failure)) {
+                                return false;
+                            }
+                            asset::DataValue::Array values;
+                            values.reserve(count);
+                            const auto page_rows = std::max<std::size_t>(1, (64 * 1024) / stride);
+                            std::vector<std::uint8_t> raw(std::min(count, page_rows) * stride);
+                            for (std::size_t first = 0; first < count;) {
+                                if (cancel.stop_requested()) {
+                                    failure = diagnostics::cancellation_failure();
+                                    return false;
+                                }
+                                const auto rows = std::min(page_rows, count - first);
+                                const auto page = std::span(raw).first(rows * stride);
+                                if (!read(first * stride, page, failure)) {
+                                    return false;
+                                }
+                                for (std::size_t i = 0; i < rows; ++i) {
+                                    const auto offset = (first + i) * stride;
+                                    auto origin = position;
+                                    if (origin) {
+                                        origin->offset += offset;
+                                    }
+                                    const auto row = page.subspan(i * stride, stride);
+                                    auto fields = iw_fastfile::source_words(row, words);
+                                    locate_fields(fields, origin);
+                                    values.push_back(located(
+                                        with_encoding({std::move(fields)}, offset, "native element", row), origin));
+                                }
+                                first += rows;
+                            }
+                            if (!lease->verify(failure)) {
+                                return false;
+                            }
+                            output.value = std::move(values);
+                            return true;
+                        }});
+                        return true;
+                    }
+                }
+                if ((backed || declared || shader_descriptor || !row_declaration.empty()) &&
+                    std::ranges::find(parents, *target) == parents.end()) {
+                    const auto &text = access.memory.text_layouts();
+                    if (parents.size() == 1 && kind == 75 && offset == text.netconststrings.at("strings")) {
+                        row_declaration = text.string_row.words;
+                    } else if (parents.size() == 1 && kind == 122 && offset == text.keyvaluepairs.at("pairs")) {
+                        row_declaration = text.key_value_row.words;
+                    }
                     return reader.array(slot,
-                        field.count,
-                        field.stride,
+                        display_count,
+                        display_stride,
                         stop,
                         failure,
                         [&](const Reader &row, native::ByteSpan bytes, asset::DataValue &value, auto &issue) {
-                        return members(row.base, bytes, value, issue);
+                        if (shader_descriptor) {
+                            const auto flags = data_word(bytes.subspan(shaders.shader.at("bytecode_flags"), 4));
+                            const auto stream = shaders.shader.projections.find("stream_key");
+                            const auto &words =
+                                (flags & shaders.resident_mask) || stream == shaders.shader.projections.end()
+                                ? shaders.shader.words
+                                : stream->second;
+                            return members(row.base, bytes, value, issue, {}, words);
+                        }
+                        return members(row.base, bytes, value, issue, {}, row_declaration, row_record);
                     },
                         rule);
                 }
@@ -2721,6 +2782,48 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
         };
 
+        bool project_model_children(const EventAccess &access,
+            std::size_t header,
+            native::ByteSpan original,
+            asset::DataValue::Object &fields,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            using Reader = iw_fastfile::NativeData<EventAccess, std::size_t>;
+            const auto &model = access.memory.model_layouts().model;
+            const Reader reader{access, header};
+            ObservedRecord projection{access, stop, 9};
+            constexpr std::pair<std::string_view, std::string_view> children[] = {{"packed_88", "ModelPackedData"},
+                {"record_b0", "ModelAuxiliaryData"},
+                {"image_records", "ModelImageRecord"},
+                {"material_rows", "ModelMaterialRows"},
+                {"record_e0", "ModelTerminalData"}};
+            for (const auto &[name, type] : children) {
+                const auto &slot_field = model.fields.find(name)->second;
+                const auto &record = access.memory.configuration_record(type);
+                asset::DataReadRule rule{.alignment = static_cast<std::size_t>(record.constants.at("alignment")),
+                    .condition = record.constants.at("presence") ? "nonzero presence" : "bound FastFile reference",
+                    .branch = record.name};
+                std::size_t count = 1;
+                if (name == "image_records") {
+                    rule.count_offset = model.count_at(name);
+                    rule.count_width = 2;
+                    count = static_cast<std::size_t>(data_word(original.subspan(*rule.count_offset, rule.count_width)));
+                }
+                if (!reader.array(iw_fastfile::native_slot(fields, slot_field.offset),
+                        count,
+                        record.layout.size,
+                        stop,
+                        failure,
+                        [&](const Reader &row, auto wire, auto &value, auto &issue) {
+                    return projection.members(row.base, wire, value, issue, {}, record.layout.words, &record);
+                },
+                        rule)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         /** @brief 统计原始 World 表面所选的分区，保留空引用对应的使用量。 */
         bool world_partition_declarations(const DataAccess &access,
             std::size_t header,
@@ -2729,22 +2832,28 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             // 原始 World 的 40 B 表面指向 128 B 绘制描述，描述 +16 选择 World 的分区槽。
-            constexpr std::size_t maximum_zones = 1536;
-            const auto surface_count = static_cast<std::uint32_t>(data_word(wire.subspan(192, 4)));
-            const auto draw_count = static_cast<std::uint32_t>(data_word(wire.subspan(200, 4)));
-            const auto zone_count = static_cast<std::uint32_t>(data_word(wire.subspan(5660, 4)));
-            if (zone_count > maximum_zones) {
+            const auto &world_layout = access.memory.configuration_record("GraphicsMap");
+            const auto &geometry = *world_layout.child("geometry");
+            const auto &surface = *geometry.element->child("surfaces");
+            const auto &draw = *geometry.element->child("draws");
+            const auto &zones = *world_layout.child("zones");
+            const auto &zone_slot = *zones.element->child("asset");
+            const auto surface_count =
+                data_word(wire.subspan(geometry.offset + surface.count_offset, surface.count_width));
+            const auto draw_count = data_word(wire.subspan(geometry.offset + draw.count_offset, draw.count_width));
+            const auto zone_count = data_word(wire.subspan(world_layout.layout.at("zone_count"), 4));
+            if (zone_count > *zones.fixed_count) {
                 failure = {"invalid_content", "FF24 World zone count exceeds the native slot array"};
                 return false;
             }
             if (!surface_count) {
                 return true;
             }
-            const auto surface_bytes = std::size_t(surface_count) * 40;
-            const auto draw_bytes = std::size_t(draw_count) * 128;
+            const auto surface_bytes = std::size_t(surface_count) * surface.stride;
+            const auto draw_bytes = std::size_t(draw_count) * draw.stride;
             std::optional<std::size_t> surfaces, draws;
-            if (!access.resolve(header, 304, surface_bytes, surfaces, failure) ||
-                !access.resolve(header, 360, draw_bytes, draws, failure)) {
+            if (!access.resolve(header, geometry.offset + surface.offset, surface_bytes, surfaces, failure) ||
+                !access.resolve(header, geometry.offset + draw.offset, draw_bytes, draws, failure)) {
                 return false;
             }
             if (!surfaces || !draws) {
@@ -2756,18 +2865,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 !access.bytes(*draws, 0, draw_bytes, draw_rows, failure)) {
                 return false;
             }
-            std::array<std::uint32_t, maximum_zones> uses{};
+            std::vector<std::uint32_t> uses(zone_count);
             for (std::size_t n = 0; n < surface_count; ++n) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto index = data_word(surface_rows.subspan(n * 40 + 12, 4));
+                const auto index =
+                    data_word(surface_rows.subspan(n * surface.stride + surface.element->layout.at("draw_index"), 4));
                 if (index >= draw_count) {
                     failure = {"invalid_content", "FF24 World surface selects an invalid draw index"};
                     return false;
                 }
-                const auto zone = data_word(draw_rows.subspan(static_cast<std::size_t>(index) * 128 + 16, 4));
+                const auto zone = data_word(draw_rows.subspan(
+                    static_cast<std::size_t>(index) * draw.stride + draw.element->layout.at("zone"), 4));
                 if (zone >= zone_count) {
                     failure = {"invalid_content", "FF24 World draw selects an invalid zone index"};
                     return false;
@@ -2776,10 +2887,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             for (std::uint32_t zone = 0; zone < zone_count; ++zone) {
                 if (uses[zone]) {
-                    record.fields.push_back({5664 + 8 * zone,
-                        8,
-                        "world_surface_partition",
-                        std::format("index={}, surfaces={}", zone, uses[zone])});
+                    record.fields.push_back(
+                        {static_cast<std::uint32_t>(zones.offset + zone * zones.stride + zone_slot.offset),
+                            8,
+                            "world_surface_partition",
+                            std::format("index={}, surfaces={}", zone, uses[zone])});
                 }
             }
             return true;
@@ -2792,10 +2904,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t slot = 0x1540, header_bytes = 216, tile_slot = 104, tile_bytes = 48;
+            const auto &world_layout = access.memory.configuration_record("GraphicsMap");
+            const auto &water_slot = *world_layout.child("water_system");
+            const auto slot = static_cast<std::uint32_t>(water_slot.offset);
+            const auto &system = *access.memory.root_layout(water_slot.kind).structured;
+            const auto &grid = *system.child("grid");
+            const auto &tiles_field = *grid.element->child("grid_tile_records");
+            const auto &tile = *tiles_field.element;
+            const auto count_at = grid.offset + tiles_field.count_offset;
+            const auto selector_at = tile.layout.at("coverage_selector");
+            const auto code_image_selector = tile.constants.at("code_image_selector");
+            const auto unbound_texture_selector = tile.constants.at("unbound_texture_selector");
             const auto token = data_word(wire.subspan(slot, 8));
             std::optional<std::size_t> water;
-            const bool resolved = access.memory.resolve_asset(header + slot, 148, header_bytes, water, failure);
+            const bool resolved =
+                access.memory.resolve_asset(header + slot, water_slot.kind, system.layout.size, water, failure);
             if (!resolved || !water) {
                 record.fields.push_back({slot,
                     8,
@@ -2804,20 +2927,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return resolved;
             }
             native::ByteSpan water_header;
-            if (!access.bytes(*water, 0, header_bytes, water_header, failure)) {
+            if (!access.bytes(*water, 0, system.layout.size, water_header, failure)) {
                 return false;
             }
             record.fields.push_back({slot,
                 8,
                 "world_water_system",
-                std::format("token=0x{:016x}, bound_key=0x{:016x}", token, data_word(water_header.first(8)))});
-            const auto count = data_word(water_header.subspan(72, 4));
-            record.fields.push_back({72, 4, "world_water_tile_count", std::to_string(count)});
+                std::format("token=0x{:016x}, bound_key=0x{:016x}",
+                    token,
+                    data_word(water_header.subspan(system.layout.at("registered_asset_key"), 8)))});
+            const auto count = data_word(water_header.subspan(count_at, tiles_field.count_width));
+            record.fields.push_back({static_cast<std::uint32_t>(count_at),
+                static_cast<std::uint32_t>(tiles_field.count_width),
+                "world_water_tile_count",
+                std::to_string(count)});
             if (!count) {
                 return true;
             }
             std::optional<std::size_t> tiles;
-            if (!access.resolve(*water, tile_slot, count * tile_bytes, tiles, failure)) {
+            if (!access.resolve(*water, grid.offset + tiles_field.offset, count * tiles_field.stride, tiles, failure)) {
                 return false;
             }
             if (!tiles) {
@@ -2825,7 +2953,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             native::ByteSpan rows;
-            if (!access.bytes(*tiles, 0, count * tile_bytes, rows, failure)) {
+            if (!access.bytes(*tiles, 0, count * tiles_field.stride, rows, failure)) {
                 return false;
             }
             std::uint32_t white_count = 0, selector_4000_count = 0;
@@ -2834,12 +2962,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto selector = data_word(rows.subspan(row * tile_bytes + 20, 2));
-                white_count += selector == UINT16_MAX;
-                selector_4000_count += selector == 0x4000u;
+                const auto selector = data_word(rows.subspan(row * tiles_field.stride + selector_at, 2));
+                white_count += selector == code_image_selector;
+                selector_4000_count += selector == unbound_texture_selector;
             }
-            record.fields.push_back({20, 2, "world_water_code_white_coverage_tiles", std::to_string(white_count)});
-            record.fields.push_back({20, 2, "world_water_4000_coverage_tiles", std::to_string(selector_4000_count)});
+            record.fields.push_back({static_cast<std::uint32_t>(selector_at),
+                2,
+                "world_water_code_white_coverage_tiles",
+                std::to_string(white_count)});
+            record.fields.push_back({static_cast<std::uint32_t>(selector_at),
+                2,
+                "world_water_4000_coverage_tiles",
+                std::to_string(selector_4000_count)});
             return true;
         }
 
@@ -2849,12 +2983,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             native::ByteSpan wire,
             asset::RecordData &record,
             diagnostics::Failure &failure) {
-            constexpr std::uint32_t count_slot = 0x814, rows_slot = 0x888;
+            const auto &block = *access.memory.configuration_record("GraphicsMap").child("reflection_probes");
+            const auto &probe = *block.element->child("probes");
+            const auto &table = *block.element->child("array_78");
+            const auto count_slot = static_cast<std::uint32_t>(block.offset + probe.count_offset);
+            const auto rows_slot = static_cast<std::uint32_t>(block.offset + table.offset);
             // 055070aa–05507104 将原探针计数乘四，按每行 36 B 提交原记录。
             const auto count = data_word(wire.subspan(count_slot, 4));
             const auto token = data_word(wire.subspan(rows_slot, 8));
             record.fields.push_back({count_slot, 4, "world_reflection_probe_count", std::to_string(count)});
-            const auto expected_bytes = count * 4 * 36;
+            const auto expected_bytes = count * *table.count_terms[1].literal * table.stride;
             std::optional<std::size_t> offset;
             if (count && !access.resolve(header, rows_slot, expected_bytes, offset, failure)) {
                 return false;
@@ -2871,15 +3009,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 描述已核对原图类型的固定原生头，不读取纹理载荷。 */
-        std::string world_image_header_description(native::ByteSpan header) {
+        std::string world_image_header_description(const native::ImageCoordinates &layout, native::ByteSpan header) {
             return std::format(", key={:016x}, flags=0x{:08x}, width={}, height={}, layers={}, format={}, mips={}",
-                data_word(header.first<8>()),
-                data_word(header.subspan(20, 4)),
-                data_word(header.subspan(32, 2)),
-                data_word(header.subspan(34, 2)),
-                data_word(header.subspan(38, 2)),
-                header[42],
-                header[44]);
+                data_word(header.subspan(layout.asset_key, 8)),
+                data_word(header.subspan(layout.flags, 4)),
+                data_word(header.subspan(layout.width, 2)),
+                data_word(header.subspan(layout.height, 2)),
+                data_word(header.subspan(layout.array_layers, 2)),
+                header[layout.internal_format],
+                header[layout.mip_count]);
         }
 
         /** @brief 报告原 Scene CB3 使用的天空间接光图像槽及原块图启用值。 */
@@ -2889,19 +3027,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure) {
             constexpr std::uint32_t image_type = 21;
+            const auto &environment = *access.memory.configuration_record("GraphicsMap").child("environment_images");
+            const auto &layout = environment.element->layout;
+            const auto &image_layout = access.memory.image_layout().coordinates;
             // 05721251–05721400 以 World 图像槽写入前向 space2 的 t13–t18。
-            constexpr std::array images{std::pair{0x640u, "CTSkyLightDetailMask"},
-                std::pair{0x648u, "CTSkyLightHeightMap"},
-                std::pair{0x650u, "CTSkyLightSVDCoefficient"},
-                std::pair{0x658u, "CTSkyLightSVDBasis"},
-                std::pair{0x7c8u, "CTSkyLightBlockIndirection"},
-                std::pair{0x7d0u, "CTSkyLightBlockAtlas"}};
-            for (const auto &[slot, name] : images) {
+            constexpr std::array images{std::pair{"image_0", "CTSkyLightDetailMask"},
+                std::pair{"image_8", "CTSkyLightHeightMap"},
+                std::pair{"image_10", "CTSkyLightSVDCoefficient"},
+                std::pair{"image_18", "CTSkyLightSVDBasis"},
+                std::pair{"image_188", "CTSkyLightBlockIndirection"},
+                std::pair{"image_190", "CTSkyLightBlockAtlas"}};
+            for (const auto &[field, name] : images) {
+                const auto slot = static_cast<std::uint32_t>(environment.offset + layout.at(field));
                 const auto token = data_word(wire.subspan(slot, 8));
                 std::optional<std::size_t> image;
                 diagnostics::Failure problem;
                 if (token &&
-                    !access.memory.resolve_asset(header + slot, image_type, types[image_type].size, image, problem)) {
+                    !access.memory.resolve_asset(
+                        header + slot, image_type, access.memory.root_layout(image_type).size, image, problem)) {
                     if (problem.code != "invalid_fastfile" && !asset::isolatable_content_error(problem.code)) {
                         failure = std::move(problem);
                         return false;
@@ -2911,19 +3054,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 auto value = std::format("source={}, token=0x{:016x}", name, token);
                 if (image) {
                     native::ByteSpan fields;
-                    if (!access.bytes(*image, 0, types[image_type].size, fields, failure)) {
+                    if (!access.bytes(*image, 0, access.memory.root_layout(image_type).size, fields, failure)) {
                         return false;
                     }
-                    value += world_image_header_description(fields);
-                    value += std::format(", depth={}", data_word(fields.subspan(36, 2)));
+                    value += world_image_header_description(image_layout, fields);
+                    value += std::format(", depth={}", data_word(fields.subspan(image_layout.depth, 2)));
                 } else {
                     value += token ? ", unresolved" : ", absent";
                 }
                 record.fields.push_back({slot, 8, "world_ct_sky_image_reference", std::move(value)});
             }
+            const auto block_slot = static_cast<std::uint32_t>(environment.offset + layout.at("sky_block_enable"));
             const auto block_enable =
-                std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(0x740, 4))));
-            record.fields.push_back({0x740,
+                std::bit_cast<float>(static_cast<std::uint32_t>(data_word(wire.subspan(block_slot, 4))));
+            record.fields.push_back({block_slot,
                 4,
                 "world_ct_sky_block_enable",
                 std::format("value={}, source_state={}", block_enable, block_enable > 0.f ? "enabled" : "disabled")});
@@ -2934,16 +3078,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         bool world_reflection_probe_images(const DataAccess &access,
             std::size_t header,
             native::ByteSpan wire,
-            std::uint32_t count_slot,
-            std::uint32_t table_slot,
+            std::size_t base,
+            const native::serialization::StructuredField &images,
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t image_type = 21, reference_size = 8;
+            constexpr std::uint32_t reference_size = 8;
+            const auto &image_slot = *images.element->child("image");
+            const auto image_type = image_slot.kind;
+            const auto count_slot = base + images.count_offset;
+            const auto table_slot = static_cast<std::uint32_t>(base + images.offset);
             const auto count = static_cast<std::uint32_t>(data_word(wire.subspan(count_slot, 4)));
             const auto token = data_word(wire.subspan(table_slot, reference_size));
             std::optional<std::size_t> table;
-            if (count && !access.resolve(header, table_slot, std::size_t{count} * reference_size, table, failure)) {
+            if (count && !access.resolve(header, table_slot, std::size_t{count} * images.stride, table, failure)) {
                 return false;
             }
             const auto state = table ? "bound" : count || token ? "unresolved" : "absent";
@@ -2955,7 +3103,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             native::ByteSpan refs;
-            if (!access.bytes(*table, 0, std::size_t{count} * reference_size, refs, failure)) {
+            if (!access.bytes(*table, 0, std::size_t{count} * images.stride, refs, failure)) {
                 return false;
             }
             for (std::uint32_t i = 0; i < count; ++i) {
@@ -2963,13 +3111,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto offset = std::size_t{i} * reference_size;
+                const auto offset = std::size_t{i} * images.stride + image_slot.offset;
                 const auto image_token = data_word(refs.subspan(offset, reference_size));
                 std::optional<std::size_t> image;
                 diagnostics::Failure image_failure;
                 if (image_token &&
-                    !access.memory.resolve_asset(
-                        *table + offset, image_type, types[image_type].size, image, image_failure)) {
+                    !access.memory.resolve_asset(*table + offset,
+                        image_type,
+                        access.memory.root_layout(image_type).size,
+                        image,
+                        image_failure)) {
                     if (image_failure.code != "invalid_fastfile" &&
                         !asset::isolatable_content_error(image_failure.code)) {
                         failure = std::move(image_failure);
@@ -2980,10 +3131,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 auto value = std::format("table=0x{:03x}, index={}, token=0x{:016x}", table_slot, i, image_token);
                 if (image) {
                     native::ByteSpan image_header;
-                    if (!access.bytes(*image, 0, types[image_type].size, image_header, failure)) {
+                    if (!access.bytes(*image, 0, access.memory.root_layout(image_type).size, image_header, failure)) {
                         return false;
                     }
-                    value += world_image_header_description(image_header);
+                    value += world_image_header_description(access.memory.image_layout().coordinates, image_header);
                 } else {
                     value += image_token ? ", unresolved" : ", absent";
                 }
@@ -3022,12 +3173,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::size_t probe_stride = 52, descriptor_stride = 244, route_stride = 16, pair_stride = 4;
-            const auto split_world = wire[0x810] != 0;
-            const auto probe_count = data_word(wire.subspan(0x814, 4));
-            const auto descriptor_count = data_word(wire.subspan(0x868, 4));
-            const auto route_count = data_word(wire.subspan(0x878, 4));
-            record.fields.push_back({0x810,
+            const auto &block = *access.memory.configuration_record("GraphicsMap").child("reflection_probes");
+            const auto &probe = *block.element->child("probes");
+            const auto &descriptor = *block.element->child("descriptors");
+            const auto &route = *block.element->child("routes");
+            const auto &pair = *route.element->child("entries");
+            const auto probe_stride = probe.stride;
+            const auto descriptor_stride = descriptor.stride;
+            const auto route_stride = route.stride;
+            const auto pair_stride = pair.stride;
+            const auto split_slot = static_cast<std::uint32_t>(block.offset + block.element->layout.at("partitioned"));
+            const auto probe_slot = static_cast<std::uint32_t>(block.offset + probe.offset);
+            const auto descriptor_slot = static_cast<std::uint32_t>(block.offset + descriptor.offset);
+            const auto route_slot = static_cast<std::uint32_t>(block.offset + route.offset);
+            const auto split_world = wire[split_slot] != 0;
+            const auto probe_count = data_word(wire.subspan(block.offset + probe.count_offset, probe.count_width));
+            const auto descriptor_count =
+                data_word(wire.subspan(block.offset + descriptor.count_offset, descriptor.count_width));
+            const auto route_count = data_word(wire.subspan(block.offset + route.count_offset, route.count_width));
+            record.fields.push_back({split_slot,
                 1,
                 "world_reflection_probe_source_mode",
                 std::format("partitioned={}, descriptors={}, candidate_routes={}",
@@ -3036,16 +3200,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     route_count)});
             std::optional<std::size_t> probes, descriptors, routes;
             native::ByteSpan probe_rows, descriptor_rows, route_rows;
-            if (!reflection_probe_rows(access, header, 0x828, probe_count, probe_stride, probes, probe_rows, failure) ||
+            if (!reflection_probe_rows(
+                    access, header, probe_slot, probe_count, probe_stride, probes, probe_rows, failure) ||
                 !reflection_probe_rows(access,
                     header,
-                    0x870,
+                    descriptor_slot,
                     descriptor_count,
                     descriptor_stride,
                     descriptors,
                     descriptor_rows,
                     failure) ||
-                !reflection_probe_rows(access, header, 0x880, route_count, route_stride, routes, route_rows, failure)) {
+                !reflection_probe_rows(
+                    access, header, route_slot, route_count, route_stride, routes, route_rows, failure)) {
                 return false;
             }
             // 056a30da–056a3118 选择原探针 52 B 行，低 16 位用于图像号，分区槽取原字的高 12 位。
@@ -3055,17 +3221,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 const auto row = probe_rows.subspan(std::size_t{index} * probe_stride, probe_stride);
-                const auto address = static_cast<std::uint32_t>(data_word(row.subspan(0x30, 4)));
-                const auto zone = address >> 20;
-                record.fields.push_back({0x828,
+                const auto address =
+                    static_cast<std::uint32_t>(data_word(row.subspan(probe.element->layout.at("image_route"), 4)));
+                const auto zone = address >> probe.element->constants.at("image_route_shift");
+                record.fields.push_back({probe_slot,
                     static_cast<std::uint32_t>(probe_stride),
                     "world_reflection_probe_octahedron_address",
                     std::format("probe={}, image={}, partition={}, address=0x{:08x}, multiplier_row={}",
                         index,
                         address & 0xffffu,
-                        split_world && zone != 0xfffu ? std::to_string(zone) : "world",
+                        split_world && zone != probe.element->constants.at("world_image_route") ? std::to_string(zone)
+                                                                                                : "world",
                         address,
-                        data_word(row.subspan(0x2c, 2)))});
+                        data_word(row.subspan(probe.element->layout.at("multiplier_row"), 2)))});
             }
             // 056a1fa1 和 056a10c8 用候选号选常驻 244 B 描述，再从 +0x20 取所属探针。
             for (std::uint32_t index = 0; index < descriptor_count; ++index) {
@@ -3074,17 +3242,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 const auto row = descriptor_rows.subspan(std::size_t{index} * descriptor_stride, descriptor_stride);
-                const auto half_extent_x =
-                    std::bit_cast<float>(static_cast<std::uint32_t>(data_word(row.subspan(0x64, 4))));
-                record.fields.push_back({0x870,
+                const auto half_extent_x = std::bit_cast<float>(static_cast<std::uint32_t>(
+                    data_word(row.subspan(descriptor.element->layout.at("half_extent"), 4))));
+                record.fields.push_back({descriptor_slot,
                     static_cast<std::uint32_t>(descriptor_stride),
                     "world_reflection_probe_descriptor",
                     std::format("descriptor={}, probe={}, priority={}, flags=0x{:02x}, candidate={}",
                         index,
-                        data_word(row.subspan(0x20, 2)),
-                        row[0x22],
-                        row[0x23],
-                        (row[0x23] & 0xa0u) == 0 && half_extent_x > 0.f)});
+                        data_word(row.subspan(descriptor.element->layout.at("probe_index"), 2)),
+                        row[descriptor.element->layout.at("priority")],
+                        row[descriptor.element->layout.at("flags")],
+                        (row[descriptor.element->layout.at("flags")] &
+                            descriptor.element->constants.at("disable_mask")) == 0 &&
+                            half_extent_x > 0.f)});
             }
             // 056a15de–056a162c 从每个 16 B 候选首个配对取得分区与分区内描述号。
             for (std::uint32_t index = 0; index < route_count; ++index) {
@@ -3093,19 +3263,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 const auto offset = std::size_t{index} * route_stride;
-                const auto count = data_word(route_rows.subspan(offset, 2));
+                const auto count = data_word(route_rows.subspan(offset + pair.count_offset, pair.count_width));
                 std::optional<std::size_t> pairs;
                 native::ByteSpan entries;
-                if (!reflection_probe_rows(access, *routes + offset, 8, count, pair_stride, pairs, entries, failure)) {
+                if (!reflection_probe_rows(
+                        access, *routes + offset, pair.offset, count, pair_stride, pairs, entries, failure)) {
                     return false;
                 }
                 auto value = std::format("candidate={}, pairs={}", index, count);
                 if (count) {
                     value += std::format(", first_partition={}, first_descriptor={}",
-                        data_word(entries.first(2)),
-                        data_word(entries.subspan(2, 2)));
+                        data_word(entries.subspan(pair.element->layout.at("partition"), 2)),
+                        data_word(entries.subspan(pair.element->layout.at("descriptor"), 2)));
                 }
-                record.fields.push_back({0x880,
+                record.fields.push_back({route_slot,
                     static_cast<std::uint32_t>(route_stride),
                     "world_reflection_probe_candidate_route",
                     std::move(value)});
@@ -3119,30 +3290,53 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
+            const auto &source_field = *access.memory.configuration_record("GraphicsZone").child("data_refs");
+            const auto slot = static_cast<std::uint32_t>(source_field.offset);
+            const auto &layout = *source_field.element;
+            const auto &indices_field = *layout.child("indices");
+            const auto &descriptors_field = *layout.child("rows");
+            const auto &images_field = *layout.child("data_refs");
+            const auto &reference_field = *images_field.element->child("data_ref");
+            const auto &payload = *reference_field.element->child("payload");
             std::optional<std::size_t> header;
-            if (!access.resolve(zone, 0x88, 32, header, failure)) {
+            if (!access.resolve(zone, slot, source_field.stride, header, failure)) {
                 return false;
             }
             if (!header) {
-                record.fields.push_back({0x88, 8, "zone_reflection_probe_source", "absent"});
+                record.fields.push_back({slot, 8, "zone_reflection_probe_source", "absent"});
                 return true;
             }
             native::ByteSpan source;
-            if (!access.bytes(*header, 0, 32, source, failure)) {
+            if (!access.bytes(*header, 0, source_field.stride, source, failure)) {
                 return false;
             }
-            const auto count = data_word(source.first(2));
-            const auto image_count = data_word(source.subspan(4, 4));
-            record.fields.push_back({0x88,
+            const auto count = data_word(source.subspan(indices_field.count_offset, indices_field.count_width));
+            const auto image_count = data_word(source.subspan(images_field.count_offset, images_field.count_width));
+            record.fields.push_back({slot,
                 8,
                 "zone_reflection_probe_source",
                 std::format("descriptors={}, images={}", count, image_count)});
             std::optional<std::size_t> ids, descriptors, images;
             native::ByteSpan id_rows, descriptor_rows, image_rows;
             // 056a3c30–056a3c42 读取 +0x08 的候选号；056a3c7b 和 056a3118 分别消费 +0x10 和 +0x18。
-            if (!reflection_probe_rows(access, *header, 8, count, 2, ids, id_rows, failure) ||
-                !reflection_probe_rows(access, *header, 16, count, 244, descriptors, descriptor_rows, failure) ||
-                !reflection_probe_rows(access, *header, 24, image_count, 32, images, image_rows, failure)) {
+            if (!reflection_probe_rows(
+                    access, *header, indices_field.offset, count, indices_field.stride, ids, id_rows, failure) ||
+                !reflection_probe_rows(access,
+                    *header,
+                    descriptors_field.offset,
+                    count,
+                    descriptors_field.stride,
+                    descriptors,
+                    descriptor_rows,
+                    failure) ||
+                !reflection_probe_rows(access,
+                    *header,
+                    images_field.offset,
+                    image_count,
+                    images_field.stride,
+                    images,
+                    image_rows,
+                    failure)) {
                 return false;
             }
             for (std::size_t index = 0; index < image_count; ++index) {
@@ -3150,15 +3344,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto row = image_rows.subspan(index * 32, 32);
-                const auto length = data_word(row.subspan(16, 4));
-                const auto flags = data_word(row.subspan(12, 4));
-                if (flags & 0x80000000u) {
+                const auto row = image_rows.subspan(index * images_field.stride, images_field.stride);
+                const auto length = data_word(row.subspan(images_field.element->layout.at("image_byte_count"), 4));
+                const auto flags = data_word(row.subspan(reference_field.offset + payload.flags_offset, 4));
+                if (flags & payload.payload_mask) {
                     asset::ImageData image;
                     diagnostics::Failure problem;
                     if (native::read_partition_reflection_probe(
-                            access.memory, *images + index * 32, {}, {}, image, problem, stop)) {
-                        record.fields.push_back({0x88,
+                            access.memory, *images + index * images_field.stride, {}, {}, image, problem, stop)) {
+                        record.fields.push_back({slot,
                             8,
                             "zone_reflection_probe_image",
                             std::format("slot={}, resident, bytes={}, sha256={}", index, length, image.source_sha256)});
@@ -3169,8 +3363,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                 } else {
-                    const auto key = data_word(row.subspan(8, 8));
-                    record.fields.push_back({0x88,
+                    const auto key = data_word(row.subspan(reference_field.offset + payload.count_offset, 8));
+                    record.fields.push_back({slot,
                         8,
                         "zone_reflection_probe_image",
                         std::format("slot={}, stream_key=0x{:016x}, bytes={}", index, key, length)});
@@ -3186,11 +3380,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t base_slot = 0x780, count_slot = 0x800, table_slot = 0x808, stride = 64;
+            const auto &world = access.memory.configuration_record("GraphicsMap");
+            const auto &environment = *world.child("environment_images");
+            const auto &inline_probe = *environment.element->child("fallback_probe");
+            const auto &variants = *world.child("probe_variants");
+            const auto words = inline_probe.element->layout.at("words");
+            const auto base_slot = static_cast<std::uint32_t>(environment.offset + inline_probe.offset + words);
+            const auto table_slot = static_cast<std::uint32_t>(variants.offset);
+            const auto stride = variants.stride;
             // 056f2538–056f2594：按原 World 状态取 64 B 行，索引越界使用内联 29 个半精度字段。
             record.fields.push_back(iw_fastfile::fallback_probe_field(
                 wire.subspan(base_slot).first<58>(), base_slot, "world_fallback_probe_base", "inline"));
-            const auto count_bits = static_cast<std::uint32_t>(data_word(wire.subspan(count_slot, 4)));
+            const auto count_bits =
+                static_cast<std::uint32_t>(data_word(wire.subspan(variants.count_offset, variants.count_width)));
             if (std::bit_cast<std::int32_t>(count_bits) < 0 || count_bits > UINT32_MAX / stride) {
                 failure = {"invalid_content", "FF24 World fallback probe count exceeds its native record extent"};
                 return false;
@@ -3217,7 +3419,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto offset = row * stride;
+                const auto offset = static_cast<std::uint32_t>(row * stride + words);
                 record.fields.push_back(iw_fastfile::fallback_probe_field(rows.subspan(offset).first<58>(),
                     offset,
                     "world_fallback_probe_variant",
@@ -3233,14 +3435,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t row_extent = 104;
-            const auto count = std::uint32_t(wire[32]);
-            record.fields.push_back({32, 1, "collision_environment_row_count", std::to_string(count)});
+            const auto &objects = *access.memory.configuration_record("CollisionMap").child("collision_objects");
+            const auto &layout = *objects.element;
+            const auto &groups_field = *layout.child("aux");
+            const auto row_extent = static_cast<std::uint32_t>(objects.stride);
+            const auto count_slot = static_cast<std::uint32_t>(objects.count_offset);
+            const auto selector_slot = static_cast<std::uint32_t>(layout.layout.at("directional_light_selector"));
+            const auto count = std::uint32_t(wire[count_slot]);
+            record.fields.push_back({count_slot, 1, "collision_environment_row_count", std::to_string(count)});
             if (!count) {
                 return true;
             }
             std::optional<std::size_t> table;
-            if (!access.resolve(header, 24, count * row_extent, table, failure)) {
+            if (!access.resolve(header, objects.offset, count * row_extent, table, failure)) {
                 return false;
             }
             if (!table) {
@@ -3259,10 +3466,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 const auto offset = index * row_extent;
                 const auto row = rows.subspan(offset, row_extent);
                 // 0573c5b0 以第 0 行为缺省；原平面组计数为 +52，天空材质及序列仍由原槽绑定。
-                const auto groups = data_word(row.subspan(52, 2));
-                const auto material = data_word(row.subspan(72, 8));
-                const auto timeline = data_word(row.subspan(96, 8));
-                record.fields.push_back({offset + 52,
+                const auto groups = data_word(row.subspan(groups_field.count_offset, groups_field.count_width));
+                const auto material = data_word(row.subspan(layout.child("material")->offset, 8));
+                const auto timeline = data_word(row.subspan(layout.child("time_lapse_sky")->offset, 8));
+                record.fields.push_back({offset + static_cast<std::uint32_t>(groups_field.count_offset),
                     2,
                     "collision_environment_sky",
                     std::format("row={}, convex_groups={}, material_token=0x{:016x}, timeline_token=0x{:016x}",
@@ -3271,10 +3478,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         material,
                         timeline)});
                 // 05728398 / 02fecd94 从已选环境行消费原一字节主方向光选择器。
-                record.fields.push_back({offset + 54,
+                record.fields.push_back({offset + selector_slot,
                     1,
                     "collision_environment_light_selector",
-                    std::format("row={}, selector={}", index, std::uint32_t(row[54]))});
+                    std::format("row={}, selector={}", index, std::uint32_t(row[selector_slot]))});
             }
             return true;
         }
@@ -3285,9 +3492,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t slot = 0x60;
+            const auto &group = *access.memory.configuration_record("GraphicsZone").child("geometry_group");
+            const auto &neural = *group.element->child("neural");
+            const auto slot = static_cast<std::uint32_t>(group.offset + neural.offset);
+            const auto &layout = *neural.element;
+            const auto &state_slots = *layout.child("rows");
+            const auto &state_field = *state_slots.element->child("payload");
+            const auto &state_layout = *state_field.element;
+            const auto &data = *state_layout.child("data");
+            const auto &tables = *data.element->child("meshlets");
+            const auto &ranges = tables.element->layout;
+            const auto &payload_rule = *data.element->child("payload");
+            const auto &point_rows = *state_layout.child("rows");
             std::optional<std::size_t> root;
-            if (!access.resolve(zone, slot, 0x90, root, failure)) {
+            if (!access.resolve(zone, slot, neural.stride, root, failure)) {
                 return false;
             }
             if (!root) {
@@ -3295,7 +3513,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             native::ByteSpan fields;
-            if (!access.bytes(*root, 0, 0x90, fields, failure)) {
+            if (!access.bytes(*root, 0, neural.stride, fields, failure)) {
                 return false;
             }
             const auto word = [&](std::size_t offset) {
@@ -3305,27 +3523,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return std::bit_cast<float>(word(offset));
             };
             // 05482672 / 05481d41–05481d57 从原网格头按光照状态查询指针表。
-            const auto count = word(0x80);
-            if (count > UINT32_MAX / 8) {
+            const auto count = word(state_slots.count_offset);
+            if (count > UINT32_MAX / state_slots.stride) {
                 failure = {"invalid_content", "FF24 neural light grid state count exceeds its source extent"};
                 return false;
             }
             record.fields.push_back(
                 {slot, 8, "zone_neural_light_grid", std::format("present, declared_states={}", count)});
-            if (fields[0]) {
+            const auto point = static_cast<std::uint32_t>(layout.layout.at("authored_point"));
+            const auto available = static_cast<std::uint32_t>(layout.layout.at("available"));
+            if (fields[available]) {
                 // 05482715–05482724 使用原网格头的点替代回退探针复制。
-                record.fields.push_back({4,
-                    12,
+                record.fields.push_back({point,
+                    3 * sizeof(float),
                     "zone_neural_light_grid_authored_point",
-                    std::format("{}, {}, {}", number(4), number(8), number(12))});
+                    std::format("{}, {}, {}", number(point), number(point + 4), number(point + 8))});
             } else {
-                record.fields.push_back({0, 1, "zone_neural_light_grid_authored_point", "author_disabled"});
+                record.fields.push_back({available, 1, "zone_neural_light_grid_authored_point", "author_disabled"});
             }
             if (!count) {
                 return true;
             }
             std::optional<std::size_t> states;
-            if (!access.resolve(*root, 0x88, std::size_t(count) * 8, states, failure)) {
+            if (!access.resolve(*root, state_slots.offset, std::size_t(count) * state_slots.stride, states, failure)) {
                 return false;
             }
             if (!states) {
@@ -3338,39 +3558,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 std::optional<std::size_t> state;
-                if (!access.resolve(*states, index * 8, 0x88, state, failure)) {
+                const auto wire_slot = static_cast<std::uint32_t>(index * state_slots.stride + state_field.offset);
+                if (!access.resolve(*states, wire_slot, state_field.stride, state, failure)) {
                     return false;
                 }
                 if (!state) {
-                    record.fields.push_back({index * 8, 8, "zone_neural_light_grid_state", "empty"});
+                    record.fields.push_back({wire_slot, 8, "zone_neural_light_grid_state", "empty"});
                     continue;
                 }
-                if (!access.bytes(*state, 0, 0x88, fields, failure)) {
+                if (!access.bytes(*state, 0, state_field.stride, fields, failure)) {
                     return false;
                 }
-                record.fields.push_back({index * 8,
+                record.fields.push_back({wire_slot,
                     8,
                     "zone_neural_light_grid_state",
                     std::format("state={}, cells={}x{}x{}, cell_shift={}, cb4_reg4_x={}",
                         index,
-                        word(0x28),
-                        word(0x2c),
-                        word(0x30),
-                        word(0x34),
-                        number(0x24))});
+                        word(state_layout.layout.at("probe_dimension_x")),
+                        word(state_layout.layout.at("probe_dimension_y")),
+                        word(state_layout.layout.at("probe_dimension_z")),
+                        word(state_layout.layout.at("cell_shift")),
+                        number(state_layout.layout.at("cb4_reg4_x")))});
                 // 05482a1f–05482ace 选择原组的九个描述，05481f6f 绑定独立的 t9。
-                constexpr std::uint32_t descriptor_bytes = 9 * 16;
-                const auto payload_size = word(0x50);
-                const auto points = word(0x44);
-                if (points > UINT32_MAX / 32) {
+                const auto descriptor_count = state_layout.constants.at("readable_gpu_descriptors");
+                const auto descriptor_bytes = descriptor_count * tables.stride;
+                const auto payload_size = word(data.offset + payload_rule.count_offset);
+                const auto points = word(point_rows.count_offset);
+                if (points > UINT32_MAX / point_rows.stride) {
                     failure = {"invalid_content", "FF24 neural light grid t9 exceeds its source extent"};
                     return false;
                 }
-                const auto point_bytes = points * 32;
+                const auto point_bytes = static_cast<std::uint32_t>(points * point_rows.stride);
                 std::optional<std::size_t> descriptors, payload, probes;
-                if (!access.resolve(*state, 0x58, descriptor_bytes, descriptors, failure) ||
-                    (payload_size && !access.resolve(*state, 0x60, payload_size, payload, failure)) ||
-                    (point_bytes && !access.resolve(*state, 0x78, point_bytes, probes, failure))) {
+                if (!access.resolve(*state, data.offset + tables.offset, descriptor_bytes, descriptors, failure) ||
+                    (payload_size &&
+                        !access.resolve(*state, data.offset + payload_rule.offset, payload_size, payload, failure)) ||
+                    (point_bytes && !access.resolve(*state, point_rows.offset, point_bytes, probes, failure))) {
                     return false;
                 }
                 if (!descriptors || (payload_size && !payload) || (point_bytes && !probes)) {
@@ -3380,11 +3603,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!access.bytes(*descriptors, 0, descriptor_bytes, fields, failure)) {
                     return false;
                 }
-                for (std::uint32_t binding = 0; binding < 9; ++binding) {
-                    const auto begin = binding * 16;
-                    const auto offset = word(begin + 4);
-                    const auto stride = word(begin + 8);
-                    const auto elements = word(begin + 12);
+                for (std::uint32_t binding = 0; binding < descriptor_count; ++binding) {
+                    const auto begin = binding * tables.stride;
+                    const auto offset = word(begin + ranges.at("word_04"));
+                    const auto stride = word(begin + ranges.at("word_08"));
+                    const auto elements = word(begin + ranges.at("word_0c"));
                     const auto size = std::uint64_t(stride) * elements;
                     if (offset > payload_size || size > payload_size - offset || (elements && !stride)) {
                         failure = {"invalid_content", "FF24 neural light grid buffer exceeds its source allocation"};
@@ -3398,12 +3621,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             binding,
                             stride,
                             elements,
-                            word(begin))});
+                            word(begin + ranges.at("word_00")))});
                 }
                 record.fields.push_back({0,
                     point_bytes,
                     "zone_neural_light_grid_buffer",
-                    std::format("state={}, t9, stride=32, count={}", index, points)});
+                    std::format(
+                        "state={}, t{}, stride={}, count={}", index, descriptor_count, point_rows.stride, points)});
             }
             return true;
         }
@@ -3411,55 +3635,65 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         /** @brief 报告分区中三个环境子体的存在和原始声明数量。 */
         bool world_zone_environment_declarations(
             const DataAccess &access, std::size_t zone, asset::RecordData &record, diagnostics::Failure &failure) {
-            struct Field {
-                std::uint32_t slot, extent, count_offset;
-                std::string_view role;
-            };
+            const auto &root = access.memory.configuration_record("GraphicsZone");
+            const auto &geometry = *root.child("geometry_group");
+            const auto &blob = *geometry.element->child("blob_group");
+            const auto &lightmap = *root.child("blob_table");
+            const auto &decals = *root.child("array_90");
+            const std::array fields{std::tuple{lightmap.offset, &lightmap, "zone_surface_lightmaps"},
+                std::tuple{geometry.offset + blob.offset, &blob, "zone_baked_lighting"},
+                std::tuple{decals.offset, &decals, "zone_static_decals"}};
             // 03aef120 的分区头和三个内嵌子体。图集遍历由 03aeb900 确认，烘焙表由 03aeb490 确认。
-            constexpr Field fields[]{{80, 3856, 0, "zone_surface_lightmaps"},
-                {128, 128, 8, "zone_baked_lighting"},
-                {144, 96, 0, "zone_static_decals"}};
-            for (const auto &field : fields) {
+            for (const auto &[slot, field, role] : fields) {
                 std::optional<std::size_t> target;
                 diagnostics::Failure detail;
                 std::string value = "absent";
-                if (!access.resolve(zone, field.slot, field.extent, target, detail)) {
+                if (!access.resolve(zone, slot, field->stride, target, detail)) {
                     if (!asset::isolatable_content_error(detail.code)) {
                         failure = std::move(detail);
                         return false;
                     }
                     value = "unresolved";
                     record.diagnostics.push_back({detail.code,
-                        localization::Text(std::format("FF24 World zone field 0x{:x}: ", field.slot)) +
-                            detail.message});
+                        localization::Text(std::format("FF24 World zone field 0x{:x}: ", slot)) + detail.message});
                 } else if (target) {
                     native::ByteSpan bytes;
-                    if (!access.bytes(*target, 0, field.extent, bytes, failure)) {
+                    if (!access.bytes(*target, 0, field->stride, bytes, failure)) {
                         return false;
                     }
                     std::uint32_t count = 0;
-                    if (field.slot == 80) {
-                        for (std::size_t layer = 0; layer < 32; ++layer) {
-                            const auto row = 16 + layer * 120;
-                            if (bytes[row] == 0 && bytes[row + 40] == 0 && bytes[row + 80] == 0) {
+                    if (field == &lightmap) {
+                        const auto &layers = *field->element->child("layers");
+                        const auto format = [&](std::size_t row, std::string_view name) {
+                            const auto &channel = *layers.element->child(name);
+                            return bytes[row + channel.offset + channel.element->layout.at("format")];
+                        };
+                        for (std::size_t layer = 0; layer < *layers.fixed_count; ++layer) {
+                            const auto row = layers.offset + layer * layers.stride;
+                            const auto weight = format(row, "weight");
+                            const auto lighting = format(row, "lighting");
+                            const auto direction = format(row, "direction");
+                            if (!weight && !lighting && !direction) {
                                 continue;
                             }
                             ++count;
                             record.fields.push_back({static_cast<std::uint32_t>(row),
-                                120,
+                                static_cast<std::uint32_t>(layers.stride),
                                 "zone_surface_lightmap_layer_formats",
                                 std::format("layer={}, weight={}, lighting={}, direction={}",
                                     layer,
-                                    bytes[row],
-                                    bytes[row + 40],
-                                    bytes[row + 80])});
+                                    weight,
+                                    lighting,
+                                    direction)});
                         }
                     } else {
-                        count = static_cast<std::uint32_t>(data_word(bytes.subspan(field.count_offset, 4)));
+                        const auto &elements = *field->element->child(field == &blob ? "locations" : "array_38");
+                        count = static_cast<std::uint32_t>(
+                            data_word(bytes.subspan(elements.count_offset, elements.count_width)));
                     }
                     value = count ? std::format("present, declared_count={}", count) : "declared_empty";
                 }
-                record.fields.push_back({field.slot, 8, std::string(field.role), std::move(value)});
+                record.fields.push_back({static_cast<std::uint32_t>(slot), 8, role, std::move(value)});
             }
             return true;
         }
@@ -3483,18 +3717,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 还原 05f597a0 生成的原地图单位到阴影 UV 和轴向深度的三行仿射变换。 */
-        bool world_compressed_sun_shadow_projection(native::ByteSpan header,
+        bool world_compressed_sun_shadow_projection(const iw_fastfile::RecordLayout &layout,
+            native::ByteSpan header,
             std::uint32_t header_offset,
             asset::RecordData &record,
             diagnostics::Failure &failure) {
             std::array<std::array<float, 4>, 3> projection;
             float span;
-            if (!native::sun_shadow_projection(header, projection, span, failure)) {
+            if (!native::sun_shadow_projection(layout, header, projection, span, failure)) {
                 return false;
             }
             const auto &[u, v, depth] = projection;
-            record.fields.push_back({header_offset + 0x34,
-                0x20,
+            const auto first = std::min({layout.at("depth_axis"),
+                layout.at("resolution"),
+                layout.at("texel_span"),
+                layout.at("offset_u"),
+                layout.at("offset_v")});
+            const auto last = std::max({layout.at("depth_axis") + 12,
+                layout.at("resolution") + 4,
+                layout.at("texel_span") + 4,
+                layout.at("offset_u") + 4,
+                layout.at("offset_v") + 4});
+            record.fields.push_back({header_offset + static_cast<std::uint32_t>(first),
+                static_cast<std::uint32_t>(last - first),
                 "world_compressed_sun_shadow_projection",
                 std::format("u=[{},{},{},{}], v=[{},{},{},{}], depth=[{},{},{},0], span={}",
                     u[0],
@@ -3611,22 +3856,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             const auto state = !shadow ? "absent" : !shadow->declared_bytes ? "declared_empty" :
                 std::format("present, declared_bytes={}", shadow->declared_bytes);
-            record.fields.push_back({0x98, 8, "zone_compressed_sun_shadow", state});
+            const auto &slot = *access.memory.configuration_record("GraphicsZone").child("compressed_sun_shadow");
+            const auto &indices = *slot.element->child("root_indices");
+            record.fields.push_back({static_cast<std::uint32_t>(slot.offset), 8, "zone_compressed_sun_shadow", state});
             if (shadow) {
                 for (std::size_t row = 0; row < shadow->roots.size(); ++row) {
                     const auto &root = shadow->roots[row];
-                    record.fields.push_back({static_cast<std::uint32_t>(row * 4),
-                        4,
-                        "zone_compressed_sun_shadow_root",
-                        std::format("root={}, streaming_key={}, candidate_kind={}, tree_offset={}, "
-                                    "tree_bytes={}, extent={}, encoding={}",
-                            root.index,
-                            shadow->streaming_key,
-                            shadow->candidate,
-                            root.offset,
-                            root.size,
-                            root.extent,
-                            root.encoding)});
+                    record.fields.push_back(
+                        {static_cast<std::uint32_t>(row * indices.stride + indices.element->layout.at("index")),
+                            4,
+                            "zone_compressed_sun_shadow_root",
+                            std::format("root={}, streaming_key={}, candidate_kind={}, tree_offset={}, "
+                                        "tree_bytes={}, extent={}, encoding={}",
+                                root.index,
+                                shadow->streaming_key,
+                                shadow->candidate,
+                                root.offset,
+                                root.size,
+                                root.extent,
+                                root.encoding)});
                 }
             }
             return true;
@@ -3640,11 +3888,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::RecordData &record,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            if (!(header[0x4764] & 2u)) {
+            const auto &world_layout = access.memory.configuration_record("GraphicsMap");
+            const auto &shadow_field = *world_layout.child("compressed_sun_shadow");
+            const auto &shadow_layout = *shadow_field.element;
+            const auto &zone_field = *world_layout.child("zones");
+            const auto &zone_slot = *zone_field.element->child("asset");
+            const auto count_offset = world_layout.layout.at("zone_count");
+            if (!(header[shadow_field.offset + shadow_layout.layout.at("flags")] &
+                    shadow_layout.constants.at("streaming_mask"))) {
                 return true;
             }
-            const auto count = static_cast<std::uint32_t>(data_word(header.subspan(5660, 4)));
-            if (count > 1536) {
+            const auto count = static_cast<std::uint32_t>(data_word(header.subspan(count_offset, 4)));
+            if (count > *zone_field.fixed_count) {
                 failure = {"invalid_content", "FF24 sun shadow partition count exceeds the World table"};
                 return false;
             }
@@ -3656,14 +3911,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 std::optional<std::size_t> zone;
-                if (!access.memory.resolve_asset(world + 5664 + i * 8, 51, 376, zone, failure)) {
+                if (!access.memory.resolve_asset(world + zone_field.offset + i * zone_field.stride + zone_slot.offset,
+                        zone_slot.kind,
+                        access.memory.root_layout(zone_slot.kind).size,
+                        zone,
+                        failure)) {
                     return false;
                 }
                 if (!zone) {
                     continue;
                 }
                 native::ByteSpan name;
-                if (!access.bytes(*zone, 0, 8, name, failure)) {
+                if (!access.bytes(*zone,
+                        access.memory.configuration_record("GraphicsZone").layout.at("registered_asset_key"),
+                        8,
+                        name,
+                        failure)) {
                     return false;
                 }
                 if (data_word(name) >> 63) {
@@ -3699,7 +3962,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!native::select_sun_shadow_stream_roots(zones, last_row, lanes, selected, failure)) {
                 return false;
             }
-            record.fields.push_back({5660,
+            record.fields.push_back({static_cast<std::uint32_t>(count_offset),
                 4,
                 "world_compressed_sun_shadow_streaming",
                 std::format("inline_active_partitions={}, external_partitions={}, conditional_partitions={}, roots={}",
@@ -3716,27 +3979,32 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             native::ByteSpan wire,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            constexpr auto count_offset = 0x6cu;
-            constexpr auto stride = 200u;
-            constexpr auto id_slot = 0xf8u;
-            const auto count = static_cast<std::uint32_t>(data_word(wire.subspan(count_offset, 4)));
+            const auto &layout = access.memory.configuration_record("CommonMap");
+            const auto &primary = *layout.child("light_records_0");
+            const auto &secondary = *layout.child("light_records_1");
+            const auto &ids_field = *layout.child("light_record_ids");
+            const auto count_offset = static_cast<std::uint32_t>(primary.count_offset);
+            const auto stride = primary.stride;
+            const auto count_width = static_cast<std::uint32_t>(primary.count_width);
+            const auto count = static_cast<std::uint32_t>(data_word(wire.subspan(count_offset, count_width)));
             if (count > UINT32_MAX / stride) {
                 failure = {"resource_limit", "FF24 ComMap light table exceeds native record coordinates"};
                 return false;
             }
-            data.fields.push_back({count_offset, 4, "com_map_authored_light_count", std::to_string(count)});
+            data.fields.push_back({count_offset, count_width, "com_map_authored_light_count", std::to_string(count)});
             if (count == 0) {
                 return true;
             }
             std::optional<std::size_t> ids;
-            if (!access.resolve(header, id_slot, count * 2, ids, failure)) {
+            if (!access.resolve(header, ids_field.offset, count * ids_field.stride, ids, failure)) {
                 return false;
             }
             if (!ids) {
                 failure = {"missing_dependency", "FF24 ComMap light IDs are absent"};
                 return false;
             }
-            for (const auto slot : {0x70u, 0xf0u}) {
+            const auto &light = primary.element->layout;
+            for (const auto slot : {primary.offset, secondary.offset}) {
                 std::optional<std::size_t> position;
                 if (!access.resolve(header, slot, count * stride, position, failure)) {
                     return false;
@@ -3749,7 +4017,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!access.bytes(*position, 0, count * stride, rows, failure)) {
                     return false;
                 }
-                data.fields.push_back(iw_fastfile::common_map_light_table_field(rows, slot, stride, 0, 0x18));
+                data.fields.push_back(iw_fastfile::common_map_light_table_field(
+                    rows, static_cast<std::uint32_t>(slot), stride, light.at("kind"), light.at("intensity")));
             }
             return true;
         }
@@ -3762,7 +4031,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop,
             const catalog::IReferences *references) {
             std::size_t header;
-            const auto &type = types[selected.kind];
+            const auto &type = source.records.root_layout(selected.kind);
             std::vector<std::uint8_t> wire(type.size);
             if (!source.header(ref, header, failure) || !source.records.original_header(header, wire, failure)) {
                 return false;
@@ -3778,42 +4047,67 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::optional<ReferenceCandidates> candidates;
             if (references) {
                 candidates.emplace(source, ref, *references, stop);
+                if (source.records.observed_fields.size() > 4096) {
+                    std::vector<std::uint32_t> kinds;
+                    for (const auto &[slot, observation] : source.records.observed_fields) {
+                        if (observation.kind == iw_fastfile::ObservedField::Kind::asset) {
+                            kinds.push_back(observation.asset_kind);
+                        }
+                    }
+                    std::ranges::sort(kinds);
+                    const auto repeated = std::ranges::unique(kinds);
+                    kinds.erase(repeated.begin(), repeated.end());
+                    if (!candidates->load_owned(kinds, failure)) {
+                        return false;
+                    }
+                }
             }
             const EventAccess access{{source.records}, candidates ? &*candidates : nullptr, result};
             if (selected.kind == 50) {
+                const auto &world_layout = access.memory.configuration_record("GraphicsMap");
+                const auto &shadow_field = *world_layout.child("compressed_sun_shadow");
+                const auto &shadow_layout = *shadow_field.element;
+                const auto &shadow_payload = *shadow_layout.child("payload");
+                const auto directional_count =
+                    static_cast<std::uint32_t>(world_layout.layout.at("directional_light_count"));
+                const auto cell_count =
+                    static_cast<std::uint32_t>(world_layout.child("environment_cells")->count_offset);
+                const auto depth_count = static_cast<std::uint32_t>(world_layout.child("array_8b0")->count_offset);
                 // 02936429 使用 World +0x3b0 作为从 1 开始的主光命名空间长度。
-                result.record.fields.push_back({0x3b0,
+                result.record.fields.push_back({directional_count,
                     4,
                     "world_directional_light_namespace_count",
-                    std::to_string(data_word(native::ByteSpan{wire}.subspan(0x3b0, 4)))});
+                    std::to_string(data_word(native::ByteSpan{wire}.subspan(directional_count, 4)))});
                 // 05723780 读取相机选区的 72 字节行数，056fd48d 核对同索引的 96 字节投影表。
-                result.record.fields.push_back({0x898,
+                result.record.fields.push_back({cell_count,
                     4,
                     "world_environment_cell_count",
-                    std::to_string(data_word(native::ByteSpan{wire}.subspan(0x898, 4)))});
-                result.record.fields.push_back({0x8a8,
+                    std::to_string(data_word(native::ByteSpan{wire}.subspan(cell_count, 4)))});
+                result.record.fields.push_back({depth_count,
                     4,
                     "world_projected_weather_depth_count",
-                    std::to_string(data_word(native::ByteSpan{wire}.subspan(0x8a8, 4)))});
+                    std::to_string(data_word(native::ByteSpan{wire}.subspan(depth_count, 4)))});
                 // 0550718d 将 World 的内联头交给 036fbeb0，后者以首字为字节数上传 +0x10 指定的载荷。
-                constexpr auto shadow_header = 0x4710u;
-                constexpr auto shadow_flags = shadow_header + 0x54;
+                const auto shadow_header = static_cast<std::uint32_t>(shadow_field.offset);
+                const auto shadow_flags = shadow_header + static_cast<std::uint32_t>(shadow_layout.layout.at("flags"));
                 // 036fbef0 先检查第 0 位，再检查载荷长度及运行时上传句柄。
                 result.record.fields.push_back({shadow_flags,
                     1,
                     "world_compressed_sun_shadow_declared_enabled",
-                    (wire[shadow_flags] & 1u) != 0 ? "true" : "false"});
-                const auto shadow_size =
-                    static_cast<std::uint32_t>(data_word(native::ByteSpan{wire}.subspan(shadow_header, 4)));
+                    (wire[shadow_flags] & shadow_layout.constants.at("enabled_mask")) != 0 ? "true" : "false"});
+                const auto shadow_size = static_cast<std::uint32_t>(data_word(native::ByteSpan{wire}.subspan(
+                    shadow_header + shadow_payload.count_offset, shadow_payload.count_width)));
                 std::string shadow_state = "declared_empty";
                 if (shadow_size != 0) {
                     diagnostics::Failure shadow_failure;
                     decltype(asset::DataEncoding::read_page) read;
-                    const auto bound =
-                        open_compressed_sun_shadow(access, header + shadow_header, 0x10, shadow_size, read, shadow_failure);
+                    const auto bound = open_compressed_sun_shadow(
+                        access, header + shadow_header, shadow_payload.offset, shadow_size, read, shadow_failure);
                     shadow_state = bound ? std::format("present, declared_bytes={}", shadow_size) : "unresolved";
-                    if (!bound || !world_compressed_sun_shadow_forest(read, shadow_size, result.record, shadow_failure) ||
-                        !world_compressed_sun_shadow_projection(native::ByteSpan{wire}.subspan(shadow_header, 112),
+                    if (!bound ||
+                        !world_compressed_sun_shadow_forest(read, shadow_size, result.record, shadow_failure) ||
+                        !world_compressed_sun_shadow_projection(shadow_layout.layout,
+                            native::ByteSpan{wire}.subspan(shadow_header, shadow_layout.layout.size),
                             shadow_header,
                             result.record,
                             shadow_failure) ||
@@ -3826,8 +4120,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         result.record.diagnostics.push_back({shadow_failure.code, shadow_failure.message});
                     }
                 }
-                result.record.fields.push_back(
-                    {shadow_header, 4, "world_compressed_sun_shadow", std::move(shadow_state)});
+                result.record.fields.push_back({shadow_header + static_cast<std::uint32_t>(shadow_payload.count_offset),
+                    4,
+                    "world_compressed_sun_shadow",
+                    std::move(shadow_state)});
                 diagnostics::Failure partition_failure;
                 if (!world_partition_declarations(access, header, wire, result.record, partition_failure, stop)) {
                     if (!asset::isolatable_content_error(partition_failure.code)) {
@@ -3856,11 +4152,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     result.record.diagnostics.push_back({probe_failure.code, probe_failure.message});
                 }
                 // 03aedc85 和 03aedda2 沿同一反射探针块读取两组类型 21 引用。
-                constexpr std::array probe_image_tables{std::pair{0x818u, 0x820u}, std::pair{0x858u, 0x860u}};
-                for (const auto &[count_slot, table_slot] : probe_image_tables) {
+                const auto &reflection = *world_layout.child("reflection_probes");
+                for (const auto name : {"images_a", "images_b"}) {
                     diagnostics::Failure image_failure;
-                    if (world_reflection_probe_images(
-                            access, header, wire, count_slot, table_slot, result.record, image_failure, stop)) {
+                    if (world_reflection_probe_images(access,
+                            header,
+                            wire,
+                            reflection.offset,
+                            *reflection.element->child(name),
+                            result.record,
+                            image_failure,
+                            stop)) {
                         continue;
                     }
                     if (image_failure.code != "invalid_fastfile" &&
@@ -3939,11 +4241,33 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             ObservedRecord projection{access, stop, selected.kind};
             auto data = std::make_shared<asset::DataValue>();
+            const auto &sound = source.records.sound_table_layouts();
+            const auto *declaration = source.records.text_layouts().root(selected.kind);
+            const auto *configured = source.records.root_layout(selected.kind).structured;
+            if (configured) {
+                declaration = &configured->layout;
+            }
+            if (selected.kind == 20) {
+                declaration = &source.records.shader_layouts().techset;
+            }
+            if (selected.kind == 140) {
+                declaration = &source.records.physics_asset_layouts().ragdoll.root;
+            }
+            if (const auto *global = sound.global(selected.kind)) {
+                declaration = &global->root;
+            }
             if (selected.kind == 29) {
                 data->value = sound_surface_info(access, header, wire);
-            } else if (auto fixed = fixed_root_members(selected.kind, wire, access.position(header))) {
+            } else if (auto fixed = fixed_root_members(selected.kind, sound, wire, access.position(header))) {
                 data->value = std::move(*fixed);
-            } else if (!projection.members(header, wire, *data, failure, type.key_offset)) {
+            } else if (!projection.members(header,
+                           wire,
+                           *data,
+                           failure,
+                           type.key_offset,
+                           declaration ? std::span<const iw_fastfile::SourceWord>{declaration->words}
+                                       : std::span<const iw_fastfile::SourceWord>{},
+                           configured)) {
                 return false;
             }
             result.record.bytes = std::move(wire);
@@ -3966,13 +4290,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop,
             const catalog::IReferences *,
             const native::physics_library::Library *) {
-            namespace rawfile = native::serialization::rawfile;
+            const auto &layout = source.records.rawfile_layout();
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
             std::size_t header;
-            std::array<std::uint8_t, 32> wire;
+            native::Bytes wire(layout.record.size);
             if (!source.header(ref, header, failure) || !source.records.original_header(header, wire, failure)) {
                 return false;
             }
@@ -3988,13 +4312,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
             const DataAccess access{source.records};
             const iw_fastfile::NativeData reader{access, header};
-            auto fields = reader.fields(wire, rawfile::fields);
-            auto &slot = iw_fastfile::native_slot(fields, rawfile::presence);
-            const auto compressed =
-                static_cast<std::uint32_t>(data_word(native::ByteSpan(wire).subspan(rawfile::compressed_size, 4)));
-            const auto plain =
-                static_cast<std::uint32_t>(data_word(native::ByteSpan(wire).subspan(rawfile::plain_size, 4)));
-            const auto size = rawfile::stored_size(compressed, plain);
+            auto fields = reader.fields(wire, layout.record.words);
+            auto &slot = iw_fastfile::native_slot(fields, layout.record.at("payload_slot"));
+            std::uint32_t compressed, plain;
+            if (!native::u32(wire, layout.record.at("compressed_payload_length"), compressed, failure) ||
+                !native::u32(wire, layout.record.at("plain_payload_length"), plain, failure)) {
+                return false;
+            }
+            const auto size = layout.stored_size(compressed, plain);
             std::optional<std::size_t> target;
             if (!reader.target(slot, size, target, failure)) {
                 return false;
@@ -4043,7 +4368,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             {7, false, project_data_record<7>},
             {8, false, project_data_record<8>},
             {9, false, project_data_record<9>},
-            {10, true, project_data_record<10>},
             {11, false, project_data_record<11>},
             {12, true, project_data_record<12>},
             {14, true, project_data_record<14>},
@@ -4064,7 +4388,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     }
 
     bool observed_record_type(std::uint32_t kind) {
-        return kind < types.size() && kind != 66 && (types[kind].key_offset || types[kind].fixed_key) &&
+        return kind < types.size() && kind != 66 && types[kind].registered_key &&
             std::ranges::find(rules, kind, &DataRule::kind) == std::end(rules) &&
             native::serialization::SourceState::has_asset_layout(kind);
     }

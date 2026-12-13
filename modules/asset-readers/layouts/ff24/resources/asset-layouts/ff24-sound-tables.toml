@@ -1,0 +1,516 @@
+# FF24 fixed sound tables. The original-page branches share the registered wire layout.
+schema_version = 1
+
+[speaker_matrix]
+one_input_two_outputs = 2
+two_inputs_two_outputs = 2
+one_input_six_outputs = 6
+two_inputs_six_outputs = 6
+one_input_eight_outputs = 8
+two_inputs_eight_outputs = 8
+one_input_sixteen_outputs = 16
+two_inputs_sixteen_outputs = 16
+
+[struct.MaterialSfxTable]
+size = 520
+child_stream = 15
+
+[struct.MaterialSfxTable.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+surface_sound_alias_keys = { at = 8, width = 512, encoding = "u64 LE array" }
+
+[struct.SpeakerMap]
+size = 400
+child_stream = 15
+
+[struct.SpeakerMap.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+fixed_coefficients_gate = { at = 8, width = 1, encoding = "u8" }
+geometric_inputs = { at = 12, width = 48, encoding = "geometric input array" }
+vector_transform_selector = { at = 60, width = 1, encoding = "u8" }
+
+[struct.SpeakerMap.overlays]
+one_input_two_outputs = { at = 12, width = 8, encoding = "f32 LE[1][2]", replaces = ["geometric_inputs"] }
+two_inputs_two_outputs = { at = 20, width = 16, encoding = "f32 LE[2][2]", replaces = ["geometric_inputs"] }
+one_input_six_outputs = { at = 36, width = 24, encoding = "f32 LE[1][6]", replaces = ["geometric_inputs"] }
+two_inputs_six_outputs = { at = 60, width = 48, encoding = "f32 LE[2][6]", replaces = ["vector_transform_selector"] }
+one_input_eight_outputs = { at = 108, width = 32, encoding = "f32 LE[1][8]", replaces = ["geometric_inputs"] }
+two_inputs_eight_outputs = { at = 140, width = 64, encoding = "f32 LE[2][8]", replaces = ["geometric_inputs"] }
+one_input_sixteen_outputs = { at = 204, width = 64, encoding = "f32 LE[1][16]", replaces = ["geometric_inputs"] }
+two_inputs_sixteen_outputs = { at = 268, width = 128, encoding = "f32 LE[2][16]", replaces = ["geometric_inputs"] }
+
+[struct.SpeakerMap.projection_groups]
+fixed_coefficients = ["one_input_two_outputs", "two_inputs_two_outputs", "one_input_six_outputs", "two_inputs_six_outputs", "one_input_eight_outputs", "two_inputs_eight_outputs", "one_input_sixteen_outputs", "two_inputs_sixteen_outputs"]
+
+[struct.SpeakerVector]
+size = 16
+
+[struct.SpeakerVector.fields]
+component_0 = { at = 0, width = 4, encoding = "f32 LE" }
+component_1 = { at = 4, width = 4, encoding = "f32 LE" }
+component_2 = { at = 8, width = 4, encoding = "f32 LE" }
+output3_factor = { at = 12, width = 4, encoding = "f32 LE" }
+
+[struct.SpeakerCoefficient]
+size = 4
+
+[struct.SpeakerCoefficient.fields]
+gain = { at = 0, width = 4, encoding = "f32 LE" }
+
+[struct.SurfaceInfo]
+size = 1536
+child_stream = 15
+
+[struct.SurfaceInfo.fields]
+records = { at = 0, width = 1536, encoding = "surface info array" }
+
+[struct.SurfaceInfoRow]
+size = 24
+
+[struct.SurfaceInfoRow.fields]
+interpolation_start = { at = 8, width = 4, encoding = "f32 LE" }
+interpolation_end = { at = 12, width = 4, encoding = "f32 LE" }
+distance_divisor = { at = 16, width = 4, encoding = "f32 LE" }
+
+[struct.SoundEvent]
+size = 40
+child_stream = 15
+
+[struct.SoundEvent.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+alias_key = { at = 8, width = 8, encoding = "u64 LE", hexadecimal = true }
+context_hash_selector = { at = 16, width = 1, encoding = "u8" }
+byte_11 = { at = 17, width = 1, encoding = "u8", unknown_use = true }
+byte_12 = { at = 18, width = 1, encoding = "u8", unknown_use = true }
+byte_13 = { at = 19, width = 1, encoding = "u8", unknown_use = true }
+byte_14 = { at = 20, width = 1, encoding = "u8", unknown_use = true }
+word_18 = { at = 24, width = 8, encoding = "u64 LE", hexadecimal = true, unknown_use = true }
+byte_20 = { at = 32, width = 1, encoding = "u8", unknown_use = true }
+
+[struct.SoundMasterPreset]
+size = 1648
+child_stream = 15
+
+[struct.SoundMasterPreset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+submix_lookup_key = { at = 8, width = 8, encoding = "u64 LE", hexadecimal = true }
+
+# FF24 singleton sound tables, loaders 03b0b950–03b0d020.
+[global_options]
+name_array_alignment = 8
+name_index_alignment = 4
+
+[global."22"]
+record = "VolumeModifiers"
+
+[global."22".arrays.rows]
+row = "VolumeModifierRow"
+alignment = 8
+
+[struct.VolumeModifiers]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+
+[struct.VolumeModifiers.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+ratio_divisor = { at = 0, width = 4, encoding = "f32 LE" }
+ratio_numerator = { at = 4, width = 4, encoding = "f32 LE" }
+rows = { at = 16, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."23"]
+record = "EntityChannels"
+
+[global."23".arrays.rows]
+row = "EntityChannelRow"
+alignment = 8
+
+[struct.EntityChannels]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.EntityChannels.fields]
+row_count = { at = 0, width = 4, encoding = "u32 LE" }
+rows = { at = 8, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."24"]
+record = "SoundContexts"
+
+[global."24".arrays.types]
+row = "ContextTypeRow"
+alignment = 8
+
+[global."24".arrays.values]
+row = "ContextValueRow"
+alignment = 8
+
+[struct.SoundContexts]
+size = 24
+child_stream = 15
+read_order = ["types", "values"]
+
+[struct.SoundContexts.fields]
+row_count = { at = 16, width = 4, encoding = "u32 LE" }
+value_count = { at = 20, width = 4, encoding = "u32 LE" }
+types = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+values = { at = 8, width = 8, encoding = "FastFile token", hexadecimal = true, count = "value_count" }
+
+[global."25"]
+record = "Whizby"
+
+[global."25".arrays.rows]
+row = "WhizbyRow"
+alignment = 8
+
+[struct.Whizby]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.Whizby.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."26"]
+record = "BulletCrack"
+
+[global."26".arrays.rows]
+row = "BulletCrackRow"
+alignment = 8
+
+[struct.BulletCrack]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.BulletCrack.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."27"]
+record = "SoundPerks"
+
+[global."27".arrays.rows]
+row = "SoundPerkRow"
+alignment = 8
+
+[struct.SoundPerks]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundPerks.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."28"]
+record = "SoundOcclusion"
+
+[global."28".arrays.rows]
+row = "SoundOcclusionRow"
+alignment = 8
+
+[struct.SoundOcclusion]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundOcclusion.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."30"]
+record = "SoundCurves"
+
+[global."30".arrays.rows]
+row = "SoundCurveReference"
+alignment = 8
+target_kind = 227
+asset_field = "asset"
+
+[struct.SoundCurves]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundCurves.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."31"]
+record = "SoundDoppler"
+
+[global."31".arrays.rows]
+row = "SoundDopplerRow"
+alignment = 8
+
+[struct.SoundDoppler]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundDoppler.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."32"]
+record = "SoundShapeCones"
+
+[global."32".arrays.rows]
+row = "SoundShapeConeRow"
+alignment = 8
+
+[struct.SoundShapeCones]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundShapeCones.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."33"]
+record = "SoundFutz"
+
+[global."33".arrays.rows]
+row = "SoundFutzRow"
+alignment = 8
+
+[struct.SoundFutz]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundFutz.fields]
+row_count = { at = 0, width = 4, encoding = "u32 LE" }
+rows = { at = 8, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."34"]
+record = "SoundSendEffects"
+
+[global."34".arrays.rows]
+row = "SoundSendEffectRow"
+alignment = 8
+target_kind = 39
+asset_field = "asset"
+
+[struct.SoundSendEffects]
+size = 16
+child_stream = 15
+read_order = ["rows"]
+
+[struct.SoundSendEffects.fields]
+row_count = { at = 8, width = 4, encoding = "u32 LE" }
+rows = { at = 0, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."35"]
+record = "SoundNames"
+
+[global."35".arrays.rows]
+row = "SoundNameRow"
+alignment = 8
+read_names = true
+
+[global."35".arrays.keys]
+row = "SoundKey"
+alignment = 8
+
+[struct.SoundNames]
+size = 24
+child_stream = 15
+read_order = ["rows", "keys"]
+
+[struct.SoundNames.fields]
+row_count = { at = 0, width = 4, encoding = "u32 LE" }
+rows = { at = 8, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+keys = { at = 16, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[global."36"]
+record = "SoundFactions"
+
+[global."36".arrays.rows]
+row = "SoundNameRow"
+alignment = 8
+read_names = true
+
+[global."36".arrays.keys]
+row = "SoundKey"
+alignment = 8
+
+[struct.SoundFactions]
+size = 24
+child_stream = 15
+read_order = ["rows", "keys"]
+
+[struct.SoundFactions.fields]
+row_count = { at = 0, width = 4, encoding = "u32 LE" }
+rows = { at = 8, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+keys = { at = 16, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[struct.VolumeModifierRow]
+size = 16
+
+[struct.VolumeModifierRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+source_value = { at = 8, width = 4, encoding = "f32 LE" }
+
+[struct.EntityChannelRow]
+size = 16
+
+[struct.EntityChannelRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+counter_bound = { at = 8, width = 4, encoding = "u32 LE" }
+selector_0c = { at = 12, width = 1, encoding = "u8" }
+selector_0d = { at = 13, width = 1, encoding = "u8" }
+gate_0e = { at = 14, width = 1, encoding = "u8" }
+gate_0f = { at = 15, width = 1, encoding = "u8" }
+
+[struct.ContextTypeRow]
+size = 16
+
+[struct.ContextTypeRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+value_count = { at = 8, width = 1, encoding = "u8" }
+first_value_index = { at = 9, width = 1, encoding = "u8" }
+candidate_group_gate = { at = 10, width = 1, encoding = "u8" }
+candidate_group_priority = { at = 11, width = 1, encoding = "u8" }
+candidate_collapse_gate = { at = 12, width = 1, encoding = "u8" }
+
+[struct.ContextValueRow]
+size = 16
+
+[struct.ContextValueRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+type_index = { at = 8, width = 1, encoding = "u8" }
+
+[struct.WhizbyRow]
+size = 72
+
+[struct.WhizbyRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+first_threshold = { at = 8, width = 4, encoding = "f32 LE" }
+second_threshold = { at = 12, width = 4, encoding = "f32 LE" }
+third_threshold = { at = 16, width = 4, encoding = "f32 LE" }
+value_14 = { at = 20, width = 4, encoding = "f32 LE" }
+value_18 = { at = 24, width = 4, encoding = "f32 LE" }
+value_1c = { at = 28, width = 4, encoding = "f32 LE" }
+secondary_value_24 = { at = 36, width = 4, encoding = "f32 LE" }
+secondary_value_28 = { at = 40, width = 4, encoding = "f32 LE" }
+secondary_value_2c = { at = 44, width = 4, encoding = "f32 LE" }
+gate_threshold = { at = 48, width = 4, encoding = "f32 LE" }
+secondary_threshold_34 = { at = 52, width = 4, encoding = "f32 LE" }
+secondary_threshold_38 = { at = 56, width = 4, encoding = "f32 LE" }
+secondary_threshold_3c = { at = 60, width = 4, encoding = "f32 LE" }
+divisor = { at = 64, width = 4, encoding = "f32 LE" }
+threshold_44 = { at = 68, width = 4, encoding = "f32 LE" }
+
+[struct.BulletCrackRow]
+size = 32
+
+[struct.BulletCrackRow.fields]
+lookup_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+threshold = { at = 8, width = 4, encoding = "f32 LE" }
+subtracted_value = { at = 12, width = 4, encoding = "f32 LE" }
+value_10 = { at = 16, width = 4, encoding = "f32 LE" }
+value_14 = { at = 20, width = 4, encoding = "f32 LE" }
+value_18 = { at = 24, width = 4, encoding = "f32 LE" }
+
+[struct.SoundPerkRow]
+size = 16
+
+[struct.SoundPerkRow.fields]
+
+[struct.SoundOcclusionRow]
+size = 96
+
+[struct.SoundOcclusionRow.fields]
+f32_at_08 = { at = 8, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_0c = { at = 12, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_10 = { at = 16, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_14 = { at = 20, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_18 = { at = 24, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_1c = { at = 28, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_20 = { at = 32, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_24 = { at = 36, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_28 = { at = 40, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_2c = { at = 44, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_30 = { at = 48, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_34 = { at = 52, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_38 = { at = 56, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_3c = { at = 60, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_40 = { at = 64, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_44 = { at = 68, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_48 = { at = 72, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_4c = { at = 76, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_50 = { at = 80, width = 4, encoding = "f32 LE", unknown_use = true }
+f32_at_54 = { at = 84, width = 4, encoding = "f32 LE", unknown_use = true }
+query_mode = { at = 88, width = 1, encoding = "u8" }
+
+[struct.SoundCurveReference]
+size = 8
+
+[struct.SoundCurveReference.fields]
+asset = { at = 0, width = 8, encoding = "asset token", hexadecimal = true }
+
+[struct.SoundDopplerRow]
+size = 24
+
+[struct.SoundDopplerRow.fields]
+
+[struct.SoundShapeConeRow]
+size = 64
+
+[struct.SoundShapeConeRow.fields]
+
+[struct.SoundFutzRow]
+size = 88
+
+[struct.SoundFutzRow.fields]
+
+[struct.SoundSendEffectRow]
+size = 184
+
+[struct.SoundSendEffectRow.fields]
+asset = { at = 16, width = 8, encoding = "asset token", hexadecimal = true }
+
+[struct.SoundNameRow]
+size = 64
+read_order = ["string_08", "string_10", "string_18", "value_rows", "lookup_keys", "indices"]
+
+[struct.SoundNameRow.fields]
+row_count = { at = 32, width = 4, encoding = "u32 LE" }
+string_08 = { at = 8, width = 8, encoding = "CString token", hexadecimal = true }
+string_10 = { at = 16, width = 8, encoding = "CString token", hexadecimal = true }
+string_18 = { at = 24, width = 8, encoding = "CString token", hexadecimal = true }
+value_rows = { at = 40, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+lookup_keys = { at = 48, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+indices = { at = 56, width = 8, encoding = "FastFile token", hexadecimal = true, count = "row_count" }
+
+[struct.SoundKey]
+size = 8
+
+[struct.SoundKey.fields]
+key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+
+[struct.SoundNameValueRow]
+size = 32
+read_order = ["name", "names", "keys"]
+
+[struct.SoundNameValueRow.fields]
+name = { at = 0, width = 8, encoding = "CString token", hexadecimal = true }
+count = { at = 8, width = 4, encoding = "u32 LE" }
+names = { at = 16, width = 8, encoding = "CString table token", hexadecimal = true, count = "count" }
+keys = { at = 24, width = 8, encoding = "FastFile token", hexadecimal = true, count = "count" }
+
+[struct.SoundNameIndex]
+size = 4
+
+[struct.SoundNameIndex.fields]
+index = { at = 0, width = 4, encoding = "u32 LE" }
+
+[struct.SoundNamePointer]
+size = 8
+
+[struct.SoundNamePointer.fields]
+string = { at = 0, width = 8, encoding = "CString token", hexadecimal = true }

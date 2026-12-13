@@ -147,11 +147,18 @@ namespace qcodex::cli {
                     }
                 }
             }, value.value);
+            if (value.deferred_array) {
+                result["elements"] = value.deferred_array->count;
+            }
             return result;
         }
 
         /// @brief 沿原始资产的字段名和零基元素序号定位节点。
-        const asset::DataValue *data_node(const asset::DataValue &root, std::string_view path) {
+        const asset::DataValue *data_node(const asset::DataValue &root,
+            std::string_view path,
+            std::vector<std::unique_ptr<asset::DataValue>> &loaded,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
             const auto *current = &root;
             while (!path.empty() && current) {
                 path.remove_prefix(1);
@@ -161,15 +168,26 @@ namespace qcodex::cli {
                 if (const auto *object = std::get_if<asset::DataValue::Object>(&current->value)) {
                     const auto field = std::ranges::find(*object, segment, &asset::DataField::name);
                     current = field == object->end() ? nullptr : &field->data;
-                } else if (const auto *array = std::get_if<asset::DataValue::Array>(&current->value)) {
+                } else {
                     std::size_t index;
                     const auto last = segment.data() + segment.size();
                     const auto parsed = std::from_chars(segment.data(), last, index);
-                    current = parsed.ec == std::errc{} && parsed.ptr == last && index < array->size()
-                        ? &(*array)[index]
-                        : nullptr;
-                } else {
-                    current = nullptr;
+                    if (parsed.ec != std::errc{} || parsed.ptr != last) {
+                        return nullptr;
+                    }
+                    if (const auto &deferred = current->deferred_array) {
+                        if (index >= deferred->count) {
+                            return nullptr;
+                        }
+                        auto resolved = std::make_unique<asset::DataValue>();
+                        if (!deferred->read(*resolved, failure, stop)) {
+                            return nullptr;
+                        }
+                        current = resolved.get();
+                        loaded.push_back(std::move(resolved));
+                    }
+                    const auto *array = std::get_if<asset::DataValue::Array>(&current->value);
+                    current = array && index < array->size() ? &(*array)[index] : nullptr;
                 }
             }
             return current;
@@ -296,9 +314,14 @@ namespace qcodex::cli {
                     result["data"] = {{"kind", "value"}};
                 }
                 if (!data_path.empty()) {
-                    const auto *node = data_node(*record.data, data_path);
+                    std::vector<std::unique_ptr<asset::DataValue>> loaded;
+                    diagnostics::Failure field_failure;
+                    const auto *node = data_node(*record.data, data_path, loaded, field_failure, stop);
                     if (!node) {
-                        operation_failure = {"missing_data_path", "The requested raw asset field path is not available"};
+                        operation_failure = field_failure.code.empty()
+                            ? diagnostics::Failure{"missing_data_path",
+                                  "The requested raw asset field path is not available"}
+                            : std::move(field_failure);
                         return false;
                     }
                     auto inspected = data_value_info(*node);

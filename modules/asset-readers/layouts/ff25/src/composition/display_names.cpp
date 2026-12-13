@@ -19,9 +19,10 @@ namespace qcodex::asset_readers::ff25 {
             CompositionNames(source::SourceContext context,
                 const ff::PackageLoader &loader,
                 std::shared_ptr<cache::ICache> memory,
-                std::shared_ptr<const ff::PackageGraph> prepared)
+                std::shared_ptr<const ff::PackageGraph> prepared,
+                std::shared_ptr<catalog_detail::LocalizationCache> languages)
                 : installation(std::move(context)), packages(loader), cache(std::move(memory)),
-                  prepared(std::move(prepared)) {}
+                  prepared(std::move(prepared)), languages(std::move(languages)) {}
             void set_progress(const asset::DisplayNameProgressSink &sink) override {
                 progress = sink;
             }
@@ -41,7 +42,7 @@ namespace qcodex::asset_readers::ff25 {
             const ff::PackageLoader &packages;
             std::shared_ptr<cache::ICache> cache;
             std::shared_ptr<const ff::PackageGraph> prepared;
-            catalog_detail::LocalizationCache languages;
+            std::shared_ptr<catalog_detail::LocalizationCache> languages;
             asset::DisplayNameProgressSink progress;
         };
         bool CompositionNames::read(std::span<const asset::DisplayNameTarget> targets,
@@ -272,6 +273,7 @@ namespace qcodex::asset_readers::ff25 {
                         internal_verified = true;
                     }
                     std::vector<std::uint64_t> keys;
+                    std::size_t internal_name_slot = 8;
                     if (record.kind == 211 || record.kind == 61) {
                         std::vector<std::uint64_t> values_input_value;
                         if (!characters::name_keys(
@@ -281,13 +283,8 @@ namespace qcodex::asset_readers::ff25 {
                         auto values = std::move(values_input_value);
                         keys = std::move(values);
                     } else {
-                        qcodex::asset_readers::ff25::native::fastfile::ByteSpan wire_input_value;
-                        if (!graph->bytes(*record.header, wire_input_value, operation_failure)) {
-                            return false;
-                        }
-                        auto wire = std::move(wire_input_value);
                         std::uint64_t key;
-                        if (!weapons::name_key(wire, key, operation_failure)) {
+                        if (!weapons::name_key(*graph, *record.header, key, internal_name_slot, operation_failure)) {
                             return false;
                         }
 
@@ -297,7 +294,8 @@ namespace qcodex::asset_readers::ff25 {
                         names.internal_name = ref.native_key.value_or(ref.asset_id);
 
                         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> resolved_name_view;
-                        if (!graph->resolve(*record.header, 8, resolved_name_view, operation_failure)) {
+                        if (!graph->resolve(
+                                *record.header, internal_name_slot, resolved_name_view, operation_failure)) {
                             return false;
                         }
                         auto name_view = std::move(resolved_name_view);
@@ -334,7 +332,7 @@ namespace qcodex::asset_readers::ff25 {
                             labels_input_value,
                             operation_failure,
                             stop,
-                            &languages,
+                            languages.get(),
                             &label_lookups)) {
                         return false;
                     }
@@ -483,18 +481,12 @@ namespace qcodex::asset_readers::ff25 {
     std::unique_ptr<asset::ISourceDisplayNamesReader> open_composition_names(const source::SourceContext &installation,
         const ff::PackageLoader &packages,
         const std::shared_ptr<cache::ICache> &cache,
-        std::shared_ptr<const ff::PackageGraph> prepared) {
-        return std::make_unique<CompositionNames>(installation, packages, cache, std::move(prepared));
-    }
-    bool composition_display_names(const source::SourceContext &installation,
-        std::span<const asset::DisplayNameTarget> targets,
-        const catalog::IReferences &references,
-        const ff::PackageLoader &packages,
-        const std::shared_ptr<cache::ICache> &cache,
-        asset::SourceDisplayNames &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
-        return open_composition_names(installation, packages, cache)
-            ->read(targets, operation_output, operation_failure, stop, &references);
+        std::shared_ptr<const ff::PackageGraph> prepared,
+        std::shared_ptr<catalog_detail::LocalizationCache> languages) {
+        if (!languages) {
+            languages = std::make_shared<catalog_detail::LocalizationCache>(cache->budget()->policy(), false);
+        }
+        return std::make_unique<CompositionNames>(
+            installation, packages, cache, std::move(prepared), std::move(languages));
     }
 } // namespace qcodex::asset_readers::ff25

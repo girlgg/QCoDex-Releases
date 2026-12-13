@@ -133,10 +133,14 @@ namespace qcodex::render {
             const DrawVisibility *&operation_output,
             diagnostics::Failure &operation_failure,
             std::span<const MeshViewState> states = {});
+        /// @brief 最近一次成功重算的代次，供依赖可见范围的绘制排序复用。
+        std::uint64_t revision() const {
+            return generation;
+        }
         void clear() {
             sets.clear();
             view.reset();
-            this->states.clear();
+            visibility_mask.clear();
             draws = {};
         }
 
@@ -144,6 +148,7 @@ namespace qcodex::render {
         std::unordered_map<const InstanceSet *, InstanceVisibility> sets;
         DrawVisibility draws;
         std::optional<VisibilityView> view;
-        std::vector<MeshViewState> states;
+        std::vector<bool> visibility_mask;
+        std::uint64_t generation = 0;
     };
 } // namespace qcodex::render

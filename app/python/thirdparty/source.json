@@ -1,0 +1,17 @@
+{
+  "name": "CPython",
+  "version": "3.14.11",
+  "license": "Python Software Foundation License and bundled component notices in LICENSE.txt",
+  "runtime": {
+    "archive": "python-3.14.11-embed-amd64.zip",
+    "source": "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+    "sha256": "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
+  },
+  "sdk": {
+    "archive": "python-3.14.11-sdk-amd64.zip",
+    "sha256": "2a9cc8b6ae37a8b4e48b92599f9775598f234519be3ed21596b9bcf2e707985a",
+    "source": "https://www.nuget.org/packages/python/3.14.11",
+    "source_archive_sha256": "8a4fa1ea5416120d30b6488ac4757cd0ccca3f132e3b7da22d696ccad30090ae",
+    "selection": "Unmodified tools/include files, tools/libs/python314.lib and tools/LICENSE.txt, with the tools/ prefix removed"
+  }
+}

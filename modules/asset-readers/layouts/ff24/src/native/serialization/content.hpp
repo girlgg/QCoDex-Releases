@@ -1,5 +1,6 @@
 #pragma once
 #include <qcodex/diagnostics/failure.hpp>
+#include <qcodex/asset/data.hpp>
 #include "../fastfile.hpp"
 #include <unordered_map>
 #include <functional>
@@ -21,6 +22,9 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         std::map<std::size_t, iw_fastfile::ModelFieldRead> model_fields;
         /// @brief 实际消费的字段，使用本 Memory 的稳定头或原逻辑流坐标。
         std::map<std::size_t, iw_fastfile::ObservedField> observed_fields;
+        /// @brief 实读记录的源布局，由本 Memory 持有的来源读取器冻结。
+        /// @brief 同一位置可有不同大小的嵌套记录。键由有界内存位置和记录大小组成。
+        std::map<std::pair<std::size_t, std::size_t>, const iw_fastfile::RecordLayout *> observed_layouts;
         std::unordered_map<std::size_t, std::uint32_t> kinds;
         std::unordered_map<std::size_t, std::size_t> header_origins;
         std::size_t table = 0, consumed = 0;
@@ -36,8 +40,46 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             std::size_t size,
             ByteSpan &operation_output,
             diagnostics::Failure &operation_failure) const;
+        /// @brief 借用该来源已绑定的根布局，kind 须为已登记的类型。
+        const Type &root_layout(std::uint32_t kind) const;
+        /// @brief 借用读取该 Memory 的脚本对象及标签布局。
+        const ScriptLayouts &script_layouts() const;
+        /// @brief 借用已登记的共用记录，名称须来自本格式自己的消费者。
+        const StructuredRecord &configuration_record(std::string_view name) const;
+        /// @brief 借用与本次原生读取一致的 RawFile 布局。
+        const rawfile::Layout &rawfile_layout() const;
+        /// @brief 借用与本次原生读取一致的字符串表布局。
+        const string_table::Layout &string_table_layout() const;
+        /// @brief 借用与本次原生读取一致的模型布局。
+        const model_record::Layouts &model_layouts() const;
+        /// @brief 借用与本次原生读取一致的动画布局。
+        const xanim_layout::Layout &animation_layout() const;
+        /// @brief 借用与本次原生读取一致的文本布局。
+        const TextLayouts &text_layouts() const;
+        /// @brief 借用与本次原生读取一致的声音源布局。
+        const sndasset::Layout &sound_layout() const;
+        /// @brief 返回固定声音表布局，生命周期由本次原生读取持有。
+        const SoundTableLayouts &sound_table_layouts() const;
+        /// @brief 返回物化来源使用的材质布局。
+        const MaterialLayout &material_layout() const;
+        /// @brief 返回与原生遍历相同的着色器记录布局。
+        const ShaderLayouts &shader_layouts() const;
+        /// @brief 返回与原生遍历共享的物理事件布局。
+        const iw_fastfile::PhysicsEventLayouts &physics_event_layouts() const;
+        /// @brief 返回物理调试字段及原生子体的来源布局。
+        const iw_fastfile::PhysicsDebugLayouts &physics_debug_layouts() const;
+        /// @brief 返回与原生遍历共享的碰撞资产布局。
+        const iw_fastfile::PhysicsAssetLayouts &physics_asset_layouts() const;
+        /// @brief 返回该原生物理库的根布局及分支次序。
+        const physics_library::Layout &physics_library_layout() const;
+        /// @brief 返回供绑定和原始投影共同使用的物理特效布局。
+        const iw_fastfile::PhysicsFxLayouts &physics_fx_layouts() const;
+        /// @brief 返回与原生遍历一致的图像布局。
+        const ImageLayout &image_layout() const;
         /// @brief 从有效正文读取已登记根头的原始字节，保留逻辑物化前的引用槽原值。
         bool original_header(std::size_t at, std::span<std::uint8_t> output, diagnostics::Failure &failure) const;
+        /// @brief 保留当前有效 FF 正文及从逻辑流到源字节的定位依据。
+        std::shared_ptr<const asset::DataBodyView> body_view(std::optional<std::size_t> header) const;
         using OriginalRead = std::function<bool(std::size_t, std::span<std::uint8_t>, diagnostics::Failure &)>;
         /// @brief 捕获单段有界 BODY 的只读来源，调用者按页读取，offset 相对该段。
         bool open_original_payload(std::size_t at, std::size_t size, OriginalRead &, diagnostics::Failure &) const;

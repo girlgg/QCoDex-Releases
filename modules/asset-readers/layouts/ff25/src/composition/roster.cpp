@@ -61,8 +61,9 @@ namespace qcodex::asset_readers::ff25 {
                 const assets::SourceService &sources,
                 std::filesystem::path,
                 std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ModelLayouts> layouts,
                 std::shared_ptr<DefinitionSource> preparation = {})
-                : catalog(catalog), sources(sources), packages(memory), memory(std::move(memory)),
+                : catalog(catalog), sources(sources), packages(memory, std::move(layouts)), memory(std::move(memory)),
                   preparation(std::move(preparation)) {}
             source::FormatIdentity identity() const {
                 return native::fastfile::source_description().identity;
@@ -699,7 +700,8 @@ namespace qcodex::asset_readers::ff25 {
                 const assets::SourceService &sources,
                 std::shared_ptr<cache::ICache> memory,
                 std::shared_ptr<DefinitionSource> source)
-                : source(std::move(source)), characters(catalog, sources, {}, memory, this->source),
+                : source(std::move(source)),
+                  characters(catalog, sources, {}, memory, this->source->packages.model_configuration(), this->source),
                   weapon_reader(make_definition_weapons(catalog, sources, memory, this->source)),
                   name_cache(std::move(memory)) {}
             std::string_view input_revision() const override {
@@ -777,8 +779,9 @@ namespace qcodex::asset_readers::ff25 {
         public:
             Definitions(const catalog::Service &catalog,
                 const assets::SourceService &sources,
-                std::shared_ptr<cache::ICache> memory)
-                : catalog(catalog), sources(sources), memory(std::move(memory)) {}
+                std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ModelLayouts> layouts)
+                : catalog(catalog), sources(sources), memory(std::move(memory)), layouts(std::move(layouts)) {}
             bool supports(const source::FormatIdentity &identity) const override {
                 return identity == native::fastfile::source_description().identity;
             }
@@ -791,7 +794,7 @@ namespace qcodex::asset_readers::ff25 {
                     failure = {"invalid_input", "Definition source has no targets"};
                     return false;
                 }
-                auto source = std::make_shared<DefinitionSource>(game, targets.front(), memory);
+                auto source = std::make_shared<DefinitionSource>(game, targets.front(), memory, layouts);
                 if (!native::fastfile::InputStamp::observe(
                         game, targets.front().source_path, source->packages.inputs(), source->stamp, failure, stop)) {
                     return false;
@@ -824,13 +827,15 @@ namespace qcodex::asset_readers::ff25 {
             const catalog::Service &catalog;
             const assets::SourceService &sources;
             std::shared_ptr<cache::ICache> memory;
+            std::shared_ptr<const ModelLayouts> layouts;
         };
     } // namespace
     std::unique_ptr<composition::ICharacters> make_characters(const catalog::Service &catalog,
         const assets::SourceService &sources,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<Characters>(catalog, sources, std::move(cache), std::move(memory));
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ModelLayouts> layouts) {
+        return std::make_unique<Characters>(catalog, sources, std::move(cache), std::move(memory), std::move(layouts));
     }
     std::shared_ptr<const asset::ISourceLease> DefinitionSource::input_lease() const {
         struct Inputs final : asset::ISourceLease {
@@ -898,9 +903,11 @@ namespace qcodex::asset_readers::ff25 {
         output = graph;
         return true;
     }
-    std::unique_ptr<composition::IDefinitions> make_definitions(
-        const catalog::Service &catalog, const assets::SourceService &sources, std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<Definitions>(catalog, sources, std::move(memory));
+    std::unique_ptr<composition::IDefinitions> make_definitions(const catalog::Service &catalog,
+        const assets::SourceService &sources,
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ModelLayouts> layouts) {
+        return std::make_unique<Definitions>(catalog, sources, std::move(memory), std::move(layouts));
     }
 
 } // namespace qcodex::asset_readers::ff25

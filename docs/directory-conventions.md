@@ -2,7 +2,7 @@
 
 代码一级目录收敛为 `app/`、`modules/`、`libraries/`，简短导航见[主 README](../README.md#代码导航)。本页记录当前目录、公共接口和主要依赖；业务模块内部的进一步审查按各自职责推进。
 
-材质桌面入口由 `MediaWorkspace` 将网格检查器的冻结来源接入独立 `MediaDocument`；`DockWorkspace` / `DockArea` 管理同级的渲染预览（ID 1）、材质预览（ID 2）与贴图预览（ID 3）。`RenderWorkspace` 保留模型 / 地图 / 动画，`MaterialPreviewPane` 是面板 2 的内容，两者复用 `RenderViewport` 和 `ViewportDetailsPane`。后者只拥有详情外观、宽度、折叠和滚动，不拥有文档导航；`MaterialInspectorView` 呈现当前材质的类型化参数与关联贴图，`PreviewNumberEditor` 提供统一的拖动 / 输入控件。`MaterialRegistryView` 保留独立程序目录的只读检查。`MediaPane` 仅装配图像显示与共用详情，`PreviewImage` 从已保留显示图像生成通道副本，不重读资产。`SkeletonTree` 复用骨架层级的虚拟列表投影。图像绑定沿同一冻结来源打开面板 3 的已有图像文档。
+桌面材质和贴图由 `PreviewTab` 持有独立预览会话，模型材质槽按当前来源及绑定打开材质标签。`material_details.*` 管理材质右栏、原生贴图槽与临时覆盖草稿。覆盖由 Preview 交给原生提供方重新准备，桌面只发布通过核验的结果。`catalog_pane.*` 提供原始资产入口，`PreviewTab` 以独立只读会话打开原始资产。`original_asset_view.*` 管理原始资产标签的字段展开、连续正文浏览和双向定位，字段坐标及正文分页读取由提供方核验。`record_inspection.*` 管理普通数据预览的记录检查。`inspection.*` 管理资产引用导航、程序目录与母着色器视图。`texture_pane.*` 管理贴图画布、RGBA 显示和同会话 Mip 切换，`media_pane.*` 管理音频。材质缩略图和贴图页共用 `display_texture.*`，Vulkan 资源保留到使用它的窗口 fence 退休。
 
 ## 模块结构
 
@@ -29,21 +29,22 @@ modules/example/
 | `app/entry/` | `main.cpp` 提供 GUI `qcodex_gui` 和 Console `qcodex_cmd` 的共用入口；`portable_launcher.cpp` 提供便携包根的两个固定入口，启动同一个已提交版本 |
 | `app/update/` | `QCoDex::PortableUpdate` 拥有便携布局、ZIP 和文件清单核验、Windows 进程交接与试启动；独立 Win32 更新器持有安装锁和恢复记录，原子切换版本 |
 | `app/runtime/` | `launch.cpp` 直接组织 `pre_init`、`init`、`run`、关闭请求和作用域退出清理，启动上下文持有所需资源；`runtime.cpp` 完成私有构造与初始化后才发布 Runtime，按依赖顺序持有服务；启动上下文按需持有共享材质编译器与缓存，定义桌面实例标识、启用范围及所有权持有周期 |
-| `app/operations/` | `QCoDex::ApplicationOperations`；公共 `qcodex/application/`，来源、目录、名称、组装、预览、工程、导出、材质扫描与测量诊断的普通 C++ 请求、结果和跨模块应用流程；`notification.hpp` 拥有进程通知中心、独立通知身份、业务进度 / 终态和操作委托，不依赖 Qt / Jobs；Desktop 按通知身份事件合并更新 Qt 行，在实际异步边界订阅已有工作的调度事实，业务进度由普通回调直接交付；`catalog_loading.hpp` 汇集 Catalog 提交事件并显式等待目录、名称及 Composition 定义处理结清，`load_session` 按冻结名称计划和成功覆盖补齐面板需求，执行进度与数据提交通道分别交付；名称交换按具体动作提供入口 |
+| `app/operations/` | `QCoDex::ApplicationOperations`；公共 `qcodex/application/`，来源、目录、名称、组装、预览、工程、导出、材质扫描与测量诊断的普通 C++ 请求、结果和跨模块应用流程；`notification.hpp` 拥有进程通知中心、独立通知身份、业务进度 / 终态和操作委托，独立于 Jobs；Desktop 使用通知身份呈现实际进度和可用动作，在实际异步边界订阅已有工作的调度事实，业务进度由普通回调直接交付；`catalog_loading.hpp` 汇集 Catalog 提交事件并显式等待目录、名称及 Composition 定义处理结清，`load_session` 按冻结名称计划和成功覆盖补齐面板需求，执行进度与数据提交通道分别交付；名称交换按具体动作提供入口 |
 | `app/cli/` | `QCoDex::Cli`；`frontend.hpp` / `application.hpp` 提供前端与借用依赖；私有 `src/frontend.cpp` 处理全局输入和脚本，`parser.cpp` 路由语法，`dispatch.cpp` 普通分发，`console/` 适配取消，`commands/` 按功能集中参数解析、请求映射和结果呈现 |
-| `app/desktop/` | `QCoDex::Desktop` 及 QML plugin；公共 `qcodex/desktop/entry.hpp` 使用来源、工作区、材质和诊断借用视图及 SessionOptions；Qt/QML、输入与展示模型、通知、对话框、窗口布局、纹理合成及实际窗口截图；`shell/` 保留本进程桌面脚本适配及 Windows 实例事件监听、前台授权与窗口恢复 |
-| `app/resources/` | EXE 图标、版本、Qt 品牌资源与 `i18n/` 的产品 TS 语言资源 |
+| `app/automation/`、`app/mcp/`、`app/python/` | Automation 持有具名请求、跨线程队列及 Windows 本地管道。MCP 负责 stdio 和工具合同。Python 宿主拥有内嵌解释器及 `qcodex` 模块。当前工程与编辑动作由桌面会话持有，控制台面板位于 Desktop |
+| `app/desktop/` | `QCoDex::Desktop`。公共 `qcodex/desktop/entry.hpp` 借用来源、工作区、材质及诊断服务；`src/native` 持有面板装配、具名工作区、SDL3 输入与对话框、逐窗 Vulkan 呈现、显式捕获及 JSONL 脚本。`theme.*` 定义浅色与深色外观，`widgets.*` 复用桌面控件，输入和选择状态由面板持有。`preview_tab.*` 持有资源会话、骨骼树、物理详情选择及右侧、底部子标签布局，`scene_view.*` 持有独立相机、灯光、HDR、画面拾取及 Vulkan 输出。工作区登记父标签，关闭后释放对应预览会话。`notification_popup.*` 负责主窗通知弹层的交互与呈现，任务状态和动作来自应用通知中心。`tool_window.*` 管理独立工具窗的窗口呈现和标题栏，`update_pane.*` 管理检查更新的交互和后台请求，`about_pane.*` 呈现产品信息和随程序部署的许可证。`settings_pane.*` 管理分类呈现及下载和渲染偏好，来源和词库的设置区借用现有面板会话。旧布局转换在 `src/shell/legacy_dock.*` |
+| `app/resources/` | EXE 图标、版本、Windows manifest 及 `i18n/` 产品语言资源 |
 
-`app/CMakeLists.txt` 的 `qcodex_app` OBJECT target 仅编译 `entry` 和 `runtime`，两个 EXE 链接同一组对象及完整产品实现。CLI、Desktop 分别链接共享操作；依赖方向为 `CLI / Desktop → ApplicationOperations → Modules → Libraries`，runtime 位于装配端，创建具体实现并传入实际依赖。共享操作不接收 Runtime、CLI 命令行、Qt 展示对象、输出流或退出码。
+`app/CMakeLists.txt` 的 `qcodex_app` OBJECT target 仅编译 `entry` 和 `runtime`，两个 EXE 链接同一组对象及完整产品实现。CLI、Desktop 分别链接共享操作；依赖方向为 `CLI / Desktop → ApplicationOperations → Modules → Libraries`，runtime 位于装配端，创建具体实现并传入实际依赖。共享操作不接收 Runtime、CLI 命令行、桌面对象、输出流或退出码。
 
 CLI 命令组包括 `sources`、`catalog`、`dictionary`、`names`、`export`、`preview`、`composition`、`animation` 和 `audio`；较小诊断命令集中在 `commands/diagnostics.cpp`。组内按真实职责集中文件，解析和执行保持两步，借用服务由启动端持有；完整应用流程继续归 `app/operations`。预览状态由 Preview 模块提供，CLI 只呈现。
 
-产品发布列表、官方 ZIP 选择与下载归 `ApplicationOperations` 的 `releases.hpp`。Desktop 的 `UpdateController` 使用 Jobs 调用普通同步操作并在正常关闭确认时交接。便携入口和独立更新器无需 Qt；产品运行时持有安装与数据根的使用权，并在更新试启动完成工作区初始化后确认。发布包由 `scripts/package-portable.ps1` 从构建部署文件生成。
+产品发布列表、官方 ZIP 选择与下载归 `ApplicationOperations` 的 `releases.hpp`。Desktop 的 `UpdatePane` 使用 Jobs 调用普通同步操作并在正常关闭确认时交接。便携入口和独立更新器共用便携布局；产品运行时持有安装与数据根的使用权，并在更新试启动完成工作区初始化后确认。发布包由 `scripts/package-portable.ps1` 从构建部署文件生成。
 
-Desktop 的 `composition/model_configuration.*` 管理模型配置草稿、异步来源重读、完整结果发布与用户文件读写。`ModelConfigurationPane.qml` 在右侧 Tab 呈现实际挂接树。`RenderWorkspace.qml` 在现有视口下方装配 `AnimationPane.qml`，`AnimationTracks.qml` 管理滚动、缩放、时间和顺序编辑与事件定位。`AnimationConfigurationDetails.qml` 呈现轨道混合与求值骨架，`AnimationEventDetails.qml` 显示所选事件及原始参数。`sequence/` 管理会话内序列、选定模型和骨骼相机的预览发布。原生来源、选择及部件挂点由提供方读取和核验，模型配置的挂载和编码归 Composition。
+桌面的模型配置草稿及准备发布归 `native/model_configuration.*`，组装与原生选择沿用 Composition。`native/session.cpp` 装配编辑器和两个动画视角，`modules/sequences` 管理工程值、编辑历史及播放求值。
 
 
-CLI 的固定报告由各命令组使用普通记录 / 只读视图呈现；提供方 inspection 与名称模块编码的完整信封在校验后直接嵌入。输出最终移除结构空白，保持一行 JSON；来源输出仍在完整编码后复核 lease。Desktop 脚本的 QObject / QML 反射参数与返回值直接使用 Qt 值，任务状态使用普通事实，任务快照使用固定编码结构；不在两种 DOM 之间 stringify / parse。
+CLI 的固定报告由各命令组使用普通记录 / 只读视图呈现；提供方 inspection 与名称模块编码的完整信封在校验后直接嵌入。输出最终移除结构空白，保持一行 JSON；来源输出仍在完整编码后复核 lease。Desktop 脚本把 UTF-8 JSON 请求直接映射到显式操作、面板实例和业务状态。
 
 动画播放的采样摘要与完整姿态文件由 `app/operations` 使用普通记录组织，CLI 编码摘要。动画原始数据的轨道、曲线和事件使用 CLI 所属的有限结构映射；私有载荷只呈现提供方、格式、版本及字节计数。
 
@@ -77,7 +78,9 @@ FF24／FF25 的 `catalog/animation_data.hpp` 分别拥有 XAnim 原始字段和�
 | `modules/material-library/` | 材质算法、输入和程序公共值；通用表面 / BRDF 与具体内置声明包分别构建 | `qcodex/material/` → `QCoDex::MaterialContracts`；`surface_shader.hpp` → `QCoDex::MaterialSurfaceShaders`；`qcodex/material_library/` → `QCoDex::MaterialLibrary` |
 | `modules/materials/` | 独立程序读取、变体选择、提供方输入核验、MaterialProgram / Instance、参数与 descriptor 布局、材质通道校准及局部 pass 规划 | `qcodex/materials/` → `QCoDex::MaterialPrograms`、`QCoDex::MaterialGeometry`、`QCoDex::Materials` |
 
-导出器在 `modules/export/src/formats/` 自行登记稳定 ID、名称、扩展名、输入合同及创建函数，并持有实际编码。按资产领域复用的来源准备和参数组合留在 `model` / `animation` / `material` 等实现及 `src/options/`，注册表不保存当前导出数据。`Options` 只承载所属导出器的不可变强类型值，不列举全部格式的 variant。`Service` 负责元数据冻结、批量游标、名称和报告；原始来源的 `Exporter::execute` 独立重读并编码 / 事务发布；`FrameData` 的重载消费实际完成的 `RenderedFrame`，经同一 Registry 的 PNG 工厂编码 / 发布，不构造原始资产。`invoke` 经显式 GUI / 工作分发器请求对应 Desktop 参数页，再复用 `execute`。Desktop 的参数页登记与交互状态位于 `app/desktop/src/export/`，QML 不按格式分支组织业务流程。
+导出器在 `modules/export/src/formats/` 自行登记稳定 ID、名称、扩展名、输入合同及创建函数，并持有实际编码。按资产领域复用的来源准备和参数组合留在 `model` / `animation` / `material` 等实现及 `src/options/`，注册表不保存当前导出数据。`Options` 只承载所属导出器的不可变强类型值，不列举全部格式的 variant。`Service` 负责元数据冻结、批量游标、名称和报告；原始来源的 `Exporter::execute` 独立重读并编码 / 事务发布；`FrameData` 的重载消费实际完成的 `RenderedFrame`，经同一 Registry 的 PNG 工厂编码 / 发布，不构造原始资产。`invoke` 经显式 GUI / 工作分发器请求对应 Desktop 参数页，再复用 `execute`。Desktop 的导出交互位于 `native/export_pane.*`，字段和校验由导出器声明。
+
+独立模型导出窗口在 Desktop 的 `native/model_export_form.cpp` 保存按格式的草稿，并通过 Catalog 从冻结来源读取供预览的 LOD。预览复用 Export 的主文件命名，确认后仍由 Export 读取完整原始输入并发布文件。
 
 glTF 的节点、蒙皮、材质、动画和缓冲区记录由其格式实现维护，并直接使用 Glaze 编码；只有属性语义名称使用动态映射。原始材质 JSON 的槽、图像和私有载荷同样按已知记录编码。通用结构化导出输入持有完整 JSON 文本，writer 先验证语法，再用 Glaze 调整空白，不创建兼容 DOM。 事务以普通产物收据复核字节数和摘要，再直接合写格式头部与清单；元数据由编码器生成完整 JSON，事务不解释其字段。`results.hpp` 拥有原始图像和渲染图像的强类型发布明细，`Exported` 用拥有的类型擦除值保存格式结果；前端按已选择格式消费，格式扩展不增加中央结果 union。
 
@@ -109,9 +112,13 @@ FF25 `fastfile/SourceInputLoader::range_source` 拥有有效 metadata、原生�
 
 公共 `fastfile/Blocks` 共用同一块目录、解码及校验，范围 `read` 保留可回收缓存，顺序 `read_into` 直接填充调用者缓冲，未完成的部分块最多保留一个工作窗口。FF24 `Reader` 顺序追加正文时直接填尾部，已准备范围从其拥有的正文复用；正文及块缓存使用提供方显式传入的共享预算，原生导出转交缓冲时同时转交原租约。FF25 先合成有效metadata，完整BODY及delta继续使用顺序入口，BODY重建后立即释放旧base/delta并结算其预算。
 
-FF24 的 `native/types.hpp` 拥有原生头大小、名称与键位置声明，catalog 只消费该声明。`native/serialization/SourceState` 集中拥有 BODY 游标、逻辑流、稳定头及来源绑定，目录、内容和 `native_fields` 共用其读取入口；`structured_assets.cpp` 按真实资产类型分派，相关 `structured_*.cpp` 直接读取固定字段、数组、条件和引用，不使用结构 bin 或指令解释器。`native/tag0` 拥有 FF24 的 TAG0 块、类型声明与源内引用读取，`native/model_cloth` 核验布料关系，`native/physics_library` 从调用者已定位的根与载荷解析 kind 0 四分支。非零 stream11 载荷只分配零初始化逻辑空间，不消费物理 BODY；未知内联布局明确报告不支持。FF24/FF25 字符串混淆统一使用普通 C++：`fastfile/string_algorithm` 拥有 Add/Sub/Mul、SplitMix64 及固定 Chain 系数的字节运算，各格式保留自己的 marker、selector、长度/NUL、缓存规则和静态参数。FF25 的 `native/fastfile/localized_strings.*` 按明确编码选择历史 Beta/A6 与 MP 路由，MP 的五个额外状态族留在格式内解释。Chain 系数保存为固定 C++ 数组，不计算旋转资源哈希；来源与更新定位写在消费入口及参数文件注释中。FF25 继续使用已有 `fastfile/zone` 结构读取和 PackageGraph 引用合同。两者通过 `asset-readers/model/` 共享公共模型装配，不共享格式偏移、引用编码或私有载荷解释。
+FF24 的 `native/types.hpp` 登记原生类型。根大小、键与名称字段取自来源快照中的运行时布局。`native/serialization/SourceState` 集中拥有 BODY 游标、逻辑流、稳定头及来源绑定，目录、内容和 `native_fields` 共用其读取入口。`structured_assets.cpp` 按实际资产类型及已装入的声明分派，已迁移的读取路径与原始页共用字段、计数、条件和子体顺序。`native/tag0` 拥有 FF24 的 TAG0 块、类型声明与源内引用读取，`native/model_cloth` 核验布料关系，`native/physics_library` 从调用者已定位的根与载荷解析 kind 0 四分支。非零 stream11 载荷只分配零初始化逻辑空间，不消费物理 BODY；未知内联布局明确报告不支持。FF24/FF25 字符串混淆统一使用普通 C++：`fastfile/string_algorithm` 拥有 Add/Sub/Mul、SplitMix64 及固定 Chain 系数的字节运算，各格式保留自己的 marker、selector、长度/NUL、缓存规则和静态参数。FF25 的 `native/fastfile/localized_strings.*` 按明确编码选择历史 Beta/A6 与 MP 路由，MP 的五个额外状态族留在格式内解释。Chain 系数保存为固定 C++ 数组，不计算旋转资源哈希；来源与更新定位写在消费入口及参数文件注释中。FF25 继续使用已有 `fastfile/zone` 结构读取和 PackageGraph 引用合同。两者通过 `asset-readers/model/` 共享公共模型装配，不共享格式偏移、引用编码或私有载荷解释。
 
-FF24 与 FF25 的 `catalog/data_record.cpp` 负责按格式登记原始资产读取，同时为预览绑定提供原始资产能力。原生头、流定位、长度分支和引用绑定由格式上下文解释。XModel 原始页消费当前发生项原生读取过程中记录的标量、引用类型和数组范围。FF24 将实读槽映射到稳定逻辑坐标，FF25 将实读槽随成功的 zone 读取单元提交。`native/model_record.hpp` 保存已核验的字段名与编码。`iw_fastfile/model_data.hpp` 使用实际来源绑定展示子结构和未解释字节。桌面以 `DataValue` 生成原生数组视图，外部引用显示原始槽和已核验的目标信息，结构导航限定于当前资产。
+FF24 与 FF25 的 `catalog/data_record.cpp` 负责按格式登记原始资产读取，同时为预览绑定提供原始资产能力。原生头、流定位、长度分支和引用绑定由格式上下文解释。XModel 原始页消费当前发生项原生读取过程中记录的标量、引用类型和数组范围。FF24 将实读槽映射到稳定逻辑坐标，FF25 将实读槽随成功的 zone 读取单元提交。`native/model_record.hpp` 保留仍由代码定义的字段和编码。`iw_fastfile/model_data.hpp` 使用实际来源绑定展示子结构和未解释字节。桌面以 `DataValue` 生成原生数组视图，外部引用显示原始槽和已核验的目标信息，结构导航限定于当前资产。
+
+FF24、FF25 的 `resources/asset-layouts/` 保存已接入运行时加载的声明，`fastfile/record_layout` 共享结构、字段范围和读取顺序的校验。FF24 按来源绑定根布局，物理准备、紧凑索引和逻辑读取沿同一快照取得固定根范围及目录身份字段。FF25 通过 PackageLoader 向原生会话提供布局，声明按字段名连接数组计数、逻辑子流及子体次序。模型数组先消费整批固定头，随后按原生次序跟进每个子记录。格式 C++ 负责资产 token、共享池、逻辑绑定和载荷解码。原始页读取已核验的布局与实读位置。布局摘要参与读取准备与可重建索引的缓存键。EXE 旁部署默认文件，应用配置目录中的同名声明在下次启动时生效。
+
+`asset-readers/layout_packages` 拥有布局发布清单和激活选择，应用启动时把选定的 FF24、FF25 快照传给各格式。独立包按清单摘要存储在配置目录中，脚本借用与运行时相同的产品校验后提交激活记录。[FastFile 布局更新](fastfile-layouts.md)
 
 `qcodex/asset/data.hpp` 定义原始资产的结构成员、布局范围、辅助视图与读入规则。结构相对偏移和 BODY／逻辑流来源坐标各自保留。FF24 的物理库按原根选择字节解释四个 TAG0 分支。FF25 的 `native/physics_library` 按已定位的载荷、自带 TYPE 声明及 ITEM／PTCH 关联读取拆分库的 DATA 成员。两侧共用已经核对的 TAG0 打包整数编码。
 
@@ -163,14 +170,14 @@ Materials 的 `binding_layout.hpp` 是主材质与 resolve descriptor 编号的�
 | `libraries/cache/` | 共享不可变 CPU 对象缓存 `Cache`；`qcodex/cache/contracts.hpp` 由独立 INTERFACE `CacheContracts` 提供；按不透明作用域、类型和键隔离、共享成本预算 / LRU；作用域失效不推进其他根或默认作用域的代次。读取器拥有来源范围与 lease 核验，Sources 只报告已提交旧根，ApplicationOperations 显式连接缓存失效；Catalog 处理自身发布涉及根的失效 |
 | `libraries/io/` | 通用文件与字节访问 `Io`；`file.hpp` 提供整文件 / 严格 UTF-8 读写与借用缓冲分块，`read_only_file.hpp` 保留强来源 lease、观察及同句柄并发范围读取，`writable_file.hpp` 提供创建、独立偏移写、显式 flush / close；`file_lock.hpp` 管跨进程协调，`temporary_file.hpp` 管退出删除的私有 scratch，`atomic_file.hpp` 管同目录暂存的单文件发布；路径和轻量字段编码保留原布局。仅公开 C++23 与普通诊断合同，平台与轻量埋点依赖私有，诊断仅消费纯消息合同 |
 | `libraries/diagnostics/` | `DiagnosticContracts` 依赖纯消息合同，提供普通 `diagnostics::Failure` 错误码、拥有的原文 / 延迟消息、取消种类与系统错误详情；`cancellation.hpp` 只构造取消数据；`Diagnostics` 的 `log.hpp` / `src/log.cpp` 拥有只记录警告和错误的同步惰性日志，`crash.hpp` / `src/crash.cpp` 保留独立进程故障及 dump；两者共用最小私有文件输出能力，不参与正常退出 |
-| `libraries/measurement/` | `scope.hpp` 以 Tracy 客户端提供轻量固定名称埋点、累计 Plot 和惰性任务关联，`Measurement`；`infrastructure.hpp` 适配窗口换帧；`measurement.hpp` 的 `MeasurementSession` 独占进程采集控制与产物发布，仅后者依赖 Io、JSON / 诊断；轻量库不依赖 Qt / Jobs / Io / TracyServer |
+| `libraries/measurement/` | `scope.hpp` 以 Tracy 客户端提供轻量固定名称埋点、累计 Plot 和惰性任务关联，`Measurement`；`infrastructure.hpp` 适配窗口换帧；`measurement.hpp` 的 `MeasurementSession` 独占进程采集控制与产物发布，仅后者依赖 Io、JSON / 诊断；轻量库独立于 Jobs / Io / TracyServer |
 | `libraries/renderdoc/` | 官方 RenderDoc SDK 捕获控制、状态与真实产物，以及选定安装的离线进程 / 脚本协议适配，`RenderDoc`；`src/replay.py` 随模块部署到 EXE 的 diagnostics；应用关联 / JSON 呈现归 ApplicationOperations，GUI 来源核验及帧线程交接归 Desktop，启动隐式层环境归 runtime |
-| `libraries/localization/` | `LocalizationContracts` 提供仅依赖标准 C++ 的拥有型消息和有类型实参；`Localization` 私有使用 Qt Core 的 QTranslator / QLocale / QString，提供显式语言呈现和英文回退；产品 TS / QM 由 app 拥有，取消诊断归 Diagnostics |
+| `libraries/localization/` | `LocalizationContracts` 提供仅依赖标准 C++ 的拥有型消息和有类型实参；`Localization` 扫描外置 JSON 包并持有英语及当前桌面语言，提供显式语言呈现和英文回退；产品词条由 app 按模块维护 |
 | `libraries/serialization/` | `Glaze` 固定第三方头文件依赖，`Serialization` 提供严格整数 token、完整 JSON 输入 / 转义选项，以及保留普通数值数组与原始 byte string 边界的 CBOR 入口；Settings、HTTP、名称库、CLI 与读取器持有各自的结构映射，ShaderCompiler 直接拥有 CBOR 缓存记录 |
 | `libraries/toml/` | `Toml` 用固定 Glaze 的键和值读取器装配原生声明树，支持表、表数组和继承声明的结构核验；业务语义与执行绑定归调用模块 |
 | `libraries/crypto/`、`libraries/xxhash/` | 通用密码学和 xxHash，`Crypto`、`XxHash`；Crypto 仅处理字节摘要，不依赖 Io；同目录独立 `FileDigests` target / `qcodex/crypto/file_digest.hpp` 适配文件 lease、分块、进度及读前 / 读后核验。CNG 哈希使用普通同步接口与显式诊断 |
 | `libraries/http-request/` | `HttpRequest`；公共 `qcodex/http/http.hpp` 的 `HttpModule` / `HttpRequest` / `HttpResponse`，拥有 HTTP/HTTPS、原生会话、网络准入与限速、代理、临时文件、续传分段和累计预算；复用 Jobs 与 Delegates，见[HTTP 请求](http-request.md) |
-| `libraries/compression/` | 通用 raw LZ4（官方固定源码）和固定 Oodle 8 解压及运行库 lease，`Compression`；解码、边界校验与取消诊断使用普通同步接口 |
+| `libraries/compression/` | `Compression` 提供 raw LZ4、zlib、经典 ZIP stored/deflate 条目及固定 Oodle 8 解码。ZIP 条目由调用方选择并读取到内存，Oodle 持有运行库 lease |
 | `libraries/image/`、`libraries/audio/` | 通用 CPU 像素视图、标准 DXGI / mip 布局核验、数值保留解包、显式显示转换；OpenCV 私有接管缩放、通道提取 / 组合 / 重排和 PNG，Radiance 保留严格内存解码，`Image`（仅公开普通诊断依赖，不依赖资产）；音频 PCM16 值 / 只读视图 `AudioContracts`，Opus 与 MPEG Layer III 解码、峰值索引和 WASAPI 输出 `Audio`；Frostbite NewWave 包头、声道子流及原始 PCM 覆盖归格式读取器；WAV / FLAC 编码及 FLAC 依赖在 Export |
 | `libraries/sqlite/` | 通用 SQLite RAII / 原生错误码 / 取消等待，`SQLite`；`connection.hpp` 为公共合同，`src/connection.cpp` 保存连接、statement 和事务实现；业务 schema / SQL 仅由 `modules/database` 私有消费 |
 | `libraries/fbx/` | 通用场景、骨骼、网格、蒙皮、动画与命名属性写入，`Fbx`；借用描述的 C ABI 隔离 SDK / CRT，库内会话拥有 SDK 串行锁与销毁；不依赖资产、提供方、业务诊断或 Jobs |
@@ -186,6 +193,8 @@ SQLite 连接对象不可复制或移动，Database 通过 `unique_ptr` 保持�
 IO 的范围调用使用请求独立的偏移和完成状态，同步返回前结清自身取消；不共享 seek 游标或持有全请求互斥锁。非重叠写可并发，重叠写、追加顺序和 flush 边界由调用方协调。`ReadOnlyFile` 默认拒绝写入、删除、替换，`verify` 比较身份 / 时间 / 大小 / 可用 USN 观察值，不替代内容哈希；缓存复用策略仍归业务。HTTP 保留续传与预算，在范围写并 flush 后才发布完成区间；导出保留多文件业务事务及外部 SDK 临时路径，IO 只收回物理写入。资源依赖加载、去重 / 缓存和 GPU 上传不归 IO；批量调度、IOCP 非阻塞公开接口及内存映射待真实调用方接入，不预设异步服务。
 
 ## 主要依赖与下一阶段边界
+
+规划中的 [LUI 阅读器](lui-preview-design.md#模块归属)首期由 FF24 读取器解释原生输入，C++ 核心负责控件和动画，Preview 管理文档会话。具体接口与目标随实际调用方接入后再登记到业务模块表。
 
 `app` 显式创建具体实现并注入依赖；HTTP 使用由 runtime 初始化并关闭的进程内 `HttpModule::Get()`，业务只提交请求，不传递网络 Service 或 Executor；CLI 和桌面消费共享操作及业务服务。通用业务消费领域合同，格式读取器解释自己的私有数据；前端不解释原生布局。合同之间保留原有依赖：资产依赖来源、材质和名称，组装依赖资产，序列依赖资产和组装，预览依赖资产和序列。接口 target 不反向链接其实现。CatalogContracts 拥有目录查询、分页、刷新和 IReferences；Assets 的提供方签名仅前置声明该查询能力，不依赖 Catalog 实现。Database 的 `records.hpp` 保存普通记录，`repositories.hpp` 集中四组业务访问合同，`database.hpp` 保存 Database / ReadSession，`temporary_set.hpp` 保存 Export 使用的文件去重集合。`src/schema.cpp` 集中当前结构的创建与核验，`connections.cpp` 拥有独占租借和写入串行化，连接额度及空闲池规模由统一 CPU 策略导出；归还时释放可回收页并缩减预留，峰值连接及压力回收在池锁外关闭。业务、观察、发布、词库和临时连接都带原生寿命租约，SQLite 仅保留通用 keep_alive 能力。ReadSession 通过只读事务和共享不可变名称缓存固定目录与名称视图；名称发布在活跃快照存在时写时复制，分页与单条定位使用相同名称选择，读取器按需链接 CatalogContracts。DatabaseContracts 的 maintenance.hpp 拥有数据库压缩与 WAL/checkpoint 结果，Catalog 的维护入口直接转交这些事实。
 
@@ -208,7 +217,7 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 
 `TaskScope` 在排队、运行和暂停期间保留准入占用，结算自动释放；关闭时取消并等待借用该服务的工作，成员须在所借用的业务状态之前销毁。runtime 显式停止共享 Executor 后再销毁服务；构造失败及独立服务析构也由 Scope 结清。跨进程文件锁仍归实际业务持有。目录刷新与名称索引的领域报告保留已提交成果和可选失败详情；Jobs 在异步发布时将同一诊断与报告一起结算，任务终态不由 GUI 修正。
 
-`then` 显式指定分发器，未完成依赖不占线程；外层异步会话需结清既有请求时，Jobs 的合作等待让出执行名额并帮助推进工作。普通业务不提交同步步骤后立即等待。前台优先，连续三个前台批次后允许等待中的后台批次推进。普通启动统一使用 `launch`；强类型 Task 单次消费结果，TaskView 只观察结算。`launch_into` 连接真正外部异步发布端，内部恢复分发不向业务开放；普通分发与新增工作受排队容量限制，恢复 / 清理节点可继续推进。Desktop 的 `NotificationListModel` 只投影独立通知快照，以 50ms 合并变化；通知创建无需 Task，操作拥有者依据实际业务报告结算，完成后忽略迟到进度。暂停 / 取消委托交给操作拥有者，清除显示不取消工作。通知状态不使用 Promise 或 Jobs 快照，已有任务的进度 / 活动适配仅留在 Desktop 异步边界。Promise 只用于库内部和真正外部异步回调。
+`then` 显式指定分发器，未完成依赖不占线程；外层异步会话需结清既有请求时，Jobs 的合作等待让出执行名额并帮助推进工作。普通业务不提交同步步骤后立即等待。前台优先，连续三个前台批次后允许等待中的后台批次推进。普通启动统一使用 `launch`；强类型 Task 单次消费结果，TaskView 只观察结算。`launch_into` 连接真正外部异步发布端，内部恢复分发不向业务开放；普通分发与新增工作受排队容量限制，恢复 / 清理节点可继续推进。应用通知发布使用 `NotificationCenter::post` 或 `begin`，操作拥有者通过 `NotificationTask::update` 报告进度，通过 `finish` 结算。创建通知无需 Job，结算后忽略迟到进度。Desktop 的 `NotificationView` 在主线程合并变更，底栏和弹层共用同一帧快照。暂停和取消委托由操作拥有者执行，移除历史只改变显示。Promise 只用于库内部和真正外部异步回调。
 
 普通失败详情定义于 `libraries/diagnostics/include/qcodex/diagnostics/failure.hpp`，不依赖任务对象；呈现与命令退出码由 app 负责。同步调用返回布尔状态、普通值或具体领域报告；可失败的读取显式接收所需输出和诊断，成功后才使用输出。布尔业务值与调用是否成功分别传递，未支持、输入不可用和部分完成继续由所属领域报告表达。同步链不使用 `tasks::Result<T>`、其别名或换名的泛型成功 / 失败模板；提供方的结构化材质诊断在来源边界显式转换。`Result` 仅用于 Jobs 实际排队工作、可恢复工作及完成消费边界，调用端不为同步步骤创建 Task / Promise / Future。原生异常 API 在调用边界转换，编程缺陷交给独立进程故障处理。详见[启动与退出](application-lifecycle.md)。
 
@@ -228,10 +237,16 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 - `programs/` 保存完整的独立本机程序规范；提供方的 `native-program-inputs.json` 按具体程序和变体显式登记输入合同，变体选择共用 `MaterialPrograms`。材质覆盖经提供方重新准备来源。
 - shader 使用 HLSL / DXC → SPIR-V。不可变设备对象通过同一实际 Context 的 `DeviceCache` 共享；可变帧资源由文档 / 执行器持有，按 fence 退休。
 - 几何与上传可持有不可变来源，通过 `BufferSource` 分块读取 ABI 字节；上传游标按实际复制推进，不为上传重复展开完整顶点数组。
-- 第一方资源在构建时嵌入，生成文件只写 binary tree。图标源为 `app/resources/qcodex.svg`，环境图来源见其 `NOTICE.txt`；第三方归档、清单和许可留在所属模块。
+- 图标和环境图在构建时嵌入，产品语言包部署到 EXE 旁的 `languages/`。图标源为 `app/resources/qcodex.svg`，环境图来源见其 `NOTICE.txt`。生成文件写入 binary tree，第三方归档、清单和许可留在所属模块。
 
-文档总览只维护根 README；本页不记录逐函数索引、阶段进度或验收日志。变更模块归属时更新本页，操作变化更新对应 docs，研究及运行记录写入本地 `research/`。
+文档总览只维护根 README；本页不记录逐函数索引、阶段进度或验收日志。变更模块归属时更新本页，操作变化更新对应 docs。
 
 `RenderContracts` 的 `lighting.hpp` 仅保存实际光源 ABI 与容量，`PreviewLighting` 在此之上拥有照明描述、校验和数学转换；Settings 消费该领域值并使用 Glaze 直接编码，不链接 Preview 实现。Desktop 的 ConfigurationSave 只编排真正后台保存，Repository::save 保持普通同步 IO，单文件锁与原子发布仍归 Settings / Io。
 
 FF24 的 `catalog/source_input.*` 负责物理来源、有效正文与目录的可复用准备，目录、文件名称、内容和原生导出通过同一运行时 Cache 注入取得准备值；`catalog/inspection.cpp` 分别把紧凑索引投影到目录 sink、检查及名称结果，名称不再调用完整检查。共享对象不含解析游标、可写逻辑页或请求取消状态。纯物理准备使用独立作用域并逐次核验 lease，目录发布仍失效原有依赖视图。`native/fastfile.*` 只解释 FF24 封装并明确组织 base、delta 和 target；源 COPY 的范围读取、目标回引用及窗口校验继续由共享 `fastfile/delta` 执行。FF25 的 `native/fastfile/source_input.*` 同样统一观察与物理输入拥有者；InputStamp 编码实际直接输入，不拥有旁路目录扫描。真实流包依赖仍由对应流读取服务核验。通用 Io 不解释 IW 块或游戏来源缓存。
+## 本地逆向研究
+
+- `research/README.md` 是主题索引。FF24、FF25 和 BF6 的静态逆向成果分别归入 `research/ff24/<主题>/`、`research/ff25/<主题>/`、`research/bf6/<主题>/`。有各版本直接证据的对照归入 `research/cross-version/<主题>/`。主题以原生问题命名，使用小写连字符。MP、SP 和不同构建在主题内区分。
+- 每个主题由 `README.md` 记录问题、结论、构建与模式、输入身份、证据定位及未知边界。随附的 `evidence/` 只保存支撑结论所需的指令、反编译片段、字节窗口、字段表或对照。优先记录映像散列、RVA、文件偏移、shader 标识等可回查的依据。
+- 长期使用的本地分析映像、dump、完整反编译工程及大型证据放仓库内的 `data/research-sources/`，由研究入口记录其身份和位置。游戏安装保留在原位置并只读访问。可重建中间产物放 `out/`。操作记录、工具草稿、软件截图、构建与 UI 日志、重构和仍有效的软件验收材料按任务放 `.local/tasks/<任务>/`，任务结束后清理冗余。
+- 清理混合主题时先保全有效证据、原始输入和引用，再删除已核验的冗余。确认冗余但无法删除的内容移到 `D:/Projects/_delete/QCoDex/<任务>/`，保留原相对路径并登记去向。

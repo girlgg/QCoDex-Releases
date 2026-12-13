@@ -817,14 +817,17 @@ namespace qcodex::asset_readers::ff25::native {
                 material::StencilOp::increment_wrap,
                 material::StencilOp::decrement_wrap};
             const ByteSpan header = technique.header.bytes;
-            if (header.size() < 0x80) {
+            const auto layout = technique.source_layout.value_or(material_evidence::TechniqueCoordinates{});
+            if (header.size() < sizeof(std::uint64_t) ||
+                std::max({layout.raster, layout.blend_low, layout.blend_high}) >
+                    header.size() - sizeof(std::uint64_t)) {
                 failure = unresolved("native_pass_state",
                     localization::message("message.material-packet.technique_header_fields_are_unavailable"));
                 return false;
             }
             std::uint64_t raster, lo, hi;
-            if (diagnostics::Failure read_failure; !u64(header, 0x68, raster, read_failure) ||
-                !u64(header, 0x70, lo, read_failure) || !u64(header, 0x78, hi, read_failure)) {
+            if (diagnostics::Failure read_failure; !u64(header, layout.raster, raster, read_failure) ||
+                !u64(header, layout.blend_low, lo, read_failure) || !u64(header, layout.blend_high, hi, read_failure)) {
                 failure = read_failure;
                 return false;
             }

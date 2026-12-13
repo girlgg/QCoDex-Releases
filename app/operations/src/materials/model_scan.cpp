@@ -661,22 +661,20 @@ namespace qcodex::application {
             failure = {"source_changed", "Executable has no reusable revision identity"};
             return false;
         }
-        auto notification = Notification::CreateProgress("全模型材质普查");
         std::stop_source cancellation;
         std::stop_callback external_cancel(stop, [&] {
             cancellation.request_stop();
         });
-        notification->SetCancelAction([&] {
+        const auto notification = NotificationCenter::begin("全模型材质普查", {.cancel = [cancellation]() mutable {
             cancellation.request_stop();
-        });
+        }});
         stop = cancellation.get_token();
-        notification->SetDetail("固定已登记模型目录");
+        notification.update({.detail = localization::Text("固定已登记模型目录")});
         const auto fail = [&]() {
-            notification->SetCancelAction({});
             if (stop.stop_requested()) {
-                notification->Cancelled();
+                notification.finish({.cancelled = true});
             } else {
-                notification->Fail(failure);
+                notification.finish({.failure = failure});
             }
             return false;
         };
@@ -740,8 +738,9 @@ namespace qcodex::application {
                         return fail();
                     }
                     if (query.include_summary) {
-                        notification->SetProgress(
-                            0, request.limit ? std::min<std::uint64_t>(*request.limit, page.matched) : page.matched);
+                        notification.update({.count = {{0,
+                                                 request.limit ? std::min<std::uint64_t>(*request.limit, page.matched)
+                                                               : page.matched}}});
                         summary.catalog = page.status;
                         query.include_summary = false;
                     }
@@ -768,7 +767,8 @@ namespace qcodex::application {
             groups.push_back(std::move(group));
         }
         summary.batches = groups.size();
-        notification->UpdateProgress({"model_materials", "读取原生材质关系", "models", 0, summary.totals.sources});
+        notification.update({.progress = NotificationProgress{
+                                 "model_materials", "读取原生材质关系", "models", 0, summary.totals.sources}});
         std::map<std::string, Problem> problems;
         std::set<materials::ProgramKey> selected_programs;
         std::map<std::string, std::vector<std::size_t>> source_groups;
@@ -991,8 +991,8 @@ namespace qcodex::application {
                         publication_failed = true;
                     }
                     // 串行消费线程交付业务事件；不持有统计锁或来源锁。
-                    notification->SetDetail(completed->source);
-                    notification->SetProgress(summary.totals.scanned_sources, summary.totals.sources);
+                    notification.update({.detail = localization::Text(completed->source),
+                        .count = {{summary.totals.scanned_sources, summary.totals.sources}}});
                     if (progress) {
                         progress({summary.totals.scanned_sources,
                             completed->source,
@@ -1035,7 +1035,8 @@ namespace qcodex::application {
                 };
                 work.complete = [&, key, compilation_failure, compiled](
                                     const std::optional<diagnostics::Failure> &scheduled, bool) {
-                    notification->SetDetail("编译 " + key.algorithm + "/" + key.program + "/" + key.variant);
+                    notification.update({.detail = localization::Text(
+                                             "编译 " + key.algorithm + "/" + key.program + "/" + key.variant)});
                     if (*compiled && !scheduled) {
                         ++summary.compiled_programs;
                     } else {
@@ -1074,23 +1075,22 @@ namespace qcodex::application {
         if (!write(request.output_directory / "summary.json", summary, report_failure) ||
             !markdown(request.output_directory / "report.md", summary, report_failure)) {
             failure = std::move(report_failure);
-            notification->Fail(failure);
+            notification.finish({.failure = failure});
             return false;
         }
         output.summary.totals = summary.totals;
         output.summary.errors_txt = io::path_scope(request.output_directory / "report.md");
         output.cancelled = summary.totals.cancelled;
         if (output.cancelled) {
-            notification->Cancelled("已保存完成批次");
+            notification.finish({.detail = "已保存完成批次", .cancelled = true});
         } else if (publication_failed || !executed || !compilation_finished) {
-            notification->Fail(failure);
+            notification.finish({.failure = failure});
         } else if (summary.totals.failed_sources || summary.totals.incomplete_sources || summary.compilation_failures) {
-            notification->Fail(
-                {"material_scan_incomplete", "Census completed with source reading or material binding failures"});
+            notification.finish({.failure = diagnostics::Failure{"material_scan_incomplete",
+                                     "Census completed with source reading or material binding failures"}});
         } else {
-            notification->Complete("原生材质关系普查完成");
+            notification.finish({.detail = "原生材质关系普查完成"});
         }
-        notification->SetCancelAction({});
         return (!publication_failed && executed && compilation_finished) || output.cancelled;
     }
 }

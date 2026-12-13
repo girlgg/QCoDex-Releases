@@ -192,7 +192,7 @@ namespace qcodex::animation {
             }
             V sum{};
             const auto selected = method == SkinningMethod::source
-                ? (skin.weight_blend ? SkinningMethod::dual_quaternion : SkinningMethod::linear)
+                ? (skin.uses_dual_quaternion_skinning() ? SkinningMethod::dual_quaternion : SkinningMethod::linear)
                 : method;
             switch (selected) {
             case SkinningMethod::linear: {

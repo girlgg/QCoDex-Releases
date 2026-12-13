@@ -107,7 +107,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::set<std::pair<std::string, std::string>> matches;
         for (std::size_t index = 0; index < snapshot.names.size(); ++index) {
             const auto &known = snapshot.names[index];
-            if (!known || (name_exchange::asset_hash(known->name) & mask) != keys[index].key) {
+            if (!known || (!known->manual && known->candidates > 1) ||
+                (name_exchange::asset_hash(known->name) & mask) != keys[index].key) {
                 continue;
             }
             std::string candidate = known->name;

@@ -23,4 +23,6 @@ namespace qcodex::asset_readers::ff24::native::serialization {
     bool read_physics_shape(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取kind6的312B debug头、内嵌128B表及48B私有记录；调用合同同read_physics_library。
     bool read_physics_debug_data(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
+    /// @brief 读取kind140的504B布娃娃配置、物理资源及原始字节；调用合同同本组配置结构。
+    bool read_ragdoll_asset(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
 }

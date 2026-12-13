@@ -87,6 +87,7 @@ namespace qcodex::catalog {
         database::ReadSession view;
         const assets::SourceService &sources;
         source::SourceContext context;
+        const std::string encoding_key;
         database::Version version;
         database::Id dictionary = 0;
         std::shared_ptr<CatalogState> state;
@@ -103,7 +104,7 @@ namespace qcodex::catalog {
         mutable std::optional<std::vector<std::pair<std::string, std::uint64_t>>> type_counts;
         mutable std::optional<CatalogStatus> status;
         void name(CatalogEntry &value) const {
-            const auto found = display_names->find(value.ref.asset_id + ":" + context.text_encoding);
+            const auto found = display_names->find(value.ref.asset_id + ":" + encoding_key);
             if (found != display_names->end() && found->second.entry.asset == value.ref &&
                 found->second.inputs.catalog_revision == version.catalog_revision &&
                 found->second.inputs.dictionary == dictionary &&
@@ -139,10 +140,10 @@ namespace qcodex::catalog {
             std::stop_token token,
             std::uint64_t generation,
             std::string catalog_identity)
-            : view(std::move(v)), sources(s), context(std::move(c)), version(std::move(ver)), dictionary(d),
-              state(std::move(st)), stop(token), dictionary_generation(dictionary_generation),
-              dictionary_ready(dictionary_ready), catalog_identity(std::move(catalog_identity)),
-              query_generation(generation) {
+            : view(std::move(v)), sources(s), context(std::move(c)), encoding_key(detail::text_encoding_key(context)),
+              version(std::move(ver)), dictionary(d), state(std::move(st)), stop(token),
+              dictionary_generation(dictionary_generation), dictionary_ready(dictionary_ready),
+              catalog_identity(std::move(catalog_identity)), query_generation(generation) {
             const std::lock_guard lock(state->mutex);
             display_names = state->display_names;
             display_revision = state->display_revision;
@@ -213,7 +214,7 @@ namespace qcodex::catalog {
         fields.number(inputs.dictionary);
         fields.number(inputs.dictionary_generation);
         fields.flag(with_dictionary && impl->dictionary_ready);
-        fields.text(impl->context.text_encoding);
+        fields.text(detail::text_encoding_key(impl->context));
         asset::SourceAdapterDescription description;
         if (!impl->sources.descriptor(impl->context, description, failure)) {
             return false;

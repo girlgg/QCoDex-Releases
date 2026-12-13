@@ -37,8 +37,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             const geometry::ByteSpan header = indices.surface_header.bytes;
             std::uint32_t start;
             std::uint16_t flags;
-            if (diagnostics::Failure read_failure;
-                !geometry::u32(header, offset, start, read_failure) || !geometry::u16(header, 0, flags, read_failure)) {
+            if (diagnostics::Failure read_failure; !geometry::u32(header, offset, start, read_failure) ||
+                !geometry::u16(header, geometry::index_layout(indices).flags, flags, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -59,7 +59,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             std::uint16_t flags;
             std::uint32_t start;
             diagnostics::Failure read_failure;
-            if (!geometry::u16(header, 0, flags, read_failure) || !geometry::u32(header, offset, start, read_failure)) {
+            if (!geometry::u16(header, geometry::index_layout(indices).flags, flags, read_failure) ||
+                !geometry::u32(header, offset, start, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -109,8 +110,10 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             bool frame,
             MaterialError &failure) {
             diagnostics::Failure validation_failure;
-            if (!geometry::validate_native_vertices(
-                    snapshot.native_vertex_inputs, mesh.positions.size(), validation_failure)) {
+            if (!geometry::validate_native_vertices(snapshot.native_vertex_inputs,
+                    geometry::index_layout(indices),
+                    mesh.positions.size(),
+                    validation_failure)) {
                 failure = validation_failure;
                 return false;
             }
@@ -118,7 +121,7 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                 !primary_channel(snapshot.native_vertex_inputs.primary_uv_words,
                     indices,
                     mesh,
-                    0x44,
+                    geometry::index_layout(indices).uv_offset,
                     "ff25-f0-primary-uv-v1",
                     failure)) {
                 return false;
@@ -127,7 +130,7 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                 primary_channel(snapshot.native_vertex_inputs.packed_primary_qtangents,
                     indices,
                     mesh,
-                    0x48,
+                    geometry::index_layout(indices).frame_offset,
                     "ff25-f0-primary-qtangent-v1",
                     failure);
         }
@@ -183,7 +186,13 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                 return false;
             }
             bool matched;
-            if (!descriptor(*retained, indices, mesh, 0x40, "ff25-f0-packed-position21-v1", matched, failure)) {
+            if (!descriptor(*retained,
+                    indices,
+                    mesh,
+                    geometry::index_layout(indices).position_offset,
+                    "ff25-f0-packed-position21-v1",
+                    matched,
+                    failure)) {
                 return false;
             }
             if (!matched) {
@@ -210,7 +219,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             const Snapshot &snapshot, const Index &indices, const asset::MeshData &mesh, MaterialError &failure) {
             const geometry::ByteSpan header = indices.surface_header.bytes;
             std::uint16_t flags;
-            if (diagnostics::Failure read_failure; !geometry::u16(header, 0, flags, read_failure)) {
+            if (diagnostics::Failure read_failure;
+                !geometry::u16(header, geometry::index_layout(indices).flags, flags, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -238,14 +248,22 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                     "message.material-model-source.original_layered_vertex_source_is_unresolved_or_differs"));
                 return false;
             };
-            return check(snapshot.native_vertex_inputs.secondary_uvs, 0x60, "ff25-f0-native-vertex-v1") &&
-                check(snapshot.native_vertex_inputs.packed_secondary_normal, 0x64, "ff25-f0-secondary-normal-v1");
+            return check(snapshot.native_vertex_inputs.secondary_uvs,
+                       geometry::index_layout(indices).secondary_uv_offset,
+                       "ff25-f0-native-vertex-v1") &&
+                check(snapshot.native_vertex_inputs.packed_secondary_normal,
+                    geometry::index_layout(indices).secondary_frame_offset,
+                    "ff25-f0-secondary-normal-v1");
         }
-        bool secondary(Inputs &out, const Snapshot &snapshot, const asset::MeshData &mesh, MaterialError &failure) {
+        bool secondary(Inputs &out,
+            const Snapshot &snapshot,
+            const Index &indices,
+            const asset::MeshData &mesh,
+            MaterialError &failure) {
             const auto &inputs = snapshot.native_vertex_inputs;
             const auto &uv = inputs.secondary_uvs;
             if (!uv.provenance || uv.provenance->rule != "ff25-f0-native-vertex-v1" ||
-                uv.provenance->header_offset != 0x60) {
+                uv.provenance->header_offset != geometry::index_layout(indices).secondary_uv_offset) {
                 failure = unknown(localization::message(
                     "message.material-model-source.original_secondary_uv_provenance_is_unresolved"));
                 return false;
@@ -301,7 +319,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             const auto &inputs = snapshot.native_vertex_inputs;
             const geometry::ByteSpan header = indices.surface_header.bytes;
             std::uint16_t flags;
-            if (diagnostics::Failure read_failure; !geometry::u16(header, 0, flags, read_failure)) {
+            if (diagnostics::Failure read_failure;
+                !geometry::u16(header, geometry::index_layout(indices).flags, flags, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -316,10 +335,19 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                     "message.material-model-source.ordinal_source_encoding_differs_from_the_selected_mesh"));
                 return false;
             }
-            if (used(uv_demand) && (header[0xe2] < 1 || header[0xe2] > 3 || stride != header[0xe2])) {
-                failure = unknown(localization::message(
-                    "message.material-model-source.required_ordinal_uv_stride_differs_from_the_selected_mesh"));
-                return false;
+            if (used(uv_demand)) {
+                geometry::ByteSpan uv_sets;
+                diagnostics::Failure read_failure;
+                if (!geometry::range(header, geometry::index_layout(indices).uv_set_count, 1, uv_sets, read_failure)) {
+                    failure = read_failure;
+                    return false;
+                }
+                const auto native_uv_sets = uv_sets.front();
+                if (native_uv_sets < 1 || native_uv_sets > 3 || stride != native_uv_sets) {
+                    failure = unknown(localization::message(
+                        "message.material-model-source.required_ordinal_uv_stride_differs_from_the_selected_mesh"));
+                    return false;
+                }
             }
             Inputs out;
             out.colors = std::move(colors);
@@ -339,7 +367,7 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                     if (!descriptor(source,
                             indices,
                             mesh,
-                            0x60,
+                            geometry::index_layout(indices).secondary_uv_offset,
                             ordinal ? "ff25-f0-multiple-secondary-uv1-v1" : "ff25-f0-multiple-secondary-uv-v1",
                             matched,
                             failure)) {
@@ -370,7 +398,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                     if (!descriptor(source,
                             indices,
                             mesh,
-                            ordinal ? 0x6c : 0x68,
+                            ordinal ? geometry::index_layout(indices).normal_transform_1_offset
+                                    : geometry::index_layout(indices).normal_transform_0_offset,
                             ordinal ? "ff25-f0-multiple-secondary-normal1-v1" : "ff25-f0-multiple-secondary-normal-v1",
                             matched,
                             failure)) {
@@ -620,8 +649,10 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
     }
     bool primary_default_source(
         const Snapshot &snapshot, const Index &indices, const asset::MeshData &mesh, MaterialError &failure) {
-        if (diagnostics::Failure validation_failure; !geometry::validate_native_vertices(
-                snapshot.native_vertex_inputs, mesh.positions.size(), validation_failure)) {
+        if (diagnostics::Failure validation_failure; !geometry::validate_native_vertices(snapshot.native_vertex_inputs,
+                geometry::index_layout(indices),
+                mesh.positions.size(),
+                validation_failure)) {
             failure = validation_failure;
             return false;
         }
@@ -630,7 +661,8 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             std::uint16_t flags;
             std::uint32_t start;
             if (diagnostics::Failure read_failure;
-                !geometry::u16(header, 0, flags, read_failure) || !geometry::u32(header, offset, start, read_failure)) {
+                !geometry::u16(header, geometry::index_layout(indices).flags, flags, read_failure) ||
+                !geometry::u32(header, offset, start, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -646,9 +678,13 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
             return true;
         };
         const auto &inputs = snapshot.native_vertex_inputs;
-        return check(inputs.packed_colors, 0x5c, "ff25-f0-native-vertex-v1") &&
-            check(inputs.secondary_uvs, 0x60, "ff25-f0-native-vertex-v1") &&
-            check(inputs.packed_secondary_normal, 0x64, "ff25-f0-secondary-normal-v1");
+        return check(inputs.packed_colors, geometry::index_layout(indices).color_offset, "ff25-f0-native-vertex-v1") &&
+            check(inputs.secondary_uvs,
+                geometry::index_layout(indices).secondary_uv_offset,
+                "ff25-f0-native-vertex-v1") &&
+            check(inputs.packed_secondary_normal,
+                geometry::index_layout(indices).secondary_frame_offset,
+                "ff25-f0-secondary-normal-v1");
     }
     bool coverage_alpha(const Snapshot &snapshot,
         const Index &indices,
@@ -657,12 +693,19 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
         MaterialError &failure) {
         const auto &source = snapshot.native_vertex_inputs.packed_colors;
         std::uint16_t flags;
-        if (diagnostics::Failure read_failure; !geometry::u16(indices.surface_header.bytes, 0, flags, read_failure)) {
+        if (diagnostics::Failure read_failure;
+            !geometry::u16(indices.surface_header.bytes, geometry::index_layout(indices).flags, flags, read_failure)) {
             failure = read_failure;
             return false;
         }
         bool matched;
-        if (!descriptor(source, indices, mesh, 0x5c, "ff25-f0-native-vertex-v1", matched, failure)) {
+        if (!descriptor(source,
+                indices,
+                mesh,
+                geometry::index_layout(indices).color_offset,
+                "ff25-f0-native-vertex-v1",
+                matched,
+                failure)) {
             return false;
         }
         if (!matched) {
@@ -847,7 +890,7 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
         }
 
         if (requested) {
-            if (!secondary(out, snapshot, mesh, operation_failure)) {
+            if (!secondary(out, snapshot, indices, mesh, operation_failure)) {
                 return false;
             }
         }
@@ -1109,8 +1152,10 @@ namespace qcodex::asset_readers::ff25::native::material_model_source {
                     return false;
                 }
                 std::uint32_t start;
-                if (diagnostics::Failure read_failure;
-                    !geometry::u32(indices->surface_header.bytes, 0x40, start, read_failure)) {
+                if (diagnostics::Failure read_failure; !geometry::u32(indices->surface_header.bytes,
+                        geometry::index_layout(*indices).position_offset,
+                        start,
+                        read_failure)) {
                     operation_failure = read_failure;
                     return false;
                 }

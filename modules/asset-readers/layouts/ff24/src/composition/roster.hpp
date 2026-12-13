@@ -27,7 +27,7 @@ namespace qcodex::asset_readers::ff24::roster {
         diagnostics::Failure &,
         std::stop_token,
         const catalog::IReferences &);
-    /** @brief 从原生默认皮肤关联、皮肤 +0x08 或武器 +0x40 token 取得本地化键；无声明时返回零。 */
+    /** @brief 从原生默认皮肤关联、声明的皮肤显示键或武器名称 token 取得本地化键；无声明时返回零。 */
     bool localization_key(
         const catalog_detail::LoadedSource &, const asset::AssetRef &, std::uint64_t &, diagnostics::Failure &);
     bool entries(const catalog::ReadSession &,

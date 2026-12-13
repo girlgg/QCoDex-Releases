@@ -1,5 +1,9 @@
 # 基础解析检查
 
+FF25 模型和角色的结构检查会对加载时未决的 Scriptable、MaterialAnimation 和 WeatherLayerMask 字面量引用再次核验。先查询当前加载链中已完成注册的真实定义，需要跨文件时使用冻结目录，核对来源、类型、低 63 位键、唯一性及注册可见性。跨文件验收应使用已索引相关文件的安装目录。默认副本不能作为真实定义，缺少来源或存在歧义时仍报告未决。
+
+每条记录的 `values.resolved_local_references` 和 `values.resolved_external_references` 仅统计这次核验补齐的同来源和其他来源引用。报告的 `components` 包含实际打开的依赖。离线核验确认可读取的资产定义，无法据此还原特定游戏会话的加载顺序或运行时指针。
+
 `parse-audit` 检查真实来源结构和已有信息读取器；`scripts/parse_audit.py` 顺序调用并将结果写入 `out/parse-audit/progress.sqlite`，不渲染或联网。
 
 在仓库根直接运行：

@@ -1,0 +1,161 @@
+# 玻璃与地图实体分区的有序原生记录。
+schema_version = 1
+
+[struct.GlassDescriptionRow]
+size = 24
+read_order = ["text_00", "script_08", "indices"]
+[struct.GlassDescriptionRow.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e24820 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_0c = { at = 0xc, width = 2, encoding = "u16 LE" }
+indices = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e24820, alignment = 1, gated = false, count = "count_0c", count_width = 2, stride = 2, deferred_count = true }
+
+[struct.GlassMapData]
+size = 40
+read_order = ["pieces", "descriptions", "buffer"]
+[struct.GlassMapData.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+pieces = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e24530, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 12, deferred_count = true }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+descriptions = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e24530, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "GlassDescriptionRow", deferred_count = true }
+buffer = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", element = "MapEntityBuffer", fixed_count = 1, alignment = 1, gated = false, rva = 0x1e24530, deferred_count = true }
+
+[root."31"]
+record = "GlassMap"
+
+[struct.GlassMap]
+size = 16
+child_stream = 15
+read_order = ["data"]
+[struct.GlassMap.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+data = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "GlassMapData", fixed_count = 1, alignment = 1, gated = false, rva = 0x1e4a110, deferred_count = true }
+
+[struct.MapEntityReference27]
+size = 8
+read_order = ["asset_00"]
+[struct.MapEntityReference27.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1de6b70 }
+
+[struct.MapEntityReference281]
+size = 8
+read_order = ["asset_00"]
+[struct.MapEntityReference281.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 281, rva = 0x1f09220 }
+
+[struct.MapEntityReference297]
+size = 8
+read_order = ["asset_00"]
+[struct.MapEntityReference297.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 297, rva = 0x1e1f6d0 }
+
+[struct.MapEntityZoneRecord28Slot]
+size = 8
+read_order = ["data"]
+[struct.MapEntityZoneRecord28Slot.fields]
+data = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, stride = 28, alignment = 1, gated = true, rva = 0x1dff810, deferred_count = true }
+
+[struct.MapEntityBitmapByte]
+size = 1
+read_order = []
+[struct.MapEntityBitmapByte.fields]
+raw_bits = { at = 0x0, width = 1, encoding = "u8 LE" }
+
+[struct.MapEntityZoneData]
+size = 264
+read_order = ["leading_00", "leading_08", "leading_10", "raw_30", "rows_38", "rows_40", "rows_48", "rows_50", "rows_58", "bitset", "rows_68", "rows_70", "rows_78", "rows_80", "tail_00", "tail_01", "tail_02", "tail_03", "tail_04", "tail_05", "tail_06", "tail_07", "tail_08", "tail_09", "buffer", "end_a", "end_b"]
+[struct.MapEntityZoneData.fields]
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+leading_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 12, deferred_count = true }
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+leading_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_1c", count_width = 4, stride = 32, deferred_count = true }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+leading_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_20", count_width = 4, stride = 20, deferred_count = true }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+raw_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 1, deferred_count = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 12, deferred_count = true }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+bitset = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1e02970, gated = false, element = "MapEntityBitmapByte", extent_after_reference = true, value_rows = true, count_terms = ["count_18"], count_bias = 7, count_divisor = 8, count_product_width = 4, wrap_count_product = true }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+tail_00 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityReference27", deferred_count = true }
+tail_01 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 24, deferred_count = true }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+tail_02 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_98", count_width = 4, stride = 8, deferred_count = true }
+tail_03 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityReference297", deferred_count = true }
+tail_04 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 1, deferred_count = true }
+count_b8 = { at = 0xb8, width = 4, encoding = "u32 LE" }
+tail_05 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_b8", count_width = 4, element = "MapEntityReference281", deferred_count = true }
+tail_06 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+count_d0 = { at = 0xd0, width = 4, encoding = "u32 LE" }
+tail_07 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_d0", count_width = 4, stride = 16, deferred_count = true }
+tail_08 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+tail_09 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityZoneRecord28Slot", deferred_count = true }
+buffer = { at = 0xf0, width = 8, encoding = "FastFile token", action = "array", element = "MapEntityBuffer", fixed_count = 1, alignment = 1, gated = false, rva = 0x1e02970, deferred_count = true }
+end_a = { at = 0xf8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+end_b = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e02970, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+
+[struct.MapEntityZone]
+size = 280
+child_stream = 15
+read_order = ["data"]
+[struct.MapEntityZone.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+data = { at = 0x8, encoding = "embedded record", action = "embedded", record = "MapEntityZoneData", rva = 0x1ed2e30 }
+
+[struct.MapEntityZoneDataExpanded]
+size = 272
+read_order = ["leading_00", "leading_08", "leading_10", "raw_30", "rows_38", "rows_40", "rows_48", "rows_50", "rows_58", "bitset", "rows_68", "rows_70", "rows_78", "rows_80", "rows_88", "tail_00", "tail_01", "tail_02", "tail_03", "tail_04", "tail_05", "tail_06", "tail_07", "tail_08", "tail_09", "buffer", "end_a", "end_b"]
+[struct.MapEntityZoneDataExpanded.fields]
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+leading_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 12, deferred_count = true }
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+leading_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_1c", count_width = 4, stride = 32, deferred_count = true }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+leading_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e00450, alignment = 1, gated = true, count = "count_20", count_width = 4, stride = 20, deferred_count = true }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+raw_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 1, deferred_count = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 12, deferred_count = true }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+bitset = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1e6cf80, gated = false, element = "MapEntityBitmapByte", extent_after_reference = true, value_rows = true, count_terms = ["count_18"], count_bias = 7, count_divisor = 8, count_product_width = 4, wrap_count_product = true }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+tail_00 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityReference27", deferred_count = true }
+tail_01 = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 24, deferred_count = true }
+count_a0 = { at = 0xa0, width = 4, encoding = "u32 LE" }
+tail_02 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_a0", count_width = 4, stride = 8, deferred_count = true }
+tail_03 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityReference297", deferred_count = true }
+tail_04 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 1, deferred_count = true }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+tail_05 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "MapEntityReference281", deferred_count = true }
+tail_06 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+tail_07 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_d8", count_width = 4, stride = 16, deferred_count = true }
+tail_08 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+tail_09 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "MapEntityZoneRecord28Slot", deferred_count = true }
+buffer = { at = 0xf8, width = 8, encoding = "FastFile token", action = "array", element = "MapEntityBuffer", fixed_count = 1, alignment = 1, gated = false, rva = 0x1e6cf80, deferred_count = true }
+end_a = { at = 0x100, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 2, deferred_count = true }
+end_b = { at = 0x108, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e6cf80, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, deferred_count = true }
+
+[struct.MapEntityZoneExpanded]
+size = 288
+child_stream = 15
+read_order = ["data"]
+[struct.MapEntityZoneExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+data = { at = 0x8, encoding = "embedded record", action = "embedded", record = "MapEntityZoneDataExpanded", rva = 0x1ed2e30 }
+
+[root."38"]
+record = "MapEntityZone"
+alternatives = [{ wire = "map_entity_zone_root288", record = "MapEntityZoneExpanded" }]

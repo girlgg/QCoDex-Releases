@@ -7,24 +7,30 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
         enum class Width {
             u8,
             u16,
+            i16_extent,
             u32,
             i32,
+            i32_extent,
             u64,
             fixed
         };
         Width width;
         std::size_t at;
+        std::uint32_t addend = 0;
         static Count U8(std::size_t at) {
             return {Width::u8, at};
         }
         static Count U16(std::size_t at) {
             return {Width::u16, at};
         }
+        static Count I16Extent(std::size_t at) {
+            return {Width::i16_extent, at};
+        }
         static Count U32(std::size_t at) {
             return {Width::u32, at};
         }
-        static Count I32(std::size_t at) {
-            return {Width::i32, at};
+        static Count I32(std::size_t at, bool sign_extend = false, std::uint32_t addend = 0) {
+            return {sign_extend ? Width::i32_extent : Width::i32, at, addend};
         }
         static Count U64(std::size_t at) {
             return {Width::u64, at};
@@ -37,9 +43,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
             case Width::u8:
                 return 1;
             case Width::u16:
+            case Width::i16_extent:
                 return 2;
             case Width::u32:
             case Width::i32:
+            case Width::i32_extent:
                 return 4;
             case Width::u64:
                 return 8;
@@ -70,6 +78,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
                 operation_output = read_4;
                 return true;
             }
+            case Width::i16_extent: {
+                std::int16_t count;
+                if (!c.field(v, at, count, operation_failure, rva)) {
+                    return false;
+                }
+                operation_output = static_cast<std::size_t>(count);
+                return true;
+            }
             case Width::u32: {
                 std::uint32_t read_6;
                 if (!c.field<std::uint32_t>(v, at, read_6, operation_failure, rva)) {
@@ -87,19 +103,20 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
                 operation_output = static_cast<std::size_t>(read_8);
                 return true;
             }
-            case Width::i32: {
+            case Width::i32:
+            case Width::i32_extent: {
                 std::int32_t n;
                 if (!c.field<std::int32_t>(v, at, n, operation_failure, rva)) {
                     return false;
                 }
-                if (n < 0) {
+                if (n < 0 && width == Width::i32) {
                     operation_failure = c.failure(rva,
                         at,
                         "invalid_input",
                         qcodex::localization::message("message.field-arrays.negative_world_array_count"));
                     return false;
                 }
-                operation_output = static_cast<std::size_t>(n);
+                operation_output = static_cast<std::size_t>(n) + addend;
                 return true;
             }
             case Width::fixed: {
@@ -120,7 +137,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
         std::uint32_t rva,
         diagnostics::Failure &operation_failure,
         const Child &body = {},
-        std::size_t alignment = 0) {
+        std::size_t alignment = 0,
+        bool value_rows = false) {
         const auto loaded = auxiliary::deferred_array(c,
             v,
             slot,
@@ -135,14 +153,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::field_arrays {
             return true;
         },
             body,
-            operation_failure);
+            operation_failure,
+            value_rows);
         if (loaded) {
             const auto width = count.source_width();
             if (width) {
                 c.observe_field(v,
                     count.at,
-                    {.kind = count.width == Count::Width::i32 ? ObservedField::Kind::signed_integer
-                                                              : ObservedField::Kind::unsigned_integer,
+                    {.kind = count.width == Count::Width::i32 || count.width == Count::Width::i32_extent ||
+                                count.width == Count::Width::i16_extent
+                            ? ObservedField::Kind::signed_integer
+                            : ObservedField::Kind::unsigned_integer,
                         .width = width,
                         .reader = rva});
             }

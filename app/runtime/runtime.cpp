@@ -90,11 +90,13 @@ namespace qcodex::app {
         std::unique_ptr<database::Database> db,
         jobs::Configuration job_configuration)
         : cpu_memory(std::move(cpu_memory)), database(std::move(db)), settings(std::move(configuration)),
+          fastfile_layouts(
+              asset_readers::load_fastfile_layouts(settings.root(), update::executable_path().parent_path())),
           memory_cache(std::make_shared<cache::Cache>(this->cpu_memory)),
           name_dictionary(std::make_shared<names::DictionaryService>(
               *database, root / L"cache" / L"names", asset_readers::dictionary_files())),
           providers(std::vector<source::ProviderDescriptor>{asset_readers::reader_descriptor()}),
-          formats(asset_readers::create_format_adapters(),
+          formats(asset_readers::create_format_adapters(fastfile_layouts),
               this->cpu_memory,
               settings.initial().source_text.encodings,
               std::make_shared<const source::IndexedRevision>(
@@ -112,7 +114,8 @@ namespace qcodex::app {
           sources(asset_readers::create_source_adapters(root / L"cache" / L"native",
               memory_cache,
               std::make_shared<materials::ProgramInputsIndex>(asset_readers::material_declarations()),
-              name_dictionary)),
+              name_dictionary,
+              fastfile_layouts.fastfile25)),
           jobs(std::move(job_configuration)),
           catalog(*database, root / L"staging" / L"catalog", formats, sources, *name_dictionary, memory_cache),
           exports(root / L"staging" / L"export-plans",
@@ -122,9 +125,11 @@ namespace qcodex::app {
               asset_readers::export_bindings(),
               exporting::builtin_export_factories()),
           sequence_library(root / L"documents" / L"animations"),
-          characters(asset_readers::make_characters(catalog, sources, root / L"cache", memory_cache)),
-          weapons(asset_readers::make_weapons(catalog, sources, root / L"cache", memory_cache)),
-          definitions(asset_readers::make_definitions(catalog, sources, memory_cache)),
+          characters(asset_readers::make_characters(
+              catalog, sources, root / L"cache", memory_cache, fastfile_layouts.fastfile25)),
+          weapons(asset_readers::make_weapons(
+              catalog, sources, root / L"cache", memory_cache, fastfile_layouts.fastfile25)),
+          definitions(asset_readers::make_definitions(catalog, sources, memory_cache, fastfile_layouts.fastfile25)),
           definition_index(*database, catalog, sources, *characters, *weapons, *definitions),
           catalog_loading(jobs, catalog, definition_index),
           offline_sequence(asset_readers::make_offline_sequence(catalog)),

@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <variant>
 #include <vector>
@@ -67,6 +68,18 @@ namespace qcodex::asset {
         std::uint64_t offset;
         /// @brief 为真时 offset 指解压后的 BODY 坐标，同时保留所属流号。
         bool body_coordinate = false;
+        /// @brief 该坐标属于本记录引用的另一个包，不能映射到本记录正文。
+        bool external_body = false;
+    };
+
+    /// @brief 只读原生正文，范围和偏移以解压后有效字节计。消费者在发布页面前复核来源 lease。
+    struct DataBodyView {
+        std::size_t size = 0;
+        /// @brief 已定位根头在正文中的偏移；缺失时从实际字段位置或正文开头显示。
+        std::optional<std::size_t> root;
+        std::function<bool(std::size_t, std::span<std::uint8_t>, diagnostics::Failure &, std::stop_token)> read_page;
+        /// @brief 将同一正文的逻辑流位置与宽度映射为已核验的连续原字节范围。
+        std::function<std::optional<std::size_t>(const DataPosition &, std::size_t)> locate_logical;
     };
 
     /// @brief 提供方已执行的有界读取规则，计数与条件相对拥有槽位的结构。
@@ -129,7 +142,8 @@ namespace qcodex::asset {
         /// @brief 已核验长度和定位的原生数组，进入该字段时才读取元素。
         struct DeferredArray {
             std::size_t count;
-            std::function<bool(DataValue &, diagnostics::Failure &)> read;
+            /// @brief 使用本次展开请求的取消令牌，成功后发布已解析值。
+            std::function<bool(DataValue &, diagnostics::Failure &, std::stop_token)> read;
         };
         std::shared_ptr<const DeferredArray> deferred_array = {};
         DataFieldState state = DataFieldState::decoded;

@@ -1,3 +1,4 @@
+#include "../image_layout.hpp"
 #include "source_state.hpp"
 #include "../types.hpp"
 #include <qcodex/io/path.hpp>
@@ -334,29 +335,31 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                 return false;
             }
             const auto offset = (index_headers.size() + 15) & ~std::size_t{15};
-            if (offset > source_range_limit || asset_types[kind].size > source_range_limit - offset) {
+            if (offset > source_range_limit || reader.root_layout(kind).size > source_range_limit - offset) {
                 operation_failure = {"invalid_fastfile", "Registered index headers exceed the original source limit"};
                 return false;
             }
             if (!streams[parts.first].copy_to(
-                    parts.second, asset_types[kind].size, index_headers, offset, operation_failure)) {
+                    parts.second, reader.root_layout(kind).size, index_headers, offset, operation_failure)) {
                 return false;
             }
             owned = heap_base + offset;
         } else {
             ByteSpan source;
-            if (!memory(at, asset_types[kind].size, source, operation_failure)) {
+            if (!memory(at, reader.root_layout(kind).size, source, operation_failure)) {
                 return false;
             }
             Bytes body(source.begin(), source.end());
             if (kind == 21) {
+                const auto &layout = reader.image_layout();
+                const auto pointer_offset = layout.root.at("resident_data");
                 std::uint32_t flags;
-                if (!u32(body, 20, flags, operation_failure)) {
+                if (!u32(body, layout.root.at("flags"), flags, operation_failure)) {
                     return false;
                 }
-                if (!(flags & 4)) {
+                if (!(flags & layout.coordinates.streamed_mask)) {
                     std::uint64_t pointer;
-                    if (!u64(body, 56, pointer, operation_failure)) {
+                    if (!u64(body, pointer_offset, pointer, operation_failure)) {
                         return false;
                     }
                     if (pointer >= stream_base && pointer < source_stream_end) {
@@ -364,9 +367,9 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                         if (!split(pointer, parts, operation_failure)) {
                             return false;
                         }
-                        if (parts.first == 1) {
+                        if (parts.first == layout.resident_stream) {
                             std::uint32_t count;
-                            if (!u32(body, 24, count, operation_failure)) {
+                            if (!u32(body, layout.root.count_at("resident_data"), count, operation_failure)) {
                                 return false;
                             }
                             ByteSpan bytes;
@@ -383,7 +386,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
                                 }
                             }
                             for (std::size_t n = 0; n < 8; ++n) {
-                                body[56 + n] = static_cast<std::uint8_t>(owned >> (n * 8));
+                                body[pointer_offset + n] = static_cast<std::uint8_t>(owned >> (n * 8));
                             }
                         }
                     }
@@ -476,11 +479,12 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             return true;
         }
         if (retain_payload) {
-            if (ByteSpan validated_bytes; !memory(at, asset_types[kind].size, validated_bytes, operation_failure)) {
+            if (ByteSpan validated_bytes;
+                !memory(at, reader.root_layout(kind).size, validated_bytes, operation_failure)) {
                 return false;
             }
         } else if (at < heap_base || at - heap_base > index_headers.size() ||
-            asset_types[kind].size > index_headers.size() - (at - heap_base)) {
+            reader.root_layout(kind).size > index_headers.size() - (at - heap_base)) {
             operation_failure = {"invalid_fastfile", "Registered index header exceeds its stable logical range"};
             return false;
         }
@@ -505,7 +509,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             operation_output = std::optional<std::uint64_t>{};
             return true;
         }
-        const auto &type = asset_types[directory.entries[ordinal].kind];
+        const auto &type = reader.root_layout(directory.entries[ordinal].kind);
         if (type.key_offset) {
             std::uint64_t slot;
             if (!checked_add(at, *type.key_offset, slot, operation_failure)) {
@@ -533,7 +537,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             operation_output = std::optional<std::string>{};
             return true;
         }
-        const auto &type = asset_types[directory.entries[ordinal].kind];
+        const auto &type = reader.root_layout(directory.entries[ordinal].kind);
         if (!type.name_offset) {
             operation_output = std::optional<std::string>{};
             return true;
@@ -694,6 +698,11 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         if (previous == observed_fields.end() ||
             (field.width >= previous->second.width && field.kind >= previous->second.kind)) {
             observed_fields.insert_or_assign(slot, field);
+        }
+    }
+    void SourceState::observe_layout(std::uint64_t header, const iw_fastfile::RecordLayout &layout) {
+        if (capture_fields && observed_header && assets.size() == 1) {
+            observed_layouts.insert_or_assign(std::pair{header, layout.size}, &layout);
         }
     }
     void SourceState::describe_field(

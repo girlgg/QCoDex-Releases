@@ -1,11 +1,50 @@
 #pragma once
 #include "zone.hpp"
+#include "../../model_record.hpp"
 #include "../../world_transients.hpp"
 #include "../../../name_exchange_rules.hpp"
 #include <qcodex/io/path.hpp>
 #include <format>
 
 namespace qcodex::asset_readers::ff25::native {
+    /// @brief 使用物化视图的拥有来源校验其绑定布局。
+    template<class Reader>
+    const FeatureLayouts *source_feature_layouts(
+        const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
+        const auto *profile = graph.model_layouts(view, failure);
+        if (!profile) {
+            return nullptr;
+        }
+        if (!profile->feature_failure.code.empty()) {
+            failure = profile->feature_failure;
+            return nullptr;
+        }
+        return &profile->features;
+    }
+
+    template<class Reader>
+    const FeatureRecord *streaming_header_layout(
+        const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
+        const auto *layouts = source_feature_layouts(graph, view, failure);
+        if (!layouts) {
+            return nullptr;
+        }
+        const auto *root = layouts->root_for_extent(76, view.size);
+        if (!root) {
+            failure = {"invalid_streaminginfo", "StreamingInfo header differs from its source layout"};
+        }
+        return root;
+    }
+
+    template<class Reader>
+    const FeatureRecord *streaming_metadata_layout(
+        const Reader &graph, fastfile::zone::View view, diagnostics::Failure &failure) {
+        const auto *layouts = source_feature_layouts(graph, view, failure);
+        return layouts ? fastfile::zone::streaming_directory_layout(
+                             *layouts->roots.at(76).fallback->child("directory"), view.size, failure)
+                       : nullptr;
+    }
+
     /** @brief streaminginfo 文件表的共有格式解码；名称与原 key 按同一输入核验。
      * @param[in] skip_absent_names 仅来源请求名称并集跳过原生 predicate 排除的 NULL 行；
      * World 按原索引读取保持默认严格合同，不压缩或重排其文件表。
@@ -17,13 +56,13 @@ namespace qcodex::asset_readers::ff25::native {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         bool skip_absent_names = false) {
-        if (header.size != 144) {
-            operation_failure = diagnostics::Failure{"invalid_streaminginfo",
-                qcodex::localization::message("message.record-streaming.streaminginfo_header_must_be_144_bytes")};
+        const auto *root = streaming_header_layout(graph, header, operation_failure);
+        if (!root) {
             return false;
         }
+        const auto slot = root->child("directory")->offset;
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> metadata;
-        if (!graph.resolve(header, 128, metadata, operation_failure)) {
+        if (!graph.resolve(header, slot, metadata, operation_failure)) {
             return false;
         }
         if (!metadata) {
@@ -32,7 +71,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint64_t read_2;
-            if (!fastfile::u64(std::move(read_1), 128, read_2, operation_failure)) {
+            if (!fastfile::u64(read_1, slot, read_2, operation_failure)) {
                 return false;
             }
             if (read_2) {
@@ -47,12 +86,15 @@ namespace qcodex::asset_readers::ff25::native {
         if (!graph.bytes(*metadata, bytes, operation_failure)) {
             return false;
         }
-        fastfile::zone::StreamingDirectoryLayout layout;
-        if (!fastfile::zone::streaming_directory_layout(bytes.size(), layout, operation_failure)) {
+        const auto *layout = streaming_metadata_layout(graph, *metadata, operation_failure);
+        if (!layout) {
             return false;
         }
+        const auto &files = *layout->child("file_rows");
+        const auto text_slot = files.element->child("text")->offset;
+        const auto key_offset = files.element->wire.at("key");
         std::uint32_t count;
-        if (!fastfile::u32(bytes, layout.file_count, count, operation_failure)) {
+        if (!fastfile::u32(bytes, files.count_offset, count, operation_failure)) {
             return false;
         }
         if (count > UINT16_MAX) {
@@ -67,10 +109,10 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> rows;
-        if (!graph.resolve(*metadata, layout.file_rows, rows, operation_failure)) {
+        if (!graph.resolve(*metadata, files.offset, rows, operation_failure)) {
             return false;
         }
-        if (!rows || rows->size != std::size_t(count) * 40) {
+        if (!rows || rows->size != std::size_t(count) * files.stride) {
             operation_failure = diagnostics::Failure{"invalid_streaminginfo",
                 qcodex::localization::message(
                     "message.record-streaming.catalog_array_length_does_not_match_its_declaration")};
@@ -84,11 +126,11 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             qcodex::asset_readers::ff25::native::fastfile::zone::View row;
-            if (!graph.subview(*rows, n * 40, 40, row, operation_failure)) {
+            if (!graph.subview(*rows, n * files.stride, files.stride, row, operation_failure)) {
                 return false;
             }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> text;
-            if (!graph.resolve(row, 0, text, operation_failure)) {
+            if (!graph.resolve(row, text_slot, text, operation_failure)) {
                 return false;
             }
             if (!text) {
@@ -128,7 +170,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint64_t read_4;
-            if (!fastfile::u64(std::move(read_3), 24, read_4, operation_failure)) {
+            if (!fastfile::u64(read_3, key_offset, read_4, operation_failure)) {
                 return false;
             }
             const auto key = read_4 & fastfile::zone::name_mask;
@@ -146,6 +188,20 @@ namespace qcodex::asset_readers::ff25::native {
 }
 
 namespace qcodex::asset_readers::ff25::native::fastfile {
+    /// @brief 借用 Module 实际来源所固定的记录布局，供名称闭包和完整图读取共用。
+    template<class Reader>
+    const FeatureRecord *source_module_layout(const Reader &graph, zone::View module, diagnostics::Failure &failure) {
+        const auto *layouts = source_feature_layouts(graph, module, failure);
+        if (!layouts) {
+            return nullptr;
+        }
+        const auto *layout = layouts->root_for_extent(378, module.size);
+        if (!layout) {
+            failure = {"dependency_visibility_unavailable", "FastFile module header differs from its source layout"};
+        }
+        return layout;
+    }
+
     template<class Reader>
     bool read_source_module_names(
         const Reader &graph, zone::View module, std::vector<std::string> &names, diagnostics::Failure &failure) {
@@ -153,15 +209,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!graph.bytes(module, header, failure)) {
             return false;
         }
-        if (header.size() != 32) {
-            failure = {
-                "dependency_visibility_unavailable", "FastFile module header differs from the native 32-byte layout"};
+        const auto *layout = source_module_layout(graph, module, failure);
+        if (!layout) {
             return false;
         }
-        // 当前SP1DB48E0读取root32；1DB49BC读取+C/u32并交1D9F740逐项读取字符串。
-        const auto count = zone::decode<std::uint32_t>(header.subspan(12, 4));
+        const auto &names_field = *layout->child("names");
+        const auto &text_field = *names_field.element->child("text");
+        const auto count = zone::decode<std::uint32_t>(header.subspan(names_field.count_offset, sizeof(std::uint32_t)));
         std::optional<zone::View> array;
-        if (!graph.resolve(module, 16, array, failure)) {
+        if (!graph.resolve(module, names_field.offset, array, failure)) {
             return false;
         }
         if (!array) {
@@ -171,14 +227,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             return true;
         }
-        if (array->size != std::uint64_t(count) * 8) {
+        if (array->size != std::uint64_t(count) * names_field.stride) {
             failure = {"dependency_visibility_unavailable", "FastFile module name array extent differs"};
             return false;
         }
         for (std::uint32_t index = 0; index < count; ++index) {
             std::optional<zone::View> string;
             ByteSpan text;
-            if (!graph.resolve(*array, std::size_t(index) * 8, string, failure)) {
+            if (!graph.resolve(*array, std::size_t(index) * names_field.stride + text_field.offset, string, failure)) {
                 return false;
             }
             if (!string || !graph.bytes(*string, text, failure)) {
@@ -211,28 +267,38 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     template<class Reader>
     bool read_source_mode_names(
         const Reader &graph, zone::View root, std::vector<std::string> &names, diagnostics::Failure &failure) {
-        // SP 1DBF240/MP 1CA2D50→1CA2FC0独立核验192B root；+8 count、+10 modules和+20 frontend。
+        // SP 1DBF240/MP 1CA2D50→1CA2FC0 独立核验 Module 和 frontend。
         ByteSpan header;
         if (!graph.bytes(root, header, failure)) {
             return false;
         }
-        if (header.size() != 192) {
-            failure = {"dependency_visibility_unavailable",
-                "FastFile gamemodeinit header differs from its native 192-byte layout"};
+        const auto *layouts = source_feature_layouts(graph, root, failure);
+        if (!layouts) {
             return false;
         }
-        const auto count = zone::decode<std::uint64_t>(header.subspan(8, 8));
+        const auto *layout = layouts->root_for_extent(376, root.size);
+        if (!layout) {
+            failure = {
+                "dependency_visibility_unavailable", "FastFile gamemodeinit header differs from its source layout"};
+            return false;
+        }
+        const auto &modules = *layout->child("modules");
+        const auto &module_slot = *modules.element->child("module");
+        const auto &frontend_slot = *layout->child("frontend");
+        const auto count = zone::decode<std::uint64_t>(header.subspan(modules.count_offset, modules.count_width));
         std::optional<zone::View> array;
-        if (!graph.resolve(root, 16, array, failure)) {
+        if (!graph.resolve(root, modules.offset, array, failure)) {
             return false;
         }
-        if ((count && !array) || (array && (count > SIZE_MAX / 8 || array->size != count * 8))) {
+        if ((count && !array) ||
+            (array && (count > SIZE_MAX / modules.stride || array->size != count * modules.stride))) {
             failure = {"dependency_visibility_unavailable", "FastFile gamemodeinit module array extent differs"};
             return false;
         }
         for (std::size_t index = 0; index < count; ++index) {
             std::optional<zone::View> module;
-            if (!graph.asset_field(*array, index * 8, 378, module, failure)) {
+            if (!graph.asset_field(
+                    *array, index * modules.stride + module_slot.offset, module_slot.kind, module, failure)) {
                 return false;
             }
             if (module && !read_source_module_names(graph, *module, names, failure)) {
@@ -240,11 +306,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
         }
         std::optional<zone::View> frontend;
-        return graph.asset_field(root, 32, 378, frontend, failure) &&
+        return graph.asset_field(root, frontend_slot.offset, frontend_slot.kind, frontend, failure) &&
             (!frontend || read_source_module_names(graph, *frontend, names, failure));
     }
 
-    /** @brief streaminginfo 的三类真实文件名；保留 200B 目录、32B extra 与 16B synthetic 的原门。 */
+    /** @brief 从来源声明的目录、extra 和 synthetic 表读取原生文件名。 */
     template<class Reader>
     bool read_source_transient_names(const Reader &graph,
         zone::View header,
@@ -320,8 +386,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         for (const auto &file : files) {
             names.push_back(file.name);
         }
+        const auto *root = streaming_header_layout(graph, header, failure);
+        if (!root) {
+            return false;
+        }
         std::optional<zone::View> metadata;
-        if (!graph.resolve(header, 128, metadata, failure)) {
+        if (!graph.resolve(header, root->child("directory")->offset, metadata, failure)) {
             return false;
         }
         if (metadata) {
@@ -332,36 +402,47 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!graph.bytes(*metadata, bytes, failure)) {
                 return false;
             }
-            if (bytes.size() != 200) {
+            const auto *layout = streaming_metadata_layout(graph, *metadata, failure);
+            if (!layout) {
+                return false;
+            }
+            if (!layout->constants.at("source_name_directory")) {
                 failure = {"dependency_visibility_unavailable",
-                    std::format("Native transient request closure requires its proven 200-byte directory, received {}",
+                    std::format(
+                        "Native transient request closure has no registered name layout for directory extent {}",
                         bytes.size())};
                 return false;
             }
-            const auto count = zone::decode<std::uint32_t>(bytes.subspan(0xbc, 4));
-            if (count > 1) {
+            const auto &field = *layout->child("extra_names");
+            const auto count = zone::decode<std::uint32_t>(bytes.subspan(field.count_offset, field.count_width));
+            const auto first = layout->constants.at("first_extra_name");
+            if (count > first) {
                 std::optional<zone::View> rows;
-                if (!graph.resolve(*metadata, 0x78, rows, failure)) {
+                if (!graph.resolve(*metadata, field.offset, rows, failure)) {
                     return false;
                 }
-                if (!rows || rows->size != std::uint64_t(count) * 32) {
+                if (!rows || rows->size != std::uint64_t(count) * field.stride) {
                     failure = {"dependency_visibility_unavailable",
-                        "Native transient extra filename rows differ from their native 32-byte stride"};
+                        "Native transient extra filename rows differ from their source layout"};
                     return false;
                 }
-                for (std::size_t index = 1; index < count; ++index) {
+                const auto name_offset = field.element->child("text")->offset;
+                const auto key = field.element->wire.at("key");
+                for (std::size_t index = first; index < count; ++index) {
                     zone::View row;
                     ByteSpan fields;
-                    if (!graph.subview(*rows, index * 32, 32, row, failure) || !graph.bytes(row, fields, failure) ||
-                        !add_name(row, 16, zone::decode<std::uint64_t>(fields.subspan(8, 8)), true)) {
+                    if (!graph.subview(*rows, index * field.stride, field.stride, row, failure) ||
+                        !graph.bytes(row, fields, failure) ||
+                        !add_name(row, name_offset, zone::decode<std::uint64_t>(fields.subspan(key, 8)), true)) {
                         return false;
                     }
                 }
             }
         }
-        // SP 22F5112→22F4710、MP 21EA372→21E9970还消费root+88的16B描述和key/name行。
+        // SP 22F5112→22F4710、MP 21EA372→21E9970 还消费 synthetic 的 key/name 行。
+        const auto &synthetic_field = *root->child("synthetic");
         std::optional<zone::View> synthetic;
-        if (!graph.resolve(header, 136, synthetic, failure)) {
+        if (!graph.resolve(header, synthetic_field.offset, synthetic, failure)) {
             return false;
         }
         if (synthetic) {
@@ -369,25 +450,29 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!graph.bytes(*synthetic, fields, failure)) {
                 return false;
             }
-            if (fields.size() != 16) {
+            if (fields.size() != synthetic_field.stride) {
                 failure = {"dependency_visibility_unavailable",
-                    "Native transient synthetic description differs from its 16-byte layout"};
+                    "Native transient synthetic description differs from its source layout"};
                 return false;
             }
-            const auto count = zone::decode<std::uint32_t>(fields.subspan(4, 4));
+            const auto &field = *synthetic_field.element->child("names");
+            const auto count = zone::decode<std::uint32_t>(fields.subspan(field.count_offset, field.count_width));
             std::optional<zone::View> rows;
-            if (!graph.resolve(*synthetic, 8, rows, failure)) {
+            if (!graph.resolve(*synthetic, field.offset, rows, failure)) {
                 return false;
             }
-            if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * 16)) {
+            if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * field.stride)) {
                 failure = {"dependency_visibility_unavailable", "Native transient synthetic name array extent differs"};
                 return false;
             }
+            const auto name_offset = field.element->child("text")->offset;
+            const auto key = field.element->wire.at("key");
             for (std::size_t index = 0; index < count; ++index) {
                 zone::View row;
                 ByteSpan values;
-                if (!graph.subview(*rows, index * 16, 16, row, failure) || !graph.bytes(row, values, failure) ||
-                    !add_name(row, 8, zone::decode<std::uint64_t>(values.first(8)), false)) {
+                if (!graph.subview(*rows, index * field.stride, field.stride, row, failure) ||
+                    !graph.bytes(row, values, failure) ||
+                    !add_name(row, name_offset, zone::decode<std::uint64_t>(values.subspan(key, 8)), false)) {
                     return false;
                 }
             }

@@ -10,7 +10,7 @@
 namespace qcodex::settings::storage {
     using serialization::IntegerField;
     using serialization::read_integer;
-    /// @brief 固定 v1 持久结构，仅含文件字段；运行时视口状态不参与反射。
+    /// @brief v2 使用逻辑窗口尺寸；读取 v1 时迁移其余偏好并重算默认窗口。
     struct DesktopDocument : DesktopOptions {
         std::string schema;
     };
@@ -29,6 +29,9 @@ namespace qcodex::settings::storage {
     struct RenderingDocument {
         std::string schema, denoiser = "oidn";
         bool denoise_enabled = true;
+    };
+    struct WorkspaceDocument : WorkspaceOptions {
+        std::string schema;
     };
     struct PanelDocument {
         int area = 0, order = 0;
@@ -73,6 +76,8 @@ template<> struct glz::meta<qcodex::settings::storage::DesktopDocument> {
         &T::show_details,
         "dark",
         &T::dark,
+        "ui_scale_percent",
+        glz::skip{},
         "last_source_id",
         &T::last_source_id,
         "last_source_path",
@@ -80,7 +85,8 @@ template<> struct glz::meta<qcodex::settings::storage::DesktopDocument> {
         "last_browse_directory",
         &T::last_browse_directory);
     static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "last_source_id" && key != "last_source_path" && key != "last_browse_directory";
+        return key != "ui_scale_percent" && key != "last_source_id" && key != "last_source_path" &&
+            key != "last_browse_directory";
     }
 };
 
@@ -99,7 +105,7 @@ template<> struct glz::meta<qcodex::settings::storage::DownloadDocument> {
         "proxy_address",
         &T::proxy_address,
         "proxy_bypass",
-        &T::proxy_bypass);
+        glz::skip{});
     static constexpr bool requires_key(std::string_view key, bool) {
         return key != "proxy_mode" && key != "proxy_address" && key != "proxy_bypass";
     }
@@ -173,6 +179,16 @@ template<> struct glz::meta<qcodex::settings::storage::DockDocument> {
         &T::bottom,
         "focused",
         qcodex::settings::storage::IntegerField<&T::focused>::value);
+};
+
+template<> struct glz::meta<qcodex::settings::WorkspaceLayout> {
+    using T = qcodex::settings::WorkspaceLayout;
+    static constexpr auto value = glz::object("docking", &T::docking, "open_panels", &T::open_panels);
+};
+
+template<> struct glz::meta<qcodex::settings::storage::WorkspaceDocument> {
+    using T = qcodex::settings::storage::WorkspaceDocument;
+    static constexpr auto value = glz::object("schema", &T::schema, "active", &T::active, "layouts", &T::layouts);
 };
 
 template<> struct glz::meta<qcodex::settings::storage::LightingDocument> {
@@ -276,7 +292,8 @@ namespace qcodex::settings::storage {
                 invalid("memory", failure);
         }
         bool validate(const DesktopDocument &v, diagnostics::Failure &failure) {
-            return (v.width >= 920 && v.height >= 600) || invalid("window_size", failure);
+            return ((v.width == 0 && v.height == 0) || (v.width > 0 && v.height > 0)) ||
+                invalid("window_size", failure);
         }
         bool validate(const DownloadDocument &v, diagnostics::Failure &failure) {
             return (v.concurrency >= 1 && v.concurrency <= 32 && v.speed_limit_mib <= 1048576 &&
@@ -317,6 +334,20 @@ namespace qcodex::settings::storage {
                        v.right >= 0 && v.bottom >= 0 && v.focused >= 0 && std::size_t(v.focused) < v.panels.size()) ||
                 invalid("dock", failure);
         }
+        bool validate(const WorkspaceDocument &value, diagnostics::Failure &failure) {
+            if (value.active.empty() || !value.layouts.contains(value.active)) {
+                return invalid("workspace.active", failure);
+            }
+            for (const auto &[name, layout] : value.layouts) {
+                if (name.empty() || name.contains('\0') || layout.docking.contains('\0') ||
+                    std::ranges::any_of(layout.open_panels, [](const auto &panel) {
+                    return panel.empty() || panel.contains('\0');
+                })) {
+                    return invalid("workspace.layouts", failure);
+                }
+            }
+            return true;
+        }
         bool validate(const LightingDocument &v, diagnostics::Failure &failure) {
             return preview::validate_lighting(preview::LightingOptions{v.rigs, v.preset}, failure);
         }
@@ -348,7 +379,16 @@ namespace qcodex::settings::storage {
                 return false;
             }
             if constexpr (!std::is_same_v<T, memory::Configuration>) {
-                if (candidate.schema != "qcodex.config." + std::string(name) + "/1") {
+                const auto root_schema = "qcodex.config." + std::string(name);
+                constexpr auto version = std::is_same_v<T, DesktopDocument> ? "/2" : "/1";
+                if constexpr (std::is_same_v<T, DesktopDocument>) {
+                    if (candidate.schema == root_schema + "/1") {
+                        candidate.width = 0;
+                        candidate.height = 0;
+                        candidate.schema = root_schema + version;
+                    }
+                }
+                if (candidate.schema != root_schema + version) {
                     failure = {"unsupported_configuration", "Unsupported configuration format: " + std::string(name)};
                     return false;
                 }
@@ -365,7 +405,8 @@ namespace qcodex::settings::storage {
                 return false;
             }
             if constexpr (!std::is_same_v<T, memory::Configuration>) {
-                document.schema = "qcodex.config." + std::string(name) + "/1";
+                constexpr auto version = std::is_same_v<T, DesktopDocument> ? "/2" : "/1";
+                document.schema = "qcodex.config." + std::string(name) + version;
             }
             std::string text;
             if (const auto error = glz::write<WriteOptions{}>(document, text)) {
@@ -424,6 +465,10 @@ namespace qcodex::settings::storage {
                 document.bottom = value.bottom;
                 document.focused = value.focused;
                 return write(std::move(document), "dock", output, failure);
+            } else if constexpr (std::is_same_v<T, WorkspaceOptions>) {
+                WorkspaceDocument document;
+                static_cast<T &>(document) = value;
+                return write(std::move(document), "workspace", output, failure);
             } else {
                 const auto lighting = value.configuration.lighting.value_or(preview::default_lighting());
                 LightingDocument document;
@@ -510,6 +555,13 @@ namespace qcodex::settings::storage {
                 value.bottom = dock->bottom;
                 value.focused = dock->focused;
                 result.dock = std::move(value);
+            }
+            std::optional<WorkspaceDocument> workspace;
+            if (!load(root, "workspace", workspace, failure)) {
+                return false;
+            }
+            if (workspace) {
+                result.workspace = std::move(static_cast<WorkspaceOptions &>(*workspace));
             }
             std::optional<LightingDocument> lighting;
             if (!load(root, "lighting", lighting, failure)) {

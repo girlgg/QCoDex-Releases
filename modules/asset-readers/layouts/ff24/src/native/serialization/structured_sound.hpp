@@ -14,14 +14,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
     bool read_sound_globals(
         SourceState &source, std::uint32_t kind, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取kind227的32B根内嵌曲线描述符；调用上下文同read_sound_globals。
-    bool read_sound_curve(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取kind37/39的368B声音bank内私有表与描述符；调用上下文同read_sound_globals。
-    bool read_sound_bank(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取kind162的分布和112B递归修饰组；调用上下文同read_sound_globals。
-    bool read_sound_modifier(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取kind208独立声音表，保留与bank内私有表不同的数组编码和元素布局。
-    bool read_sound_table(SourceState &source, std::uint64_t header, diagnostics::Failure &failure);
     /// @brief 读取声音配置及SFX表的实际typed槽和私有数组；调用上下文同read_sound_globals。
-    bool read_sound_config(
-        SourceState &source, std::uint32_t kind, std::uint64_t header, diagnostics::Failure &failure);
 }

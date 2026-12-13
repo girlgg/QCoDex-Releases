@@ -1,5 +1,6 @@
 #pragma once
 #include "tag0.hpp"
+#include "physics_library_layout.hpp"
 #include <array>
 
 namespace qcodex::asset_readers::ff24::native::serialization {
@@ -77,7 +78,7 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
      */
     struct Library {
         std::uint64_t key = 0;
-        /// @brief 原根+08到+0B的四个原字节，按偏移而非判定顺序保存。
+        /// @brief 原根的四个选择字节，按资产检查报告的字段次序保存。
         std::array<std::uint8_t, 4> selectors{};
         std::uint32_t payload_bytes = 0;
         /// @brief 原根+10的本地载荷槽原值；不作为指针解引用。
@@ -96,14 +97,19 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
         std::size_t padding_bytes = 0, initialization_bytes = 0, empty_storage_bytes = 0, unparsed_bytes = 0;
     };
 
-    /** @brief 解析已由FF24来源读取器定位的24B根和独立TAG0载荷。
+    /** @brief 解析已由 FF24 来源读取器定位的根和独立 TAG0 载荷。
+     * @param[in] layout 此次读取的根字段、TAG0 分支次序与类型映射。
      * @param[in] header 原始序列化根；key、选择字节、byte count与本地载荷槽均按原值保存。
      * @param[in] payload 已按真实来源边界截出的完整TAG0；读取器不据根槽寻址。
      * @param[out] output 仅全部字段和引用关系检查成功后替换；内部字节视图借用payload。
      * @param[out] failure 失败、取消或未核验编码的诊断。
      */
-    bool read_source(
-        ByteSpan header, ByteSpan payload, Library &output, diagnostics::Failure &failure, std::stop_token stop);
+    bool read_source(const Layout &layout,
+        ByteSpan header,
+        ByteSpan payload,
+        Library &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop);
 
     /** @brief 从同一已物化的 FF24 来源读取原始根和有界 TAG0。
      * @param[in] memory 已完成结构遍历并持有源数据的有效正文。

@@ -1,4 +1,5 @@
 #include "sun_shadow.hpp"
+#include "serialization/structured_layouts.hpp"
 
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
@@ -141,14 +142,17 @@ namespace qcodex::asset_readers::ff24::native {
         }
     }
 
-    bool sun_shadow_projection(ByteSpan header,
+    bool sun_shadow_projection(const iw_fastfile::RecordLayout &layout,
+        ByteSpan header,
         std::array<std::array<float, 4>, 3> &projection,
         float &span,
         diagnostics::Failure &failure) {
-        span = float(read_word(header, 0x40)) * read_float(header, 0x48);
-        const auto offset_u = read_float(header, 0x4c);
-        const auto offset_v = read_float(header, 0x50);
-        std::array depth{read_float(header, 0x34), read_float(header, 0x38), read_float(header, 0x3c)};
+        span = float(read_word(header, layout.at("resolution"))) * read_float(header, layout.at("texel_span"));
+        const auto offset_u = read_float(header, layout.at("offset_u"));
+        const auto offset_v = read_float(header, layout.at("offset_v"));
+        const auto depth_at = layout.at("depth_axis");
+        std::array depth{
+            read_float(header, depth_at), read_float(header, depth_at + 4), read_float(header, depth_at + 8)};
         if (!(span > 0) || !std::isfinite(span) || !std::isfinite(offset_u) || !std::isfinite(offset_v) ||
             !std::ranges::all_of(depth, [](float value) { return std::isfinite(value); })) {
             failure = {"invalid_content", "FF24 compressed sun shadow has invalid original projection inputs"};
@@ -180,27 +184,36 @@ namespace qcodex::asset_readers::ff24::native {
         std::size_t zone,
         std::optional<SunShadowZone> &output,
         diagnostics::Failure &failure) {
+        const auto &slot = *memory.configuration_record("GraphicsZone").child("compressed_sun_shadow");
+        const auto &shadow_layout = *slot.element;
+        const auto &wire = shadow_layout.layout;
+        const auto &indices_field = *shadow_layout.child("root_indices");
+        const auto &offsets_field = *shadow_layout.child("root_offsets");
+        const auto &payload_field = *shadow_layout.child("payload");
         std::optional<std::size_t> shadow;
-        if (!memory.resolve(zone + 0x98, 48, shadow, failure)) {
+        if (!memory.resolve(zone + slot.offset, wire.size, shadow, failure)) {
             return false;
         }
         if (!shadow) {
             return true;
         }
         ByteSpan header;
-        if (!memory.bytes(*shadow, 48, header, failure)) {
+        if (!memory.bytes(*shadow, wire.size, header, failure)) {
             return false;
         }
         SunShadowZone result;
-        result.declared_bytes = read_word(header, 0x18);
-        result.streaming_key = static_cast<std::uint16_t>(read_word(header, 0));
-        result.candidate = header[2];
+        const auto u16_at = [&](std::size_t offset) {
+            return static_cast<std::uint16_t>(std::uint16_t{header[offset]} | (std::uint16_t{header[offset + 1]} << 8));
+        };
+        result.declared_bytes = read_word(header, payload_field.count_offset);
+        result.streaming_key = u16_at(wire.at("streaming_key"));
+        result.candidate = header[wire.at("candidate")];
         if (!result.declared_bytes) {
             output = std::move(result);
             return true;
         }
         std::optional<std::size_t> address;
-        if (!memory.resolve(*shadow + 0x20, result.declared_bytes, address, failure)) {
+        if (!memory.resolve(*shadow + payload_field.offset, result.declared_bytes, address, failure)) {
             return false;
         }
         if (!address) {
@@ -211,14 +224,16 @@ namespace qcodex::asset_readers::ff24::native {
         if (!memory.open_original_payload(*address, result.declared_bytes, read_original, failure)) {
             return false;
         }
-        const auto count = read_word(header, 4) & 0xffffu;
+        const auto count = u16_at(indices_field.count_offset);
         if (count == 0) {
             output = std::move(result);
             return true;
         }
         std::optional<std::size_t> roots, offsets;
-        if (!memory.resolve(*shadow + 8, count * 4, roots, failure) ||
-            !memory.resolve(*shadow + 16, count * 4, offsets, failure)) {
+        const auto root_bytes = count * indices_field.stride;
+        const auto offset_bytes = count * offsets_field.stride;
+        if (!memory.resolve(*shadow + indices_field.offset, root_bytes, roots, failure) ||
+            !memory.resolve(*shadow + offsets_field.offset, offset_bytes, offsets, failure)) {
             return false;
         }
         if (!roots || !offsets) {
@@ -226,8 +241,8 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         ByteSpan root_table, offset_table;
-        if (!memory.bytes(*roots, count * 4, root_table, failure) ||
-            !memory.bytes(*offsets, count * 4, offset_table, failure)) {
+        if (!memory.bytes(*roots, root_bytes, root_table, failure) ||
+            !memory.bytes(*offsets, offset_bytes, offset_table, failure)) {
             return false;
         }
         result.payload.resize(result.declared_bytes);
@@ -235,20 +250,26 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         result.roots.reserve(count);
+        const auto &tree = memory.configuration_record("GraphicsZoneShadowTree").layout;
+        const auto index_field = indices_field.element->layout.at("index");
+        const auto offset_field = offsets_field.element->layout.at("offset");
+        const auto root_index_mask = static_cast<std::uint32_t>(shadow_layout.constants.at("root_index_mask"));
+        const auto tree_extent_mask = static_cast<std::uint32_t>(shadow_layout.constants.at("tree_extent_mask"));
+        const auto tree_encoding_shift = shadow_layout.constants.at("tree_encoding_shift");
         for (std::uint32_t i = 0; i < count; ++i) {
-            const auto index = read_word(root_table, i * 4) & 0x3fffffffu;
-            const auto offset = read_word(offset_table, i * 4);
-            if (offset > result.payload.size() || result.payload.size() - offset < 8) {
+            const auto index = read_word(root_table, i * indices_field.stride + index_field) & root_index_mask;
+            const auto offset = read_word(offset_table, i * offsets_field.stride + offset_field);
+            if (offset > result.payload.size() || result.payload.size() - offset < tree.size) {
                 failure = {"invalid_content", "FF24 compressed sun shadow zone tree header exceeds its byte range"};
                 return false;
             }
-            const auto size = read_word(result.payload, offset);
-            const auto layout = read_word(result.payload, offset + 4);
-            if (size < 8 || size > result.payload.size() - offset) {
+            const auto size = read_word(result.payload, offset + tree.at("serialized_size"));
+            const auto layout = read_word(result.payload, offset + tree.at("layout"));
+            if (size < tree.size || size > result.payload.size() - offset) {
                 failure = {"invalid_content", "FF24 compressed sun shadow zone tree exceeds its byte range"};
                 return false;
             }
-            result.roots.push_back({index, offset, size, layout & 0x1fffffffu, layout >> 29});
+            result.roots.push_back({index, offset, size, layout & tree_extent_mask, layout >> tree_encoding_shift});
         }
         output = std::move(result);
         return true;
@@ -328,17 +349,21 @@ namespace qcodex::asset_readers::ff24::native {
         std::optional<asset::SceneProjectedSunDepth> &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
-        const auto shadow = world + 0x4710;
+        const auto &entry = *memory.configuration_record("GraphicsMap").child("compressed_sun_shadow");
+        const auto &layout = *entry.element;
+        const auto &payload = *layout.child("payload");
+        const auto shadow = world + entry.offset;
         ByteSpan header;
-        if (!memory.bytes(shadow, 112, header, failure)) {
+        if (!memory.bytes(shadow, layout.layout.size, header, failure)) {
             return false;
         }
-        const auto size = read_word(header, 0);
-        if (!size || !(header[0x54] & 1u)) {
+        const auto size = read_word(header, payload.count_offset);
+        const auto flags = header[layout.layout.at("flags")];
+        if (!size || !(flags & layout.constants.at("enabled_mask"))) {
             return true;
         }
         std::optional<std::size_t> address;
-        if (!memory.resolve(shadow + 0x10, size, address, failure)) {
+        if (!memory.resolve(shadow + payload.offset, size, address, failure)) {
             return false;
         }
         if (!address || size < 32) {
@@ -352,7 +377,7 @@ namespace qcodex::asset_readers::ff24::native {
         asset::SceneProjectedSunDepth result;
         result.source = source;
         float span;
-        if (!sun_shadow_projection(header, result.projection, span, failure)) {
+        if (!sun_shadow_projection(layout.layout, header, result.projection, span, failure)) {
             return false;
         }
         result.extent = read_word(bytes, 4) & 0x1fffffffu;
@@ -381,9 +406,9 @@ namespace qcodex::asset_readers::ff24::native {
         result.tiles.resize(tiles * tiles);
         std::vector<SunShadowStreamRoot> stream;
         const auto last_row = pitch * (tiles - 1) + tiles;
-        if ((header[0x54] & 2u) &&
-            !select_sun_shadow_stream_roots(zones, static_cast<std::uint32_t>(last_row),
-                static_cast<std::uint32_t>(root_lanes), stream, failure)) {
+        if ((flags & layout.constants.at("streaming_mask")) &&
+            !select_sun_shadow_stream_roots(
+                zones, static_cast<std::uint32_t>(last_row), static_cast<std::uint32_t>(root_lanes), stream, failure)) {
             return false;
         }
         auto streamed = stream.begin();

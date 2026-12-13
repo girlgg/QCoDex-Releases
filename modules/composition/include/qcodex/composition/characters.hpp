@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/asset/source.hpp>
+#include <qcodex/asset/names.hpp>
 #include <qcodex/composition/model.hpp>
 
 namespace qcodex::composition {
@@ -120,6 +121,7 @@ namespace qcodex::composition {
         localization::Text message;
         std::uint64_t completed = 0;
         std::optional<std::uint64_t> total;
+        std::optional<asset::DisplayNameCounts> display_counts;
     };
     using RosterProgressSink = std::function<void(const RosterProgress &)>;
     /**

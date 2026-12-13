@@ -202,7 +202,23 @@ namespace qcodex::preview::detail {
                 "preview_closed", qcodex::localization::message("message.service.preview_service_is_closing")};
             return false;
         }
-        if (const auto *origin = std::get_if<AssetOrigin>(&request.origin)) {
+        const auto *origin = std::get_if<AssetOrigin>(&request.origin);
+        if (request.original_asset) {
+            if (!origin) {
+                operation_failure = {
+                    "invalid_preview_origin", qcodex::localization::message("ui.DataPreview.no_original_asset")};
+                return false;
+            }
+            catalog::CatalogEntry entry;
+            if (!validate(installation, origin->asset, entry, operation_failure, stop)) {
+                return false;
+            }
+            if (!entry.record_available) {
+                operation_failure = {"unsupported_record", qcodex::localization::message("ui.DataPreview.unavailable")};
+                return false;
+            }
+            request.previewer_id = "builtin.preview.data";
+        } else if (origin) {
             Support support;
             if (!inspect(installation, origin->asset, support, operation_failure, stop)) {
                 return false;

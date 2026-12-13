@@ -1,0 +1,4831 @@
+# FF25 MP/SP Havok type declarations from the verified native extent, format and member tables.
+# Numeric IDs are local to this declaration. Related types can have the same native name.
+schema_version = 1
+
+[relative_data]
+sdk_version = "20240200"
+root_offset = 32
+minimum_target = 48
+
+# Projection aliases reuse type member offsets and widths. The field names and encodings are used by the raw page.
+[projection.Root]
+type = 285
+[projection.Root.fields]
+useCategory = { member = "useCategory", encoding = "i32 LE" }
+flags = { member = "flags", encoding = "i32 LE", hexadecimal = true }
+physicsSystemData = { member = "physicsSystemData", encoding = "i64 LE relative", hexadecimal = true }
+constraintGroupCinfo = { member = "constraintGroupCinfo", encoding = "i64 LE relative", hexadecimal = true }
+bodyQualityNameCRCLookup = { member = "bodyQualityNameCRCLookup", encoding = "hkRelArray", array_element = "integer" }
+materialNameCRCLookup = { member = "materialNameCRCLookup", encoding = "hkRelArray", array_element = "integer" }
+motionPropertiesNameCRCLookup = { member = "motionPropertiesNameCRCLookup", encoding = "hkRelArray", array_element = "integer" }
+shapeTagData = { member = "shapeTagData", encoding = "hkRelArray", array_element = "shape_tag" }
+bodySFXAssetNames = { member = "bodySFXAssetNames", encoding = "hkRelArray", array_element = "string" }
+bodyVFXAssetNames = { member = "bodyVFXAssetNames", encoding = "hkRelArray", array_element = "string" }
+bodyServerUsage = { member = "bodyServerUsage", encoding = "hkRelArray", array_element = "integer" }
+constraintSFXAssetNames = { member = "constraintSFXAssetNames", encoding = "hkRelArray", array_element = "string" }
+constraintVFXAssetNames = { member = "constraintVFXAssetNames", encoding = "hkRelArray", array_element = "string" }
+constraintServerUsage = { member = "constraintServerUsage", encoding = "hkRelArray", array_element = "integer" }
+hasCustomBuoyancySettings = { member = "hasCustomBuoyancySettings", encoding = "hkRelArray", array_element = "boolean" }
+customBuoyancyDensities = { member = "customBuoyancyDensities", encoding = "hkRelArray", array_element = "real" }
+customBuoyancyWaterloggedDensities = { member = "customBuoyancyWaterloggedDensities", encoding = "hkRelArray", array_element = "real" }
+customBuoyancyTimesToStartWaterlog = { member = "customBuoyancyTimesToStartWaterlog", encoding = "hkRelArray", array_element = "real" }
+customBuoyancyTimesToWaterlog = { member = "customBuoyancyTimesToWaterlog", encoding = "hkRelArray", array_element = "real" }
+customBuoyancyDragScalars = { member = "customBuoyancyDragScalars", encoding = "hkRelArray", array_element = "real" }
+hasCustomSFXSettings = { member = "hasCustomSFXSettings", encoding = "hkRelArray", array_element = "boolean" }
+numEntrySFX = { member = "numEntrySFX", encoding = "hkRelArray", array_element = "integer" }
+customEntrySFX = { member = "customEntrySFX", encoding = "hkRelArray", array_element = "sfx" }
+customSubmergedSFXAssetName = { member = "customSubmergedSFXAssetName", encoding = "hkRelArray", array_element = "string" }
+customExitSFXAssetName = { member = "customExitSFXAssetName", encoding = "hkRelArray", array_element = "string" }
+hasCustomVFXSettings = { member = "hasCustomVFXSettings", encoding = "hkRelArray", array_element = "boolean" }
+numEntryVFX = { member = "numEntryVFX", encoding = "hkRelArray", array_element = "integer" }
+customEntryVFX = { member = "customEntryVFX", encoding = "hkRelArray", array_element = "vfx" }
+customSubmergedVFXAssetName = { member = "customSubmergedVFXAssetName", encoding = "hkRelArray", array_element = "string" }
+customExitVFXAssetName = { member = "customExitVFXAssetName", encoding = "hkRelArray", array_element = "string" }
+bodyDrivers = { member = "bodyDrivers", encoding = "hkRelArray", array_element = "integer" }
+simulationCategories = { member = "simulationCategories", encoding = "hkRelArray", array_element = "integer" }
+mutable = { member = "mutable", encoding = "hkRelArray", array_element = "boolean" }
+mutableShapeLookup = { member = "mutableShapeLookup", encoding = "HavokPhysicsAsset::MutableShapeTable" }
+
+[projection.MutableShapeTable]
+type = 316
+[projection.MutableShapeTable.fields]
+names = { member = "names", encoding = "hkRelArray" }
+keys = { member = "keys", encoding = "hkRelArray" }
+values = { member = "values", encoding = "hkRelArray" }
+
+[projection.ConstraintGroup]
+type = 335
+[projection.ConstraintGroup.fields]
+microStepMultiplier = { member = "microStepMultiplier", encoding = "i32 LE" }
+enableDirectSolver = { member = "enableDirectSolver", encoding = "u8" }
+directSolverSettings = { member = "directSolverSettings", encoding = "hknpConstraintGroupDirectSolverSettings" }
+desiredGroupId = { member = "desiredGroupId", encoding = "hknpConstraintGroupId LE", hexadecimal = true }
+userData = { member = "userData", encoding = "u64 LE", hexadecimal = true }
+
+[projection.DirectSolverSettings]
+type = 349
+[projection.DirectSolverSettings.fields]
+matrixType = { member = "matrixType", encoding = "u8" }
+callFrequency = { member = "callFrequency", encoding = "u8" }
+motorInclusion = { member = "motorInclusion", encoding = "u8" }
+regularizationMultiplier = { member = "regularizationMultiplier", encoding = "f32 LE" }
+maxLinearAccelerationPerSubstep = { member = "maxLinearAccelerationPerSubstep", encoding = "f32 LE" }
+maxAngularAccelerationPerSubstep = { member = "maxAngularAccelerationPerSubstep", encoding = "f32 LE" }
+
+[projection.System]
+type = 283
+[projection.System.fields]
+sizeAndFlags = { member = "sizeAndFlags", encoding = "u64 LE", hexadecimal = true }
+refCount = { member = "refCount", encoding = "u64 LE" }
+bodies_offset = { member = "bodyCinfos.offset", encoding = "i64 LE relative", hexadecimal = true }
+body_count = { member = "bodyCinfos.size", encoding = "i32 LE" }
+body_capacityAndFlags = { member = "bodyCinfos.capacityAndFlags", encoding = "i32 LE", hexadecimal = true }
+constraints_offset = { member = "constraintCinfos.offset", encoding = "i64 LE relative", hexadecimal = true }
+constraint_count = { member = "constraintCinfos.size", encoding = "i32 LE" }
+constraint_capacityAndFlags = { member = "constraintCinfos.capacityAndFlags", encoding = "i32 LE", hexadecimal = true }
+
+[projection.Body]
+type = 284
+[projection.Body.fields]
+shape_offset = { member = "shape", encoding = "i64 LE relative", hexadecimal = true }
+motionType = { member = "motionType", encoding = "u8" }
+qualityId = { member = "qualityId", encoding = "u8", hexadecimal = true }
+materialId = { member = "materialId", encoding = "u16 LE", hexadecimal = true }
+collisionFilterInfo = { member = "collisionFilterInfo", encoding = "u32 LE", hexadecimal = true }
+position = { member = "position", encoding = "hkVector4" }
+orientation = { member = "orientation", encoding = "hkQuaternion" }
+flags = { member = "flags", encoding = "u32 LE", hexadecimal = true }
+mass = { member = "mass", encoding = "f32 LE" }
+userData = { member = "userData", encoding = "u64 LE", hexadecimal = true }
+name_offset = { member = "name.data.offset", encoding = "i64 LE relative", hexadecimal = true }
+name_bytes = { member = "name.data.size", encoding = "i32 LE" }
+name_capacityAndFlags = { member = "name.data.capacityAndFlags", encoding = "i32 LE", hexadecimal = true }
+motionProperties = { member = "motionProperties", encoding = "hknpMotionProperties" }
+massDistribution = { member = "massDistribution", encoding = "i64 LE relative", hexadecimal = true }
+
+[projection.Motion]
+type = 305
+[projection.Motion.fields]
+maxLinearSpeed = { member = "maxLinearSpeed", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+maxAngularSpeed = { member = "maxAngularSpeed", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+linearDamping = { member = "linearDamping", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+angularDamping = { member = "angularDamping", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+gravityFactor = { member = "gravityFactor", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+sharedMotionPropertiesId = { member = "sharedMotionPropertiesId", encoding = "u16 LE" }
+motionFlags = { member = "motionFlags", encoding = "u32 LE", hexadecimal = true }
+
+[projection.Mass]
+type = 334
+[projection.Mass.fields]
+centerOfMassAndVolume = { member = "centerOfMassAndVolume", encoding = "hkVector4" }
+majorAxisSpace = { member = "majorAxisSpace", encoding = "hkQuaternion" }
+inertiaTensor = { member = "inertiaTensor", encoding = "hkVector4" }
+
+[projection.Constraint]
+type = 329
+[projection.Constraint.fields]
+bodyA = { member = "bodyA", encoding = "hknpBodyId LE", hexadecimal = true }
+bodyB = { member = "bodyB", encoding = "hknpBodyId LE", hexadecimal = true }
+settings_offset = { member = "constraintData", encoding = "i64 LE relative", hexadecimal = true }
+name_offset = { member = "name.data.offset", encoding = "i64 LE relative", hexadecimal = true }
+name_bytes = { member = "name.data.size", encoding = "i32 LE" }
+name_capacityAndFlags = { member = "name.data.capacityAndFlags", encoding = "i32 LE", hexadecimal = true }
+
+
+[shape_projection]
+convex = 0
+sphere = 1
+capsule = 2
+cylinder = 3
+box = 5
+convex_variants = [0, 1, 2, 3, 4, 5]
+round_vertex_offsets = [80, 88]
+
+[shape_type]
+"0" = "hknpConvexShape"
+"1" = "hknpSphereShape"
+"2" = "hknpCapsuleShape"
+"3" = "hknpCylinderShape"
+"4" = "hknpTriangleShape"
+"5" = "hknpBoxShape"
+"7" = "hknpMeshShape"
+"8" = "hknpExternMeshShape"
+"9" = "hknpCompoundShape"
+"11" = "hknpHeightFieldShape"
+"13" = "hknpParticlesColliderShape"
+"14" = "hknpTransformedShape"
+"15" = "hknpMaskedShape"
+"16" = "hknpMaskedCompoundShape"
+"17" = "hknpBreakableCompoundShape"
+"18" = "hknpLodShape"
+"19" = "hknpDummyShape"
+"20" = "hknpLegacyCompressedMeshShape"
+
+[constraint_type]
+"0" = "hknpBallAndSocketConstraintData"
+"1" = "hknpHingeConstraintData"
+"2" = "hknpLimitedHingeConstraintData"
+"3" = "hknp6DofConstraintData"
+"4" = "hknpRagdollConstraintData"
+"5" = "hknpFixedConstraintData"
+"6" = "hknpStiffSpringConstraintData"
+"7" = "hknpPrismaticConstraintData"
+"8" = "hknpPulleyConstraintData"
+"9" = "hknpRackAndPinionConstraintData"
+"10" = "hknpRotationalConstraintData"
+"11" = "hknpPointToPathConstraintData"
+"12" = "hknpPointToPlaneConstraintData"
+"13" = "hknpAngularFrictionConstraintData"
+"14" = "hknpCogWheelConstraintData"
+"15" = "hknpWheelConstraintData"
+"16" = "hknpWheelFrictionConstraintData"
+"17" = "hknpLinearClearanceConstraintData"
+"18" = "hknpDeformableFixedConstraintData"
+"19" = "hknpBreakableConstraintData"
+"20" = "hknpMalleableConstraintData"
+
+[projection.Shape]
+type = 55
+[projection.Shape.fields]
+sizeAndFlags = { member = "sizeAndFlags", encoding = "u64 LE", hexadecimal = true }
+refCount = { member = "refCount", encoding = "u64 LE" }
+type = { member = "type", encoding = "u8" }
+dispatchType = { member = "dispatchType", encoding = "u8" }
+flags = { member = "flags", encoding = "u16 LE", hexadecimal = true }
+numShapeKeyBits = { member = "numShapeKeyBits", encoding = "u8" }
+properties = { member = "properties", encoding = "hknpShapeProperties" }
+userData = { member = "userData", encoding = "u64 LE", hexadecimal = true }
+
+[projection.Convex]
+type = 229
+[projection.Convex.fields]
+hull = { member = "hull", encoding = "hknpConvexHull" }
+convexRadius = { member = "convexRadius", encoding = "f32 LE" }
+convexRadiusFactorForAabb = { member = "convexRadiusFactorForAabb", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+maxAllowedPenetration = { member = "maxAllowedPenetration", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+mutationSignals = { member = "mutationSignals", encoding = "i64 LE relative", hexadecimal = true }
+
+[projection.Hull]
+type = 230
+[projection.Hull.fields]
+vertices = { member = "vertices", encoding = "hkRelArrayView" }
+planes = { member = "planes", encoding = "hkRelArrayView" }
+faces = { member = "faces", encoding = "hkRelArrayView" }
+indices = { member = "indices", encoding = "hkRelArrayView" }
+faceLinks = { member = "faceLinks", encoding = "hkRelArrayView" }
+vertexEdges = { member = "vertexEdges", encoding = "hkRelArrayView" }
+
+[projection.RelArrayView]
+type = 231
+[projection.RelArrayView.fields]
+offset = { member = "offset", encoding = "i32 LE", hexadecimal = true }
+size = { member = "size", encoding = "i32 LE" }
+
+[projection.HullFace]
+type = 235
+[projection.HullFace.fields]
+firstIndex = { member = "firstIndex", encoding = "u16 LE" }
+numIndices = { member = "numIndices", encoding = "u8" }
+minHalfAngle = { member = "minHalfAngle", encoding = "u8" }
+
+[projection.HullEdge]
+type = 232
+[projection.HullEdge.fields]
+faceIndex = { member = "faceIndex", encoding = "u16 LE" }
+edgeIndex = { member = "edgeIndex", encoding = "u8" }
+padding = { member = "padding", encoding = "u8", hexadecimal = true }
+
+[projection.Cylinder]
+type = 228
+[projection.Cylinder.fields]
+a = { member = "a", encoding = "hkVector4" }
+b = { member = "b", encoding = "hkVector4" }
+
+[projection.Box]
+type = 266
+[projection.Box.fields]
+obb = { member = "obb", encoding = "hkTransform" }
+
+[projection.ConstraintData]
+type = 2
+[projection.ConstraintData.fields]
+sizeAndFlags = { member = "sizeAndFlags", encoding = "u64 LE", hexadecimal = true }
+refCount = { member = "refCount", encoding = "u64 LE" }
+type = { member = "type", encoding = "u8" }
+numNonDirectlySolvedAtoms = { member = "numNonDirectlySolvedAtoms", encoding = "u8" }
+violationAccelerationThreshold = { member = "violationAccelerationThreshold", encoding = "hkHalf16 bits LE (S1E8M7)", hexadecimal = true }
+bitfieldSolverResultsForComputingAcceleration = { member = "bitfieldSolverResultsForComputingAcceleration", encoding = "u32 LE", hexadecimal = true }
+userData = { member = "userData", encoding = "u64 LE", hexadecimal = true }
+
+[projection.hknpSetLocalTransformsConstraintAtom]
+type = 33
+[projection.hknpSetLocalTransformsConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+transformA = { member = "transformA", encoding = "hkTransform" }
+transformB = { member = "transformB", encoding = "hkTransform" }
+
+[projection.hknpBallSocketConstraintAtom]
+type = 95
+[projection.hknpBallSocketConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+velocityStabilizationFactor = { member = "velocityStabilizationFactor", encoding = "hkUFloat8 code (u8 table index)", hexadecimal = true }
+enableLinearImpulseLimit = { member = "enableLinearImpulseLimit", encoding = "u8" }
+tauFactor = { member = "tauFactor", encoding = "f32 LE" }
+dampingFactor = { member = "dampingFactor", encoding = "f32 LE" }
+inertiaStabilizationFactor = { member = "inertiaStabilizationFactor", encoding = "f32 LE" }
+
+[projection.hknp2dAngConstraintAtom]
+type = 43
+[projection.hknp2dAngConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+freeRotationAxis = { member = "freeRotationAxis", encoding = "u8" }
+bodySpaceIndex = { member = "bodySpaceIndex", encoding = "u8" }
+tauFactor = { member = "tauFactor", encoding = "f32 LE" }
+dampingFactor = { member = "dampingFactor", encoding = "f32 LE" }
+
+[projection.hknpAngLimitConstraintAtom]
+type = 167
+[projection.hknpAngLimitConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+limitAxis = { member = "limitAxis", encoding = "u8" }
+cosineAxis = { member = "cosineAxis", encoding = "u8" }
+bodySpaceIndex = { member = "bodySpaceIndex", encoding = "u8" }
+minAngle = { member = "minAngle", encoding = "f32 LE" }
+maxAngle = { member = "maxAngle", encoding = "f32 LE" }
+stiffness = { member = "stiffness", encoding = "hknpConstraintAtomStiffness" }
+
+[projection.hknpTwistLimitConstraintAtom]
+type = 52
+[projection.hknpTwistLimitConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+twistAxis = { member = "twistAxis", encoding = "u8" }
+refAxis = { member = "refAxis", encoding = "u8" }
+bodySpaceIndex = { member = "bodySpaceIndex", encoding = "u8" }
+minAngle = { member = "minAngle", encoding = "f32 LE" }
+maxAngle = { member = "maxAngle", encoding = "f32 LE" }
+stiffness = { member = "stiffness", encoding = "hknpConstraintAtomStiffness" }
+
+[projection.hknpConeLimitConstraintAtom]
+type = 97
+[projection.hknpConeLimitConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+twistAxisInA = { member = "twistAxisInA", encoding = "u8" }
+refAxisInB = { member = "refAxisInB", encoding = "u8" }
+padding = { member = "padding", encoding = "u8" }
+stiffness = { member = "stiffness", encoding = "hknpConstraintAtomStiffness" }
+minAngle = { member = "minAngle", encoding = "f32 LE" }
+maxAngle = { member = "maxAngle", encoding = "f32 LE" }
+invCosMinAngle = { member = "invCosMinAngle", encoding = "f32 LE" }
+invCosMaxAngle = { member = "invCosMaxAngle", encoding = "f32 LE" }
+tanMinAngle = { member = "tanMinAngle", encoding = "f32 LE" }
+tanMaxAngle = { member = "tanMaxAngle", encoding = "f32 LE" }
+
+[projection.hknpAngFrictionConstraintAtom]
+type = 98
+[projection.hknpAngFrictionConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+firstFrictionAxis = { member = "firstFrictionAxis", encoding = "u8" }
+numFrictionAxes = { member = "numFrictionAxes", encoding = "u8" }
+maxFrictionTorque = { member = "maxFrictionTorque", encoding = "f32 LE" }
+
+[projection.hknpAngMotorConstraintAtom]
+type = 168
+[projection.hknpAngMotorConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+motorAxis = { member = "motorAxis", encoding = "u8" }
+bodySpaceIndex = { member = "bodySpaceIndex", encoding = "u8" }
+initializedOffset = { member = "initializedOffset", encoding = "i16 LE" }
+previousTargetAngleOffset = { member = "previousTargetAngleOffset", encoding = "i16 LE" }
+motor = { member = "motor", encoding = "i64 LE relative", hexadecimal = true }
+targetAngle = { member = "targetAngle", encoding = "f32 LE" }
+correspondingAngLimitSolverResultOffset = { member = "correspondingAngLimitSolverResultOffset", encoding = "i16 LE" }
+
+[projection.hknpRagdollMotorConstraintAtom]
+type = 82
+[projection.hknpRagdollMotorConstraintAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+isEnabled = { member = "isEnabled", encoding = "u8" }
+bodySpaceIndex = { member = "bodySpaceIndex", encoding = "u8" }
+ragdollMotorMode = { member = "ragdollMotorMode", encoding = "u8" }
+initializedOffset = { member = "initializedOffset", encoding = "i16 LE" }
+previousTargetAnglesOffset = { member = "previousTargetAnglesOffset", encoding = "i16 LE" }
+target_bRca = { member = "target_bRca", encoding = "hkMatrix3" }
+motors = { member = "motors", encoding = "hkRelPtr[3]" }
+
+[projection.hknpSetupStabilizationAtom]
+type = 77
+[projection.hknpSetupStabilizationAtom.fields]
+type = { member = "type", encoding = "u16 LE" }
+maxLinImpulse = { member = "maxLinImpulse", encoding = "f32 LE" }
+maxAngImpulse = { member = "maxAngImpulse", encoding = "f32 LE" }
+maxAngle = { member = "maxAngle", encoding = "f32 LE" }
+
+[projection.AtomStiffness]
+type = 49
+[projection.AtomStiffness.fields]
+strength = { member = "strength", encoding = "f32 LE" }
+damping = { member = "damping", encoding = "f32 LE" }
+type = { member = "type", encoding = "u8" }
+paddings = { member = "paddings", encoding = "hkUint8[3]" }
+
+[constraint_projection]
+limited_hinge = 2
+ragdoll = 4
+
+[constraint_sequence."2"]
+atoms = [
+  { member = "transforms", tag = 2 },
+  { member = "setupStabilization", tag = 23 },
+  { member = "angMotor", tag = 18 },
+  { member = "angFriction", tag = 17 },
+  { member = "angLimit", tag = 14 },
+  { member = "2dAng", tag = 12 },
+  { member = "ballSocket", tag = 5 },
+]
+
+[constraint_sequence."1"]
+atoms = [
+  { member = "transforms", tag = 2 },
+  { member = "setupStabilization", tag = 23 },
+  { member = "2dAng", tag = 12 },
+  { member = "ballSocket", tag = 5 },
+]
+
+[constraint_sequence."4"]
+atoms = [
+  { member = "transforms", tag = 2 },
+  { member = "setupStabilization", tag = 23 },
+  { member = "ragdollMotors", tag = 19 },
+  { member = "angFriction", tag = 17 },
+  { member = "twistLimit", tag = 15 },
+  { member = "coneLimit", tag = 16 },
+  { member = "planesLimit", tag = 16 },
+  { member = "ballSocket", tag = 5 },
+]
+
+[projection.RelPtr]
+type = 65
+[projection.RelPtr.fields]
+offset = { member = "offset", encoding = "i64 LE relative", hexadecimal = true }
+
+[projection.RelArray]
+type = 309
+[projection.RelArray.fields]
+offset = { member = "offset", encoding = "i64 LE relative", hexadecimal = true }
+size = { member = "size", encoding = "i32 LE" }
+capacityAndFlags = { member = "capacityAndFlags", encoding = "i32 LE", hexadecimal = true }
+
+[projection.RelString]
+type = 304
+[projection.RelString.fields]
+data = { member = "data", encoding = "hkRelArray" }
+
+[projection.ShapeProperties]
+type = 57
+[projection.ShapeProperties.fields]
+properties = { member = "properties", encoding = "hkRelArray" }
+
+[projection.PropertySlot]
+type = 59
+[projection.PropertySlot.fields]
+object = { member = "object", encoding = "i64 LE relative", hexadecimal = true }
+
+[projection.ShapeTag]
+type = 336
+[projection.ShapeTag.fields]
+collisionFilterInfo = { member = "collisionFilterInfo", encoding = "u32 LE", hexadecimal = true }
+materialCRC = { member = "materialCRC", encoding = "u32 LE", hexadecimal = true }
+materialId = { member = "materialId", encoding = "u16 LE" }
+_m_padding = { member = "_m_padding", encoding = "hkUint8[6]" }
+userData = { member = "userData", encoding = "u64 LE", hexadecimal = true }
+
+[projection.CustomEntrySFX]
+type = 337
+[projection.CustomEntrySFX.fields]
+velocityLimit = { member = "velocityLimit", encoding = "hkRelArray" }
+dampeningLimit = { member = "dampeningLimit", encoding = "hkRelArray" }
+assetName = { member = "assetName", encoding = "hkRelArray" }
+
+[projection.CustomEntryVFX]
+type = 338
+[projection.CustomEntryVFX.fields]
+velocityLimit = { member = "velocityLimit", encoding = "hkRelArray" }
+assetName = { member = "assetName", encoding = "hkRelArray" }
+
+[projection.Property]
+type = 61
+[projection.Property.fields]
+sizeAndFlags = { member = "sizeAndFlags", encoding = "u64 LE", hexadecimal = true }
+refCount = { member = "refCount", encoding = "u64 LE" }
+propertyKey = { member = "propertyKey", encoding = "u16 LE", hexadecimal = true }
+
+[projection.ShapeMass]
+type = 286
+[projection.ShapeMass.fields]
+compressedMassProperties = { member = "compressedMassProperties", encoding = "hkCompressedMassProperties" }
+
+[projection.CompressedMass]
+type = 318
+[projection.CompressedMass.fields]
+centerOfMass = { member = "centerOfMass", encoding = "hkPackedVector3" }
+inertia = { member = "inertia", encoding = "hkPackedVector3" }
+majorAxisSpace = { member = "majorAxisSpace", encoding = "hkInt16[4]" }
+mass = { member = "mass", encoding = "f32 LE" }
+volume = { member = "volume", encoding = "f32 LE" }
+
+[shape_property]
+compressed_mass = 0xf100
+
+[property_type]
+"61697" = "hknpMaterialPalette"
+"61699" = "hknpShapeMassConfigProperty"
+"61460" = "hknpRefDragProperties"
+"61461" = "hknpShapeConnectivityGraph"
+"61462" = "hknpShapeMassPropertiesTree"
+
+[projection.MotorBase]
+type = 85
+[projection.MotorBase.fields]
+sizeAndFlags = { member = "sizeAndFlags", encoding = "u64 LE", hexadecimal = true }
+refCount = { member = "refCount", encoding = "u64 LE" }
+type = { member = "type", encoding = "u8" }
+padding = { member = "padding", encoding = "hkUint8[7]" }
+
+[motor_type]
+"1" = "hknpPositionConstraintMotor"
+"2" = "hknpVelocityConstraintMotor"
+"3" = "hknpSpringDamperConstraintMotor"
+
+[wire.hknpPositionConstraintMotor]
+size = 56
+[wire.hknpPositionConstraintMotor.fields]
+minForce = { at = 32, width = 4, encoding = "f32 LE" }
+maxForce = { at = 36, width = 4, encoding = "f32 LE" }
+tau = { at = 40, width = 4, encoding = "f32 LE" }
+damping = { at = 44, width = 4, encoding = "f32 LE" }
+proportionalRecoveryVelocity = { at = 48, width = 4, encoding = "f32 LE" }
+constantRecoveryVelocity = { at = 52, width = 4, encoding = "f32 LE" }
+
+[wire.hknpVelocityConstraintMotor]
+size = 56
+[wire.hknpVelocityConstraintMotor.fields]
+minForce = { at = 32, width = 4, encoding = "f32 LE" }
+maxForce = { at = 36, width = 4, encoding = "f32 LE" }
+tau = { at = 40, width = 4, encoding = "f32 LE" }
+damping = { at = 44, width = 4, encoding = "f32 LE" }
+velocityTarget = { at = 48, width = 4, encoding = "f32 LE" }
+useVelocityTargetFromConstraintTargets = { at = 52, width = 1, encoding = "u8" }
+
+[wire.hknpSpringDamperConstraintMotor]
+size = 48
+[wire.hknpSpringDamperConstraintMotor.fields]
+minForce = { at = 32, width = 4, encoding = "f32 LE" }
+maxForce = { at = 36, width = 4, encoding = "f32 LE" }
+springConstant = { at = 40, width = 4, encoding = "f32 LE" }
+springDamping = { at = 44, width = 4, encoding = "f32 LE" }
+
+[[type]]
+id = 1
+name = "hknpWrappedConstraintData"
+size = 48
+format = 0x7
+parent = 2
+members = [
+  { name = "constraintData", at = 40, type = 15 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 2
+name = "hknpConstraintData"
+size = 40
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 14 },
+  { name = "numNonDirectlySolvedAtoms", at = 25, type = 12 },
+  { name = "violationAccelerationThreshold", at = 26, type = 9 },
+  { name = "bitfieldSolverResultsForComputingAcceleration", at = 28, type = 7 },
+  { name = "userData", at = 32, type = 5 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 3
+name = "hkReferencedObject"
+size = 24
+format = 0x7
+parent = 4
+members = [
+  { name = "sizeAndFlags", at = 8, type = 5 },
+  { name = "refCount", at = 16, type = 5 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 4
+name = "hkBaseObject"
+size = 8
+format = 0x7
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 5
+name = "hkUlong"
+size = 8
+format = 0x10004
+parent = 6
+
+[[type]]
+id = 6
+name = "unsigned long long"
+size = 8
+format = 0x10004
+
+[[type]]
+id = 7
+name = "hkUint32"
+size = 4
+format = 0x8004
+parent = 8
+
+[[type]]
+id = 8
+name = "unsigned int"
+size = 4
+format = 0x8004
+
+[[type]]
+id = 9
+name = "hkHalf16"
+size = 2
+format = 0x74605
+members = [
+  { name = "value", at = 0, type = 10 },
+]
+
+[[type]]
+id = 10
+name = "hkInt16"
+size = 2
+format = 0x4204
+parent = 11
+
+[[type]]
+id = 11
+name = "short"
+size = 2
+format = 0x4204
+
+[[type]]
+id = 12
+name = "hkUint8"
+size = 1
+format = 0x2004
+parent = 13
+
+[[type]]
+id = 13
+name = "unsigned char"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 14
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 15
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 2
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 16
+name = "hkInt64"
+size = 8
+format = 0x10204
+parent = 17
+
+[[type]]
+id = 17
+name = "long long"
+size = 8
+format = 0x10204
+
+[[type]]
+id = 18
+name = "hknpWheelFrictionConstraintData"
+size = 240
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 19 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 19
+name = "hknpWheelFrictionConstraintData::Atoms"
+size = 192
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "friction", at = 144, type = 20 },
+]
+
+[[type]]
+id = 20
+name = "hknpWheelFrictionConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "forwardAxis", at = 3, type = 12 },
+  { name = "sideAxis", at = 4, type = 12 },
+  { name = "radius", at = 8, type = 26 },
+  { name = "axle", at = 16, type = 28 },
+  { name = "maxFrictionForce", at = 24, type = 26 },
+  { name = "torque", at = 28, type = 26 },
+  { name = "frictionImpulse", at = 32, type = 25 },
+  { name = "slipImpulse", at = 40, type = 25 },
+]
+ranges = [
+  { at = 5, width = 3, kind = "padding" },
+  { at = 12, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 21
+name = "hknpConstraintAtom"
+size = 16
+format = 0x7
+members = [
+  { name = "type", at = 0, type = 22 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 22
+name = "hkEnum"
+size = 2
+format = 0x4004
+members = [
+  { name = "storage", at = 0, type = 23 },
+]
+
+[[type]]
+id = 23
+name = "hkUint16"
+size = 2
+format = 0x4004
+parent = 24
+
+[[type]]
+id = 24
+name = "unsigned short"
+size = 2
+format = 0x4004
+
+[[type]]
+id = 25
+name = "T[N]"
+size = 8
+format = 0x228
+related = 26
+
+[[type]]
+id = 26
+name = "hkReal"
+size = 4
+format = 0x174605
+parent = 27
+
+[[type]]
+id = 27
+name = "float"
+size = 4
+format = 0x174605
+
+[[type]]
+id = 28
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 29
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 29
+name = "hknpWheelFrictionConstraintAtom::Axle"
+size = 44
+format = 0x7
+members = [
+  { name = "spinVelocity", at = 0, type = 26 },
+  { name = "sumVelocity", at = 4, type = 26 },
+  { name = "numWheels", at = 8, type = 30 },
+  { name = "wheelsSolved", at = 12, type = 30 },
+  { name = "stepsSolved", at = 16, type = 30 },
+  { name = "invInertia", at = 20, type = 26 },
+  { name = "inertia", at = 24, type = 26 },
+  { name = "impulseScaling", at = 28, type = 26 },
+  { name = "impulseMax", at = 32, type = 26 },
+  { name = "isFixed", at = 36, type = 31 },
+  { name = "numWheelsOnGround", at = 40, type = 30 },
+]
+ranges = [
+  { at = 37, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 30
+name = "int"
+size = 4
+format = 0x8204
+
+[[type]]
+id = 31
+name = "hkBool"
+size = 1
+format = 0x2002
+members = [
+  { name = "bool", at = 0, type = 32 },
+]
+
+[[type]]
+id = 32
+name = "char"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 33
+name = "hknpSetLocalTransformsConstraintAtom"
+size = 144
+format = 0x7
+parent = 21
+members = [
+  { name = "transformA", at = 16, type = 34 },
+  { name = "transformB", at = 80, type = 34 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 34
+name = "hkTransform"
+size = 64
+format = 0x1028
+parent = 35
+related = 27
+
+[[type]]
+id = 35
+name = "hkTransformf"
+size = 64
+format = 0x1028
+related = 27
+members = [
+  { name = "rotation", at = 0, type = 37 },
+  { name = "translation", at = 48, type = 36 },
+]
+
+[[type]]
+id = 36
+name = "hkVector4f"
+size = 16
+format = 0x428
+related = 27
+
+[[type]]
+id = 37
+name = "hkRotationf"
+size = 48
+format = 0xc28
+parent = 38
+related = 27
+
+[[type]]
+id = 38
+name = "hkRotationImpl"
+size = 48
+format = 0xc28
+parent = 39
+related = 27
+
+[[type]]
+id = 39
+name = "hkMatrix3Impl"
+size = 48
+format = 0xc28
+related = 27
+members = [
+  { name = "col0", at = 0, type = 36 },
+  { name = "col1", at = 16, type = 36 },
+  { name = "col2", at = 32, type = 36 },
+]
+
+[[type]]
+id = 40
+name = "hknpWheelConstraintData"
+size = 432
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 42 },
+  { name = "initialAxleInB", at = 400, type = 41 },
+  { name = "initialSteeringAxisInB", at = 416, type = 41 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 41
+name = "hkVector4"
+size = 16
+format = 0x428
+parent = 36
+related = 27
+
+[[type]]
+id = 42
+name = "hknpWheelConstraintData::Atoms"
+size = 352
+format = 0x7
+members = [
+  { name = "suspensionBase", at = 0, type = 33 },
+  { name = "lin0Limit", at = 144, type = 48 },
+  { name = "lin0Soft", at = 176, type = 47 },
+  { name = "lin1", at = 192, type = 47 },
+  { name = "lin2", at = 208, type = 47 },
+  { name = "steeringBase", at = 224, type = 45 },
+  { name = "2dAng", at = 336, type = 43 },
+]
+
+[[type]]
+id = 43
+name = "hknp2dAngConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "freeRotationAxis", at = 2, type = 12 },
+  { name = "bodySpaceIndex", at = 3, type = 44 },
+  { name = "tauFactor", at = 4, type = 26 },
+  { name = "dampingFactor", at = 8, type = 26 },
+]
+ranges = [
+  { at = 12, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 44
+name = "hknpConstraintAtom::BodySpaceIndex"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 45
+name = "hknpSetLocalRotationsConstraintAtom"
+size = 112
+format = 0x7
+parent = 21
+members = [
+  { name = "rotationA", at = 16, type = 46 },
+  { name = "rotationB", at = 64, type = 46 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 46
+name = "hkRotation"
+size = 48
+format = 0xc28
+parent = 37
+related = 27
+
+[[type]]
+id = 47
+name = "hknpLinConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "axisIndex", at = 2, type = 12 },
+  { name = "bodySpaceIndex", at = 3, type = 44 },
+  { name = "tauFactor", at = 4, type = 26 },
+  { name = "dampingFactor", at = 8, type = 26 },
+]
+ranges = [
+  { at = 12, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 48
+name = "hknpLinLimitConstraintAtom"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "axisIndex", at = 2, type = 12 },
+  { name = "bodySpaceIndex", at = 3, type = 44 },
+  { name = "min", at = 4, type = 26 },
+  { name = "max", at = 8, type = 26 },
+  { name = "stiffness", at = 12, type = 49 },
+]
+ranges = [
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 49
+name = "hknpConstraintAtomStiffness"
+size = 12
+format = 0x7
+members = [
+  { name = "strength", at = 0, type = 26 },
+  { name = "damping", at = 4, type = 26 },
+  { name = "type", at = 8, type = 51 },
+  { name = "paddings", at = 9, type = 50 },
+]
+
+[[type]]
+id = 50
+name = "T[N]"
+size = 3
+format = 0x328
+related = 12
+
+[[type]]
+id = 51
+name = "hknpConstraintAtomStiffness::Type"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 52
+name = "hknpTwistLimitConstraintAtom"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "twistAxis", at = 3, type = 12 },
+  { name = "refAxis", at = 4, type = 12 },
+  { name = "bodySpaceIndex", at = 5, type = 44 },
+  { name = "minAngle", at = 8, type = 26 },
+  { name = "maxAngle", at = 12, type = 26 },
+  { name = "stiffness", at = 16, type = 49 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+  { at = 28, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 53
+name = "hknpTransformedShape"
+size = 208
+format = 0x7
+parent = 54
+members = [
+  { name = "shapeTransform", at = 64, type = 70 },
+  { name = "transformedConvexRadius", at = 160, type = 26 },
+  { name = "userTranslation", at = 164, type = 69 },
+  { name = "userScale", at = 176, type = 69 },
+  { name = "doRefCounting", at = 188, type = 68 },
+  { name = "isMutable", at = 189, type = 68 },
+  { name = "mutationSignals", at = 192, type = 66 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 190, width = 2, kind = "padding" },
+]
+
+[[type]]
+id = 54
+name = "hknpDecoratorShape"
+size = 64
+format = 0x7
+parent = 55
+members = [
+  { name = "coreShape", at = 56, type = 65 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 55
+name = "hknpShape"
+size = 56
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 64 },
+  { name = "dispatchType", at = 25, type = 63 },
+  { name = "flags", at = 26, type = 62 },
+  { name = "numShapeKeyBits", at = 28, type = 12 },
+  { name = "properties", at = 32, type = 57 },
+  { name = "userData", at = 48, type = 56 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 56
+name = "hkUint64"
+size = 8
+format = 0x10004
+parent = 6
+
+[[type]]
+id = 57
+name = "hknpShapeProperties"
+size = 16
+format = 0x7
+members = [
+  { name = "properties", at = 0, type = 58 },
+]
+
+[[type]]
+id = 58
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 59
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 59
+name = "hknpShapeProperties::Entry"
+size = 8
+format = 0x7
+members = [
+  { name = "object", at = 0, type = 60 },
+]
+
+[[type]]
+id = 60
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 61
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 61
+name = "hknpShapePropertyBase"
+size = 32
+format = 0x7
+parent = 3
+members = [
+  { name = "propertyKey", at = 24, type = 23 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 62
+name = "hkFlags"
+size = 2
+format = 0x4004
+members = [
+  { name = "storage", at = 0, type = 23 },
+]
+
+[[type]]
+id = 63
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 64
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 65
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 55
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 66
+name = "hknpShapeSignals"
+size = 16
+format = 0x7
+members = [
+  { name = "shapeMutated", at = 0, type = 67 },
+  { name = "shapeDestroyed", at = 8, type = 67 },
+]
+
+[[type]]
+id = 67
+name = "T*"
+size = 8
+format = 0x6
+related = 295
+
+[[type]]
+id = 68
+name = "bool"
+size = 1
+format = 0x2002
+
+[[type]]
+id = 69
+name = "hkFloat3"
+size = 12
+format = 0x7
+members = [
+  { name = "x", at = 0, type = 27 },
+  { name = "y", at = 4, type = 27 },
+  { name = "z", at = 8, type = 27 },
+]
+
+[[type]]
+id = 70
+name = "hknpShapeTransform"
+size = 96
+format = 0x7
+members = [
+  { name = "transform", at = 0, type = 34 },
+  { name = "scale", at = 64, type = 69 },
+  { name = "invScale", at = 76, type = 69 },
+  { name = "flags", at = 88, type = 71 },
+]
+ranges = [
+  { at = 89, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 71
+name = "hkFlags"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 72
+name = "hknpStiffSpringConstraintData"
+size = 160
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 73 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 73
+name = "hknpStiffSpringConstraintData::Atoms"
+size = 112
+format = 0x7
+members = [
+  { name = "pivots", at = 0, type = 78 },
+  { name = "setupStabilization", at = 48, type = 77 },
+  { name = "spring", at = 64, type = 74 },
+]
+
+[[type]]
+id = 74
+name = "hknpStiffSpringConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "length", at = 16, type = 26 },
+  { name = "maxLength", at = 20, type = 26 },
+  { name = "springConstant", at = 24, type = 26 },
+  { name = "springDamping", at = 28, type = 26 },
+  { name = "tauFactor", at = 32, type = 26 },
+  { name = "dampingFactor", at = 36, type = 26 },
+  { name = "projectionAxes", at = 40, type = 76 },
+  { name = "isEnabled", at = 41, type = 12 },
+  { name = "padding", at = 42, type = 75 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+  { at = 44, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 75
+name = "T[N]"
+size = 2
+format = 0x228
+related = 12
+
+[[type]]
+id = 76
+name = "hkFlags"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 77
+name = "hknpSetupStabilizationAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "maxLinImpulse", at = 4, type = 26 },
+  { name = "maxAngImpulse", at = 8, type = 26 },
+  { name = "maxAngle", at = 12, type = 26 },
+]
+ranges = [
+  { at = 2, width = 2, kind = "padding" },
+]
+
+[[type]]
+id = 78
+name = "hknpSetLocalTranslationsConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "translationA", at = 16, type = 41 },
+  { name = "translationB", at = 32, type = 41 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 79
+name = "hknpRotationalConstraintData"
+size = 176
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 80 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 80
+name = "hknpRotationalConstraintData::Atoms"
+size = 128
+format = 0x7
+members = [
+  { name = "rotations", at = 0, type = 45 },
+  { name = "ang", at = 112, type = 81 },
+]
+
+[[type]]
+id = 81
+name = "hknpAngConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "constrainedAxes", at = 2, type = 50 },
+  { name = "numConstrainedAxes", at = 5, type = 12 },
+  { name = "tauFactor", at = 8, type = 26 },
+  { name = "dampingFactor", at = 12, type = 26 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+]
+
+[[type]]
+id = 82
+name = "hknpRagdollMotorConstraintAtom"
+size = 96
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 31 },
+  { name = "bodySpaceIndex", at = 3, type = 44 },
+  { name = "ragdollMotorMode", at = 4, type = 92 },
+  { name = "initializedOffset", at = 6, type = 10 },
+  { name = "previousTargetAnglesOffset", at = 8, type = 10 },
+  { name = "target_bRca", at = 16, type = 90 },
+  { name = "motors", at = 64, type = 83 },
+]
+ranges = [
+  { at = 5, width = 1, kind = "padding" },
+  { at = 10, width = 6, kind = "padding" },
+  { at = 88, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 83
+name = "T[N]"
+size = 24
+format = 0x328
+related = 84
+
+[[type]]
+id = 84
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 85
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 85
+name = "hknpConstraintMotor"
+size = 32
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 87 },
+  { name = "padding", at = 25, type = 86 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 86
+name = "T[N]"
+size = 7
+format = 0x728
+related = 12
+
+[[type]]
+id = 87
+name = "hkEnum"
+size = 1
+format = 0x2204
+members = [
+  { name = "storage", at = 0, type = 88 },
+]
+
+[[type]]
+id = 88
+name = "hkInt8"
+size = 1
+format = 0x2204
+parent = 89
+
+[[type]]
+id = 89
+name = "signed char"
+size = 1
+format = 0x2204
+
+[[type]]
+id = 90
+name = "hkMatrix3"
+size = 48
+format = 0xc28
+parent = 91
+related = 27
+
+[[type]]
+id = 91
+name = "hkMatrix3f"
+size = 48
+format = 0xc28
+parent = 39
+related = 27
+
+[[type]]
+id = 92
+name = "hknpRagdollMotorConstraintAtom::RagdollMotorMode"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 93
+name = "hknpRagdollConstraintData"
+size = 464
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 94 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 94
+name = "hknpRagdollConstraintData::Atoms"
+size = 416
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "setupStabilization", at = 144, type = 77 },
+  { name = "ragdollMotors", at = 160, type = 82 },
+  { name = "angFriction", at = 256, type = 98 },
+  { name = "twistLimit", at = 272, type = 52 },
+  { name = "coneLimit", at = 304, type = 97 },
+  { name = "planesLimit", at = 352, type = 97 },
+  { name = "ballSocket", at = 400, type = 95 },
+]
+
+[[type]]
+id = 95
+name = "hknpBallSocketConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "velocityStabilizationFactor", at = 2, type = 96 },
+  { name = "enableLinearImpulseLimit", at = 3, type = 31 },
+  { name = "tauFactor", at = 4, type = 26 },
+  { name = "dampingFactor", at = 8, type = 26 },
+  { name = "inertiaStabilizationFactor", at = 12, type = 26 },
+]
+
+[[type]]
+id = 96
+name = "hkUFloat8"
+size = 1
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 12 },
+]
+
+[[type]]
+id = 97
+name = "hknpConeLimitConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "twistAxisInA", at = 3, type = 12 },
+  { name = "refAxisInB", at = 4, type = 12 },
+  { name = "padding", at = 5, type = 12 },
+  { name = "stiffness", at = 8, type = 49 },
+  { name = "minAngle", at = 20, type = 26 },
+  { name = "maxAngle", at = 24, type = 26 },
+  { name = "invCosMinAngle", at = 28, type = 26 },
+  { name = "invCosMaxAngle", at = 32, type = 26 },
+  { name = "tanMinAngle", at = 36, type = 26 },
+  { name = "tanMaxAngle", at = 40, type = 26 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+  { at = 44, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 98
+name = "hknpAngFrictionConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "firstFrictionAxis", at = 3, type = 12 },
+  { name = "numFrictionAxes", at = 4, type = 12 },
+  { name = "maxFrictionTorque", at = 8, type = 26 },
+]
+ranges = [
+  { at = 5, width = 3, kind = "padding" },
+  { at = 12, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 99
+name = "hknpRackAndPinionConstraintData"
+size = 224
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 100 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 100
+name = "hknpRackAndPinionConstraintData::Atoms"
+size = 176
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "rackAndPinion", at = 144, type = 101 },
+]
+
+[[type]]
+id = 101
+name = "hknpRackAndPinionConstraintAtom"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "pinionRadiusOrScrewPitch", at = 4, type = 26 },
+  { name = "tauFactor", at = 8, type = 26 },
+  { name = "dampingFactor", at = 12, type = 26 },
+  { name = "isScrew", at = 16, type = 31 },
+  { name = "memOffsetToInitialAngleOffset", at = 17, type = 88 },
+  { name = "memOffsetToPrevAngle", at = 18, type = 88 },
+  { name = "memOffsetToRevolutionCounter", at = 19, type = 88 },
+]
+ranges = [
+  { at = 2, width = 2, kind = "padding" },
+  { at = 20, width = 12, kind = "padding" },
+]
+
+[[type]]
+id = 102
+name = "hknpPulleyConstraintData"
+size = 160
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 103 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 103
+name = "hknpPulleyConstraintData::Atoms"
+size = 112
+format = 0x7
+members = [
+  { name = "translations", at = 0, type = 78 },
+  { name = "pulley", at = 48, type = 104 },
+]
+
+[[type]]
+id = 104
+name = "hknpPulleyConstraintAtom"
+size = 64
+format = 0x7
+parent = 21
+members = [
+  { name = "fixedPivotAinWorld", at = 16, type = 41 },
+  { name = "fixedPivotBinWorld", at = 32, type = 41 },
+  { name = "ropeLength", at = 48, type = 26 },
+  { name = "leverageOnBodyB", at = 52, type = 26 },
+  { name = "tauFactor", at = 56, type = 26 },
+  { name = "dampingFactor", at = 60, type = 26 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 105
+name = "hknpPrismaticConstraintData"
+size = 336
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 106 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 106
+name = "hknpPrismaticConstraintData::Atoms"
+size = 288
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "motor", at = 144, type = 108 },
+  { name = "friction", at = 192, type = 107 },
+  { name = "ang", at = 208, type = 81 },
+  { name = "lin0", at = 224, type = 47 },
+  { name = "lin1", at = 240, type = 47 },
+  { name = "linLimit", at = 256, type = 48 },
+]
+
+[[type]]
+id = 107
+name = "hknpLinFrictionConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "frictionAxis", at = 3, type = 12 },
+  { name = "maxFrictionForce", at = 4, type = 26 },
+]
+ranges = [
+  { at = 8, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 108
+name = "hknpLinMotorConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 31 },
+  { name = "motorAxis", at = 3, type = 12 },
+  { name = "bodySpaceIndex", at = 4, type = 44 },
+  { name = "initializedOffset", at = 6, type = 10 },
+  { name = "previousTargetPositionOffset", at = 8, type = 10 },
+  { name = "motor", at = 16, type = 84 },
+  { name = "targetPosition", at = 32, type = 26 },
+]
+ranges = [
+  { at = 5, width = 1, kind = "padding" },
+  { at = 10, width = 6, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+  { at = 36, width = 12, kind = "padding" },
+]
+
+[[type]]
+id = 109
+name = "hknpPointToPlaneConstraintData"
+size = 208
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 110 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 110
+name = "hknpPointToPlaneConstraintData::Atoms"
+size = 160
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "lin", at = 144, type = 47 },
+]
+
+[[type]]
+id = 111
+name = "hknpPointToPathConstraintData"
+size = 224
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 115 },
+  { name = "path", at = 80, type = 114 },
+  { name = "maxFrictionForce", at = 88, type = 26 },
+  { name = "angularConstrainedDOF", at = 92, type = 113 },
+  { name = "transform_OS_KS", at = 96, type = 112 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+  { at = 93, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 112
+name = "T[N]"
+size = 128
+format = 0x228
+related = 34
+
+[[type]]
+id = 113
+name = "hkEnum"
+size = 1
+format = 0x2204
+members = [
+  { name = "storage", at = 0, type = 88 },
+]
+
+[[type]]
+id = 114
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 296
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 115
+name = "hknpBridgeAtoms"
+size = 32
+format = 0x7
+members = [
+  { name = "bridgeAtom", at = 0, type = 116 },
+]
+
+[[type]]
+id = 116
+name = "hknpBridgeConstraintAtomBase"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "buildJacobianFunc", at = 8, type = 67 },
+  { name = "constraintData", at = 16, type = 117 },
+]
+ranges = [
+  { at = 2, width = 6, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 117
+name = "hkViewPtr"
+size = 8
+format = 0x6
+related = 2
+members = [
+  { name = "ptr", at = 0, type = 118 },
+]
+
+[[type]]
+id = 118
+name = "T*"
+size = 8
+format = 0x6
+related = 297
+
+[[type]]
+id = 119
+name = "hknpParticlesColliderShape"
+size = 64
+format = 0x7
+parent = 55
+members = [
+  { name = "particlesCollider", at = 56, type = 67 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 120
+name = "hknpMeshShape"
+size = 160
+format = 0x7
+parent = 55
+members = [
+  { name = "shapeTagCodecInfo", at = 56, type = 7 },
+  { name = "vertexConversionUtil", at = 64, type = 145 },
+  { name = "shapeTagTable", at = 96, type = 143 },
+  { name = "topLevelTree", at = 104, type = 136 },
+  { name = "geometrySections", at = 136, type = 125 },
+  { name = "primitiveMapping", at = 144, type = 121 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 60, width = 4, kind = "padding" },
+  { at = 152, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 121
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 122
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 122
+name = "hknpMeshShapePrimitiveMapping"
+size = 64
+format = 0x7
+parent = 3
+members = [
+  { name = "sectionStart", at = 24, type = 124 },
+  { name = "bitString", at = 40, type = 123 },
+  { name = "bitsPerEntry", at = 56, type = 7 },
+  { name = "triangleIndexBitMask", at = 60, type = 7 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 123
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 8
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 124
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 7
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 125
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 126
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 126
+name = "hknpMeshShape::GeometrySection"
+size = 64
+format = 0x7
+members = [
+  { name = "sectionBvh", at = 0, type = 132 },
+  { name = "primitives", at = 8, type = 130 },
+  { name = "vertexBuffer", at = 16, type = 129 },
+  { name = "interiorPrimitiveBitField", at = 24, type = 129 },
+  { name = "sectionOffset", at = 32, type = 128 },
+  { name = "bitScale8Inv", at = 44, type = 69 },
+  { name = "bitOffset", at = 56, type = 127 },
+  { name = "shapeTagRangeStart", at = 62, type = 12 },
+  { name = "shapeTagRangeEnd", at = 63, type = 12 },
+]
+
+[[type]]
+id = 127
+name = "T[N]"
+size = 6
+format = 0x328
+related = 10
+
+[[type]]
+id = 128
+name = "T[N]"
+size = 12
+format = 0x328
+related = 7
+
+[[type]]
+id = 129
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 12
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 130
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 131
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 131
+name = "hknpMeshShape::GeometrySection::Primitive"
+size = 4
+format = 0x7
+members = [
+  { name = "aId", at = 0, type = 12 },
+  { name = "bId", at = 1, type = 12 },
+  { name = "cId", at = 2, type = 12 },
+  { name = "dId", at = 3, type = 12 },
+]
+
+[[type]]
+id = 132
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 133
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 133
+name = "hknpAabb8TreeNode"
+size = 28
+format = 0x7
+parent = 134
+members = [
+  { name = "data", at = 24, type = 135 },
+]
+
+[[type]]
+id = 134
+name = "hknpTransposedFourAabbs8"
+size = 24
+format = 0x7
+members = [
+  { name = "lx", at = 0, type = 7 },
+  { name = "hx", at = 4, type = 7 },
+  { name = "ly", at = 8, type = 7 },
+  { name = "hy", at = 12, type = 7 },
+  { name = "lz", at = 16, type = 7 },
+  { name = "hz", at = 20, type = 7 },
+]
+
+[[type]]
+id = 135
+name = "T[N]"
+size = 4
+format = 0x428
+related = 12
+
+[[type]]
+id = 136
+name = "hkcdSimdTreeNamespace::hkcdSimdTree"
+size = 32
+format = 0x7
+parent = 137
+members = [
+  { name = "root", at = 16, type = 7 },
+  { name = "firstFreeIndex", at = 20, type = 7 },
+  { name = "firstDeferredFreeIndex", at = 24, type = 7 },
+  { name = "isCompact", at = 28, type = 68 },
+  { name = "workaroundOnInvalidData", at = 29, type = 68 },
+]
+ranges = [
+  { at = 30, width = 2, kind = "padding" },
+]
+
+[[type]]
+id = 137
+name = "hkcdSimdTreeNamespace::RelArrayStorage"
+size = 16
+format = 0x7
+members = [
+  { name = "nodes", at = 0, type = 138 },
+]
+
+[[type]]
+id = 138
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 139
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 139
+name = "hkcdSimdTreeNamespace::Node"
+size = 128
+format = 0x7
+parent = 140
+members = [
+  { name = "data", at = 96, type = 142 },
+  { name = "filterMasks", at = 112, type = 135 },
+  { name = "flags", at = 116, type = 141 },
+  { name = "maxDepth", at = 117, type = 12 },
+  { name = "splittingAxisCache", at = 118, type = 12 },
+  { name = "numAddRemoveOperationsSinceLastRebalance", at = 119, type = 12 },
+  { name = "parent", at = 120, type = 7 },
+  { name = "numLeaves", at = 124, type = 7 },
+]
+
+[[type]]
+id = 140
+name = "hkcdFourAabb"
+size = 96
+format = 0x7
+members = [
+  { name = "lx", at = 0, type = 41 },
+  { name = "hx", at = 16, type = 41 },
+  { name = "ly", at = 32, type = 41 },
+  { name = "hy", at = 48, type = 41 },
+  { name = "lz", at = 64, type = 41 },
+  { name = "hz", at = 80, type = 41 },
+]
+
+[[type]]
+id = 141
+name = "hkFlags"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 13 },
+]
+
+[[type]]
+id = 142
+name = "T[N]"
+size = 16
+format = 0x428
+related = 7
+
+[[type]]
+id = 143
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 144
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 144
+name = "hknpMeshShape::ShapeTagTableEntry"
+size = 8
+format = 0x7
+members = [
+  { name = "meshPrimitiveKey", at = 0, type = 7 },
+  { name = "shapeTag", at = 4, type = 23 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+]
+
+[[type]]
+id = 145
+name = "hknpMeshShapeVertexConversionUtil"
+size = 32
+format = 0x7
+members = [
+  { name = "bitScale16", at = 0, type = 41 },
+  { name = "bitScale16Inv", at = 16, type = 41 },
+]
+
+[[type]]
+id = 146
+name = "hknpMaskedShape"
+size = 96
+format = 0x7
+parent = 54
+members = [
+  { name = "mask", at = 64, type = 147 },
+  { name = "isChangeCommitted", at = 72, type = 68 },
+  { name = "mutationSignals", at = 80, type = 66 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 73, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 147
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 148
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 148
+name = "hknpShapeKeyMask"
+size = 32
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 149 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 25, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 149
+name = "hknpShapeKeyMaskType"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 150
+name = "hknpMaskedCompoundShape"
+size = 144
+format = 0x7
+parent = 146
+members = [
+  { name = "aabb", at = 96, type = 154 },
+  { name = "enabledInstancesCache", at = 128, type = 151 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 73, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 151
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 152
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 152
+name = "hknpShapeInstanceId"
+size = 4
+format = 0x7
+parent = 153
+
+[[type]]
+id = 153
+name = "hkHandle"
+size = 4
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 7 },
+]
+
+[[type]]
+id = 154
+name = "hkAabb"
+size = 32
+format = 0x7
+members = [
+  { name = "min", at = 0, type = 41 },
+  { name = "max", at = 16, type = 41 },
+]
+
+[[type]]
+id = 155
+name = "hknpMalleableConstraintData"
+size = 112
+format = 0x7
+parent = 1
+members = [
+  { name = "atom", at = 48, type = 156 },
+  { name = "wantsRuntime", at = 96, type = 31 },
+  { name = "strength", at = 100, type = 26 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 97, width = 3, kind = "padding" },
+  { at = 104, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 156
+name = "hknpBridgeConstraintAtom"
+size = 48
+format = 0x7
+parent = 116
+members = [
+  { name = "numSolverResults", at = 32, type = 30 },
+]
+ranges = [
+  { at = 2, width = 6, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+  { at = 36, width = 12, kind = "padding" },
+]
+
+[[type]]
+id = 157
+name = "hknpLodShape"
+size = 104
+format = 0x7
+parent = 55
+members = [
+  { name = "variants", at = 56, type = 162 },
+  { name = "maxAabb", at = 64, type = 160 },
+  { name = "maxBoundingRadius", at = 88, type = 9 },
+  { name = "getAabbLevelOfDetail", at = 90, type = 159 },
+  { name = "massPropertyLevelOfDetail", at = 91, type = 159 },
+  { name = "maxEstimatedNumShapeKeys", at = 92, type = 30 },
+  { name = "mutationSignals", at = 96, type = 158 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 158
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 66
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 159
+name = "hknpLevelOfDetail"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 160
+name = "hkAabbFloat3"
+size = 24
+format = 0x7
+members = [
+  { name = "minMax", at = 0, type = 161 },
+]
+
+[[type]]
+id = 161
+name = "hkFloat3Pair"
+size = 24
+format = 0x7
+members = [
+  { name = "secX", at = 0, type = 27 },
+  { name = "secY", at = 4, type = 27 },
+  { name = "secZ", at = 8, type = 27 },
+  { name = "firstZ", at = 12, type = 27 },
+  { name = "firstX", at = 16, type = 27 },
+  { name = "firstY", at = 20, type = 27 },
+]
+
+[[type]]
+id = 162
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 65
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 163
+name = "hknpLinearClearanceConstraintData"
+size = 400
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 164 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 164
+name = "hknpLinearClearanceConstraintData::Atoms"
+size = 352
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "motor", at = 144, type = 108 },
+  { name = "friction0", at = 192, type = 107 },
+  { name = "friction1", at = 208, type = 107 },
+  { name = "friction2", at = 224, type = 107 },
+  { name = "ang", at = 240, type = 81 },
+  { name = "linLimit0", at = 256, type = 48 },
+  { name = "linLimit1", at = 288, type = 48 },
+  { name = "linLimit2", at = 320, type = 48 },
+]
+
+[[type]]
+id = 165
+name = "hknpLimitedHingeConstraintData"
+size = 336
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 166 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 166
+name = "hknpLimitedHingeConstraintData::Atoms"
+size = 288
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "setupStabilization", at = 144, type = 77 },
+  { name = "angMotor", at = 160, type = 168 },
+  { name = "angFriction", at = 208, type = 98 },
+  { name = "angLimit", at = 224, type = 167 },
+  { name = "2dAng", at = 256, type = 43 },
+  { name = "ballSocket", at = 272, type = 95 },
+]
+
+[[type]]
+id = 167
+name = "hknpAngLimitConstraintAtom"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "limitAxis", at = 3, type = 12 },
+  { name = "cosineAxis", at = 4, type = 12 },
+  { name = "bodySpaceIndex", at = 5, type = 44 },
+  { name = "minAngle", at = 8, type = 26 },
+  { name = "maxAngle", at = 12, type = 26 },
+  { name = "stiffness", at = 16, type = 49 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+  { at = 28, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 168
+name = "hknpAngMotorConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 31 },
+  { name = "motorAxis", at = 3, type = 12 },
+  { name = "bodySpaceIndex", at = 4, type = 44 },
+  { name = "initializedOffset", at = 6, type = 10 },
+  { name = "previousTargetAngleOffset", at = 8, type = 10 },
+  { name = "motor", at = 16, type = 84 },
+  { name = "targetAngle", at = 32, type = 26 },
+  { name = "correspondingAngLimitSolverResultOffset", at = 36, type = 10 },
+]
+ranges = [
+  { at = 5, width = 1, kind = "padding" },
+  { at = 10, width = 6, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+  { at = 38, width = 10, kind = "padding" },
+]
+
+[[type]]
+id = 169
+name = "hknpLegacyCompressedMeshShape"
+size = 96
+format = 0x7
+parent = 55
+members = [
+  { name = "data", at = 56, type = 174 },
+  { name = "externShapes", at = 64, type = 170 },
+  { name = "numTriangles", at = 80, type = 30 },
+  { name = "numConvexShapes", at = 84, type = 30 },
+  { name = "convexRadius", at = 88, type = 26 },
+  { name = "shapeTagCodecInfo", at = 92, type = 7 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 170
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 171
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 171
+name = "hknpShapeInstance"
+size = 64
+format = 0x7
+members = [
+  { name = "rotation", at = 0, type = 172 },
+  { name = "translation", at = 16, type = 69 },
+  { name = "leafIdAndFlags", at = 28, type = 7 },
+  { name = "scale", at = 32, type = 69 },
+  { name = "shapeTag", at = 44, type = 23 },
+  { name = "padding2", at = 46, type = 23 },
+  { name = "shape", at = 48, type = 65 },
+  { name = "userData", at = 56, type = 56 },
+]
+
+[[type]]
+id = 172
+name = "hkQuaternion"
+size = 16
+format = 0x428
+parent = 173
+related = 27
+
+[[type]]
+id = 173
+name = "hkQuaternionf"
+size = 16
+format = 0x428
+related = 27
+members = [
+  { name = "vec", at = 0, type = 36 },
+]
+
+[[type]]
+id = 174
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 175
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 175
+name = "hknpLegacyCompressedMeshShape::MeshData"
+size = 192
+format = 0x7
+parent = 3
+members = [
+  { name = "meshTree", at = 32, type = 176 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 176
+name = "hknpLegacyCompressedMeshShape::Tree"
+size = 160
+format = 0x7
+parent = 177
+ranges = [
+  { at = 61, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 177
+name = "hkcdDefaultStaticMeshTree"
+size = 160
+format = 0x7
+parent = 178
+members = [
+  { name = "packedVertices", at = 112, type = 123 },
+  { name = "sharedVertices", at = 128, type = 198 },
+  { name = "primitiveDataRuns", at = 144, type = 196 },
+]
+ranges = [
+  { at = 61, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 178
+name = "hkcdStaticMeshTree::Base"
+size = 112
+format = 0x7
+parent = 179
+members = [
+  { name = "numPrimitiveKeys", at = 48, type = 30 },
+  { name = "bitsPerKey", at = 52, type = 30 },
+  { name = "maxKeyValue", at = 56, type = 7 },
+  { name = "primitiveStoresIsFlatConvex", at = 60, type = 12 },
+  { name = "sections", at = 64, type = 189 },
+  { name = "primitives", at = 80, type = 187 },
+  { name = "sharedVerticesIndex", at = 96, type = 186 },
+]
+ranges = [
+  { at = 61, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 179
+name = "hkcdStaticTree::Aabb5BytesTree"
+size = 48
+format = 0x7
+parent = 180
+
+[[type]]
+id = 180
+name = "hkcdStaticTree::AabbTree"
+size = 48
+format = 0x7
+parent = 181
+members = [
+  { name = "nodes", at = 0, type = 182 },
+  { name = "domain", at = 16, type = 154 },
+]
+
+[[type]]
+id = 181
+name = "hkcdStaticTree::AabbTreeBase"
+size = 1
+format = 0x7
+ranges = [
+  { at = 0, width = 1, kind = "empty_storage" },
+]
+
+[[type]]
+id = 182
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 183
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 183
+name = "hkcdCompressedAabbCodecs::Aabb5BytesCodec"
+size = 5
+format = 0x7
+parent = 184
+members = [
+  { name = "hiData", at = 3, type = 12 },
+  { name = "loData", at = 4, type = 12 },
+]
+
+[[type]]
+id = 184
+name = "hkcdCompressedAabbCodecs::CompressedAabbCodec"
+size = 3
+format = 0x7
+parent = 185
+members = [
+  { name = "xyz", at = 0, type = 50 },
+]
+
+[[type]]
+id = 185
+name = "hkcdCompressedAabbCodecs::AabbCodecBase"
+size = 1
+format = 0x7
+ranges = [
+  { at = 0, width = 1, kind = "empty_storage" },
+]
+
+[[type]]
+id = 186
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 23
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 187
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 188
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 188
+name = "hkcdStaticMeshTree::Primitive"
+size = 4
+format = 0x7
+members = [
+  { name = "indices", at = 0, type = 135 },
+]
+
+[[type]]
+id = 189
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 190
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 190
+name = "hkcdStaticMeshTree::Section"
+size = 96
+format = 0x7
+parent = 191
+members = [
+  { name = "codecParms", at = 48, type = 195 },
+  { name = "firstPackedVertexIndex", at = 72, type = 7 },
+  { name = "firstSharedVertexIndex", at = 76, type = 7 },
+  { name = "firstPrimitiveIndex", at = 80, type = 7 },
+  { name = "firstDataRunIndex", at = 84, type = 7 },
+  { name = "numPackedVertices", at = 88, type = 12 },
+  { name = "numPrimitives", at = 89, type = 12 },
+  { name = "numDataRuns", at = 90, type = 12 },
+  { name = "page", at = 91, type = 12 },
+  { name = "leafIndex", at = 92, type = 23 },
+  { name = "layerData", at = 94, type = 12 },
+  { name = "flags", at = 95, type = 12 },
+]
+
+[[type]]
+id = 191
+name = "hkcdStaticTree::Aabb4BytesTree"
+size = 48
+format = 0x7
+parent = 192
+
+[[type]]
+id = 192
+name = "hkcdStaticTree::AabbTree"
+size = 48
+format = 0x7
+parent = 181
+members = [
+  { name = "nodes", at = 0, type = 193 },
+  { name = "domain", at = 16, type = 154 },
+]
+
+[[type]]
+id = 193
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 194
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 194
+name = "hkcdCompressedAabbCodecs::Aabb4BytesCodec"
+size = 4
+format = 0x7
+parent = 184
+members = [
+  { name = "data", at = 3, type = 12 },
+]
+
+[[type]]
+id = 195
+name = "T[N]"
+size = 24
+format = 0x628
+related = 26
+
+[[type]]
+id = 196
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 197
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 197
+name = "hkcdDefaultStaticMeshTree::PrimitiveDataRun"
+size = 4
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 23 },
+  { name = "index", at = 2, type = 12 },
+  { name = "count", at = 3, type = 12 },
+]
+
+[[type]]
+id = 198
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 6
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 199
+name = "hknpHingeConstraintData"
+size = 240
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 200 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 200
+name = "hknpHingeConstraintData::Atoms"
+size = 192
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "setupStabilization", at = 144, type = 77 },
+  { name = "2dAng", at = 160, type = 43 },
+  { name = "ballSocket", at = 176, type = 95 },
+]
+
+[[type]]
+id = 201
+name = "hknpHeightFieldShape"
+size = 208
+format = 0x7
+parent = 55
+members = [
+  { name = "geometry", at = 56, type = 208 },
+  { name = "boundingVolumeData", at = 64, type = 202 },
+  { name = "convexRadius", at = 72, type = 26 },
+  { name = "intSizeX", at = 76, type = 30 },
+  { name = "intSizeZ", at = 80, type = 30 },
+  { name = "numBitsX", at = 84, type = 30 },
+  { name = "numBitsZ", at = 88, type = 30 },
+  { name = "shapeTagCodecInfo", at = 92, type = 7 },
+  { name = "includeShapeKeyInSdfContacts", at = 96, type = 68 },
+  { name = "closedVolumeFloor", at = 100, type = 27 },
+  { name = "floatToIntScale", at = 112, type = 41 },
+  { name = "intToFloatScale", at = 128, type = 41 },
+  { name = "aabb", at = 144, type = 154 },
+  { name = "mutationSignals", at = 176, type = 66 },
+  { name = "shouldBuildAllSurfaceGeo", at = 192, type = 68 },
+  { name = "triangleEval", at = 200, type = 67 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 97, width = 3, kind = "padding" },
+  { at = 104, width = 8, kind = "padding" },
+  { at = 193, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 202
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 203
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 203
+name = "hknpHeightFieldBoundingVolume"
+size = 96
+format = 0x7
+parent = 3
+members = [
+  { name = "minMaxTree", at = 32, type = 205 },
+  { name = "minLevel", at = 80, type = 204 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 24, width = 8, kind = "padding" },
+  { at = 84, width = 12, kind = "padding" },
+]
+
+[[type]]
+id = 204
+name = "hkInt32"
+size = 4
+format = 0x8204
+parent = 30
+
+[[type]]
+id = 205
+name = "hknpMinMaxQuadTree"
+size = 48
+format = 0x7
+members = [
+  { name = "coarseTreeData", at = 0, type = 206 },
+  { name = "offset", at = 16, type = 41 },
+  { name = "multiplier", at = 32, type = 26 },
+  { name = "invMultiplier", at = 36, type = 26 },
+]
+ranges = [
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 206
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 207
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 207
+name = "hknpMinMaxQuadTree::MinMaxLevel"
+size = 24
+format = 0x7
+members = [
+  { name = "minMaxData", at = 0, type = 124 },
+  { name = "xRes", at = 16, type = 23 },
+  { name = "zRes", at = 18, type = 23 },
+]
+ranges = [
+  { at = 20, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 208
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 209
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 209
+name = "hknpHeightFieldGeometry"
+size = 32
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 210 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 25, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 210
+name = "hknpHeightFieldGeometryType"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 211
+name = "hknpFixedConstraintData"
+size = 240
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 212 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 212
+name = "hknpFixedConstraintData::Atoms"
+size = 192
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "setupStabilization", at = 144, type = 77 },
+  { name = "ballSocket", at = 160, type = 95 },
+  { name = "ang", at = 176, type = 213 },
+]
+
+[[type]]
+id = 213
+name = "hknp3dAngConstraintAtom"
+size = 16
+format = 0x7
+parent = 21
+members = [
+  { name = "tauFactor", at = 4, type = 26 },
+  { name = "dampingFactor", at = 8, type = 26 },
+]
+ranges = [
+  { at = 2, width = 2, kind = "padding" },
+  { at = 12, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 214
+name = "hknpExternMeshShape"
+size = 80
+format = 0x7
+parent = 55
+members = [
+  { name = "geometry", at = 56, type = 220 },
+  { name = "boundingVolumeData", at = 64, type = 215 },
+  { name = "shapeTagCodecInfo", at = 72, type = 7 },
+  { name = "isMutable", at = 76, type = 68 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 77, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 215
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 216
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 216
+name = "hknpExternMeshShapeData"
+size = 128
+format = 0x7
+parent = 3
+members = [
+  { name = "aabbTree", at = 32, type = 217 },
+  { name = "simdTree", at = 80, type = 136 },
+  { name = "buildContext", at = 112, type = 67 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 24, width = 8, kind = "padding" },
+  { at = 120, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 217
+name = "hkcdStaticTree::AabbTree"
+size = 48
+format = 0x7
+parent = 181
+members = [
+  { name = "nodes", at = 0, type = 218 },
+  { name = "domain", at = 16, type = 154 },
+]
+
+[[type]]
+id = 218
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 219
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 219
+name = "hkcdCompressedAabbCodecs::Aabb6BytesCodec"
+size = 6
+format = 0x7
+parent = 184
+members = [
+  { name = "hiData", at = 3, type = 12 },
+  { name = "loData", at = 4, type = 23 },
+]
+
+[[type]]
+id = 220
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 221
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 221
+name = "hknpExternMeshGeometry"
+size = 32
+format = 0x7
+parent = 3
+members = [
+  { name = "type", at = 24, type = 222 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 25, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 222
+name = "hknpExternMeshGeometryType"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 223
+name = "hknpDummyShape"
+size = 128
+format = 0x7
+parent = 55
+members = [
+  { name = "aabb", at = 64, type = 154 },
+  { name = "convexRadius", at = 96, type = 26 },
+  { name = "isMutable", at = 100, type = 68 },
+  { name = "signals", at = 104, type = 66 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 56, width = 8, kind = "padding" },
+  { at = 101, width = 3, kind = "padding" },
+  { at = 120, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 224
+name = "hknpDeformableLinConstraintAtom"
+size = 96
+format = 0x7
+parent = 21
+members = [
+  { name = "offset", at = 16, type = 41 },
+  { name = "yieldStrengthDiag", at = 32, type = 41 },
+  { name = "yieldStrengthOffDiag", at = 48, type = 41 },
+  { name = "ultimateStrengthDiag", at = 64, type = 41 },
+  { name = "ultimateStrengthOffDiag", at = 80, type = 41 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 225
+name = "hknpDeformableFixedConstraintData"
+size = 384
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 226 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 226
+name = "hknpDeformableFixedConstraintData::Atoms"
+size = 336
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "lin", at = 144, type = 224 },
+  { name = "ang", at = 240, type = 227 },
+]
+
+[[type]]
+id = 227
+name = "hknpDeformableAngConstraintAtom"
+size = 96
+format = 0x7
+parent = 21
+members = [
+  { name = "offset", at = 16, type = 172 },
+  { name = "yieldStrengthDiag", at = 32, type = 41 },
+  { name = "yieldStrengthOffDiag", at = 48, type = 41 },
+  { name = "ultimateStrengthDiag", at = 64, type = 41 },
+  { name = "ultimateStrengthOffDiag", at = 80, type = 41 },
+]
+ranges = [
+  { at = 2, width = 14, kind = "padding" },
+]
+
+[[type]]
+id = 228
+name = "hknpCylinderShape"
+size = 160
+format = 0x7
+parent = 229
+members = [
+  { name = "a", at = 128, type = 41 },
+  { name = "b", at = 144, type = 41 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 120, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 229
+name = "hknpConvexShape"
+size = 120
+format = 0x7
+parent = 55
+members = [
+  { name = "hull", at = 56, type = 230 },
+  { name = "convexRadius", at = 104, type = 26 },
+  { name = "convexRadiusFactorForAabb", at = 108, type = 9 },
+  { name = "maxAllowedPenetration", at = 110, type = 9 },
+  { name = "mutationSignals", at = 112, type = 158 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 230
+name = "hknpConvexHull"
+size = 48
+format = 0x7
+members = [
+  { name = "vertices", at = 0, type = 237 },
+  { name = "planes", at = 8, type = 236 },
+  { name = "faces", at = 16, type = 234 },
+  { name = "indices", at = 24, type = 129 },
+  { name = "faceLinks", at = 32, type = 231 },
+  { name = "vertexEdges", at = 40, type = 231 },
+]
+
+[[type]]
+id = 231
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 232
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 232
+name = "hknpConvexHull::Edge"
+size = 4
+format = 0x7
+members = [
+  { name = "faceIndex", at = 0, type = 23 },
+  { name = "edgeIndex", at = 2, type = 12 },
+  { name = "padding", at = 3, type = 233 },
+]
+
+[[type]]
+id = 233
+name = "T[N]"
+size = 1
+format = 0x128
+related = 12
+
+[[type]]
+id = 234
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 235
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 235
+name = "hknpConvexHull::Face"
+size = 4
+format = 0x7
+members = [
+  { name = "firstIndex", at = 0, type = 23 },
+  { name = "numIndices", at = 2, type = 12 },
+  { name = "minHalfAngle", at = 3, type = 12 },
+]
+
+[[type]]
+id = 236
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 41
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 237
+name = "hkRelArrayView"
+size = 8
+format = 0x8
+related = 69
+members = [
+  { name = "offset", at = 0, type = 30 },
+  { name = "size", at = 4, type = 30 },
+]
+
+[[type]]
+id = 238
+name = "hknpCompoundShape"
+size = 184
+format = 0x7
+parent = 55
+members = [
+  { name = "instances", at = 56, type = 241 },
+  { name = "simdTree", at = 80, type = 136 },
+  { name = "estimatedNumShapeKeys", at = 112, type = 30 },
+  { name = "isMutable", at = 116, type = 68 },
+  { name = "enableSAH3", at = 117, type = 68 },
+  { name = "boundingRadius", at = 118, type = 9 },
+  { name = "aabb", at = 120, type = 160 },
+  { name = "instanceVelocities", at = 144, type = 239 },
+  { name = "mutationSignals", at = 160, type = 66 },
+  { name = "shapeTagCodecInfo", at = 176, type = 7 },
+  { name = "padding", at = 180, type = 7 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 239
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 240
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 240
+name = "hknpCompoundShape::VelocityInfo"
+size = 32
+format = 0x7
+members = [
+  { name = "linearVelocity", at = 0, type = 41 },
+  { name = "angularVelocity", at = 16, type = 41 },
+]
+
+[[type]]
+id = 241
+name = "hkFreeListRelArray"
+size = 24
+format = 0x7
+parent = 242
+
+[[type]]
+id = 242
+name = "hkFreeListArray"
+size = 24
+format = 0x7
+members = [
+  { name = "elements", at = 0, type = 243 },
+  { name = "firstFree", at = 16, type = 204 },
+  { name = "numAllocated", at = 20, type = 7 },
+]
+
+[[type]]
+id = 243
+name = "hkFreeListRelArrayStorage"
+size = 16
+format = 0x8
+parent = 245
+related = 244
+
+[[type]]
+id = 244
+name = "hkFreeListArrayElement"
+size = 64
+format = 0x7
+parent = 171
+
+[[type]]
+id = 245
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 244
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 246
+name = "hknpCogWheelConstraintData"
+size = 224
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 247 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 247
+name = "hknpCogWheelConstraintData::Atoms"
+size = 176
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "cogWheels", at = 144, type = 248 },
+]
+
+[[type]]
+id = 248
+name = "hknpCogWheelConstraintAtom"
+size = 32
+format = 0x7
+parent = 21
+members = [
+  { name = "cogWheelRadiusA", at = 4, type = 26 },
+  { name = "cogWheelRadiusB", at = 8, type = 26 },
+  { name = "tauFactor", at = 12, type = 26 },
+  { name = "dampingFactor", at = 16, type = 26 },
+  { name = "isScrew", at = 20, type = 31 },
+  { name = "memOffsetToInitialAngleOffset", at = 21, type = 88 },
+  { name = "memOffsetToPrevAngle", at = 22, type = 88 },
+  { name = "memOffsetToRevolutionCounter", at = 23, type = 88 },
+]
+ranges = [
+  { at = 2, width = 2, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 249
+name = "hknpBreakableConstraintData"
+size = 56
+format = 0x7
+parent = 1
+members = [
+  { name = "threshold", at = 48, type = 26 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 52, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 250
+name = "hknpBreakableCompoundShape"
+size = 152
+format = 0x7
+parent = 146
+members = [
+  { name = "connectivity", at = 96, type = 252 },
+  { name = "fracturedEdges", at = 104, type = 251 },
+  { name = "aabb", at = 128, type = 160 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 73, width = 7, kind = "padding" },
+]
+
+[[type]]
+id = 251
+name = "hkRelOffsetBitField"
+size = 24
+format = 0x7
+members = [
+  { name = "words", at = 0, type = 124 },
+  { name = "offset", at = 16, type = 30 },
+]
+ranges = [
+  { at = 20, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 252
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 253
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 253
+name = "hknpConnectivityGraph"
+size = 104
+format = 0x7
+parent = 3
+members = [
+  { name = "edgesA", at = 24, type = 263 },
+  { name = "edgeIdsB", at = 40, type = 261 },
+  { name = "nodeToEdgeIndexes", at = 64, type = 261 },
+  { name = "manifolds", at = 88, type = 254 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 254
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 255
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 255
+name = "hknpConnectivityGraph::PackedManifold"
+size = 32
+format = 0x7
+members = [
+  { name = "center", at = 0, type = 259 },
+  { name = "normalAndNumVertices", at = 8, type = 258 },
+  { name = "padding", at = 12, type = 7 },
+  { name = "vertices", at = 16, type = 256 },
+  { name = "vertexScale", at = 28, type = 9 },
+  { name = "surfaceArea", at = 30, type = 9 },
+]
+
+[[type]]
+id = 256
+name = "T[N]"
+size = 12
+format = 0x628
+related = 257
+
+[[type]]
+id = 257
+name = "hknpConnectivityGraph::PackedManifold::Vertex"
+size = 2
+format = 0x7
+members = [
+  { name = "x", at = 0, type = 88 },
+  { name = "y", at = 1, type = 88 },
+]
+
+[[type]]
+id = 258
+name = "hkPackedUnitVector8_4"
+size = 4
+format = 0x7
+members = [
+  { name = "packed", at = 0, type = 7 },
+]
+
+[[type]]
+id = 259
+name = "hkPackedVector3"
+size = 8
+format = 0x7
+members = [
+  { name = "values", at = 0, type = 260 },
+]
+
+[[type]]
+id = 260
+name = "T[N]"
+size = 8
+format = 0x428
+related = 10
+
+[[type]]
+id = 261
+name = "hknpConnectivityGraph::CompressedIntArray"
+size = 24
+format = 0x7
+members = [
+  { name = "storage", at = 0, type = 124 },
+  { name = "intSize", at = 16, type = 262 },
+  { name = "size", at = 20, type = 30 },
+]
+ranges = [
+  { at = 17, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 262
+name = "hknpConnectivityGraph::CompressedIntArray::IntSize"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 263
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 264
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 264
+name = "hknpConnectivityGraph::Edge"
+size = 4
+format = 0x7
+members = [
+  { name = "nodeB", at = 0, type = 265 },
+  { name = "nodeA", at = 2, type = 265 },
+]
+
+[[type]]
+id = 265
+name = "hkHandle"
+size = 2
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 23 },
+]
+
+[[type]]
+id = 266
+name = "hknpBoxShape"
+size = 192
+format = 0x7
+parent = 229
+members = [
+  { name = "obb", at = 128, type = 35 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+  { at = 120, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 267
+name = "hknpBallAndSocketConstraintData"
+size = 128
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 268 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 268
+name = "hknpBallAndSocketConstraintData::Atoms"
+size = 80
+format = 0x7
+members = [
+  { name = "pivots", at = 0, type = 78 },
+  { name = "setupStabilization", at = 48, type = 77 },
+  { name = "ballSocket", at = 64, type = 95 },
+]
+
+[[type]]
+id = 269
+name = "hknpAngularFrictionConstraintData"
+size = 208
+format = 0x7
+parent = 2
+members = [
+  { name = "atoms", at = 48, type = 270 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 270
+name = "hknpAngularFrictionConstraintData::Atoms"
+size = 160
+format = 0x7
+members = [
+  { name = "transforms", at = 0, type = 33 },
+  { name = "angFriction", at = 144, type = 98 },
+]
+
+[[type]]
+id = 271
+name = "hknp6DofConstraintData"
+size = 1136
+format = 0x7
+parent = 2
+members = [
+  { name = "blueprints", at = 48, type = 275 },
+  { name = "isDirty", at = 816, type = 31 },
+  { name = "useConesForSwingLimits", at = 817, type = 68 },
+  { name = "numRuntimeElements", at = 820, type = 30 },
+  { name = "atomToCompiledAtomOffset", at = 824, type = 274 },
+  { name = "resultIndexToAtomOffset", at = 904, type = 273 },
+  { name = "resultToRuntime", at = 1004, type = 273 },
+  { name = "lastOffset", at = 1104, type = 30 },
+  { name = "compiledAtoms", at = 1112, type = 272 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 40, width = 8, kind = "padding" },
+  { at = 818, width = 2, kind = "padding" },
+  { at = 1108, width = 4, kind = "padding" },
+  { at = 1128, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 272
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 13
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 273
+name = "T[N]"
+size = 100
+format = 0x1928
+related = 30
+
+[[type]]
+id = 274
+name = "T[N]"
+size = 80
+format = 0x1428
+related = 30
+
+[[type]]
+id = 275
+name = "hknp6DofConstraintData::Blueprints"
+size = 768
+format = 0x7
+members = [
+  { name = "axisMode", at = 0, type = 281 },
+  { name = "ellipticalMinMax", at = 8, type = 280 },
+  { name = "transforms", at = 32, type = 33 },
+  { name = "setupStabilization", at = 176, type = 77 },
+  { name = "ragdollMotors", at = 192, type = 82 },
+  { name = "angFrictions", at = 288, type = 279 },
+  { name = "twistLimit", at = 336, type = 52 },
+  { name = "ellipticalLimit", at = 368, type = 278 },
+  { name = "stiffSpring", at = 416, type = 74 },
+  { name = "linearLimits", at = 464, type = 277 },
+  { name = "linearFriction", at = 560, type = 276 },
+  { name = "linearMotor0", at = 608, type = 108 },
+  { name = "linearMotor1", at = 656, type = 108 },
+  { name = "linearMotor2", at = 704, type = 108 },
+  { name = "ballSocket", at = 752, type = 95 },
+]
+ranges = [
+  { at = 6, width = 2, kind = "padding" },
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 276
+name = "T[N]"
+size = 48
+format = 0x328
+related = 107
+
+[[type]]
+id = 277
+name = "T[N]"
+size = 96
+format = 0x328
+related = 48
+
+[[type]]
+id = 278
+name = "hknpEllipticalLimitConstraintAtom"
+size = 48
+format = 0x7
+parent = 21
+members = [
+  { name = "isEnabled", at = 2, type = 12 },
+  { name = "elipticalLimitEnabled", at = 3, type = 31 },
+  { name = "coneLimitEnabled", at = 4, type = 31 },
+  { name = "angle0", at = 8, type = 26 },
+  { name = "angle1", at = 12, type = 26 },
+  { name = "coneAngle", at = 16, type = 26 },
+  { name = "angleCorrected0", at = 20, type = 26 },
+  { name = "angleCorrected1", at = 24, type = 26 },
+  { name = "coneAngleCorrected", at = 28, type = 26 },
+  { name = "angleCorrected0Inv", at = 32, type = 26 },
+  { name = "angleCorrected1Inv", at = 36, type = 26 },
+  { name = "angularLimitsTauFactor", at = 40, type = 27 },
+  { name = "angularLimitsDampFactor", at = 44, type = 27 },
+]
+ranges = [
+  { at = 5, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 279
+name = "T[N]"
+size = 48
+format = 0x328
+related = 98
+
+[[type]]
+id = 280
+name = "T[N]"
+size = 16
+format = 0x428
+related = 26
+
+[[type]]
+id = 281
+name = "T[N]"
+size = 6
+format = 0x628
+related = 282
+
+[[type]]
+id = 282
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 283
+name = "hknpRelPhysicsSystemData"
+size = 56
+format = 0x7
+parent = 3
+members = [
+  { name = "bodyCinfos", at = 24, type = 298 },
+  { name = "constraintCinfos", at = 40, type = 299 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 284
+name = "hknpRelBodyCinfo"
+size = 112
+format = 0x7
+members = [
+  { name = "shape", at = 0, type = 65 },
+  { name = "motionType", at = 8, type = 300 },
+  { name = "qualityId", at = 9, type = 301 },
+  { name = "materialId", at = 10, type = 302 },
+  { name = "collisionFilterInfo", at = 12, type = 7 },
+  { name = "position", at = 16, type = 41 },
+  { name = "orientation", at = 32, type = 172 },
+  { name = "flags", at = 48, type = 303 },
+  { name = "mass", at = 52, type = 26 },
+  { name = "userData", at = 56, type = 56 },
+  { name = "name", at = 64, type = 304 },
+  { name = "motionProperties", at = 80, type = 305 },
+  { name = "massDistribution", at = 96, type = 306 },
+]
+ranges = [
+  { at = 104, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 285
+name = "HavokPhysicsAsset"
+size = 536
+format = 0x7
+members = [
+  { name = "useCategory", at = 0, type = 30 },
+  { name = "flags", at = 4, type = 30 },
+  { name = "physicsSystemData", at = 8, type = 307 },
+  { name = "constraintGroupCinfo", at = 16, type = 308 },
+  { name = "bodyQualityNameCRCLookup", at = 24, type = 309 },
+  { name = "materialNameCRCLookup", at = 40, type = 309 },
+  { name = "motionPropertiesNameCRCLookup", at = 56, type = 309 },
+  { name = "shapeTagData", at = 72, type = 310 },
+  { name = "bodySFXAssetNames", at = 88, type = 311 },
+  { name = "bodyVFXAssetNames", at = 104, type = 311 },
+  { name = "bodyServerUsage", at = 120, type = 309 },
+  { name = "constraintSFXAssetNames", at = 136, type = 311 },
+  { name = "constraintVFXAssetNames", at = 152, type = 311 },
+  { name = "constraintServerUsage", at = 168, type = 309 },
+  { name = "hasCustomBuoyancySettings", at = 184, type = 312 },
+  { name = "customBuoyancyDensities", at = 200, type = 313 },
+  { name = "customBuoyancyWaterloggedDensities", at = 216, type = 313 },
+  { name = "customBuoyancyTimesToStartWaterlog", at = 232, type = 313 },
+  { name = "customBuoyancyTimesToWaterlog", at = 248, type = 313 },
+  { name = "customBuoyancyDragScalars", at = 264, type = 313 },
+  { name = "hasCustomSFXSettings", at = 280, type = 312 },
+  { name = "numEntrySFX", at = 296, type = 309 },
+  { name = "customEntrySFX", at = 312, type = 314 },
+  { name = "customSubmergedSFXAssetName", at = 328, type = 311 },
+  { name = "customExitSFXAssetName", at = 344, type = 311 },
+  { name = "hasCustomVFXSettings", at = 360, type = 312 },
+  { name = "numEntryVFX", at = 376, type = 309 },
+  { name = "customEntryVFX", at = 392, type = 315 },
+  { name = "customSubmergedVFXAssetName", at = 408, type = 311 },
+  { name = "customExitVFXAssetName", at = 424, type = 311 },
+  { name = "bodyDrivers", at = 440, type = 309 },
+  { name = "simulationCategories", at = 456, type = 309 },
+  { name = "mutable", at = 472, type = 312 },
+  { name = "mutableShapeLookup", at = 488, type = 316 },
+]
+
+[[type]]
+id = 286
+name = "hknpShapeMassProperties"
+size = 64
+format = 0x7
+parent = 317
+members = [
+  { name = "compressedMassProperties", at = 32, type = 318 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 287
+name = "hknpMaterialPalette"
+size = 48
+format = 0x7
+parent = 319
+members = [
+  { name = "entries", at = 32, type = 320 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 288
+name = "hknpShapeMassConfigProperty"
+size = 72
+format = 0x7
+parent = 321
+members = [
+  { name = "massConfig", at = 32, type = 322 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 289
+name = "hknpRefDragProperties"
+size = 224
+format = 0x7
+parent = 323
+members = [
+  { name = "dragProperties", at = 32, type = 324 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 290
+name = "hknpShapeConnectivityGraph"
+size = 40
+format = 0x7
+parent = 325
+members = [
+  { name = "connectivityGraph", at = 32, type = 326 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 291
+name = "hknpShapeMassPropertiesTree"
+size = 128
+format = 0x7
+parent = 327
+members = [
+  { name = "massPropertiesTree", at = 32, type = 328 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 292
+name = "hknpSphereShape"
+size = 120
+format = 0x7
+parent = 229
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 293
+name = "hknpCapsuleShape"
+size = 120
+format = 0x7
+parent = 229
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 294
+name = "hknpTriangleShape"
+size = 120
+format = 0x7
+parent = 229
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 29, width = 3, kind = "padding" },
+]
+
+[[type]]
+id = 295
+name = "hkReflect::Detail::Opaque"
+size = 0
+format = 0x1
+
+[[type]]
+id = 296
+name = "hknpParametricCurve"
+size = 24
+format = 0x7
+parent = 3
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 297
+name = "void"
+size = 0
+format = 0x0
+
+[[type]]
+id = 298
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 284
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 299
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 329
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 300
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 301
+name = "hknpBodyQualityId"
+size = 1
+format = 0x7
+parent = 330
+
+[[type]]
+id = 302
+name = "hknpMaterialId"
+size = 2
+format = 0x7
+parent = 331
+
+[[type]]
+id = 303
+name = "hknpCollisionFlags"
+size = 4
+format = 0x8204
+parent = 332
+
+[[type]]
+id = 304
+name = "hkRelString"
+size = 16
+format = 0x7
+members = [
+  { name = "data", at = 0, type = 333 },
+]
+
+[[type]]
+id = 305
+name = "hknpMotionProperties"
+size = 16
+format = 0x7
+members = [
+  { name = "maxLinearSpeed", at = 0, type = 9 },
+  { name = "maxAngularSpeed", at = 2, type = 9 },
+  { name = "linearDamping", at = 4, type = 9 },
+  { name = "angularDamping", at = 6, type = 9 },
+  { name = "gravityFactor", at = 8, type = 9 },
+  { name = "sharedMotionPropertiesId", at = 10, type = 24 },
+  { name = "motionFlags", at = 12, type = 303 },
+]
+
+[[type]]
+id = 306
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 334
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 307
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 283
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 308
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 335
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 309
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 30
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 310
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 336
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 311
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 304
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 312
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 68
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 313
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 27
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 314
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 337
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 315
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 338
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 316
+name = "HavokPhysicsAsset::MutableShapeTable"
+size = 48
+format = 0x7
+members = [
+  { name = "names", at = 0, type = 311 },
+  { name = "keys", at = 16, type = 339 },
+  { name = "values", at = 32, type = 309 },
+]
+
+[[type]]
+id = 317
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 318
+name = "hkCompressedMassProperties"
+size = 32
+format = 0x7
+members = [
+  { name = "centerOfMass", at = 0, type = 259 },
+  { name = "inertia", at = 8, type = 259 },
+  { name = "majorAxisSpace", at = 16, type = 340 },
+  { name = "mass", at = 24, type = 27 },
+  { name = "volume", at = 28, type = 27 },
+]
+
+[[type]]
+id = 319
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 320
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 341
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 321
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 322
+name = "hknpShape::MassConfig"
+size = 40
+format = 0x7
+parent = 3
+members = [
+  { name = "quality", at = 24, type = 342 },
+  { name = "inertiaFactor", at = 28, type = 26 },
+  { name = "massOrNegativeDensity", at = 32, type = 26 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 36, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 323
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 324
+name = "hknpDragProperties"
+size = 192
+format = 0x7
+members = [
+  { name = "centerAndOffset", at = 0, type = 343 },
+  { name = "angularEffectsAndArea", at = 48, type = 344 },
+  { name = "armUVs", at = 144, type = 345 },
+]
+
+[[type]]
+id = 325
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 326
+name = "hkRelPtr"
+size = 8
+format = 0x6
+related = 253
+members = [
+  { name = "offset", at = 0, type = 16 },
+]
+
+[[type]]
+id = 327
+name = "hknpShapeProperty"
+size = 32
+format = 0x7
+parent = 61
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 26, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 328
+name = "hknpMassPropertiesTree"
+size = 96
+format = 0x7
+parent = 3
+members = [
+  { name = "wordCompressedMasses", at = 24, type = 346 },
+  { name = "groupCompressedMasses", at = 40, type = 346 },
+  { name = "defaultMassConfig", at = 56, type = 322 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]
+
+[[type]]
+id = 329
+name = "hknpRelConstraintCinfo"
+size = 40
+format = 0x7
+members = [
+  { name = "bodyA", at = 0, type = 347 },
+  { name = "bodyB", at = 8, type = 347 },
+  { name = "constraintData", at = 16, type = 15 },
+  { name = "name", at = 24, type = 304 },
+]
+
+[[type]]
+id = 330
+name = "hkHandle"
+size = 1
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 12 },
+]
+
+[[type]]
+id = 331
+name = "hknpMaterialIdBase"
+size = 2
+format = 0x7
+parent = 348
+
+[[type]]
+id = 332
+name = "hkFlags"
+size = 4
+format = 0x8204
+members = [
+  { name = "storage", at = 0, type = 30 },
+]
+
+[[type]]
+id = 333
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 32
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 334
+name = "hknpMassDistribution"
+size = 48
+format = 0x7
+members = [
+  { name = "centerOfMassAndVolume", at = 0, type = 41 },
+  { name = "majorAxisSpace", at = 16, type = 172 },
+  { name = "inertiaTensor", at = 32, type = 41 },
+]
+
+[[type]]
+id = 335
+name = "hknpConstraintGroupCinfo"
+size = 40
+format = 0x7
+members = [
+  { name = "microStepMultiplier", at = 0, type = 30 },
+  { name = "enableDirectSolver", at = 4, type = 68 },
+  { name = "directSolverSettings", at = 8, type = 349 },
+  { name = "desiredGroupId", at = 24, type = 350 },
+  { name = "userData", at = 32, type = 56 },
+]
+ranges = [
+  { at = 5, width = 3, kind = "padding" },
+  { at = 28, width = 4, kind = "padding" },
+]
+
+[[type]]
+id = 336
+name = "HavokPhysicsShapeList::ShapeTagData"
+size = 24
+format = 0x7
+members = [
+  { name = "collisionFilterInfo", at = 0, type = 8 },
+  { name = "materialCRC", at = 4, type = 30 },
+  { name = "materialId", at = 8, type = 24 },
+  { name = "_m_padding", at = 10, type = 351 },
+  { name = "userData", at = 16, type = 56 },
+]
+
+[[type]]
+id = 337
+name = "HavokPhysicsAsset::CustomEntrySFX"
+size = 48
+format = 0x7
+members = [
+  { name = "velocityLimit", at = 0, type = 313 },
+  { name = "dampeningLimit", at = 16, type = 313 },
+  { name = "assetName", at = 32, type = 311 },
+]
+
+[[type]]
+id = 338
+name = "HavokPhysicsAsset::CustomEntryVFX"
+size = 32
+format = 0x7
+members = [
+  { name = "velocityLimit", at = 0, type = 313 },
+  { name = "assetName", at = 16, type = 311 },
+]
+
+[[type]]
+id = 339
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 5
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 340
+name = "T[N]"
+size = 8
+format = 0x428
+related = 11
+
+[[type]]
+id = 341
+name = "hknpMaterialDescriptor"
+size = 24
+format = 0x7
+members = [
+  { name = "name", at = 0, type = 352 },
+  { name = "material", at = 8, type = 353 },
+  { name = "materialId", at = 16, type = 24 },
+]
+ranges = [
+  { at = 18, width = 6, kind = "padding" },
+]
+
+[[type]]
+id = 342
+name = "hknpShape::MassConfig::Quality"
+size = 4
+format = 0x8204
+
+[[type]]
+id = 343
+name = "T[N]"
+size = 48
+format = 0x328
+related = 41
+
+[[type]]
+id = 344
+name = "T[N]"
+size = 96
+format = 0x628
+related = 41
+
+[[type]]
+id = 345
+name = "T[N]"
+size = 48
+format = 0xc28
+related = 26
+
+[[type]]
+id = 346
+name = "hkRelArray"
+size = 16
+format = 0x8
+related = 318
+members = [
+  { name = "offset", at = 0, type = 16 },
+  { name = "size", at = 8, type = 30 },
+  { name = "capacityAndFlags", at = 12, type = 30 },
+]
+
+[[type]]
+id = 347
+name = "hknpBodyId"
+size = 8
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 56 },
+]
+
+[[type]]
+id = 348
+name = "hkHandle"
+size = 2
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 23 },
+]
+
+[[type]]
+id = 349
+name = "hknpConstraintGroupDirectSolverSettings"
+size = 16
+format = 0x7
+members = [
+  { name = "matrixType", at = 0, type = 354 },
+  { name = "callFrequency", at = 1, type = 355 },
+  { name = "motorInclusion", at = 2, type = 356 },
+  { name = "regularizationMultiplier", at = 4, type = 27 },
+  { name = "maxLinearAccelerationPerSubstep", at = 8, type = 27 },
+  { name = "maxAngularAccelerationPerSubstep", at = 12, type = 27 },
+]
+ranges = [
+  { at = 3, width = 1, kind = "padding" },
+]
+
+[[type]]
+id = 350
+name = "hknpConstraintGroupId"
+size = 4
+format = 0x7
+parent = 357
+
+[[type]]
+id = 351
+name = "T[N]"
+size = 6
+format = 0x628
+related = 13
+
+[[type]]
+id = 352
+name = "hkStringPtr"
+size = 8
+format = 0x83
+members = [
+  { name = "stringAndFlag", at = 0, type = 358 },
+]
+
+[[type]]
+id = 353
+name = "hkRefPtr"
+size = 8
+format = 0x6
+related = 359
+members = [
+  { name = "ptr", at = 0, type = 118 },
+]
+
+[[type]]
+id = 354
+name = "hknpConstraintGroupDirectSolverSettings::MatrixType"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 355
+name = "hknpConstraintGroupDirectSolverSettings::CallFrequency"
+size = 1
+format = 0x2004
+
+[[type]]
+id = 356
+name = "hknpConstraintGroupDirectSolverSettings::MotorInclusion"
+size = 1
+format = 0x2204
+
+[[type]]
+id = 357
+name = "hkHandle"
+size = 4
+format = 0x7
+members = [
+  { name = "value", at = 0, type = 7 },
+]
+
+[[type]]
+id = 358
+name = "char*"
+size = 8
+format = 0x3
+
+[[type]]
+id = 359
+name = "hknpRefMaterial"
+size = 112
+format = 0x7
+parent = 3
+members = [
+  { name = "material", at = 32, type = 360 },
+]
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+  { at = 24, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 360
+name = "hknpMaterial"
+size = 80
+format = 0x7
+members = [
+  { name = "name", at = 0, type = 352 },
+  { name = "surfaceVelocity", at = 8, type = 361 },
+  { name = "isExclusive", at = 16, type = 7 },
+  { name = "flags", at = 20, type = 303 },
+  { name = "triggerType", at = 24, type = 362 },
+  { name = "triggerManifoldTolerance", at = 25, type = 96 },
+  { name = "dynamicFriction", at = 26, type = 9 },
+  { name = "staticFriction", at = 28, type = 9 },
+  { name = "restitution", at = 30, type = 9 },
+  { name = "frictionCombinePolicy", at = 32, type = 363 },
+  { name = "restitutionCombinePolicy", at = 33, type = 363 },
+  { name = "weldingTolerance", at = 36, type = 26 },
+  { name = "maxContactImpulse", at = 40, type = 26 },
+  { name = "fractionOfClippedImpulseToApply", at = 44, type = 26 },
+  { name = "massChangerCategory", at = 48, type = 364 },
+  { name = "massChangerHeavyObjectFactor", at = 50, type = 9 },
+  { name = "softContactForceFactor", at = 52, type = 9 },
+  { name = "softContactDampFactor", at = 54, type = 9 },
+  { name = "softContactSeparationVelocity", at = 56, type = 96 },
+  { name = "disablingCollisionsBetweenCvxCvxDynamicObjectsDistance", at = 58, type = 9 },
+  { name = "userData", at = 64, type = 56 },
+]
+ranges = [
+  { at = 34, width = 2, kind = "padding" },
+  { at = 49, width = 1, kind = "padding" },
+  { at = 57, width = 1, kind = "padding" },
+  { at = 60, width = 4, kind = "padding" },
+  { at = 72, width = 8, kind = "padding" },
+]
+
+[[type]]
+id = 361
+name = "hkRefPtr"
+size = 8
+format = 0x6
+related = 365
+members = [
+  { name = "ptr", at = 0, type = 118 },
+]
+
+[[type]]
+id = 362
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 363
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 364
+name = "hkEnum"
+size = 1
+format = 0x2004
+members = [
+  { name = "storage", at = 0, type = 12 },
+]
+
+[[type]]
+id = 365
+name = "hknpSurfaceVelocity"
+size = 24
+format = 0x7
+parent = 3
+ranges = [
+  { at = 0, width = 8, kind = "initialization" },
+]

@@ -2,6 +2,7 @@
 #include "audio.hpp"
 #include "fastfile/package.hpp"
 #include "fastfile/transport.hpp"
+#include "model_record.hpp"
 #include <qcodex/audio/codec.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -27,9 +28,11 @@ namespace qcodex::asset_readers::ff25::native {
             std::uint16_t f34 = 0, f36 = 0;
             std::uint32_t f38 = 0;
         };
-        bool header(Span b, Header &operation_output, diagnostics::Failure &operation_failure) {
+        bool header(
+            Span b, const SoundLayout &layout, Header &operation_output, diagnostics::Failure &operation_failure) {
+            const auto &wire = layout.root;
             std::uint32_t read_1;
-            if (!u32(b, 0x2c, read_1, operation_failure)) {
+            if (!u32(b, wire.at("word_2c"), read_1, operation_failure)) {
                 return false;
             }
             if (read_1) {
@@ -40,21 +43,20 @@ namespace qcodex::asset_readers::ff25::native {
 
             Header h;
             std::uint64_t key8;
-            if (!u64(b, 8, key8, operation_failure)) {
+            if (!u64(b, wire.at("external_key_or_dataref_owner"), key8, operation_failure)) {
                 return false;
             }
             std::uint64_t key10;
-            if (!u64(b, 16, key10, operation_failure)) {
+            if (!u64(b, wire.at("inline_token_or_resident_key"), key10, operation_failure)) {
                 return false;
             }
-            h.b30 = b[sndasset::source_flags];
-            h.b31 = b[sndasset::codec_flags];
+            h.b30 = b[wire.at("source_flags")];
+            h.b31 = b[wire.at("codec_and_flags")];
+            const auto inline_count =
+                iw_fastfile::data_word(b.subspan(wire.count_at("inline_token_or_resident_key"), 4));
+            const auto cached_pcm = iw_fastfile::data_word(b.subspan(wire.at("cached_pcm_bytes"), 4));
             if (key8) {
-                if (std::ranges::any_of(b.subspan(16, 16),
-                        [](auto v) {
-                    return v != 0;
-                }) &&
-                    !(h.b30 & 0x18)) {
+                if ((key10 || inline_count || cached_pcm) && !(h.b30 & layout.storage_mask)) {
                     operation_failure = failure("invalid_content",
                         qcodex::localization::message(
                             "message.audio.the_record_branch_with_a_8_stream_key_does_not_match_10_data"));
@@ -62,11 +64,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 h.key = key8;
             } else if (key10) {
-                std::uint64_t key18;
-                if (!u64(b, 0x18, key18, operation_failure)) {
-                    return false;
-                }
-                if ((h.b30 & 0x18) || key18) {
+                if ((h.b30 & layout.storage_mask) || inline_count || cached_pcm) {
                     operation_failure = failure("invalid_content",
                         qcodex::localization::message("message.audio.10_stream_reference_is_not_a_verified_load_form"));
                     return false;
@@ -75,19 +73,19 @@ namespace qcodex::asset_readers::ff25::native {
                 h.container = true;
             } else {
                 std::uint32_t seek;
-                if (!u32(b, 0x20, seek, operation_failure)) {
+                if (!u32(b, wire.at("seek_table_bytes"), seek, operation_failure)) {
                     return false;
                 }
                 std::uint32_t audio;
-                if (!u32(b, 0x24, audio, operation_failure)) {
+                if (!u32(b, wire.at("coded_audio_bytes"), audio, operation_failure)) {
                     return false;
                 }
                 std::uint32_t trim;
-                if (!u32(b, 0x28, trim, operation_failure)) {
+                if (!u32(b, wire.at("sample_frames"), trim, operation_failure)) {
                     return false;
                 }
                 std::uint64_t name;
-                if (!u64(b, 0, name, operation_failure)) {
+                if (!u64(b, wire.at("registered_asset_key"), name, operation_failure)) {
                     return false;
                 }
                 if (!seek && !audio && !trim && name) {
@@ -100,25 +98,25 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint32_t read_2;
-            if (!u32(b, sndasset::seek_size, read_2, operation_failure)) {
+            if (!u32(b, wire.at("seek_table_bytes"), read_2, operation_failure)) {
                 return false;
             }
             h.seek = read_2;
             std::uint32_t read_3;
-            if (!u32(b, sndasset::coded_size, read_3, operation_failure)) {
+            if (!u32(b, wire.at("coded_audio_bytes"), read_3, operation_failure)) {
                 return false;
             }
             h.audio = read_3;
             std::uint32_t read_4;
-            if (!u32(b, sndasset::frame_count, read_4, operation_failure)) {
+            if (!u32(b, wire.at("sample_frames"), read_4, operation_failure)) {
                 return false;
             }
             h.trim = read_4;
-            h.channels = b[sndasset::channels];
-            h.f34 = u16(b, 0x34);
-            h.f36 = u16(b, 0x36);
+            h.channels = b[wire.at("channel_count")];
+            h.f34 = u16(b, wire.at("word_34"));
+            h.f36 = u16(b, wire.at("word_36"));
             std::uint32_t read_6;
-            if (!u32(b, 0x38, read_6, operation_failure)) {
+            if (!u32(b, wire.at("word_38"), read_6, operation_failure)) {
                 return false;
             }
             h.f38 = read_6;
@@ -127,7 +125,7 @@ namespace qcodex::asset_readers::ff25::native {
                     qcodex::localization::message("message.audio.audio_seek_table_is_empty_or_not_aligned_to_4_bytes"));
                 return false;
             }
-            if (u16(b, sndasset::sample_rate) != 48000) {
+            if (u16(b, wire.at("sample_rate_hz")) != 48000) {
                 operation_failure = failure("invalid_content",
                     qcodex::localization::message("message.audio.audio_sample_rate_is_not_the_verified_48000_hz"));
                 return false;
@@ -528,19 +526,27 @@ namespace qcodex::asset_readers::ff25::native {
         AudioInput &output,
         diagnostics::Failure &failure) {
         AudioInput input;
+        const auto &layouts = graph.model_layouts();
+        if (!layouts.sound_failure.code.empty()) {
+            failure = layouts.sound_failure;
+            return false;
+        }
+        const auto &sound = layouts.sound;
+        const auto &layout = sound.root;
         if (!graph.bytes(header, input.root, failure)) {
             return false;
         }
-        if (input.root.size() != sndasset::root_size) {
+        if (input.root.size() != layout.size) {
             failure = {
                 "invalid_content", localization::message("message.source.audio_body_size_does_not_match_the_contract")};
             return false;
         }
-        if ((input.root[sndasset::source_flags] & 0x18) == 0x10) {
-            const auto length = iw_fastfile::data_word(input.root.subspan(sndasset::inline_size, 4));
+        if (sound.inline_bytes(input.root[layout.at("source_flags")])) {
+            const auto length =
+                iw_fastfile::data_word(input.root.subspan(layout.count_at("inline_token_or_resident_key"), 4));
             if (length) {
                 std::optional<fastfile::zone::View> bound;
-                if (!graph.resolve(header, sndasset::inline_slot, bound, failure)) {
+                if (!graph.resolve(header, layout.at("inline_token_or_resident_key"), bound, failure)) {
                     return false;
                 }
                 if (!bound) {
@@ -556,6 +562,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
         }
+        input.layout = &sound;
         output = std::move(input);
         return true;
     }
@@ -572,18 +579,25 @@ namespace qcodex::asset_readers::ff25::native {
 
         const auto bytes = input.root;
         const auto inline_bytes = input.inline_bytes;
+        if (!input.layout || bytes.size() != input.layout->root.size) {
+            operation_failure = {"invalid_content", "FF25 sound input has no matching source layout"};
+            return false;
+        }
+        const auto &layout = *input.layout;
         try {
             asset::AudioData prepared_value;
             diagnostics::Failure prepared_failure;
             const bool prepared = [&]() -> bool {
                 Header h;
-                if (!header(bytes, h, prepared_failure)) {
+                if (!header(bytes, layout, h, prepared_failure)) {
                     return false;
                 }
                 if (!inline_bytes.empty() &&
-                    ((h.b30 & 0x18) != 0x10 || (h.b31 & 0x0f) != 5 || h.container ||
-                        iw_fastfile::data_word(bytes.subspan(sndasset::pcm_prefix_size, 4)) ||
-                        inline_bytes.size() != iw_fastfile::data_word(bytes.subspan(sndasset::inline_size, 4)) ||
+                    (!layout.inline_bytes(h.b30) || (h.b31 & layout.codec_mask) != layout.opus_codec || h.container ||
+                        iw_fastfile::data_word(bytes.subspan(layout.root.at("cached_pcm_bytes"), 4)) ||
+                        inline_bytes.size() !=
+                            iw_fastfile::data_word(
+                                bytes.subspan(layout.root.count_at("inline_token_or_resident_key"), 4)) ||
                         inline_bytes.size() > h.audio)) {
                     prepared_failure = {
                         "unsupported_inline_audio", "FF25 inline sound differs from the verified coded Opus form"};

@@ -10,6 +10,7 @@
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <set>
 
@@ -47,6 +48,137 @@ namespace qcodex::preview {
             plan.resources.push_back({std::move(id),
                 PassBuffer{size, usage, std::move(initial)},
                 (usage & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT)) != 0});
+        }
+        /** @brief 视图私有的蒙皮结果先于使用该结果的绘制与加速结构更新。 */
+        void append_skin_frame_passes(const SceneGeometry &geometry,
+            const std::string &prefix,
+            const std::string &joints,
+            const std::string &control,
+            bool ray_geometry,
+            PassPlan &plan) {
+            static_assert(sizeof(asset::FrameRebuildTriangle) == 16 && sizeof(asset::Vec2) == 8);
+            const auto shader = PassSource{"skin-frame-deformation",
+                std::make_shared<const std::string>(frame_shader_source(FrameShader::skin_frame_deformation))};
+            const auto group_ids = prefix + "/skin-dismemberment-groups";
+            const auto group_points = prefix + "/skin-dismemberment-points";
+            if (const auto &dismemberment = geometry.dismemberment) {
+                static_assert(sizeof(PreparedDismemberment::Point) == 20);
+                const std::uint32_t mode =
+                    (dismemberment->detached ? 1u : 0u) | (dismemberment->weight_blend ? 2u : 0u);
+                auto points = bytes(mode);
+                const auto records = std::as_bytes(std::span(dismemberment->points));
+                points.insert(points.end(), records.begin(), records.end());
+                buffer(
+                    plan, group_ids, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bytes(std::span(dismemberment->bone_groups)));
+                buffer(plan, group_points, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, std::move(points));
+            }
+            std::vector<RenderPass> passes;
+            for (const auto &mesh : geometry.meshes) {
+                if (!mesh.frame_deformation || mesh.indices.empty() || mesh.vertices.empty()) {
+                    continue;
+                }
+                const auto base = prefix + "/mesh/" + std::to_string(mesh.mesh);
+                const auto result = base + "/vertices";
+                PassBuffer vertices;
+                vertices.size = mesh.vertices.size() * sizeof(SceneVertex);
+                vertices.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+                if (ray_geometry) {
+                    vertices.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                }
+                vertices.host_visible = false;
+                plan.resources.push_back({result, std::move(vertices)});
+                const auto upload = [&](const std::string &id, std::vector<std::byte> data) {
+                    if (data.empty()) {
+                        data.resize(16);
+                    }
+                    const auto size = data.size();
+                    plan.resources.push_back(
+                        {id, PassBuffer{size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, std::move(data)}, true});
+                };
+                const auto groups =
+                    std::array<std::uint32_t, 3>{static_cast<std::uint32_t>((mesh.vertices.size() + 63) / 64), 1, 1};
+                std::vector<PassBinding> skin_bindings{
+                    {0, 1, joints}, {3, 0, base + "/source-vertices"}, {3, 1, result}, {3, 2, control}};
+                const auto &skin = *mesh.frame_deformation;
+                const auto &source_counts = skin.source_influence_counts();
+                const auto base_vertices = skin.weights.size();
+                const bool masked = geometry.dismemberment && source_counts.size() == base_vertices;
+                if (masked) {
+                    const auto counts = base + "/skin-influence-counts";
+                    const std::vector<std::uint32_t> counts_data(source_counts.begin(), source_counts.end());
+                    upload(counts, bytes(std::span(counts_data)));
+                    skin_bindings.insert(
+                        skin_bindings.end(), {{3, 6, group_ids}, {3, 7, group_points}, {3, 8, counts}});
+                }
+                if (const auto &rebuild = skin.frame_rebuild) {
+                    const auto offsets = base + "/frame-offsets", triangles = base + "/frame-triangles";
+                    upload(offsets, bytes(std::span(rebuild->offsets)));
+                    upload(triangles, bytes(std::span(rebuild->triangles)));
+                    passes.push_back({base + "/skin-for-frame-rebuild",
+                        PassCompute{shader,
+                            masked ? "cs_skin_dismembered" : "cs_skin_for_frame_rebuild",
+                            groups,
+                            std::move(skin_bindings)}});
+                    passes.push_back({base + "/rebuild-skin-frame",
+                        PassCompute{shader,
+                            masked ? "cs_rebuild_dismembered_skin_frame" : "cs_rebuild_skin_frame",
+                            groups,
+                            {{3, 1, result}, {3, 2, control}, {3, 3, offsets}, {3, 4, triangles}}}});
+                } else if (const auto &factors = skin.frame_factors) {
+                    const auto data = base + "/frame-factors";
+                    upload(data, bytes(std::span(factors->coefficients)));
+                    skin_bindings.push_back({3, 5, data});
+                    const char *entry =
+                        masked ? "cs_skin_dismembered_with_frame_factors" : "cs_skin_with_frame_factors";
+                    passes.push_back({base + "/skin-with-frame-factors",
+                        PassCompute{shader, entry, groups, std::move(skin_bindings)}});
+                } else if (masked || mesh.subdivision) {
+                    passes.push_back({base + (masked ? "/skin-dismembered" : "/skin-for-subdivision"),
+                        PassCompute{shader,
+                            masked ? "cs_skin_dismembered" : "cs_skin_for_frame_rebuild",
+                            groups,
+                            std::move(skin_bindings)}});
+                }
+                if (const auto &sub = mesh.subdivision) {
+                    static_assert(sizeof(asset::SubdivisionPoint) == 12 && sizeof(asset::SubdivisionWeight) == 8);
+                    const auto parameters = base + "/subdivision-parameters", points = base + "/subdivision-points",
+                               weights = base + "/subdivision-weights", seeds = base + "/subdivision-tangent-sources",
+                               fans = base + "/subdivision-normal-pairs";
+                    const std::array<std::uint32_t, 5> values{static_cast<std::uint32_t>(base_vertices),
+                        static_cast<std::uint32_t>(sub->positions.size()),
+                        sub->face_point_count,
+                        std::bit_cast<std::uint32_t>(sub->position_radius),
+                        masked ? 1u : 0u};
+                    upload(parameters, bytes(std::span<const std::uint32_t>(values)));
+                    upload(points, bytes(std::span(sub->points)));
+                    upload(weights, bytes(std::span(sub->position_weights)));
+                    upload(seeds, bytes(std::span(sub->tangent_sources)));
+                    upload(fans, bytes(std::span(sub->normal_pairs)));
+                    const auto face_groups = std::array<std::uint32_t, 3>{(sub->face_point_count + 63) / 64, 1, 1};
+                    const auto remaining = static_cast<std::uint32_t>(sub->positions.size()) - sub->face_point_count;
+                    const auto point_groups = std::array<std::uint32_t, 3>{(remaining + 63) / 64, 1, 1};
+                    const auto normal_groups = std::array<std::uint32_t, 3>{
+                        static_cast<std::uint32_t>((sub->positions.size() + 63) / 64), 1, 1};
+                    const std::vector<PassBinding> point_bindings{{3, 1, result},
+                        {3, 2, control},
+                        {3, 9, parameters},
+                        {3, 10, points},
+                        {3, 11, weights},
+                        {3, 12, seeds}};
+                    passes.push_back({base + "/subdivide-faces",
+                        PassCompute{shader, "cs_subdivide_skin_faces", face_groups, point_bindings}});
+                    passes.push_back({base + "/subdivide-edges-and-vertices",
+                        PassCompute{shader, "cs_subdivide_skin_points", point_groups, point_bindings}});
+                    passes.push_back({base + "/subdivide-normals",
+                        PassCompute{shader,
+                            "cs_subdivide_skin_normals",
+                            normal_groups,
+                            {{3, 1, result}, {3, 2, control}, {3, 9, parameters}, {3, 10, points}, {3, 13, fans}}}});
+                }
+            }
+            plan.passes.insert(
+                plan.passes.begin(), std::make_move_iterator(passes.begin()), std::make_move_iterator(passes.end()));
         }
         void bind_lightmap_coordinates(std::vector<PassBinding> &bindings, const std::string &resource) {
             const auto coordinates = std::ranges::find_if(bindings, [](const auto &binding) {
@@ -227,9 +359,12 @@ namespace qcodex::preview {
                 auto vertices = std::make_shared<VertexUploadSource>(result->source, n);
                 PassBuffer vertex_buffer;
                 vertex_buffer.size = vertices->size();
-                vertex_buffer.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | ray_usage;
+                vertex_buffer.usage = mesh.frame_deformation ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                                                             : VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | ray_usage;
                 vertex_buffer.source = std::move(vertices);
-                plan.resources.push_back({base + "/vertices", std::move(vertex_buffer), true});
+                plan.resources.push_back({base + (mesh.frame_deformation ? "/source-vertices" : "/vertices"),
+                    std::move(vertex_buffer),
+                    true});
                 buffer(plan,
                     base + "/wire",
                     VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
@@ -1499,6 +1634,15 @@ namespace qcodex::preview {
                 std::make_move_iterator(camera_plan.resources.begin()),
                 std::make_move_iterator(camera_plan.resources.end()));
         }
+        if (std::ranges::any_of(geometry.meshes, [](const auto &mesh) {
+            return mesh.frame_deformation && !mesh.indices.empty() && !mesh.vertices.empty();
+        })) {
+            result.skin_frame_control = prefix + "/skin-frame-control";
+            buffer(
+                result.passes, result.skin_frame_control, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bytes(std::uint32_t{}));
+            append_skin_frame_passes(
+                geometry, prefix, result.joints_buffer, result.skin_frame_control, ray_geometry, result.passes);
+        }
         for (const auto &mesh : geometry.meshes) {
             if (mesh.source_buffer.empty()) {
                 continue;
@@ -1529,7 +1673,8 @@ namespace qcodex::preview {
                 operation_failure = {"invalid_render_input", "Mesh source buffer upload differs from prepared inputs"};
                 return false;
             }
-            observation.vertex_resource = prefix + "/mesh/" + std::to_string(mesh.mesh) + "/vertices";
+            observation.vertex_resource = prefix + "/mesh/" + std::to_string(mesh.mesh) +
+                (mesh.frame_deformation ? "/source-vertices" : "/vertices");
             const auto vertex_resource =
                 std::ranges::find(result.render_scene->resources, observation.vertex_resource, &PassResource::id);
             if (vertex_resource == result.render_scene->resources.end() ||

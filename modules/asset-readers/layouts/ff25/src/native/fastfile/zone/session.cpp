@@ -2,6 +2,7 @@
 #include "source_requests.hpp"
 #include <qcodex/localization/message.hpp>
 #include "zone.hpp"
+#include "../../model_record.hpp"
 #include <format>
 #include <unordered_set>
 
@@ -86,6 +87,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
                 return context.bytes(view, output, failure);
+            }
+            const ModelLayouts *model_layouts(View view, diagnostics::Failure &failure) const {
+                ByteSpan verified;
+                const ModelLayouts *layout;
+                if (!context.bytes(view, verified, failure, &layout)) {
+                    return nullptr;
+                }
+                if (!layout) {
+                    failure = {"invalid_view", "Source request field has no source layout"};
+                }
+                return layout;
             }
             bool subview(
                 View view, std::size_t at, std::size_t size, View &output, diagnostics::Failure &failure) const {
@@ -198,11 +210,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 std::optional<std::uint64_t> identity;
                 if (header) {
                     qcodex::asset_readers::ff25::native::fastfile::ByteSpan wire;
-                    if (!ctx.bytes(*header, wire, operation_failure)) {
+                    const ModelLayouts *layout;
+                    if (!ctx.bytes(*header, wire, operation_failure, &layout)) {
                         return false;
                     }
                     std::uint64_t id;
-                    if (!asset_identity(record.kind, wire, id, operation_failure)) {
+                    if (!asset_identity(record.kind, wire, layout, id, operation_failure)) {
                         return false;
                     }
                     identity = id;
@@ -805,8 +818,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
                 bytes += context.borrowed.capacity() * sizeof(decltype(context.borrowed)::value_type);
                 bytes += data.assets.capacity() * sizeof(Asset) + data.script_strings.capacity() * sizeof(View);
-                bytes += nodes(data.compact_mp_weather_states);
-                bytes += nodes(data.reordered_timelapse_roots);
+                bytes += nodes(data.configured_record_variants);
                 bytes += data.state_key_gaps.capacity() * sizeof(decltype(data.state_key_gaps)::value_type);
                 // Context::allocated已包含每个StateKeyGap的实际retained_bytes()，不能重复计正文。
                 for (const auto &gap : data.state_key_gaps) {
@@ -988,31 +1000,38 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     }
                     return true;
                 }
-                if (header.size() != 32) {
+                const auto *layout = source_module_layout(access, *asset.header, missing);
+                if (!layout) {
                     return true;
                 }
-                const auto key = decode<std::uint64_t>(header.first(8)) & name_mask;
+                const auto &names_field = *layout->child("names");
+                const auto &text_field = *names_field.element->child("text");
+                const auto key = decode<std::uint64_t>(
+                                     header.subspan(layout->wire.at("registered_asset_key"), sizeof(std::uint64_t))) &
+                    name_mask;
                 if (!key) {
                     return true;
                 }
                 module_dependencies.insert(key);
-                const auto count = decode<std::uint32_t>(header.subspan(12, 4));
+                const auto count =
+                    decode<std::uint32_t>(header.subspan(names_field.count_offset, sizeof(std::uint32_t)));
                 std::optional<View> rows;
-                if (!access.resolve(*asset.header, 16, rows, missing)) {
-                    if (!dependency(*asset.header, 16)) {
+                if (!access.resolve(*asset.header, names_field.offset, rows, missing)) {
+                    if (!dependency(*asset.header, names_field.offset)) {
                         return false;
                     }
                     continue;
                 }
-                if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * 8)) {
+                if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * names_field.stride)) {
                     return true;
                 }
                 bool module_closed = true;
                 if (rows) {
                     for (std::uint32_t index = 0; index < count; ++index) {
                         std::optional<View> text;
-                        if (!access.resolve(*rows, std::size_t(index) * 8, text, missing)) {
-                            if (!dependency(*rows, std::size_t(index) * 8)) {
+                        const auto at = std::size_t(index) * names_field.stride + text_field.offset;
+                        if (!access.resolve(*rows, at, text, missing)) {
+                            if (!dependency(*rows, at)) {
                                 return false;
                             }
                             module_closed = false;
@@ -1022,8 +1041,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (!module_closed) {
                     continue;
                 }
-                Module module{
-                    decode<std::uint64_t>(header.subspan(8, 8)), decode<std::uint64_t>(header.subspan(24, 8)), {}};
+                const auto opaque =
+                    decode<std::uint32_t>(header.subspan(layout->wire.at("opaque_prefix_word"), sizeof(std::uint32_t)));
+                Module module{(std::uint64_t(count) << 32) | opaque,
+                    decode<std::uint64_t>(header.subspan(layout->wire.at("opaque_suffix"), sizeof(std::uint64_t))),
+                    {}};
                 if (!read_source_module_names(access, *asset.header, module.names, missing)) {
                     return true;
                 }
@@ -1190,9 +1212,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         return true;
                     }
                     ByteSpan bytes;
+                    const ModelLayouts *layout;
                     std::uint64_t identity;
-                    if (!context.bytes(*header, bytes, field_failure) ||
-                        !asset_identity(8, bytes, identity, field_failure)) {
+                    if (!context.bytes(*header, bytes, field_failure, &layout)) {
+                        return false;
+                    }
+                    if (!layout) {
+                        field_failure = {"invalid_view", "Model name source has no layout"};
+                        return false;
+                    }
+                    if (!asset_identity(8, bytes, layout, identity, field_failure)) {
                         return false;
                     }
                     if ((identity & name_mask) != (range.key & name_mask)) {
@@ -1203,7 +1232,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     if (!resolve_field(context.data,
                             {},
                             *header,
-                            8,
+                            layout->model.at("name"),
                             text,
                             field_failure,
                             [&](View view, ByteSpan &bytes, diagnostics::Failure &failure) {
@@ -1278,7 +1307,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     continue;
                 }
                 std::optional<View> text;
-                if (!prefix->resolve(*record->header, 8, text, operation_failure)) {
+                if (!prefix->resolve(*record->header,
+                        prefix->wire_body().model_layouts->model.at("name"),
+                        text,
+                        operation_failure)) {
                     return false;
                 }
                 if (text) {
@@ -1792,7 +1824,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
                 std::uint64_t identity;
-                if (!asset_identity(asset.kind, raw, identity, operation_failure)) {
+                if (!asset_identity(asset.kind, raw, input.model_layouts.get(), identity, operation_failure)) {
                     return false;
                 }
                 if (const auto gap = registry_entry_gap(this->data, identity, asset.registry_frontier, asset.kind)) {
@@ -1845,7 +1877,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                         return false;
                     }
                     std::uint64_t validation_value;
-                    if (!asset_identity(kind, raw, validation_value, operation_failure)) {
+                    if (!asset_identity(kind, raw, input.model_layouts.get(), validation_value, operation_failure)) {
                         return false;
                     }
                     operation_output = validation_value;
@@ -1966,11 +1998,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             auto &entry = result.entries[r.ordinal];
             if (header) {
                 qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_1;
-                if (!ctx.bytes(*header, read_1, operation_failure)) {
+                const ModelLayouts *layout;
+                if (!ctx.bytes(*header, read_1, operation_failure, &layout)) {
                     return false;
                 }
                 std::uint64_t read_2;
-                if (!asset_identity(r.kind, read_1, read_2, operation_failure)) {
+                if (!asset_identity(r.kind, read_1, layout, read_2, operation_failure)) {
                     return false;
                 }
                 entry.name_key = read_2;

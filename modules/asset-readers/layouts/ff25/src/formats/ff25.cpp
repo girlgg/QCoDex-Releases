@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 #include "ff25.hpp"
 #include "../native/containers.hpp"
+#include "../native/model_record.hpp"
 #include <qcodex/io/path.hpp>
 #include <qcodex/io/read_only_file.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -18,7 +19,18 @@ namespace qcodex::asset_readers::ff25::formats {
             };
 
         public:
-            explicit FormatAdapter(bool container = false) : container(container) {}
+            FormatAdapter(std::shared_ptr<const ModelLayouts> layouts, SourceLayouts sources, bool container)
+                : container(container), layouts(std::move(layouts)), sources(std::move(sources)) {}
+
+            std::shared_ptr<const source::FormatLayout> layout_for(
+                const source::SourceContext &context) const override {
+                if (!sources.empty()) {
+                    if (const auto it = sources.find(io::path_scope(context.asset_root)); it != sources.end()) {
+                        return it->second;
+                    }
+                }
+                return layouts;
+            }
             source::FormatDescriptor descriptor() const override {
                 return this->container ? container_descriptor() : format_descriptor();
             }
@@ -169,6 +181,8 @@ namespace qcodex::asset_readers::ff25::formats {
             }
 
             bool container = false;
+            std::shared_ptr<const ModelLayouts> layouts;
+            SourceLayouts sources;
         };
     } // namespace
     source::FormatDescriptor format_descriptor() {
@@ -190,8 +204,9 @@ namespace qcodex::asset_readers::ff25::formats {
             0,
             {{"native", "stream-package", "23"}}};
     }
-    std::unique_ptr<source::IFormatAdapter> format_adapter() {
-        return std::make_unique<FormatAdapter>();
+    std::unique_ptr<source::IFormatAdapter> format_adapter(
+        std::shared_ptr<const ModelLayouts> layouts, SourceLayouts sources) {
+        return std::make_unique<FormatAdapter>(std::move(layouts), std::move(sources), false);
     }
     source::FormatDescriptor container_descriptor() {
         return {{"native", "stream-package", "23"},
@@ -200,8 +215,9 @@ namespace qcodex::asset_readers::ff25::formats {
             100,
             {}};
     }
-    std::unique_ptr<source::IFormatAdapter> container_adapter() {
-        return std::make_unique<FormatAdapter>(true);
+    std::unique_ptr<source::IFormatAdapter> container_adapter(
+        std::shared_ptr<const ModelLayouts> layouts, SourceLayouts sources) {
+        return std::make_unique<FormatAdapter>(std::move(layouts), std::move(sources), true);
     }
     bool validate_source_context(const source::SourceContext &value, diagnostics::Failure &operation_failure) {
         const auto d = value.identity == container_descriptor().identity ? container_descriptor() : format_descriptor();

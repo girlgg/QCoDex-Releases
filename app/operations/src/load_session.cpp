@@ -12,8 +12,25 @@
 
 namespace qcodex::application {
     localization::Text catalog_progress_text(const catalog::CatalogProgress &progress) {
-        const auto phase = progress.phase == "display_names_targets"
-            ? localization::message("message.file-names-controller.preparing_name_index")
+        const auto phase = progress.phase == "names_inputs"
+            ? localization::message("message.catalog-controller.names_inputs")
+            : progress.phase == "names_wait"    ? localization::message("message.catalog-controller.names_wait")
+            : progress.phase == "names_verify"  ? localization::message("message.catalog-controller.names_verify")
+            : progress.phase == "names_ready"   ? localization::message("message.catalog-controller.names_ready")
+            : progress.phase == "names_summary" ? localization::message("message.catalog-controller.names_summary")
+            : progress.phase == "names_commit"  ? localization::message("message.catalog-controller.names_commit")
+            : progress.phase == "check_removed" ? localization::message("message.catalog-controller.check_removed")
+            : progress.phase == "index_wait"    ? localization::message("message.catalog-controller.index_wait")
+            : progress.phase == "index_type"    ? localization::message("message.catalog-controller.index_type")
+            : progress.phase == "index_name"    ? localization::message("message.catalog-controller.index_name")
+            : progress.phase == "index_native"  ? localization::message("message.catalog-controller.index_native")
+            : progress.phase == "index_locator" ? localization::message("message.catalog-controller.index_locator")
+            : progress.phase == "search_texts"  ? localization::message("message.catalog-controller.search_texts")
+            : progress.phase == "index_commit"  ? localization::message("message.catalog-controller.index_commit")
+            : progress.phase == "names_publish" ? localization::message("message.catalog-controller.names_publish")
+            : progress.phase == "names_status"  ? localization::message("message.catalog-controller.names_status")
+            : progress.phase == "display_names_targets"
+            ? localization::message("message.catalog-controller.display_targets")
             : progress.phase == "display_names_prepare"
             ? localization::message("message.catalog-controller.preparing_name_sources")
             : progress.phase == "display_names_read" || progress.phase == "business_names" ||
@@ -35,7 +52,8 @@ namespace qcodex::application {
             ? localization::message("message.catalog-controller.finalizing_catalog_results")
             : progress.phase == "query_indexes"
             ? localization::message("message.catalog-controller.building_search_index")
-            : progress.phase == "names_read" ? localization::message("message.catalog-controller.reading_in_file_names")
+            : progress.phase == "names_read" || progress.phase == "names_last"
+            ? localization::message("message.catalog-controller.reading_in_file_names")
             : progress.phase == "check"   ? localization::message("message.catalog-controller.verifying_asset_sources")
             : progress.phase == "names"   ? localization::message("message.catalog-controller.indexing_in_file_names")
             : progress.phase == "index"   ? localization::message("message.catalog-controller.indexing_asset_sources")
@@ -45,6 +63,22 @@ namespace qcodex::application {
             : progress.phase == "cancelled" ? localization::message("message.catalog-controller.finishing_task")
             : progress.phase == "discover"  ? localization::message("message.catalog-controller.discovering_sources")
                                             : localization::message("message.catalog-controller.load_asset_catalog");
+        if (progress.display_counts) {
+            const auto &counts = *progress.display_counts;
+            const auto summary = !counts.map_total ? localization::message("message.catalog-controller.assembly_count",
+                                                         {counts.assembly, counts.assembly_total})
+                : !counts.assembly_total
+                ? localization::message("message.catalog-controller.map_count", {counts.maps, counts.map_total})
+                : localization::message("message.catalog-controller.display_counts",
+                      {counts.assembly, counts.assembly_total, counts.maps, counts.map_total});
+            if (progress.phase == "business_names" && counts.map_total && counts.assembly_total) {
+                return summary;
+            }
+            if (progress.phase == "business_names" || counts.maps < counts.map_total ||
+                counts.assembly < counts.assembly_total) {
+                return phase + (progress.current.empty() ? std::string{} : " · " + progress.current) + " · " + summary;
+            }
+        }
         return phase + (progress.current.empty() ? std::string{} : " · " + progress.current);
     }
     using catalog::CatalogRefresh;
@@ -107,6 +141,8 @@ namespace qcodex::application {
         jobs::Executor &jobs;
         std::mutex mutex;
         ScanSnapshot scan;
+        /// @brief 桌面外层刷新传入的只读计划。订阅仍须核对当前安装、词库和目录修订。
+        std::shared_ptr<const catalog::DisplayNamePlan> activated_plan;
         std::map<std::uint64_t, std::shared_ptr<Observer<ScanSnapshot>>> observers;
         std::map<std::uint64_t, std::shared_ptr<Names>> names;
         std::vector<jobs::TaskHandle> tasks;
@@ -315,6 +351,14 @@ namespace qcodex::application {
                         }
                     }
                 }
+                // 已登记的目录也使用持久覆盖标记，只枚举可能缺少名称的来源。
+                if (!complete && !retry_failed && !query.type_ids.empty() && query.excluded_source_paths.empty()) {
+                    if (!service.pending_display_name_sources(
+                            installation, query.type_ids, {}, query.source_paths, failure, stop)) {
+                        return false;
+                    }
+                    complete = query.source_paths.empty();
+                }
                 if (!complete) {
                     do {
                         if (stop.stop_requested()) {
@@ -395,8 +439,8 @@ namespace qcodex::application {
                     attempted.clear();
                     outcomes.clear();
                 }
-                if (!retry_failed && scan.result) {
-                    plan = scan.result->name_plan;
+                if (!retry_failed) {
+                    plan = scan.result ? scan.result->name_plan : activated_plan;
                 }
             }
             const auto self = shared_from_this();
@@ -677,7 +721,9 @@ namespace qcodex::application {
         cancel();
         impl->task_scope.shutdown();
     }
-    void LoadSession::activate(std::optional<source::SourceContext> installation, bool directory_ready) {
+    void LoadSession::activate(std::optional<source::SourceContext> installation,
+        bool directory_ready,
+        std::shared_ptr<const catalog::DisplayNamePlan> plan) {
         cancel();
         {
             const std::lock_guard lock(impl->mutex);
@@ -687,6 +733,7 @@ namespace qcodex::application {
             impl->scan.revision = revision;
             impl->scan.installation = std::move(installation);
             impl->scan.directory_ready = directory_ready;
+            impl->activated_plan = std::move(plan);
         }
         impl->scan_changed();
     }
@@ -805,6 +852,7 @@ namespace qcodex::application {
             self->scan.background = background;
             self->scan.task = {};
             self->scan.result.reset();
+            self->activated_plan.reset();
             self->scan.outcome = {jobs::State::running, {}};
             self->scan.progress = {"discover", {}, 0, std::nullopt};
             ++self->scan.revision;
@@ -812,15 +860,16 @@ namespace qcodex::application {
         for (const auto &task : previous_names) {
             task.cancel();
         }
-        const auto notice = Notification::CreateProgress(
-            localization::message(background ? "message.catalog-controller.verifying_asset_sources"
-                                             : "message.catalog-controller.load_asset_catalog"));
         const std::weak_ptr<Impl> owner = self;
-        notice->SetCancelAction([owner] {
+        const auto cancel = [owner] {
             if (const auto operation = owner.lock()) {
                 operation->cancel_scan();
             }
-        });
+        };
+        const auto notice = NotificationCenter::begin(
+            localization::message(background ? "message.catalog-controller.verifying_asset_sources"
+                                             : "message.catalog-controller.load_asset_catalog"),
+            {.cancel = cancel});
         {
             const std::lock_guard lock(self->mutex);
             self->scan.notification = notice;
@@ -878,14 +927,16 @@ namespace qcodex::application {
                     value.phase == "display_names_targets" || value.phase == "business" || value.phase == "complete" ||
                     value.phase == "cancelled";
                 const std::string unit = business ? (definitions ? "roots" : "assets") : "files";
-                notice->UpdateProgress({value.phase, catalog_progress_text(value), unit, value.completed, value.total});
+                notice.update({.progress = NotificationProgress{
+                                   value.phase, catalog_progress_text(value), unit, value.completed, value.total}});
                 self->scan_changed();
                 std::uint32_t stage = context.snapshot().progress.stage;
-                if (value.phase == "discover" || value.phase == "check") {
+                if (value.phase == "discover" || value.phase == "check" || value.phase == "check_removed") {
                     stage = 1;
-                } else if (value.phase == "index" || value.phase == "publish") {
+                } else if (value.phase == "index" || value.phase.starts_with("index_") ||
+                    value.phase == "search_texts" || value.phase == "query_indexes" || value.phase == "publish") {
                     stage = 2;
-                } else if (value.phase == "names_read") {
+                } else if (value.phase.starts_with("names_")) {
                     stage = 3;
                 } else if (value.phase == "business" || value.phase == "business_names" ||
                     value.phase == "display_names_targets" || value.phase == "definitions" ||
@@ -909,11 +960,11 @@ namespace qcodex::application {
         if (cancelled) {
             task.cancel();
         }
-        notice->SetPauseActions([task] {
+        notice.update({.actions = NotificationActions{.cancel = cancel, .pause = [task] {
             task.pause();
-        }, [task] {
+        }, .resume = [task] {
             task.resume();
-        });
+        }}});
         self->retain(task.view());
         self->scan_changed();
         task.when_ready([self, task, epoch, notice] {
@@ -925,18 +976,19 @@ namespace qcodex::application {
                     "message.catalog-controller.catalog_refresh_finished_updated_reused_failed_removed",
                     {value.indexed, value.reused, value.failed, value.removed});
                 if (value.cancelled) {
-                    notice->Cancelled(detail);
+                    notice.finish({.detail = detail, .cancelled = true});
                 } else if (value.failure) {
-                    notice->Fail(*value.failure, detail);
+                    notice.finish({.detail = detail, .failure = *value.failure});
                 } else if (value.failed) {
-                    notice->Fail({"catalog_refresh_failed", detail}, detail);
+                    notice.finish(
+                        {.detail = detail, .failure = diagnostics::Failure{"catalog_refresh_failed", detail}});
                 } else {
-                    notice->Complete(detail);
+                    notice.finish({.detail = detail});
                 }
             } else if (report.error().kind == diagnostics::FailureKind::cancelled) {
-                notice->Cancelled(report.error().message);
+                notice.finish({.detail = report.error().message, .cancelled = true});
             } else {
-                notice->Fail(report.error());
+                notice.finish({.failure = report.error()});
             }
             std::vector<std::shared_ptr<Impl::Names>> demands;
             {
@@ -972,7 +1024,7 @@ namespace qcodex::application {
     void LoadSession::Impl::cancel_scan() {
         std::vector<std::shared_ptr<Names>> demands;
         jobs::TaskHandle scan;
-        std::shared_ptr<Notification> notice;
+        NotificationTask notice;
         bool notify;
         {
             const std::lock_guard lock(this->mutex);
@@ -988,7 +1040,7 @@ namespace qcodex::application {
             }
         }
         if (notice) {
-            notice->SetCancellationRequested();
+            notice.update({.cancelling = true});
         }
         scan.cancel();
         for (const auto &state : demands) {

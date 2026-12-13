@@ -91,6 +91,7 @@ namespace qcodex::catalog {
         memory::Lease publication_charge;
         std::vector<PreparedNames> pending;
         std::uint64_t pending_bytes = 0;
+        std::size_t pending_updates = 0, update_limit = 4096;
         std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
         NameRun(const Service &service,
             const NameIndexRequest &request,
@@ -114,24 +115,55 @@ namespace qcodex::catalog {
             std::vector<database::NameUpdate> updates;
             std::vector<database::File> expected;
             std::vector<database::NameReadiness> readiness;
-            for (const auto &source : sources) {
-                for (const auto &lease : source.leases) {
-                    if (!lease.verify(failure)) {
-                        return false;
+            {
+                QCODEX_MEASURE_SCOPE(Catalog::PrepareNamePublication);
+                std::size_t verified = 0;
+                for (const auto &source : sources) {
+                    if (verified % 64 == 0) {
+                        progress({"names_inputs", {}, verified, sources.size()});
                     }
-                }
-                for (const auto &lease : source.source_leases) {
-                    if (!lease->verify(failure)) {
-                        return false;
+                    ++verified;
+                    for (const auto &lease : source.leases) {
+                        if (!lease.verify(failure)) {
+                            return false;
+                        }
                     }
+                    for (const auto &lease : source.source_leases) {
+                        if (!lease->verify(failure)) {
+                            return false;
+                        }
+                    }
+                    updates.insert(updates.end(), source.updates.begin(), source.updates.end());
+                    expected.push_back(source.file);
+                    readiness.push_back({source.file.id, source.source.revision, source.reader_revision});
                 }
-                updates.insert(updates.end(), source.updates.begin(), source.updates.end());
-                expected.push_back(source.file);
-                readiness.push_back({source.file.id, source.source.revision, source.reader_revision});
             }
+            const auto write_progress = [&](database::NameWriteStep step, std::size_t done, std::size_t total) {
+                using enum database::NameWriteStep;
+                switch (step) {
+                case waiting:
+                    progress({"names_wait", {}, 0, {}});
+                    break;
+                case verify:
+                    progress({"names_verify", {}, done, total});
+                    break;
+                case update:
+                    progress({"names_publish", {}, done, total});
+                    break;
+                case readiness:
+                    progress({"names_ready", {}, done, total});
+                    break;
+                case summarize:
+                    progress({"names_summary", {}, done, total});
+                    break;
+                case commit:
+                    progress({"names_commit", {}, 0, {}});
+                    break;
+                }
+            };
             bool any_changed;
             return database.assets().publish_names(
-                updates, any_changed, failure, stop, expected, 0, readiness, &changed);
+                updates, any_changed, failure, stop, expected, 0, readiness, &changed, nullptr, write_progress);
         }
         /** @brief 仅按已提交来源更新实际计数、名称缓存修订及同步提交通知。 */
         void committed(std::span<const PreparedNames> sources, std::vector<database::Id> &changed) {
@@ -162,6 +194,8 @@ namespace qcodex::catalog {
             auto charge = std::move(publication_charge);
             auto sources = std::exchange(pending, {});
             pending_bytes = 0;
+            const auto published_updates = std::exchange(pending_updates, 0);
+            QCODEX_MEASURE_SCOPE(Catalog::PublishFileNames);
             const auto publish_started = std::chrono::steady_clock::now();
             std::vector<database::Id> changed;
             diagnostics::Failure publication_failure;
@@ -190,8 +224,15 @@ namespace qcodex::catalog {
                     }
                 }
             }
-            report.publish_ms +=
+            const auto elapsed =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - publish_started).count();
+            report.publish_ms += elapsed;
+            // 根据最近实际发布耗时调整下一批准入上限，单一来源始终原子提交。
+            if (elapsed > 1500 && published_updates) {
+                update_limit = std::max<std::size_t>(512, update_limit / 2);
+            } else if (elapsed < 500 && published_updates >= update_limit / 2) {
+                update_limit = std::min<std::size_t>(8192, update_limit * 2);
+            }
             if (report.failure && report.failure->kind == diagnostics::FailureKind::cancelled) {
                 failure = *report.failure;
                 return false;
@@ -199,6 +240,7 @@ namespace qcodex::catalog {
             return true;
         }
         bool discover(diagnostics::Failure &failure) {
+            QCODEX_MEASURE_SCOPE(Catalog::PlanFileNames);
             asset::SourceAdapterDescription descriptor_input_value;
             if (!source_service.descriptor(context, descriptor_input_value, failure)) {
                 return false;
@@ -245,6 +287,18 @@ namespace qcodex::catalog {
                 auto known = std::move(known_input_value);
                 version = std::move(found);
                 files = std::move(known);
+                if (files.size() > 1) {
+                    std::vector<std::pair<database::Id, std::uint64_t>> weights;
+                    if (!view.object_counts(version.id, weights, failure)) {
+                        return false;
+                    }
+                    const std::map<database::Id, std::uint64_t> objects(weights.begin(), weights.end());
+                    const auto weight = [&](const database::File &file) {
+                        const auto found = objects.find(file.id);
+                        return std::pair(found == objects.end() ? std::uint64_t{0} : found->second, file.size);
+                    };
+                    std::ranges::stable_sort(files, std::greater{}, weight);
+                }
                 std::vector<database::Version> versions;
                 if (!view.versions(versions, failure)) {
                     return false;
@@ -357,67 +411,50 @@ namespace qcodex::catalog {
                 }
                 leases.push_back(std::move(lease));
             }
-            const auto types = [&](const std::optional<std::string> &unit, asset::FileNameTarget &target) {
-                std::vector<std::pair<std::string, std::uint64_t>> counts;
-                if (!view.unit_types(file.id, unit, counts, failure)) {
-                    return false;
-                }
-                for (const auto &[type, count] : counts) {
-                    target.type_ids.push_back(type);
-                    target.declared_slots += count;
-                }
-                return true;
-            };
-            std::vector<asset::FileNameTarget> targets;
-            asset::FileNameTarget target;
-            target.source = ref;
-            target.input_sha256 = ref.revision;
-            if (!types({}, target)) {
-                return false;
-            }
-            targets.push_back(target);
-            database::SourceObjectQuery objects;
-            objects.version = file.version;
-            objects.file = file.id;
-            objects.content_only = true;
-            objects.limit = 1000;
-            for (;;) {
-                database::SourceObjectPage page;
-                if (!view.objects(objects, page, failure)) {
-                    return false;
-                }
-                for (const auto &object : page.objects) {
-                    asset::FileNameTarget embedded;
-                    embedded.source = ref;
-                    asset::SourceObject value{
-                        object.key, object.format, object.ordinal, object.offset, object.size, object.remote_only, {}};
-                    value.content = asset::SourceObjectContent{
-                        *object.content_revision, *object.ordinal_base, object.declared_slots};
-                    embedded.object = std::move(value);
-                    embedded.input_sha256 = *object.content_revision;
-                    embedded.ordinal_base = *object.ordinal_base;
-                    if (!types(object.key, embedded)) {
-                        return false;
-                    }
-                    targets.push_back(std::move(embedded));
-                }
-                objects.offset += page.objects.size();
-                if (objects.offset >= page.matched) {
-                    break;
-                }
-            }
-            result.targets_ms +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - targets_started).count();
             std::map<database::Id, database::NameUpdate> updates;
             std::vector<std::shared_ptr<const asset::ISourceLease>> source_leases;
-            for (const auto &input : targets) {
+            std::vector<database::NameTargetKey> keys;
+            std::vector<asset::OccurrenceName> evidence;
+            const auto verify_batch = [&] {
+                if (keys.empty()) {
+                    return true;
+                }
+                std::vector<database::NameIdentity> identities;
+                if (!view.name_identities(file.id, keys, identities, failure)) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < identities.size(); ++i) {
+                    auto &stored = identities[i];
+                    auto &named = evidence[i];
+                    if (stored.type != named.type_id || stored.native_key != named.native_key) {
+                        failure = {
+                            "invalid_name_evidence", "Name evidence does not identify its current asset and input"};
+                        return false;
+                    }
+                    auto &update = updates[stored.asset];
+                    update.asset = stored.asset;
+                    update.expected_locator = std::move(stored.locator);
+                    update.names.push_back({"",
+                        std::move(named.evidence.name),
+                        named.evidence.kind == names::EvidenceKind::direct ? "direct" : "verified_hash",
+                        ""});
+                }
+                keys.clear();
+                evidence.clear();
+                return true;
+            };
+            const auto read_target = [&](const asset::FileNameTarget &input) {
+                if (cancel.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
                 bool needed;
                 if (!source_service.file_names_needed(context, input, needed, failure)) {
                     return false;
                 }
 
                 if (!needed) {
-                    continue;
+                    return true;
                 }
                 const auto read_started = std::chrono::steady_clock::now();
                 asset::SourceNames names_input_value;
@@ -436,48 +473,74 @@ namespace qcodex::catalog {
                     failure = {"source_changed", "Name reader input differs from its target"};
                     return false;
                 }
-                for (std::size_t start = 0; start < names.names.size(); start += 256) {
-                    const auto batch =
-                        std::span(names.names).subspan(start, std::min<std::size_t>(256, names.names.size() - start));
-                    database::AssetQuery query;
-                    query.version = version.id;
-                    query.file = file.id;
-                    query.limit = 256;
-                    query.summarize = false;
-                    query.ordinals.emplace();
-                    for (const auto &named : batch) {
-                        query.ordinals->push_back(named.ordinal);
-                    }
-                    database::AssetPage page;
-                    if (!view.query(query, page, failure)) {
+                // 先按各自的内容摘要验证证据，再跨对象合批；保留全部来源 lease 直至发布。
+                for (auto &named : names.names) {
+                    if (named.evidence.input_sha256 != input.input_sha256 || named.evidence.name.empty() ||
+                        named.evidence.domain.empty() || named.evidence.rule.empty()) {
+                        failure = {
+                            "invalid_name_evidence", "Name evidence does not identify its current asset and input"};
                         return false;
                     }
-                    std::map<std::uint64_t, database::Asset> assets;
-                    for (auto &asset : page.assets) {
-                        assets.emplace(asset.ordinal, std::move(asset));
-                    }
-                    for (const auto &named : batch) {
-                        const auto stored = assets.find(named.ordinal);
-                        if (stored == assets.end() || stored->second.type_id != named.type_id ||
-                            stored->second.native_key != named.native_key ||
-                            named.evidence.input_sha256 != input.input_sha256 || named.evidence.name.empty() ||
-                            named.evidence.domain.empty() || named.evidence.rule.empty()) {
-                            failure = {
-                                "invalid_name_evidence", "Name evidence does not identify its current asset and input"};
-                            return false;
-                        }
-                        auto &update = updates[stored->second.id];
-                        update.asset = stored->second.id;
-                        update.expected_locator = stored->second.locator;
-                        update.names.push_back({"",
-                            named.evidence.name,
-                            named.evidence.kind == names::EvidenceKind::direct ? "direct" : "verified_hash",
-                            ""});
+                    keys.push_back({input.object ? input.object->key : std::string{}, named.ordinal});
+                    evidence.push_back(std::move(named));
+                    if (keys.size() == 512 && !verify_batch()) {
+                        return false;
                     }
                 }
-                if (!names.lease->verify(failure)) {
+                return names.lease->verify(failure);
+            };
+            std::vector<std::pair<std::string, std::uint64_t>> counts;
+            if (!view.unit_types(file.id, {}, counts, failure)) {
+                return false;
+            }
+            asset::FileNameTarget target;
+            target.source = ref;
+            target.input_sha256 = ref.revision;
+            for (const auto &[type, count] : counts) {
+                target.type_ids.push_back(type);
+                target.declared_slots += count;
+            }
+            result.targets_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - targets_started).count();
+            if (!read_target(target)) {
+                return false;
+            }
+            std::optional<std::uint64_t> after;
+            for (;;) {
+                std::vector<database::NameObject> page;
+                const auto page_started = std::chrono::steady_clock::now();
+                if (!view.name_objects(file.id, after, page, failure)) {
                     return false;
                 }
+                result.targets_ms +=
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - page_started).count();
+                if (page.empty()) {
+                    break;
+                }
+                for (auto &entry : page) {
+                    const auto &object = entry.object;
+                    asset::FileNameTarget embedded;
+                    embedded.source = ref;
+                    embedded.object = asset::SourceObject{object.key,
+                        object.format,
+                        object.ordinal,
+                        object.offset,
+                        object.size,
+                        object.remote_only,
+                        asset::SourceObjectContent{
+                            *object.content_revision, *object.ordinal_base, object.declared_slots}};
+                    embedded.input_sha256 = *object.content_revision;
+                    embedded.ordinal_base = *object.ordinal_base;
+                    embedded.declared_slots = object.declared_slots;
+                    embedded.type_ids = std::move(entry.types);
+                    if (!read_target(embedded)) {
+                        return false;
+                    }
+                }
+                after = page.back().object.ordinal;
+            }
+            if (!verify_batch()) {
+                return false;
             }
             for (const auto &lease : leases) {
                 if (!lease.verify(failure)) {
@@ -518,7 +581,10 @@ namespace qcodex::catalog {
                 }
             }
             const auto cpu = service.memory_budget();
-            if (!pending.empty() && pending_bytes + bytes > cpu->policy().publication && !flush(failure)) {
+            const auto byte_limit = std::min<std::uint64_t>(cpu->policy().publication, 16ULL << 20);
+            if (!pending.empty() &&
+                (pending_bytes + bytes > byte_limit || pending_updates + source.updates.size() > update_limit) &&
+                !flush(failure)) {
                 return false;
             }
             if (!cpu->grow(publication_charge, (pending_bytes + bytes) * 2, failure)) {
@@ -526,10 +592,11 @@ namespace qcodex::catalog {
                     return false;
                 }
             }
+            pending_updates += source.updates.size();
             pending.push_back(std::move(source));
             pending_bytes += bytes;
             publication_charge.observe(pending_bytes * 2);
-            return pending_bytes < cpu->policy().publication ? true : flush(failure);
+            return (pending_bytes < byte_limit && pending_updates < update_limit) || flush(failure);
         }
         asset::NameIndexReport fail(diagnostics::Failure failure) {
             QCODEX_LOG_ERROR("Catalog.Names", failure, "source={} stage=names", diagnostics::path_text(context.input));
@@ -544,6 +611,8 @@ namespace qcodex::catalog {
             if (!report.cancelled && !flush(failure)) {
                 return fail(std::move(failure));
             }
+            QCODEX_MEASURE_SCOPE(Catalog::FileNameStatus);
+            progress({"names_status", {}, 0, {}});
             asset::NameIndexStatus status_value;
             if (diagnostics::Failure status_failure; !service.name_status(context, status_value, status_failure, {})) {
                 return fail(status_failure);
@@ -577,7 +646,8 @@ namespace qcodex::catalog {
         if (!run.discover(failure)) {
             return run.fail(std::move(failure));
         }
-        run.progress({"names_read", {}, 0, run.report.total});
+        auto read_count = run.report.reused;
+        run.progress({"names_read", {}, read_count, run.report.total});
         bool publication_failed = false;
         const auto allowed = [&] {
             if (publication_failed || run.report.cancelled) {
@@ -614,14 +684,21 @@ namespace qcodex::catalog {
                 ++run.report.failed;
                 run.report.failures.push_back({file.relative_path, {}, result.failure.code, result.failure.message});
             }
-            run.progress({"names_read",
-                file.relative_path,
-                run.report.processed + run.report.reused + run.report.failed,
-                run.report.total});
+            run.progress({"names_read", file.relative_path, ++read_count, run.report.total});
         };
         if (prepare_sources && !run.files.empty()) {
             const auto &policy = memory_budget()->policy();
             std::size_t next_file = 0;
+            // 准入与完成回调串行。最后一个在途文件可能比前面整批更慢，不能沿用上一个完成文件的名称。
+            std::set<const database::File *> active_files;
+            const auto show_last_file = [&] {
+                if (next_file == run.files.size() && active_files.size() == 1 && !run.report.cancelled &&
+                    !publication_failed) {
+                    const auto &path = (*active_files.begin())->relative_path;
+                    run.progress(
+                        {"names_last", path.substr(path.find_last_of("/\\") + 1), read_count, run.report.total});
+                }
+            };
             SourcePreparations reads;
             reads.byte_limit = policy.in_flight;
             reads.retained_bytes = [&] {
@@ -641,11 +718,14 @@ namespace qcodex::catalog {
                         publication_failed = true;
                         return PreparationNext::done;
                     }
+                    run.progress({"names_read", {}, read_count, run.report.total});
                 }
                 if (work.bytes > available) {
                     return PreparationNext::blocked;
                 }
                 ++next_file;
+                active_files.insert(file);
+                show_last_file();
                 auto result = std::make_shared<NameRun::FileRead>();
                 work.prepare = [&, file, result](std::stop_token cancel) {
                     result->ready = run.index_file(*file, *result, cancel);
@@ -654,7 +734,9 @@ namespace qcodex::catalog {
                     if (error && result->failure.code.empty()) {
                         result->failure = *error;
                     }
+                    active_files.erase(file);
                     consume(*file, *result);
+                    show_last_file();
                 };
                 return PreparationNext::ready;
             };

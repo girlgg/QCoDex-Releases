@@ -4,7 +4,6 @@
 #include "../native/sndasset.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
-#include <array>
 #include <format>
 
 namespace qcodex::asset_readers::ff24::catalog_detail {
@@ -13,14 +12,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         native::ByteSpan root,
         native::ByteSpan &output,
         diagnostics::Failure &failure) {
-        namespace sound = native::sndasset;
-        const auto count = iw_fastfile::data_word(root.subspan(sound::preload_size, 4));
-        if (!iw_fastfile::data_word(root.subspan(sound::preload_slot, 8)) || !count) {
+        const auto &layout = memory.sound_layout().root;
+        const auto slot = layout.at("inline_preload");
+        const auto count = iw_fastfile::data_word(root.subspan(layout.count_at("inline_preload"), 4));
+        if (!iw_fastfile::data_word(root.subspan(slot, 8)) || !count) {
             output = {};
             return true;
         }
         std::optional<std::size_t> target;
-        if (!memory.resolve(header + sound::preload_slot, count, target, failure)) {
+        if (!memory.resolve(header + slot, count, target, failure)) {
             return false;
         }
         if (!target) {
@@ -52,8 +52,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             !load_records(cpu_cache, installation, ref, decoder, source, failure, stop, selected.ordinal)) {
             return false;
         }
+        const auto &layout = source->records.sound_layout();
         std::size_t header;
-        std::array<std::uint8_t, sound::root_size> raw;
+        native::Bytes raw(layout.root.size);
         if (!source->header(ref, header, failure) || !source->records.original_header(header, raw, failure)) {
             return false;
         }
@@ -65,7 +66,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
         sound::RawOpus format;
         diagnostics::Failure unavailable;
-        if (sound::raw_opus(raw, format, unavailable)) {
+        if (sound::raw_opus(raw, layout, format, unavailable)) {
             auto streams = std::make_shared<native::Streams>();
             if (!native::Streams::open(installation.dependency_root, *streams, failure, stop)) {
                 return false;
@@ -85,7 +86,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 loaded = cdn.read_sound(*streams,
                     installation.dependency_root,
                     format.key,
-                    {minimum, minimum + sound::max_stream_padding},
+                    {minimum, minimum + layout.max_stream_padding},
                     decoder,
                     downloaded,
                     unavailable,
@@ -101,7 +102,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 asset::AudioDecoded decoded;
-                if (!sound::decode(format, stream.bytes, preload, decoded, failure, stop) ||
+                if (!sound::decode(format, layout, stream.bytes, preload, decoded, failure, stop) ||
                     !crypto::sha256(std::as_bytes(std::span(stream.bytes)), decoded.stream_sha256, failure, stop)) {
                     return false;
                 }

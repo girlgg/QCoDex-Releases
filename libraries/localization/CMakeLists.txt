@@ -5,4 +5,6 @@ target_link_libraries(qcodex_localization_contracts INTERFACE QCoDex::ProjectOpt
 
 add_library(qcodex_localization STATIC src/message.cpp src/catalog.cpp)
 add_library(QCoDex::Localization ALIAS qcodex_localization)
-target_link_libraries(qcodex_localization PUBLIC QCoDex::LocalizationContracts PRIVATE Qt6::Core QCoDex::Diagnostics)
+target_link_libraries(qcodex_localization
+    PUBLIC QCoDex::LocalizationContracts
+    PRIVATE QCoDex::Diagnostics QCoDex::Io QCoDex::Serialization)

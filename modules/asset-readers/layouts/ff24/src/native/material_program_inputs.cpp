@@ -143,7 +143,6 @@ namespace qcodex::asset_readers::ff24::native::rules {
 
     bool Input::initialize(diagnostics::Failure &operation_failure) {
         const auto &value = fields;
-        this->header = value.header;
         this->table28 = value.table_28;
         this->table38 = value.table_38;
         this->values.clear();
@@ -157,16 +156,17 @@ namespace qcodex::asset_readers::ff24::native::rules {
             std::ranges::copy(row, block.begin());
             this->values.push_back(block);
         }
-        if (this->header.size() != 120 || this->table28.size() != this->header[24] ||
-            this->table38.size() != this->header[25] || this->values.size() != this->header[28] ||
-            value.images.size() != this->header[27]) {
+        const auto [binding_count, image_count, constant_count, value_count] = value.coordinates().counts;
+        if (!value.has_header() || this->table28.size() != value.header[binding_count] ||
+            this->table38.size() != value.header[constant_count] || this->values.size() != value.header[value_count] ||
+            value.images.size() != value.header[image_count]) {
             operation_failure = {"invalid_content",
                 localization::message(
                     "message.material-rule-inputs.iw_ff24_rule_input_counts_differ_from_its_native_header")};
             return false;
         }
         for (const auto binding : this->table28) {
-            if ((binding >> 8) >= this->header[27]) {
+            if ((binding >> 8) >= value.header[image_count]) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     localization::message(
                         "message.material-rule-inputs.iw_ff24_texture_binding_exceeds_image_records")};
@@ -225,7 +225,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             return false;
         }
         const auto slot = std::uint32_t(table28[index] >> 8);
-        if (slot >= header[27]) {
+        if (slot >= fields.images.size()) {
             operation_failure = Issue{"texture",
                 qcodex::localization::message(
                     "message.material-rule-inputs.texture_binding_exceeds_native_image_array")};
@@ -245,14 +245,10 @@ namespace qcodex::asset_readers::ff24::native::rules {
         return nullptr;
     }
     std::uint64_t shader_native_key(const MaterialShader &shader) {
-        if (shader.header.size() != 88) {
-            return 0;
-        }
-        std::uint64_t key = 0;
-        for (std::size_t i = 0; i < sizeof(key); ++i) {
-            key |= std::uint64_t(shader.header[i]) << (i * 8);
-        }
-        return key;
+        const auto &layout = shader.coordinates();
+        std::uint64_t key;
+        diagnostics::Failure failure;
+        return shader.header.size() == layout.size && u64(shader.header, layout.key, key, failure) ? key : 0;
     }
     std::uint64_t native_stage_key(const MaterialTechnique &technique, std::string_view stage) {
         const MaterialShader *match = nullptr;
@@ -276,19 +272,19 @@ namespace qcodex::asset_readers::ff24::native::rules {
     }
     bool state(const MaterialTechnique &technique, State &operation_output, RuleFailure &operation_failure) {
         const auto &header = technique.header;
-        if (header.size() != 168) {
+        if (!technique.has_header()) {
             operation_failure = Issue{"state",
                 qcodex::localization::message(
                     "message.material-rule-inputs.technique_header_size_differs_from_iw_ff24_layout")};
             return false;
         }
         std::uint64_t raster;
-        if (diagnostics::Failure raster_failure; !u64(header, 136, raster, raster_failure)) {
+        if (diagnostics::Failure raster_failure; !u64(header, technique.coordinates().raster, raster, raster_failure)) {
             operation_failure = raster_failure;
             return false;
         }
         std::uint64_t field;
-        if (diagnostics::Failure field_failure; !u64(header, 144, field, field_failure)) {
+        if (diagnostics::Failure field_failure; !u64(header, technique.coordinates().blend, field, field_failure)) {
             operation_failure = field_failure;
             return false;
         }

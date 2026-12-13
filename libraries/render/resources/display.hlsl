@@ -8,6 +8,7 @@ struct DirectionSample {
     uint4 valid;
 };
 [[vk::binding(0, 1)]] StructuredBuffer<DirectionSample> direction_samples;
+[[vk::binding(1, 1)]] ByteAddressBuffer direction_vertices;
 struct DisplayInstance {
     [[vk::location(9)]] float4 instance0 : TEXCOORD2;
     [[vk::location(10)]] float4 instance1 : TEXCOORD3;
@@ -26,18 +27,28 @@ float4 display_color(float3 value) { return float4((frame.viewport.w&255u)==3u?v
 float4 fs_facing(bool front : SV_IsFrontFace) : SV_Target0 {
     return display_color(front ? float3(.015, .12, .9) : float3(.9, .015, .025));
 }
-DisplayOutput display_direction(DisplayInstance input, uint index, bool tangent) {
+DisplayOutput display_direction(DisplayInstance input, uint index, bool tangent, bool prepared) {
     DisplayOutput output;
     output.position = float4(2, 2, 2, 1);
     output.color = display_color(tangent ? float3(.8, .015, .55) : float3(.01, .65, .9));
     DirectionSample sample = direction_samples[index / 6u];
     if ((tangent ? sample.valid.y : sample.valid.x) == 0u) return output;
-    VertexInput vertex = (VertexInput)0;
-    vertex.joints = sample.joints0 | (sample.joints1 << 16u);
-    vertex.weights0 = sample.weights0; vertex.weights1 = sample.weights1;
-    vertex.position = sample.position; vertex.normal = sample.normal.xyz; vertex.tangent = sample.tangent;
     float3 deformed_position, skinned_normal, skinned_tangent;
-    engine_skin_values(vertex, deformed_position, skinned_normal, skinned_tangent);
+    if (prepared) {
+        uint offset = sample.valid.z * 188;
+        deformed_position = asfloat(direction_vertices.Load3(offset));
+        skinned_normal = asfloat(direction_vertices.Load3(offset + 16));
+        skinned_tangent = asfloat(direction_vertices.Load3(offset + 28));
+    } else {
+        VertexInput vertex = (VertexInput)0;
+        vertex.joints = sample.joints0 | (sample.joints1 << 16u);
+        vertex.weights0 = sample.weights0;
+        vertex.weights1 = sample.weights1;
+        vertex.position = sample.position;
+        vertex.normal = sample.normal.xyz;
+        vertex.tangent = sample.tangent;
+        engine_skin_values(vertex, deformed_position, skinned_normal, skinned_tangent);
+    }
     float4x4 instance = engine_columns4(input.instance0, input.instance1, input.instance2, input.instance3);
     float3x3 normal_matrix = engine_columns3(input.normal0.xyz, input.normal1.xyz, input.normal2.xyz);
     float3 world_position = mul(mul(frame.model, instance), float4(deformed_position, 1)).xyz;
@@ -58,8 +69,10 @@ DisplayOutput display_direction(DisplayInstance input, uint index, bool tangent)
     output.position = mul(frame.view_projection, float4(position, 1));
     return output;
 }
-DisplayOutput vs_normal(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, false); }
-DisplayOutput vs_tangent(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, true); }
+DisplayOutput vs_normal(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, false, false); }
+DisplayOutput vs_tangent(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, true, false); }
+DisplayOutput vs_deformed_normal(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, false, true); }
+DisplayOutput vs_deformed_tangent(DisplayInstance input, uint index : SV_VertexID) { return display_direction(input, index, true, true); }
 float4 fs_direction(DisplayOutput input) : SV_Target0 { return input.color; }
 struct ShapeInput {
     [[vk::location(0)]] float3 position : POSITION0;
@@ -72,11 +85,13 @@ DisplayOutput vs_skeleton(ShapeInput shape, DisplayInstance input) {
     float shade = .55 + .45 * max(dot(normal, normalize(float3(.3, -.4, .8))), 0);
     DisplayOutput output;
     output.position = mul(mul(mul(frame.view_projection, frame.model), instance), float4(shape.position, 1));
-    output.color = display_color(float3(1, .38, .025) * shade);
+    bool selected = input.normal2.w > .5;
+    output.color = display_color(selected ? float3(1, .75, .09) : float3(1, .38, .025) * shade);
+    output.color.a = selected ? 2.0 : input.normal1.w;
     return output;
 }
-float4 fs_skeleton(DisplayOutput input) : SV_Target0 { return input.color; }
-float4 fs_skeleton_hidden(DisplayOutput input) : SV_Target0 { return float4(input.color.rgb, .22); }
+float4 fs_skeleton(DisplayOutput input) : SV_Target0 { return float4(input.color.rgb, saturate(input.color.a)); }
+float4 fs_skeleton_hidden(DisplayOutput input) : SV_Target0 { return float4(input.color.rgb, input.color.a > 1 ? .8 : input.color.a * .4); }
 
 DisplayOutput vs_collision(float3 position : POSITION, uint item : SV_InstanceID) {
     DisplayOutput output;

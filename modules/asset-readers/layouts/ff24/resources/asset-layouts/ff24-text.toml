@@ -1,0 +1,47 @@
+# 03af2cb5, 03af8f82 and 03af1d40. Offsets, alignments and extents are bytes.
+schema_version = 1
+string_alignment = 8
+key_value_alignment = 8
+
+[struct.Localize]
+size = 16
+child_stream = 15
+read_order = ["value"]
+
+[struct.Localize.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+value = { at = 8, width = 8, encoding = "CString token", hexadecimal = true }
+
+[struct.NetConstStrings]
+size = 40
+child_stream = 15
+read_order = ["strings"]
+
+[struct.NetConstStrings.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+string_count = { at = 20, width = 4, encoding = "u32 LE" }
+strings = { at = 32, width = 8, encoding = "CString array token", hexadecimal = true, count = "string_count" }
+
+[struct.KeyValuePairs]
+size = 24
+child_stream = 15
+read_order = ["pairs"]
+
+[struct.KeyValuePairs.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+pair_count = { at = 8, width = 4, encoding = "i32 LE" }
+pairs = { at = 16, width = 8, encoding = "presence token", hexadecimal = true, count = "pair_count" }
+
+[struct.StringRow]
+size = 8
+read_order = ["value"]
+
+[struct.StringRow.fields]
+value = { at = 0, width = 8, encoding = "CString token", hexadecimal = true }
+
+[struct.KeyValueRow]
+size = 16
+read_order = ["value"]
+
+[struct.KeyValueRow.fields]
+value = { at = 8, width = 8, encoding = "CString token", hexadecimal = true }

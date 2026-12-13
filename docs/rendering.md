@@ -52,7 +52,7 @@ G-buffer 的前四个附件保持原有半精度表面合同，第五个使用 R
 
 执行使用实际 Vulkan 设备 UUID 匹配降噪 GPU。Vulkan 导出同设备内存和二进制 semaphore；NVIDIA 下 OIDN 与 OptiX 共享一次 CUDA 导入和流，其他 OIDN 设备使用官方外部内存 / semaphore 接口。正常视口不经 CPU 逐帧读回。OptiX 只做图像降噪，射线仍由 Vulkan 执行；设备、驱动或互操作不支持时设置页显示实际原因，视口保留原始结果和失败状态，显式要求降噪的离线输出拒绝把未降噪结果当作成功发布。
 
-路径追踪另有六个 float4 图像平面，共每输出像素 96 字节，用于 color / albedo / normal / output 及两张原始引导均值；不包含滤波器内部工作区、历史图像、tile、AS、驱动或 Qt 分配。分辨率增大会相应增加显存，单个引导缓冲还须不超过当前设备的 `maxStorageBufferRange`；超出时在分配前报告所需字节和设备上限。OIDN / CUDA / OptiX 内部分配不属于 VMA heap 硬上限，不能把 VMA 预算当作整个进程显存上限。
+路径追踪另有六个 float4 图像平面，共每输出像素 96 字节，用于 color / albedo / normal / output 及两张原始引导均值；不包含滤波器内部工作区、历史图像、tile、AS、驱动或桌面控件分配。分辨率增大会相应增加显存，单个引导缓冲还须不超过当前设备的 `maxStorageBufferRange`；超出时在分配前报告所需字节和设备上限。OIDN / CUDA / OptiX 内部分配不属于 VMA heap 硬上限，不能把 VMA 预算当作整个进程显存上限。
 
 捕获和逐帧离线报告的 `denoising` 分开记录 requested / actual、state、输入 samples、CPU enqueue_ns、纯 filter_ns 和 Vulkan sampling_ns / interop_ns / display_ns。interop 包含滤波和跨 API 等待，不与 filter 相加；GPU 时间不可用时保持 null。`gpu_render_ns` 包含实际采样、互操作及显示执行；离线序列按全部实际批次累加，单独的降噪分项属于末次提交。状态不改变原生材质支持等级。
 
@@ -64,6 +64,8 @@ QCoDex-Cmd.exe render --material builtin.standard --primitive sphere --render-se
 ```
 
 `--document` 和 `--material` 二选一；`--primitive sphere|plane` 用于本机算法程序。原生模型动画可另给 `--animation-document animation.qcpv`，模式为 `additive`、`lerp_to_target` 或 `relative_rotation`，必须有匹配的已核验骨骼和实际动画能力。序列编辑器归档按冻结工程恢复播放来源；每帧独立求值，不录制实时播放。
+
+FF25 动画预览支持已核验的 `0x0502` 邻点顶点帧重建、`0x0C02` 额外骨姿态与 weight-blend，以及 `0x1403` 普通双四元数分支。`0x0502` 使用本帧蒙皮后的位置重建法线与切线。`0x1403` 使用次级骨骼的成对系数修正同一顶点的帧。静止预览使用来源原帧。额外骨使用已绑定轨道及父级合成，原游戏的对象控制器和遮罩组合仍需对应实例输入。旧预览归档可继续读取，重新从来源生成预览可取得新增帧通道。
 
 `--frames first:last` 包含首尾，默认 `0:0`；`--fps` 默认 30；时间为 `--time + frame / fps`，`--time` 默认 0 秒。文件名不含扩展名，默认 `frame_{frame}`，帧号至少补齐六位；多帧必须含 `{frame}`。`--existing error|skip|overwrite|rename` 默认 error。PNG 由 `builtin.rendered.png` 输出，当前不输出视频。
 
@@ -89,7 +91,7 @@ QCoDex-Cmd.exe render --material builtin.standard --primitive sphere --render-se
 
 后台任务显示准备、当前帧 / 采样、编码和已发布数量。路径追踪在完成一个采样批次的实际 GPU 提交后暂停，序列在安全边界暂停，暂停不占用工作线程。取消会收尾在途 GPU 工作并清理未发布临时结果，保留已发布 PNG；最后一次提交后的迟到取消不改写成功。
 
-交互默认每提交一个 sample；离线从一个 sample 起步，按已完成 GPU timestamp 在 1–4 个 sample 内调整，并裁切最后批次，准确完成指定 sample 数。不能把该反馈阈值当作 GPU 抢占或绝对延迟保证。应用共享的 SubmissionObserver 在专用线程按有限 fence 等待轮转各 Context，保留具体提交代次及资源所有者，回调只交付一次终态；批次复用创建新代次。Jobs Work 通过完成 Promise 的依赖恢复，取消仍须收尾在途 GPU 工作。回调不能调用 Qt，回调程序错误不转成二次等待失败。
+交互默认每提交一个 sample；离线从一个 sample 起步，按已完成 GPU timestamp 在 1–4 个 sample 内调整，并裁切最后批次，准确完成指定 sample 数。不能把该反馈阈值当作 GPU 抢占或绝对延迟保证。应用共享的 SubmissionObserver 在专用线程按有限 fence 等待轮转各 Context，保留具体提交代次及资源所有者，回调只交付一次终态；批次复用创建新代次。Jobs Work 通过完成 Promise 的依赖恢复，取消仍须收尾在途 GPU 工作。回调只交付渲染结果，回调程序错误不转成二次等待失败。
 
 一个任务同时持有一帧输出，形成容量为一的背压；下一帧在当前帧编码 / 发布后才继续。`--maximum-bytes` 默认 256 MiB，约束在途 staging、主机像素和编码输出；它不是整个场景的显存上限。准备大图前核对尺寸与预算。
 
@@ -114,15 +116,15 @@ Render 明确安排整帧技术和资源，Preview 在材质贡献点装配 Mate
 
 PassPlan 在准备阶段将资源名解析为已核验的图像、缓冲和 AS 句柄，合并同一 pass 的访问；indirect 参数同时声明 shader 与间接读取访问。图记录 producer 依赖、颜色 / 深度附件、顶点 / 索引、清除和复制写入，拒绝缺少输入 / producer 的读取及破坏依赖的执行顺序。当前只有单队列顺序执行，保留透明排序和全部请求 pass，不裁掉显式输出副作用。图像访问覆盖当前完整 view 的 mip / layer，上传使用明确的子资源范围；暂不做瞬态分配别名。
 
-动态 rendering 在附件、resolve、深度 / stencil 格式、尺寸、采样数、用途和路径采样偏移兼容时延续相邻绘制；后续附件必须 LOAD，前序结果必须 STORE。需要清除、复制、计算、不同附件或非附件资源转换时结束作用域，保留原绘制和透明顺序。延迟 resolve 仅在没有中间读取时发生。录制内缓存 pipeline、descriptor set 与顶点 / 索引绑定；缓存每次 record 从空状态开始，不复用 Qt 命令缓冲或跨帧 GPU 状态。已核验的绘制排列只在顺序变化时重新检查 producer 依赖。
+动态 rendering 在附件、resolve、深度 / stencil 格式、尺寸、采样数、用途和路径采样偏移兼容时延续相邻绘制；后续附件必须 LOAD，前序结果必须 STORE。需要清除、复制、计算、不同附件或非附件资源转换时结束作用域，保留原绘制和透明顺序。延迟 resolve 仅在没有中间读取时发生。录制内缓存 pipeline、descriptor set 与顶点 / 索引绑定；缓存每次 record 从空状态开始，每帧重新建立录制状态。已核验的绘制排列只在顺序变化时重新检查 producer 依赖。
 
-普通桌面采用 Qt 选择的 render loop，支持 threaded。GUI 与节点在同步边界交换帧输入，渲染回调使用快照并排队通知 GUI。Qt 帧槽只有在其实际 fence 退休后才复用；候选上传、旧纹理和场景替换另用队列 fence 保活，常规切换和清空不等待整个设备。输出交给 Qt 前保持 SHADER_READ_ONLY_OPTIMAL，同一设备、同一队列族，无所有权转移。
+普通桌面由 SDL3 和 ImGui 驱动，视口在实际目标窗口调用 Vulkan 录制和合成。每窗持有独立 surface、swapchain 与提交槽。候选上传完成并经来源复核后才公布 GPU 输出，窗口实际 fence 驱动资源退休，纹理以 SHADER_READ_ONLY_OPTIMAL 交给合成。
 
-Qt 的 swapchain resize / 清理还会调用队列等待，因此额外顶层窗口使用独立 Context；同窗视图共享缓存，跨窗只共享 CPU 输入与编译。RenderDoc 捕获请求由 GUI 冻结后交给实际窗口渲染拥有线程，帧末以同队列 fence 标记确认 GPU 完成，SDK 产物排队回 GUI 核验来源和代次；不切换 basic loop。捕获会扰动性能，不能作为正常模式吞吐指标。
+可见窗口共享实际 Vulkan Context 和 DeviceCache。窗口变更时按各自 swapchain 生命周期回收资源。若交换链的呈现信号需要队列确认，退休旧交换链时显式等待队列。RenderDoc 对实际目标窗口的提交捕获，记录对应的完成和呈现事实。
 
 每个实际 Context 拥有独立 VMA 3.3.0 allocator，通过该实例 / 设备的分派加载 Vulkan 1.3 函数。Buffer / Image 使用 VMA 的内存类型选择、子分配、空闲复用及 dedicated allocation，不再保留自有 bump allocator。device address 仅随实际启用能力配置；映射缓冲保持映射，写入 flush、读回 invalidate 由 VMA 处理分配偏移和 nonCoherentAtomSize，不能代替真实 GPU fence。
 
-资源层限制 VMA 实际原生内存块：默认设备本地 heap 2 GiB、其他 heap 512 MiB；同类存在多个 heap 时均分上限，各 heap 再受物理大小限制。分类依据真实 heap，而非 HOST_VISIBLE（可同时为设备本地）。块只计一次，包含池内空闲范围及在途退休资源，VMA 分配前核验硬上限，不驱逐外部活跃引用。桌面自有目标和显式截图 Buffer 也在此预算内；Qt 自有图像只借用，Qt 分配、shader / pipeline 驱动内部开销及整个进程不在上限内。上传 staging 另有共享 256 MiB 预留；离线读回 / CPU 像素 / 编码另受请求字节预算。
+资源层限制 VMA 实际原生内存块：默认设备本地 heap 2 GiB、其他 heap 512 MiB；同类存在多个 heap 时均分上限，各 heap 再受物理大小限制。分类依据真实 heap，而非 HOST_VISIBLE（可同时为设备本地）。块只计一次，包含池内空闲范围及在途退休资源，VMA 分配前核验硬上限，不驱逐外部活跃引用。桌面自有目标和显式截图 Buffer 也在此预算内；驱动的 shader / pipeline 内部开销和进程的其他内存独立计量。上传 staging 另有共享 256 MiB 预留；离线读回 / CPU 像素 / 编码另受请求字节预算。
 
 AS 分配容量与实际 build 计数分别保存。update 比对有效前序 build 的实际 primitiveCount、几何类型 / flags 及 triangles 等相关布局合同；仅录制的 build 保留为待提交状态，同一命令内通过 barrier 依赖，跨命令须由所有者报告真实 fence 退休。未提交命令放弃时撤销录制事实，不能把 recorded 当作 GPU 完成。输入、AS storage 与 scratch 保留至实际使用结束；静态 scratch 在 build fence 退休后释放，可更新结构按 slot 复用 scratch。桌面只退休当前已完成 slot，不以一个 slot 的 fence 释放其他在途 slot 的 scratch。
 

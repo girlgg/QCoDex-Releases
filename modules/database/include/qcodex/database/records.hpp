@@ -3,6 +3,7 @@
 #include <qcodex/database/search_expression.hpp>
 #include <qcodex/names/dictionary.hpp>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <stop_token>
@@ -10,6 +11,18 @@
 #include <vector>
 
 namespace qcodex::database {
+    /** @brief 集中建索引时即将执行的数据库操作。观察者只转发进度，不得重入数据库。 */
+    enum class IndexStep {
+        waiting,
+        type,
+        name,
+        native_key,
+        locator,
+        search_texts,
+        full_text,
+        commit
+    };
+    using IndexObserver = std::function<void(IndexStep)>;
     using Id = std::uint64_t;
     struct State;
     /**
@@ -44,6 +57,8 @@ namespace qcodex::database {
     struct IndexBinding {
         std::string provider, family, format_version, adapter_revision, reader_revision, revision, format;
         std::optional<std::string> object_key, object_revision;
+        /// @brief 文件级索引读取使用的布局修订；不参与资产发生项身份。
+        std::string layout_revision;
     };
     /** @brief 原生读取范围及逻辑分片事实；component 仅在准备期间表示收据输入槽。 */
     struct AssetLocation {
@@ -81,6 +96,8 @@ namespace qcodex::database {
         std::string relative_path, type_name;
         std::vector<AssetName> names;
         std::vector<DisplayNameDetail> display_details;
+        /// @brief 已发布显示名称的读取及解释修订；不参与资产来源身份。
+        std::string display_reader_revision;
         std::vector<AssetLocation> locations, unit_locations;
         std::optional<std::uint64_t> unit_ordinal;
         std::optional<names::Name> dictionary_name;
@@ -203,6 +220,8 @@ namespace qcodex::database {
         bool changed = true;
         /// @brief 提供方在目录遍历中完成的文件名称修订；随同来源事务提交。
         std::optional<std::string> file_name_reader_revision;
+        /// @brief 本次目录读取使用的布局修订，由来源事务提交。
+        std::string layout_revision;
     };
     /**
      * @brief 一次目录刷新的串行发布连接；来源数和列载荷批次由统一内存策略限制。
@@ -225,7 +244,7 @@ namespace qcodex::database {
         /** @brief 批次间释放可回收的页并缩减额度；不得与 publish 并发或持有其事务。 */
         void reclaim_idle_memory();
         /** @brief 空库初建结束后集中建立检索索引；忽略迟到取消，仅在全部索引提交后成功。 */
-        bool finish_indexes(diagnostics::Failure &, std::stop_token = {});
+        bool finish_indexes(diagnostics::Failure &, std::stop_token = {}, const IndexObserver & = {});
         FileIndexPublication();
         ~FileIndexPublication();
         FileIndexPublication(FileIndexPublication &&) noexcept;

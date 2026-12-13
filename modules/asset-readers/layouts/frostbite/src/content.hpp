@@ -184,8 +184,12 @@ namespace qcodex::asset_readers::frostbite {
             shader_resources;
     };
 
-    bool read_record(ContentRead &, const asset::AssetRef &, bool shared_layout,
-        asset::SourceRecord &, diagnostics::Failure &);
+    bool read_record(ContentRead &,
+        const asset::AssetRef &,
+        bool shared_layout,
+        asset::SourceRecord &,
+        diagnostics::Failure &,
+        bool include_body = false);
     bool read_skeleton(ContentRead &, const asset::AssetRef &, asset::SourceSkeleton &, diagnostics::Failure &);
     bool read_scene(ContentRead &,
         const asset::AssetRef &,

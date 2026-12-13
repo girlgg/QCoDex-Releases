@@ -20,6 +20,7 @@
 #include "../native/fastfile/asset_directory.hpp"
 #include "../native/fastfile/zone/zone.hpp"
 #include "../native/fastfile/localization.hpp"
+#include "../native/model_record.hpp"
 #include "source_types.hpp"
 #include "map_names.hpp"
 #include "../composition/display_names.hpp"
@@ -122,9 +123,10 @@ namespace qcodex::asset_readers::ff25 {
                 std::shared_ptr<cache::ICache> memory,
                 std::shared_ptr<const qcodex::material::IProgramInputsResolver> programs,
                 std::shared_ptr<const names::IDictionary> dictionary,
+                std::shared_ptr<const ModelLayouts> layouts,
                 bool containers_only)
                 : containers_only(containers_only), programs(std::move(programs)), dictionary(std::move(dictionary)),
-                  memory(memory), packages(memory, cache.parent_path() / "source-requests-v1"),
+                  memory(memory), packages(memory, std::move(layouts), cache.parent_path() / "source-requests-v1"),
                   content(std::move(memory)), cdn(std::move(cache), this->memory->budget()) {
                 if (!this->programs || !this->dictionary) {
                     throw std::invalid_argument("Material program and name resolvers are required");
@@ -161,13 +163,13 @@ namespace qcodex::asset_readers::ff25 {
                     return ff::container_description();
                 }
                 auto result = ff::source_description();
-                result.name_reader_revision = "ff25-file-names63-native-9";
+                result.name_reader_revision = model_names_revision;
                 result.material_type_ids = {"native:25:d2e4d060"};
                 result.asset_source_formats = {"IWffa100"};
                 result.asset_object_formats = {"ff25-fastfile-iwffa100"};
                 result.localization_encodings = {"r13-legacy", "r13-a6", "mp-2.0.452.46198", "sp-2.0.452.46199"};
                 result.display_name_domains = {"map", "assembly"};
-                result.display_name_reader_revision = "ff25-display-names-17";
+                result.display_name_reader_revision = "ff25-display-names-18";
                 return result;
             }
             bool display_names(const source::SourceContext &installation,
@@ -185,22 +187,12 @@ namespace qcodex::asset_readers::ff25 {
                             localization::message("message.source.assembly_names_require_the_same_catalog_snapshot")};
                         return false;
                     }
-                    asset::SourceDisplayNames result;
-                    if (!composition_display_names(installation,
-                            targets,
-                            *references,
-                            packages,
-                            this->memory,
-                            result,
-                            operation_failure,
-                            stop)) {
-                        return false;
-                    }
-                    operation_output = std::move(result);
-                    return true;
+                    return open_composition_names(installation, packages, memory, {}, active_languages())
+                        ->read(targets, operation_output, operation_failure, stop, references);
                 }
+                auto languages = active_languages();
                 return this->map_names.read(
-                    installation, targets, operation_output, operation_failure, stop, references);
+                    installation, targets, operation_output, operation_failure, stop, references, *languages);
             }
             bool open_display_names(const source::SourceContext &installation,
                 const asset::AssetRef &anchor,
@@ -208,7 +200,7 @@ namespace qcodex::asset_readers::ff25 {
                 diagnostics::Failure &) const override {
                 if (anchor.type_id == "native:25:fbd4eefd" || anchor.type_id == "native:25:8b3aa710" ||
                     anchor.type_id == "native:25:6f332041") {
-                    operation_output = std::move(open_composition_names(installation, packages, this->memory));
+                    operation_output = open_composition_names(installation, packages, memory, {}, active_languages());
                     return true;
                 }
                 operation_output = std::move(std::unique_ptr<asset::ISourceDisplayNamesReader>{});
@@ -290,13 +282,7 @@ namespace qcodex::asset_readers::ff25 {
                 static_cast<asset::SourceReceipt &>(result) = input.receipt;
                 if (std::ranges::find(target.type_ids, "native:25:ddc67364") != target.type_ids.end()) {
                     ff::ModelNames zone;
-                    if (!packages.open_names(installation,
-                            target.source.path,
-                            target.input_sha256,
-                            region,
-                            zone,
-                            operation_failure,
-                            cancel)) {
+                    if (!packages.open_names(installation, prepared, zone, operation_failure, cancel)) {
                         return false;
                     }
                     if (zone.source.input_sha256 != target.input_sha256 ||
@@ -304,6 +290,7 @@ namespace qcodex::asset_readers::ff25 {
                         operation_failure = {"source_changed", "Model name source differs from its catalog target"};
                         return false;
                     }
+                    result.lease = zone.source.lease;
                     result.timings = zone.timings;
                     const auto base = target.ordinal_base;
                     for (auto &record : zone.names) {
@@ -314,12 +301,7 @@ namespace qcodex::asset_readers::ff25 {
                         result.names.push_back({base + record.ordinal,
                             std::format("native:25:{:08x}", record.type_hash),
                             std::format("0x{:016x}", record.key),
-                            {std::move(record.name),
-                                asset::NameKind::direct,
-                                "asset",
-                                std::format("{:016x}", record.key & 0x7fffffffffffffff),
-                                "fnv-layout25:xmodel.name+8:utf8:v2",
-                                result.input_sha256}});
+                            model_name_evidence(record, result.input_sha256)});
                     }
                 }
                 if (!result.lease->verify(operation_failure)) {
@@ -685,7 +667,8 @@ namespace qcodex::asset_readers::ff25 {
                 asset::ISourceIndexSink *sink,
                 std::span<const std::string> types = {}) const {
                 asset::SourceInspection validation_value;
-                if (!inspect_source(packages.inputs(),
+                if (!inspect_source(packages,
+                        *packages.model_configuration(installation),
                         installation,
                         selected,
                         validation_value,
@@ -770,10 +753,17 @@ namespace qcodex::asset_readers::ff25 {
                 asset::SourceRecord &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                const catalog::IReferences *references) const override {
+                const catalog::IReferences *references,
+                bool include_body = false) const override {
                 asset::SourceRecord legacy_value_input_value;
-                if (!catalog_detail::read_record(
-                        installation, ref, packages, legacy_value_input_value, operation_failure, stop, references)) {
+                if (!catalog_detail::read_record(installation,
+                        ref,
+                        packages,
+                        legacy_value_input_value,
+                        operation_failure,
+                        stop,
+                        references,
+                        include_body)) {
                     return false;
                 }
                 auto legacy_value = std::move(legacy_value_input_value);
@@ -796,11 +786,18 @@ namespace qcodex::asset_readers::ff25 {
                     return false;
                 }
                 auto target = std::move(target_input_value);
-                if (!catalog_detail::localized_type(target.type)) {
+                const auto kind = catalog_detail::localized_kind(target.type);
+                if (!kind) {
                     operation_failure = diagnostics::Failure{"unsupported_asset",
                         qcodex::localization::message("message.source.this_occurrence_has_no_text_reader")};
                     return false;
                 }
+                const auto layouts = packages.model_configuration(installation);
+                if (!layouts->feature_failure.code.empty()) {
+                    operation_failure = layouts->feature_failure;
+                    return false;
+                }
+                const auto &layout = layouts->features.roots.at(*kind).fallback->wire;
                 // 有界本地化路径失败后继续完整来源 fallback；先释放该尝试的输入正文和 lease 所有权。
                 {
                     qcodex::asset_readers::ff25::catalog_detail::BoundedAsset bounded_input_value;
@@ -815,6 +812,7 @@ namespace qcodex::asset_readers::ff25 {
                     asset::LocalizedEntry read_1_input_value;
                     if (!catalog_detail::bounded_localize(bounded.bytes(),
                             bounded.range,
+                            layout,
                             ref.ordinal,
                             read_1_input_value,
                             operation_failure,
@@ -856,6 +854,7 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 asset::LocalizedEntry entry_input_value;
                 if (!ff::localization_record(*graph->zones()[0].session,
+                        graph->model_layouts(),
                         static_cast<std::size_t>(target.ordinal),
                         entry_input_value,
                         operation_failure,
@@ -2329,6 +2328,10 @@ namespace qcodex::asset_readers::ff25 {
                 if (options.native_fields) {
                     result.appearance = reader.take_native();
                 } else {
+                    if (options.preview_instance &&
+                        !catalog_detail::bind_material_images(reader, *graph, references, result, operation_failure)) {
+                        return false;
+                    }
                     if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
                         !reader.prepare_preview_geometry(nullptr, operation_checked_failure)) {
                         operation_failure =
@@ -2402,7 +2405,8 @@ namespace qcodex::asset_readers::ff25 {
                 std::shared_ptr<const asset::SourceRecord> &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                const catalog::IReferences *references) const override {
+                const catalog::IReferences *references,
+                bool include_body) const override {
                 catalog_detail::Occurrence target;
                 if (!catalog_detail::occurrence(ref, target, operation_failure)) {
                     return false;
@@ -2410,6 +2414,10 @@ namespace qcodex::asset_readers::ff25 {
                 if (!catalog_detail::data_record_resolves_references(target.type) &&
                     !catalog_detail::animation_definition_references(target.type)) {
                     references = nullptr;
+                }
+                if (include_body) {
+                    return asset::ISourceAdapter::record_shared(
+                        installation, ref, operation_output, operation_failure, stop, references, include_body);
                 }
                 std::shared_ptr<const asset::SourceRecord> read_1_input_value;
                 if (!content.read<asset::SourceRecord>("record",
@@ -2751,6 +2759,18 @@ namespace qcodex::asset_readers::ff25 {
             std::shared_ptr<cache::ICache> memory;
             ff::PackageLoader packages;
             catalog_detail::MapNames map_names{packages, this->memory};
+            mutable std::mutex language_mutex;
+            mutable std::weak_ptr<catalog_detail::LocalizationCache> language_tables;
+            /// @brief 仅在名称任务重叠期间共享语言表，最后一个持有者离开就释放索引。
+            std::shared_ptr<catalog_detail::LocalizationCache> active_languages() const {
+                const std::lock_guard lock(language_mutex);
+                auto tables = language_tables.lock();
+                if (!tables) {
+                    tables = std::make_shared<catalog_detail::LocalizationCache>(memory->budget()->policy(), true);
+                    language_tables = tables;
+                }
+                return tables;
+            }
             catalog_detail::ContentCache content;
             mutable native::CdnStore cdn;
         };
@@ -2759,8 +2779,13 @@ namespace qcodex::asset_readers::ff25 {
         std::shared_ptr<cache::ICache> memory,
         std::shared_ptr<const qcodex::material::IProgramInputsResolver> programs,
         std::shared_ptr<const names::IDictionary> dictionary,
+        std::shared_ptr<const ModelLayouts> layouts,
         bool containers_only) {
-        return std::make_unique<SourceAdapter>(
-            std::move(cache), std::move(memory), std::move(programs), std::move(dictionary), containers_only);
+        return std::make_unique<SourceAdapter>(std::move(cache),
+            std::move(memory),
+            std::move(programs),
+            std::move(dictionary),
+            std::move(layouts),
+            containers_only);
     }
 } // namespace qcodex::asset_readers::ff25

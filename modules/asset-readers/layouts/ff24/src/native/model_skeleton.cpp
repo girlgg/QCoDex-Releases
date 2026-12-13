@@ -1,3 +1,4 @@
+#include "model_record.hpp"
 #include <qcodex/asset_readers/model/encoding.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
@@ -5,12 +6,34 @@
 #include "model_cloth.hpp"
 #include "model_geometry.hpp"
 #include "material_record.hpp"
+#include "serialization/structured_model_auxiliary.hpp"
 #include <qcodex/animation/animation.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <map>
 #include <format>
 #include <bit>
 #include <qcodex/serialization/cbor.hpp>
+template<> struct glz::meta<qcodex::asset_readers::ff24::native::ReferenceSkeletonCoordinates> {
+    using T = qcodex::asset_readers::ff24::native::ReferenceSkeletonCoordinates;
+    static constexpr auto value = glz::object("header_size",
+        &T::header_size,
+        "ordinary",
+        &T::ordinary,
+        "roots",
+        &T::roots,
+        "extra",
+        &T::extra,
+        "parent_slot",
+        &T::parent_slot,
+        "matrix_stride",
+        &T::matrix_stride,
+        "rotation",
+        &T::rotation,
+        "translation",
+        &T::translation,
+        "factor",
+        &T::factor);
+};
 template<> struct glz::meta<qcodex::asset_readers::ff24::native::ReferenceSkeletonSnapshot> {
     using T = qcodex::asset_readers::ff24::native::ReferenceSkeletonSnapshot;
     static constexpr auto value = glz::object("header",
@@ -42,12 +65,39 @@ template<> struct glz::meta<qcodex::asset_readers::ff24::native::ReferenceSkelet
         "blend_shape_header",
         &T::blend_shape_header,
         "scalar_channel_header",
-        &T::scalar_channel_header);
+        &T::scalar_channel_header,
+        "source_layout",
+        &T::source_layout);
     static constexpr bool requires_key(std::string_view key, bool) {
         return key == "header" || key == "reference";
     }
 };
 namespace qcodex::asset_readers::ff24::native {
+    namespace {
+        bool read_auxiliary_arrays(const serialization::Memory &memory,
+            std::size_t at,
+            std::uint32_t kind,
+            std::span<const std::string_view> names,
+            AuxiliaryBoneSnapshot &output,
+            diagnostics::Failure &failure);
+
+        bool auxiliary_array_size(ByteSpan header,
+            const serialization::StructuredField &field,
+            std::size_t &size,
+            diagnostics::Failure &failure) {
+            std::size_t count = 0;
+            for (std::size_t byte = 0; byte < field.count_width; ++byte) {
+                count |= std::size_t(header[field.count_offset + byte]) << (byte * 8);
+            }
+            if (field.count_width < sizeof(count) && count > SIZE_MAX / field.stride) {
+                failure = {"invalid_content", "FF24 auxiliary array extent exceeds the source range"};
+                return false;
+            }
+            size = count * field.stride;
+            return true;
+        }
+    }
+
     bool read_cloth_source(const serialization::Memory &memory,
         std::size_t at,
         AuxiliaryBoneSnapshot &output,
@@ -57,87 +107,82 @@ namespace qcodex::asset_readers::ff24::native {
             failure = diagnostics::cancellation_failure();
             return false;
         }
+        const auto &layout = *memory.root_layout(110).structured;
         ByteSpan header;
         std::uint64_t key;
-        std::uint32_t blob_size, outer_count, record_count, terminal_count;
-        if (!memory.bytes(at, 136, header, failure) || !u64(header, 0, key, failure) ||
-            !u32(header, 12, blob_size, failure) || !u32(header, 40, outer_count, failure) ||
-            !u32(header, 72, record_count, failure) || !u32(header, 128, terminal_count, failure)) {
+        if (!memory.bytes(at, layout.layout.size, header, failure) ||
+            !u64(header, layout.layout.at("registered_asset_key"), key, failure)) {
+            return false;
+        }
+        AuxiliaryBoneSnapshot result;
+        if (!read_auxiliary_arrays(memory, at, 110, serialization::cloth_arrays, result, failure)) {
             return false;
         }
         if (key >> 63) {
             failure = {"missing_dependency", "FF24 cloth source preparation requires its actual real definition"};
             return false;
         }
-        AuxiliaryBoneSnapshot result;
-        result.kind = 110;
-        result.key = std::format("{:016x}", key);
-        result.header.assign(header.begin(), header.end());
-        for (const auto [offset, bytes] : {std::pair{16u, std::size_t(blob_size)},
-                 std::pair{32u, std::size_t(outer_count) * 16},
-                 std::pair{64u, std::size_t(record_count) * 24},
-                 std::pair{120u, std::size_t(terminal_count) * 32}}) {
-            Bytes data;
-            if (!material_array(memory, at + offset, bytes, data, failure)) {
-                return false;
-            }
-            result.arrays.push_back(std::move(data));
-        }
         ClothSourceSnapshot source;
-        if (!material_name(memory, at + 48, source.root_text, failure)) {
+        if (!material_name(memory, at + layout.child("root_text")->offset, source.root_text, failure)) {
             return false;
         }
+        const auto &sets = *layout.child("binding_sets");
+        const auto &text_rows = *layout.child("text_rows");
+        const auto &bindings = *sets.element->child("bindings");
+        const auto &values = *bindings.element->child("values");
+        const auto &set_bytes = result.arrays[1];
+        const auto &text_bytes = result.arrays[2];
         std::optional<std::size_t> outer, records;
-        if (!memory.resolve(at + 32, std::size_t(outer_count) * 16, outer, failure) ||
-            !memory.resolve(at + 64, std::size_t(record_count) * 24, records, failure)) {
+        if (!memory.resolve(at + sets.offset, set_bytes.size(), outer, failure) ||
+            !memory.resolve(at + text_rows.offset, text_bytes.size(), records, failure)) {
             return false;
         }
-        for (std::size_t index = 0; index < outer_count; ++index) {
+        for (std::size_t offset = 0; offset < set_bytes.size(); offset += sets.stride) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            const auto row_at = *outer + index * 16;
-            const auto row = ByteSpan(result.arrays[1]).subspan(index * 16, 16);
-            std::uint32_t inner_count;
-            if (!u32(row, 8, inner_count, failure)) {
+            const auto row_at = *outer + offset;
+            const auto row = ByteSpan(set_bytes).subspan(offset, sets.stride);
+            std::size_t extent;
+            if (!auxiliary_array_size(row, bindings, extent, failure)) {
                 return false;
             }
             ClothBindingSetSnapshot set;
             set.header.assign(row.begin(), row.end());
             Bytes inner_headers;
             std::optional<std::size_t> inner;
-            if (!material_array(memory, row_at, std::size_t(inner_count) * 16, inner_headers, failure) ||
-                !memory.resolve(row_at, std::size_t(inner_count) * 16, inner, failure)) {
+            if (!material_array(memory, row_at + bindings.offset, extent, inner_headers, failure) ||
+                !memory.resolve(row_at + bindings.offset, extent, inner, failure)) {
                 return false;
             }
-            for (std::size_t binding = 0; binding < inner_count; ++binding) {
+            for (std::size_t binding = 0; binding < inner_headers.size(); binding += bindings.stride) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto binding_header = ByteSpan(inner_headers).subspan(binding * 16, 16);
-                std::uint32_t value_count;
-                if (!u32(binding_header, 8, value_count, failure)) {
+                const auto binding_header = ByteSpan(inner_headers).subspan(binding, bindings.stride);
+                std::size_t value_bytes;
+                if (!auxiliary_array_size(binding_header, values, value_bytes, failure)) {
                     return false;
                 }
                 ClothBindingSnapshot saved;
                 saved.header.assign(binding_header.begin(), binding_header.end());
-                if (!material_array(
-                        memory, *inner + binding * 16, std::size_t(value_count) * 4, saved.values, failure)) {
+                if (!material_array(memory, *inner + binding + values.offset, value_bytes, saved.values, failure)) {
                     return false;
                 }
                 set.bindings.push_back(std::move(saved));
             }
             source.binding_sets.push_back(std::move(set));
         }
-        for (std::size_t index = 0; index < record_count; ++index) {
+        const auto text_slot = text_rows.element->child("text")->offset;
+        for (std::size_t offset = 0; offset < text_bytes.size(); offset += text_rows.stride) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
             std::optional<std::string> text;
-            if (!material_name(memory, *records + index * 24 + 8, text, failure)) {
+            if (!material_name(memory, *records + offset + text_slot, text, failure)) {
                 return false;
             }
             source.record24_texts.push_back(std::move(text));
@@ -188,257 +233,273 @@ namespace qcodex::asset_readers::ff24::native {
         return true;
     }
     namespace {
-        bool decode_procedural_bones(const AuxiliaryBoneSnapshot &source,
-            ProceduralBones &operation_output,
-            diagnostics::Failure &operation_failure,
-            std::stop_token stop) {
-            using namespace model_geometry;
-            std::uint16_t rule_count, identifier_count;
-            ProceduralBones result;
-            const auto &header = source.header;
-            if (source.kind != 102 || header.size() != 56 || source.arrays.size() != 4 ||
-                !u64(header, 0, result.key, operation_failure) || !u16(header, 24, rule_count, operation_failure) ||
-                !u16(header, 30, identifier_count, operation_failure)) {
-                operation_failure = {
-                    "invalid_content", "FF24 procedural preparation requires its complete original header and arrays"};
+        bool read_auxiliary_arrays(const serialization::Memory &memory,
+            std::size_t at,
+            std::uint32_t kind,
+            std::span<const std::string_view> names,
+            AuxiliaryBoneSnapshot &output,
+            diagnostics::Failure &failure) {
+            const auto &layout = *memory.root_layout(kind).structured;
+            ByteSpan header;
+            std::uint64_t key;
+            if (!memory.bytes(at, layout.layout.size, header, failure) ||
+                !u64(header, layout.layout.at("registered_asset_key"), key, failure)) {
                 return false;
             }
-            if (result.key >> 63) {
-                operation_failure = {
-                    "dependency_resolution_required", "FF24 procedural bones are an external placeholder"};
-                return false;
-            }
-            const auto &rows = source.arrays[0];
-            const auto &identifiers = source.arrays[2];
-            if (rows.size() != std::size_t(rule_count) * 232 ||
-                identifiers.size() != std::size_t(identifier_count) * 4 ||
-                source.arrays[1].size() != std::size_t(header[32]) * 108 ||
-                source.arrays[3].size() != std::size_t(header[36]) * 4) {
-                operation_failure = {
-                    "invalid_content", "FF24 procedural array sizes differ from their original declarations"};
-                return false;
-            }
-            result.header = header;
-            result.secondary_rows = source.arrays[1];
-            result.auxiliary_keys = source.arrays[3];
-            const std::span<const ProceduralResponsePoints> response_points = source.response_points
-                ? std::span<const ProceduralResponsePoints>(*source.response_points)
-                : std::span<const ProceduralResponsePoints>{};
-            result.identifiers.reserve(identifier_count);
-            for (std::size_t index = 0; index < identifier_count; ++index) {
-                std::uint32_t identifier;
-                if (!u32(identifiers, index * 4, identifier, operation_failure)) {
+            AuxiliaryBoneSnapshot result;
+            result.kind = kind;
+            result.key = std::format("{:016x}", key);
+            result.header.assign(header.begin(), header.end());
+            for (const auto name : names) {
+                const auto &field = *layout.child(name);
+                std::size_t extent;
+                if (!auxiliary_array_size(header, field, extent, failure) ||
+                    !material_array(memory, at + field.offset, extent, result.arrays.emplace_back(), failure)) {
                     return false;
                 }
-                result.identifiers.push_back(identifier);
             }
-            result.rules.reserve(rule_count);
-            for (std::uint32_t index = 0; index < rule_count; ++index) {
-                if (stop.stop_requested()) {
-                    operation_failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto row = ByteSpan(rows).subspan(std::size_t(index) * 232, 232);
-                std::uint16_t target;
-                if (!u16(row, 2, target, operation_failure)) {
-                    return false;
-                }
-                if (target >= result.identifiers.size()) {
-                    operation_failure = {"invalid_content",
-                        std::format("FF24 procedural record {} target index {} exceeds {} declared identifiers",
-                            index,
-                            target,
-                            result.identifiers.size())};
-                    return false;
-                }
-                ProceduralBoneRule rule;
-                rule.ordinal = index;
-                rule.target_identifier = result.identifiers[target];
-                rule.source_flag5 = row[5];
-                rule.raw_row.assign(row.begin(), row.end());
-                for (std::size_t input = 0; input < rule.input_identifiers.size(); ++input) {
-                    if (!u32(row, 8 + input * 4, rule.input_identifiers[input], operation_failure)) {
-                        return false;
-                    }
-                }
-                const auto floats = [&](std::size_t offset, std::span<float> values) {
-                    for (std::size_t component = 0; component < values.size(); ++component) {
-                        if (!f32(row, offset + component * 4, values[component], operation_failure)) {
-                            return false;
-                        }
-                        if (!std::isfinite(values[component])) {
-                            operation_failure = {"invalid_content",
-                                std::format("FF24 procedural record {} selector {} has a nonfinite parameter at +{}",
-                                    index,
-                                    row[0],
-                                    offset + component * 4)};
-                            return false;
-                        }
-                    }
-                    return true;
-                };
-                const auto scalar = [&](std::size_t offset, float &value) {
-                    return floats(offset, std::span<float>(&value, 1));
-                };
-                const auto distance = [&](ProceduralDistance &parameters) {
-                    parameters.smoothing = row[96];
-                    return floats(64, parameters.point_a) && floats(76, parameters.point_b) &&
-                        scalar(88, parameters.scale) && scalar(92, parameters.bias);
-                };
-                switch (row[0]) {
-                case 0: {
-                    ProceduralPositionMix parameters;
-                    if (!scalar(32, parameters.weight) || !floats(60, parameters.reference_addend) ||
-                        !floats(72, parameters.point_a) || !floats(84, parameters.point_b) ||
-                        !floats(96, parameters.preserve)) {
-                        return false;
-                    }
-                    rule.operation = parameters;
-                    break;
-                }
-                case 1: {
-                    ProceduralRotationMix parameters;
-                    if (!floats(32, parameters.post_rotation) || !floats(48, parameters.preserve) ||
-                        !scalar(60, parameters.weight)) {
-                        return false;
-                    }
-                    rule.operation = parameters;
-                    break;
-                }
-                case 2: {
-                    ProceduralAim parameters;
-                    if (!floats(32, parameters.point) || !floats(44, parameters.alignment_axis) ||
-                        !floats(56, parameters.reference_axis) || !floats(68, parameters.preserve) ||
-                        !floats(80, parameters.auxiliary_direction) ||
-                        !u32(row, 92, parameters.direction_mode, operation_failure)) {
-                        return false;
-                    }
-                    rule.operation = parameters;
-                    break;
-                }
-                case 3: {
-                    ProceduralDistancePosition parameters;
-                    if (!floats(32, parameters.offset_a) || !floats(48, parameters.offset_b) ||
-                        !distance(parameters.distance)) {
-                        return false;
-                    }
-                    rule.operation = parameters;
-                    break;
-                }
-                case 4: {
-                    ProceduralDistanceRotation parameters;
-                    if (!floats(32, parameters.rotation_a) || !floats(48, parameters.rotation_b) ||
-                        !distance(parameters.distance)) {
-                        return false;
-                    }
-                    rule.operation = parameters;
-                    break;
-                }
-                case 5: {
-                    for (std::uint32_t channel = 0; channel < 6; ++channel) {
-                        const auto points = std::ranges::find_if(response_points, [&](const auto &value) {
-                            return value.row == index && value.channel == channel;
-                        });
-                        std::uint64_t count;
-                        if (!u64(row, 56 + std::size_t(channel) * 32, count, operation_failure)) {
-                            return false;
-                        }
-                        if (points == response_points.end() || points->declared_count != count ||
-                            (points->present && points->values.size() != count * std::uint64_t{8}) ||
-                            (!points->present && !points->values.empty())) {
-                            operation_failure = {"missing_deformation_data",
-                                std::format("FF24 procedural row {} channel {} lacks its original response points",
-                                    index,
-                                    channel)};
-                            return false;
-                        }
-                        rule.response_points.push_back(*points);
-                    }
-                    rule.operation = OpaqueProceduralParameters{row[0]};
-                    break;
-                }
-                default:
-                    rule.operation = OpaqueProceduralParameters{row[0]};
-                    break;
-                }
-                result.rules.push_back(std::move(rule));
-            }
-            operation_output = std::move(result);
+            output = std::move(result);
             return true;
         }
-    }
-    bool read_procedural_bones(const serialization::Memory &memory,
-        std::size_t at,
-        ProceduralBones &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
-        using namespace model_geometry;
-        ByteSpan header;
-        std::uint16_t rule_count, identifier_count;
-        AuxiliaryBoneSnapshot source;
-        source.kind = 102;
-        if (!memory.bytes(at, 56, header, operation_failure) || !u16(header, 24, rule_count, operation_failure) ||
-            !u16(header, 30, identifier_count, operation_failure)) {
-            return false;
+
+        /// @brief 解码已选择的参数布局；浮点数按原坐标核验并保留原始读序。
+        bool procedural_parameters(ByteSpan row,
+            const serialization::StructuredField &field,
+            ProceduralBoneRule &rule,
+            diagnostics::Failure &failure) {
+            using serialization::ProceduralParameter;
+            const auto *branch = field.alternative(rule.source_selector);
+            const auto kind = serialization::procedural_parameter(branch);
+            if (kind == ProceduralParameter::opaque || kind == ProceduralParameter::response) {
+                rule.operation = OpaqueProceduralParameters{rule.source_selector};
+                return true;
+            }
+            const auto bytes = row.subspan(field.offset, branch->layout.size);
+            const auto floats = [&](std::string_view name, std::span<float> values) {
+                const auto offset = branch->layout.at(name);
+                for (std::size_t component = 0; component < values.size(); ++component) {
+                    const auto at = offset + component * sizeof(float);
+                    if (!model_geometry::f32(bytes, at, values[component], failure)) {
+                        return false;
+                    }
+                    if (!std::isfinite(values[component])) {
+                        failure = {"invalid_content",
+                            std::format("FF24 procedural record {} selector {} has a nonfinite parameter at +{}",
+                                rule.ordinal,
+                                rule.source_selector,
+                                field.offset + at)};
+                        return false;
+                    }
+                }
+                return true;
+            };
+            const auto scalar = [&](std::string_view name, float &value) {
+                return floats(name, std::span<float>(&value, 1));
+            };
+            const auto distance = [&](ProceduralDistance &parameters) {
+                parameters.smoothing = bytes[branch->layout.at("smoothing")];
+                return floats("point_a", parameters.point_a) && floats("point_b", parameters.point_b) &&
+                    scalar("scale", parameters.scale) && scalar("bias", parameters.bias);
+            };
+            switch (kind) {
+            case ProceduralParameter::position_mix: {
+                ProceduralPositionMix parameters;
+                if (!scalar("weight", parameters.weight) || !floats("reference_addend", parameters.reference_addend) ||
+                    !floats("point_a", parameters.point_a) || !floats("point_b", parameters.point_b) ||
+                    !floats("preserve", parameters.preserve)) {
+                    return false;
+                }
+                rule.operation = parameters;
+                break;
+            }
+            case ProceduralParameter::rotation_mix: {
+                ProceduralRotationMix parameters;
+                if (!floats("post_rotation", parameters.post_rotation) || !floats("preserve", parameters.preserve) ||
+                    !scalar("weight", parameters.weight)) {
+                    return false;
+                }
+                rule.operation = parameters;
+                break;
+            }
+            case ProceduralParameter::aim: {
+                ProceduralAim parameters;
+                if (!floats("point", parameters.point) || !floats("alignment_axis", parameters.alignment_axis) ||
+                    !floats("reference_axis", parameters.reference_axis) || !floats("preserve", parameters.preserve) ||
+                    !floats("auxiliary_direction", parameters.auxiliary_direction) ||
+                    !u32(bytes, branch->layout.at("direction_mode"), parameters.direction_mode, failure)) {
+                    return false;
+                }
+                rule.operation = parameters;
+                break;
+            }
+            case ProceduralParameter::distance_position: {
+                ProceduralDistancePosition parameters;
+                if (!floats("offset_a", parameters.offset_a) || !floats("offset_b", parameters.offset_b) ||
+                    !distance(parameters.distance)) {
+                    return false;
+                }
+                rule.operation = parameters;
+                break;
+            }
+            case ProceduralParameter::distance_rotation: {
+                ProceduralDistanceRotation parameters;
+                if (!floats("rotation_a", parameters.rotation_a) || !floats("rotation_b", parameters.rotation_b) ||
+                    !distance(parameters.distance)) {
+                    return false;
+                }
+                rule.operation = parameters;
+                break;
+            }
+            default:
+                break;
+            }
+            return true;
         }
-        source.header.assign(header.begin(), header.end());
-        source.arrays.resize(4);
-        if (!material_array(memory, at + 8, std::size_t(rule_count) * 232, source.arrays[0], operation_failure) ||
-            !material_array(memory, at + 16, std::size_t(header[32]) * 108, source.arrays[1], operation_failure) ||
-            !material_array(memory, at + 40, std::size_t(identifier_count) * 4, source.arrays[2], operation_failure) ||
-            !material_array(memory, at + 48, std::size_t(header[36]) * 4, source.arrays[3], operation_failure)) {
-            return false;
-        }
-        std::optional<std::size_t> source_rows;
-        for (std::uint32_t index = 0; index < rule_count; ++index) {
-            if (stop.stop_requested()) {
-                operation_failure = diagnostics::cancellation_failure();
-                return false;
-            }
-            const auto row = ByteSpan(source.arrays[0]).subspan(std::size_t(index) * 232, 232);
-            if (row[0] != 5) {
-                continue;
-            }
-            if (!source_rows &&
-                !memory.resolve(at + 8, std::size_t(rule_count) * 232, source_rows, operation_failure)) {
-                return false;
-            }
-            if (!source_rows) {
-                operation_failure = {"invalid_content", "FF24 response input has no original procedural row"};
-                return false;
-            }
-            if (!source.response_points) {
-                source.response_points.emplace();
-            }
-            for (std::uint32_t channel = 0; channel < 6; ++channel) {
+
+        /// @brief 沿响应分支的本地绑定取得原始点数据，保留无符号计数乘积。
+        bool procedural_response(const serialization::Memory &memory,
+            std::size_t row_at,
+            ByteSpan row,
+            const serialization::StructuredField &field,
+            ProceduralBoneRule &rule,
+            diagnostics::Failure &failure) {
+            const auto &branch = *field.alternative(rule.source_selector);
+            for (const auto name : serialization::procedural_response_slots) {
+                const auto &channel = *branch.child(name);
                 ProceduralResponsePoints points;
-                points.row = index;
-                points.channel = channel;
-                if (!u64(row, 56 + std::size_t(channel) * 32, points.declared_count, operation_failure)) {
+                points.row = rule.ordinal;
+                points.channel = static_cast<std::uint32_t>(rule.response_points.size());
+                if (!u64(row, field.offset + channel.count_offset, points.declared_count, failure)) {
                     return false;
                 }
-                // 03b1f7f0的原u64乘8按无符号回绕，与结构读取器保持同一范围。
-                const auto bytes = static_cast<std::size_t>(points.declared_count * std::uint64_t{8});
-                std::optional<std::size_t> values;
-                if (!memory.resolve(*source_rows + std::size_t(index) * 232 + 64 + std::size_t(channel) * 32,
-                        bytes,
-                        values,
-                        operation_failure)) {
+                const auto bytes = static_cast<std::size_t>(points.declared_count * channel.stride);
+                std::optional<std::size_t> target;
+                if (!memory.resolve(row_at + field.offset + channel.offset, bytes, target, failure)) {
                     return false;
                 }
-                points.present = values.has_value();
-                if (values) {
+                points.present = target.has_value();
+                if (target) {
                     ByteSpan input;
-                    if (!memory.bytes(*values, bytes, input, operation_failure)) {
+                    if (!memory.bytes(*target, bytes, input, failure)) {
                         return false;
                     }
                     points.values.assign(input.begin(), input.end());
                 }
-                source.response_points->push_back(std::move(points));
+                rule.response_points.push_back(std::move(points));
             }
+            return true;
         }
-        return decode_procedural_bones(source, operation_output, operation_failure, stop);
     }
+
+    bool read_dynamic_bone_source(const serialization::Memory &memory,
+        std::size_t at,
+        AuxiliaryBoneSnapshot &output,
+        diagnostics::Failure &failure) {
+        return read_auxiliary_arrays(memory, at, 103, serialization::dynamic_bone_arrays, output, failure);
+    }
+
+    bool read_procedural_bones(const serialization::Memory &memory,
+        std::size_t at,
+        ProceduralBones &operation_output,
+        diagnostics::Failure &failure,
+        std::stop_token stop,
+        AuxiliaryBoneSnapshot *original_source) {
+        AuxiliaryBoneSnapshot source;
+        if (!read_auxiliary_arrays(memory, at, 102, serialization::procedural_bone_arrays, source, failure)) {
+            return false;
+        }
+        ProceduralBones result;
+        const auto &layout = *memory.root_layout(102).structured;
+        if (!u64(source.header, layout.layout.at("registered_asset_key"), result.key, failure)) {
+            return false;
+        }
+        if (result.key >> 63) {
+            failure = {"dependency_resolution_required", "FF24 procedural bones are an external placeholder"};
+            return false;
+        }
+        result.header = source.header;
+        result.secondary_rows = source.arrays[1];
+        result.auxiliary_keys = source.arrays[3];
+        const auto &identifiers = *layout.child("identifiers");
+        const auto &identifier_bytes = source.arrays[2];
+        result.identifiers.reserve(identifier_bytes.size() / identifiers.stride);
+        for (std::size_t offset = 0; offset < identifier_bytes.size(); offset += identifiers.stride) {
+            std::uint32_t identifier;
+            if (!u32(identifier_bytes, offset + identifiers.element->layout.at("value"), identifier, failure)) {
+                return false;
+            }
+            result.identifiers.push_back(identifier);
+        }
+        const auto &rows = *layout.child("rules");
+        const auto &row_layout = rows.element->layout;
+        const auto &parameters = *rows.element->child("parameters");
+        const auto &row_bytes = source.arrays.front();
+        const auto rule_count = row_bytes.size() / rows.stride;
+        std::optional<std::size_t> source_rows;
+        result.rules.reserve(rule_count);
+        for (std::size_t index = 0; index < rule_count; ++index) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            const auto offset = index * rows.stride;
+            const auto row = ByteSpan(row_bytes).subspan(offset, rows.stride);
+            std::uint16_t target;
+            if (!model_geometry::u16(row, row_layout.at("target"), target, failure)) {
+                return false;
+            }
+            if (target >= result.identifiers.size()) {
+                failure = {"invalid_content",
+                    std::format("FF24 procedural record {} target index {} exceeds {} declared identifiers",
+                        index,
+                        target,
+                        result.identifiers.size())};
+                return false;
+            }
+            ProceduralBoneRule rule;
+            rule.ordinal = static_cast<std::uint32_t>(index);
+            rule.target_identifier = result.identifiers[target];
+            rule.source_flag5 = row[row_layout.at("source_flag5")];
+            rule.source_selector = row[parameters.selector_offset];
+            rule.raw_row.assign(row.begin(), row.end());
+            const auto inputs = row_layout.at("input_identifiers");
+            for (std::size_t input = 0; input < rule.input_identifiers.size(); ++input) {
+                if (!u32(row, inputs + input * sizeof(std::uint32_t), rule.input_identifiers[input], failure)) {
+                    return false;
+                }
+            }
+            if (!procedural_parameters(row, parameters, rule, failure)) {
+                return false;
+            }
+            if (serialization::procedural_parameter(parameters.alternative(rule.source_selector)) ==
+                serialization::ProceduralParameter::response) {
+                if (!source_rows && !memory.resolve(at + rows.offset, row_bytes.size(), source_rows, failure)) {
+                    return false;
+                }
+                if (!source_rows) {
+                    failure = {"invalid_content", "FF24 response input has no original procedural row"};
+                    return false;
+                }
+                if (!procedural_response(memory, *source_rows + offset, row, parameters, rule, failure)) {
+                    return false;
+                }
+                if (original_source) {
+                    if (!source.response_points) {
+                        source.response_points.emplace();
+                    }
+                    source.response_points->insert(
+                        source.response_points->end(), rule.response_points.begin(), rule.response_points.end());
+                }
+            }
+            result.rules.push_back(std::move(rule));
+        }
+        if (original_source) {
+            *original_source = std::move(source);
+        }
+        operation_output = std::move(result);
+        return true;
+    }
+
     bool model_skeleton(const serialization::Memory &memory,
         std::size_t model,
         std::optional<asset::SkeletonData> &operation_output,
@@ -446,8 +507,29 @@ namespace qcodex::asset_readers::ff24::native {
         std::stop_token stop) {
         QCODEX_MEASURE_SCOPE(Model::Skeleton);
         using namespace model_geometry;
+        const auto &layouts = memory.model_layouts();
+        const auto &root_layout = layouts.model;
+        const auto &skeleton_layout = layouts.skeletal;
+        const auto &matrix = layouts.base_matrix;
+        const auto parent_stride = layouts.skeleton_child("parents").stride;
+        const auto rotation_stride = layouts.skeleton_child("local_rotations").stride;
+        const auto translation_stride = layouts.skeleton_child("local_translations").stride;
+        const auto identifier_stride = layouts.skeleton_child("bone_identifiers").stride;
+        ReferenceSkeletonCoordinates coordinates{.header_size = skeleton_layout.size,
+            .ordinary = skeleton_layout.at("ordinary_bone_count"),
+            .roots = skeleton_layout.at("root_count"),
+            .extra = skeleton_layout.at("extra_bone_count"),
+            .parent_slot = skeleton_layout.at("parents"),
+            .matrix_stride = matrix.size,
+            .factor = matrix.at("rotation_factor")};
+        for (std::size_t axis = 0; axis < coordinates.rotation.size(); ++axis) {
+            coordinates.rotation[axis] = matrix.at(std::format("rotation_{}", axis));
+        }
+        for (std::size_t axis = 0; axis < coordinates.translation.size(); ++axis) {
+            coordinates.translation[axis] = matrix.at(std::format("translation_{}", axis));
+        }
         std::optional<std::size_t> at;
-        if (!memory.resolve(model + 0x70, 128, at, operation_failure)) {
+        if (!memory.resolve(model + root_layout.at("skeleton"), skeleton_layout.size, at, operation_failure)) {
             return false;
         }
         if (!at) {
@@ -455,18 +537,18 @@ namespace qcodex::asset_readers::ff24::native {
             return true;
         }
         qcodex::asset_readers::ff24::native::ByteSpan header;
-        if (!memory.bytes(*at, 128, header, operation_failure)) {
+        if (!memory.bytes(*at, skeleton_layout.size, header, operation_failure)) {
             return false;
         }
-        const auto ordinary = std::size_t(header[0]);
-        const auto declared_roots = std::size_t(header[1]);
+        const auto ordinary = std::size_t(header[skeleton_layout.at("ordinary_bone_count")]);
+        const auto declared_roots = std::size_t(header[skeleton_layout.at("root_count")]);
         std::uint16_t read_1;
-        if (!u16(header, 6, read_1, operation_failure)) {
+        if (!u16(header, skeleton_layout.at("extra_bone_count"), read_1, operation_failure)) {
             return false;
         }
         const auto total = ordinary + read_1;
         std::uint64_t parent_pointer;
-        if (!u64(header, 72, parent_pointer, operation_failure)) {
+        if (!u64(header, skeleton_layout.at("parents"), parent_pointer, operation_failure)) {
             return false;
         }
         // 48d10b0的NULL父表分支对ordinary子项和启用client项写00FF无父槽。
@@ -476,14 +558,14 @@ namespace qcodex::asset_readers::ff24::native {
         if (!roots || (!client_roots && roots > ordinary) || total > 65536) {
             ByteSpan model_header;
             std::uint64_t key;
-            if (!memory.bytes(model, 8, model_header, operation_failure) ||
-                !u64(model_header, 0, key, operation_failure)) {
+            if (!memory.bytes(model, root_layout.at("registered_asset_key") + 8, model_header, operation_failure) ||
+                !u64(model_header, root_layout.at("registered_asset_key"), key, operation_failure)) {
                 return false;
             }
             std::string parent_context;
             if (!ordinary && !roots && read_1) {
                 std::optional<std::size_t> parent_data;
-                if (!memory.resolve(*at + 0x48, 2, parent_data, operation_failure)) {
+                if (!memory.resolve(*at + skeleton_layout.at("parents"), 2, parent_data, operation_failure)) {
                     return false;
                 }
                 if (parent_data) {
@@ -513,9 +595,14 @@ namespace qcodex::asset_readers::ff24::native {
         ByteSpan model_header;
         float model_scale;
         Bytes translation_scale_bits;
-        if (!memory.bytes(model, 44, model_header, operation_failure) ||
-            !f32(model_header, 40, model_scale, operation_failure) ||
-            !material_array(memory, model + 104, 32, translation_scale_bits, operation_failure, !ordinary)) {
+        if (!memory.bytes(model, root_layout.at("scale_28") + 4, model_header, operation_failure) ||
+            !f32(model_header, root_layout.at("scale_28"), model_scale, operation_failure) ||
+            !material_array(memory,
+                model + root_layout.at("ordinary_weight_mask"),
+                layouts.model_child("ordinary_weight_mask").stride,
+                translation_scale_bits,
+                operation_failure,
+                !ordinary)) {
             return false;
         }
         if (!client_roots && !std::isfinite(model_scale)) {
@@ -533,27 +620,43 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         };
         qcodex::asset_readers::ff24::native::Bytes parents_input_value;
-        if (!source_array(72, children * 2, "parent distances", parents_input_value, client_roots)) {
+        if (!source_array(skeleton_layout.at("parents"),
+                children * parent_stride,
+                "parent distances",
+                parents_input_value,
+                client_roots)) {
             return false;
         }
         auto parents = std::move(parents_input_value);
         qcodex::asset_readers::ff24::native::Bytes rotations_input_value;
-        if (!source_array(80, children * 8, "original local rotations", rotations_input_value, client_roots)) {
+        if (!source_array(skeleton_layout.at("local_rotations"),
+                children * rotation_stride,
+                "original local rotations",
+                rotations_input_value,
+                client_roots)) {
             return false;
         }
         auto rotations = std::move(rotations_input_value);
         qcodex::asset_readers::ff24::native::Bytes translations_input_value;
-        if (!source_array(88, children * 12, "original local translations", translations_input_value, client_roots)) {
+        if (!source_array(skeleton_layout.at("local_translations"),
+                children * translation_stride,
+                "original local translations",
+                translations_input_value,
+                client_roots)) {
             return false;
         }
         auto translations = std::move(translations_input_value);
         qcodex::asset_readers::ff24::native::Bytes reference_input_value;
-        if (!source_array(104, total * 32, "reference baseMat", reference_input_value)) {
+        if (!source_array(
+                skeleton_layout.at("base_mat"), total * matrix.size, "reference baseMat", reference_input_value)) {
             return false;
         }
         auto reference = std::move(reference_input_value);
         qcodex::asset_readers::ff24::native::Bytes identifiers_input_value;
-        if (!source_array(112, total * 4, "bone identities", identifiers_input_value)) {
+        if (!source_array(skeleton_layout.at("bone_identifiers"),
+                total * identifier_stride,
+                "bone identities",
+                identifiers_input_value)) {
             return false;
         }
         auto identifiers = std::move(identifiers_input_value);
@@ -591,12 +694,12 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
             std::uint32_t read_2;
-            if (!u32(identifiers, n * 4, read_2, operation_failure)) {
+            if (!u32(identifiers, n * identifier_stride, read_2, operation_failure)) {
                 return false;
             }
             bone.identifier = std::format("{:08x}", read_2);
             std::uint32_t read_3;
-            if (!u32(identifiers, n * 4, read_3, operation_failure)) {
+            if (!u32(identifiers, n * identifier_stride, read_3, operation_failure)) {
                 return false;
             }
             if (const auto found = names.find(read_3); found != names.end()) {
@@ -606,7 +709,7 @@ namespace qcodex::asset_readers::ff24::native {
             float norm = 0;
             for (std::size_t c = 0; c < 4; ++c) {
                 float v;
-                if (!f32(reference, n * 32 + c * 4, v, operation_failure)) {
+                if (!f32(reference, n * matrix.size + coordinates.rotation[c], v, operation_failure)) {
                     return false;
                 }
                 bone.reference_world.rotation[c] = v;
@@ -614,7 +717,7 @@ namespace qcodex::asset_readers::ff24::native {
             }
             for (std::size_t c = 0; c < 3; ++c) {
                 float read_4;
-                if (!f32(reference, n * 32 + 16 + c * 4, read_4, operation_failure)) {
+                if (!f32(reference, n * matrix.size + coordinates.translation[c], read_4, operation_failure)) {
                     return false;
                 }
                 bone.reference_world.translation[c] = read_4;
@@ -625,7 +728,7 @@ namespace qcodex::asset_readers::ff24::native {
 
             norm = std::sqrt(norm);
             float read_5;
-            if (!f32(reference, n * 32 + 28, read_5, operation_failure)) {
+            if (!f32(reference, n * matrix.size + coordinates.factor, read_5, operation_failure)) {
                 return false;
             }
             const float factor = read_5;
@@ -644,7 +747,7 @@ namespace qcodex::asset_readers::ff24::native {
             } else {
                 const auto i = n - roots;
                 std::uint16_t read_6;
-                if (!u16(parents, i * 2, read_6, operation_failure)) {
+                if (!u16(parents, i * parent_stride, read_6, operation_failure)) {
                     return false;
                 }
                 const auto delta = std::size_t(read_6);
@@ -657,7 +760,7 @@ namespace qcodex::asset_readers::ff24::native {
                 std::array<std::int16_t, 4> encoded_rotation;
                 for (std::size_t component = 0; component < encoded_rotation.size(); ++component) {
                     std::uint16_t rotation_word;
-                    if (!u16(rotations, i * 8 + component * 2, rotation_word, operation_failure)) {
+                    if (!u16(rotations, i * rotation_stride + component * 2, rotation_word, operation_failure)) {
                         return false;
                     }
                     encoded_rotation[component] = std::bit_cast<std::int16_t>(rotation_word);
@@ -670,7 +773,7 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 for (std::size_t c = 0; c < 3; ++c) {
                     float read_8;
-                    if (!f32(translations, i * 12 + c * 4, read_8, operation_failure)) {
+                    if (!f32(translations, i * translation_stride + c * 4, read_8, operation_failure)) {
                         return false;
                     }
                     source_local.translation[c] = read_8;
@@ -695,24 +798,30 @@ namespace qcodex::asset_readers::ff24::native {
             std::move(reference),
             std::move(rotations),
             std::move(translations)};
+        if (coordinates != ReferenceSkeletonCoordinates{}) {
+            snapshot.source_layout = coordinates;
+        }
         snapshot.translation_scale_bits = std::move(translation_scale_bits);
         std::uint16_t attachment_count;
-        if (!u16(header, 4, attachment_count, operation_failure) ||
-            !material_array(
-                memory, *at + 8, std::size_t(attachment_count) * 2, snapshot.attachment_bones, operation_failure) ||
+        if (!u16(header, skeleton_layout.at("indexed_count"), attachment_count, operation_failure) ||
             !material_array(memory,
-                *at + 16,
-                std::size_t(attachment_count) * 12,
+                *at + skeleton_layout.at("indexed_u16"),
+                std::size_t(attachment_count) * layouts.skeleton_child("indexed_u16").stride,
+                snapshot.attachment_bones,
+                operation_failure) ||
+            !material_array(memory,
+                *at + skeleton_layout.at("indexed_12"),
+                std::size_t(attachment_count) * layouts.skeleton_child("indexed_12").stride,
                 snapshot.attachment_translations,
                 operation_failure) ||
             !material_array(memory,
-                *at + 24,
-                std::size_t(attachment_count) * 16,
+                *at + skeleton_layout.at("indexed_16"),
+                std::size_t(attachment_count) * layouts.skeleton_child("indexed_16").stride,
                 snapshot.attachment_rotations,
                 operation_failure) ||
             !material_array(memory,
-                *at + 32,
-                std::size_t(attachment_count) * 4,
+                *at + skeleton_layout.at("indexed_u32"),
+                std::size_t(attachment_count) * layouts.skeleton_child("indexed_u32").stride,
                 snapshot.attachment_identifiers,
                 operation_failure)) {
             return false;
@@ -765,11 +874,12 @@ namespace qcodex::asset_readers::ff24::native {
             result.attachment_frames.push_back(std::move(frame));
         }
         ByteSpan original_model_header;
-        if (!memory.bytes(model, 232, original_model_header, operation_failure)) {
+        if (!memory.bytes(model, root_layout.size, original_model_header, operation_failure)) {
             return false;
         }
         snapshot.model_header = Bytes(original_model_header.begin(), original_model_header.end());
-        for (const auto [offset, bytes] : {std::pair{176u, 24u}, std::pair{224u, 40u}}) {
+        for (const auto [offset, bytes] :
+            {std::pair{root_layout.at("record_b0"), 24u}, std::pair{root_layout.at("record_e0"), 40u}}) {
             std::optional<std::size_t> descriptor;
             if (!memory.resolve(model + offset, bytes, descriptor, operation_failure)) {
                 return false;
@@ -781,7 +891,7 @@ namespace qcodex::asset_readers::ff24::native {
             if (!memory.bytes(*descriptor, bytes, raw, operation_failure)) {
                 return false;
             }
-            if (offset == 176) {
+            if (offset == root_layout.at("record_b0")) {
                 snapshot.blend_shape_header = Bytes(raw.begin(), raw.end());
             } else {
                 snapshot.scalar_channel_header = Bytes(raw.begin(), raw.end());

@@ -7,7 +7,7 @@ namespace qcodex::asset_readers::iw_fastfile::strings {
      * FF24 dispatcher RVA 0x0271c8d0，Mul等参数由42个helper直接常量赋值取得；
      * FF25 Beta helper0 RVA 0x08701790，Mul循环0x08704c46使用IMUL与SAR8。
      * 历史A6同族来自其独立helper原指令；各格式参数文件保留取得来源与路由。
-     * 研究推导见research/ff-algorithms/rules.md；研究文件不参与构建或运行。
+     * 研究推导见 research/cross-version/serialization-and-strings/README.md；研究文件不参与构建或运行。
      */
     bool decode_bytes(std::span<std::uint8_t> bytes, const Rule &rule) {
         if (rule.kind == Family::Chain) {

@@ -524,6 +524,7 @@ namespace qcodex::catalog {
         bool detect_changes(diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(Catalog::CheckSources);
             const auto check_started = Clock::now();
+            stage("check", {}, 0, {}, 1);
             std::set<std::string> discovered;
             std::set<database::Id> changed, removed;
             database::ReadSession bindings;
@@ -608,6 +609,8 @@ namespace qcodex::catalog {
                     return false;
                 }
             }
+            std::size_t checked = 0;
+            stage("check", {}, 0, candidates.size(), 1);
             for (const auto &candidate : candidates) {
                 std::string relative;
                 if (!io::encode_path(detail::relative(candidate.path, root_version.root), relative, failure)) {
@@ -646,9 +649,11 @@ namespace qcodex::catalog {
                             description = descriptions.emplace(member, std::move(value)).first;
                         }
                         const auto &current = description->second;
+                        const auto layout = member->format_layout ? std::string_view(member->format_layout->revision)
+                                                                  : std::string_view{};
                         reader_changed = member->identity != identity ||
                             binding.adapter_revision != current.adapter_revision ||
-                            binding.reader_revision != current.reader_revision;
+                            binding.reader_revision != current.reader_revision || binding.layout_revision != layout;
                     }
                     if (reader_changed && !affect_dependents(*old, failure)) {
                         return false;
@@ -677,7 +682,12 @@ namespace qcodex::catalog {
                 } else {
                     ++report.reused;
                 }
+                ++checked;
+                if (checked % 32 == 0 || checked == candidates.size()) {
+                    stage("check", {}, checked, candidates.size(), 1);
+                }
             }
+            stage("check_removed", {}, 0, {}, 1);
             // Only physical deletion removes a successful file record. An existing
             // source whose header is no longer recognized must fail preparation while
             // preserving its last successful index.
@@ -865,6 +875,13 @@ namespace qcodex::catalog {
                 return false;
             }
             source = std::move(index);
+            const source::SourceContext *member;
+            if (!source_service.context(bound, path, member, failure, {}, stop, &source.identity)) {
+                return false;
+            }
+            if (member->format_layout) {
+                prepared.layout_revision = member->format_layout->revision;
+            }
             if (source.file_name_reader_revision) {
                 asset::SourceAdapterDescription description;
                 if (!source_service.descriptor(bound, description, failure)) {
@@ -1275,11 +1292,9 @@ namespace qcodex::catalog {
         asset::NameIndexReport name_report;
 
         const auto observe_names = [&](const CatalogProgress &value) {
-            stage("index",
-                value.phase + (value.current.empty() ? "" : " · " + value.current),
-                completed,
-                progress_targets.size(),
-                3);
+            if (value.phase != "complete" && execution.progress) {
+                execution.progress(value);
+            }
         };
         const auto finish_names_report = [&] {
             if (request.refresh_names) {
@@ -1544,15 +1559,48 @@ namespace qcodex::catalog {
             }
             return true;
         };
-        const bool prepared =
-            execution.prepare_sources ? execution.prepare_sources(preparations, failure, stop) : run_directly(failure);
+        const auto index_sources = [&] {
+            QCODEX_MEASURE_SCOPE(Catalog::IndexSources);
+            return execution.prepare_sources ? execution.prepare_sources(preparations, failure, stop)
+                                             : run_directly(failure);
+        };
+        const bool prepared = index_sources();
         if (!prepared) {
             report.index_ms = std::chrono::duration<double, std::milli>(Clock::now() - indexing_started).count();
             finish_names_report();
             return fail(std::move(failure));
         }
         const auto index_finish_started = Clock::now();
-        const bool indexes_finished = publication.finish_indexes(failure, stop);
+        const auto observe_index = [&](database::IndexStep step) {
+            using enum database::IndexStep;
+            switch (step) {
+            case waiting:
+                stage("index_wait", {}, 0, {}, 2);
+                break;
+            case type:
+                stage("index_type", {}, 0, 4, 2);
+                break;
+            case name:
+                stage("index_name", {}, 1, 4, 2);
+                break;
+            case native_key:
+                stage("index_native", {}, 2, 4, 2);
+                break;
+            case locator:
+                stage("index_locator", {}, 3, 4, 2);
+                break;
+            case search_texts:
+                stage("search_texts", {}, 0, {}, 2);
+                break;
+            case full_text:
+                stage("query_indexes", {}, 0, {}, 2);
+                break;
+            case commit:
+                stage("index_commit", {}, 0, {}, 2);
+                break;
+            }
+        };
+        const bool indexes_finished = publication.finish_indexes(failure, stop, observe_index);
         const auto index_finish_ms =
             std::chrono::duration<double, std::milli>(Clock::now() - index_finish_started).count();
         report.query_indexes_ms += index_finish_ms;
@@ -1563,10 +1611,20 @@ namespace qcodex::catalog {
             return fail(std::move(failure));
         }
         publication = {};
+        stage("publish", {}, 0, {}, 2);
         report.index_ms = std::chrono::duration<double, std::milli>(Clock::now() - indexing_started).count();
         if (!finish_directory(failure)) {
             finish_names_report();
             return fail(std::move(failure));
+        }
+        // 缺失引用的判定依赖本次扫描完整性，必须先发布已提交的目录事实。
+        // 名称与最终加载报告尚未结清，不能把上次扫描的状态带入本轮并发读取。
+        if (!catalog.empty()) {
+            const std::lock_guard guard(state->mutex);
+            state->scans[catalog] = report;
+        }
+        if (execution.directory_committed && !report.cancelled && !stop.stop_requested()) {
+            execution.directory_committed(context);
         }
         progress({report.cancelled ? "cancelled" : "catalog_ready",
             {},
@@ -1577,6 +1635,8 @@ namespace qcodex::catalog {
             !report.cancelled});
         const auto names_finish_started = Clock::now();
         const auto refresh_names = [&] {
+            QCODEX_MEASURE_SCOPE(Catalog::FinishFileNames);
+            stage("names_targets", {}, 0, {}, 3);
             std::set<std::filesystem::path> scheduled_names;
             for (const auto &path : name_ready_sources) {
                 scheduled_names.insert(io::path_key(path));
@@ -1619,6 +1679,7 @@ namespace qcodex::catalog {
                 name_report.total += reused;
                 return true;
             }
+            stage("names_status", {}, 0, {}, 3);
             asset::NameIndexStatus names_status;
             if (!service.name_status(context, names_status, failure, {})) {
                 return false;

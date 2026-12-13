@@ -109,6 +109,21 @@ namespace qcodex::preview::document_detail {
     }
     QCP_FIELDS(asset::DeformationRestriction, v.reason, v.message)
     QCP_FIELDS(asset::WeightBlend, v.blend, v.frames)
+    QCP_FIELDS(asset::FrameRebuildTriangle, v.previous, v.next, v.tangent_coefficients)
+    QCP_FIELDS(asset::FrameRebuild, v.offsets, v.triangles)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::BoneFrameFactors>
+    bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
+        if (!a(operation_failure, v.coefficients)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 158) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.influence_counts);
+    }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SkinWeights>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
@@ -120,18 +135,68 @@ namespace qcodex::preview::document_detail {
                 return true;
             }
         }
-        return a(operation_failure, v.weight_blend);
+        if (!a(operation_failure, v.weight_blend)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 156) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.frame_rebuild, v.frame_factors)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 157) {
+                return true;
+            }
+        }
+        if (!a(operation_failure, v.dual_quaternion)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 159) {
+                return true;
+            }
+        }
+        return a(operation_failure, v.grouped_influence_counts);
     }
-    QCP_FIELDS(asset::MeshData,
-        v.surface_index,
-        v.material_slot,
+    QCP_FIELDS(asset::SubdivisionWeight, v.vertex, v.weight)
+    QCP_FIELDS(asset::SubdivisionPoint, v.position_offset, v.tangent_offset, v.normal_offset)
+    QCP_FIELDS(asset::SurfaceSubdivision,
+        v.position_radius,
+        v.face_point_count,
         v.positions,
         v.normals,
         v.tangents,
         v.uvs,
         v.triangles,
-        v.skin,
-        v.payload)
+        v.points,
+        v.position_weights,
+        v.tangent_sources,
+        v.normal_pairs)
+    template<class A, class T>
+        requires std::is_same_v<std::remove_cv_t<T>, asset::MeshData>
+    bool fields(A &a, T &v, diagnostics::Failure &failure) {
+        if (!a(failure,
+                v.surface_index,
+                v.material_slot,
+                v.positions,
+                v.normals,
+                v.tangents,
+                v.uvs,
+                v.triangles,
+                v.skin,
+                v.payload)) {
+            return false;
+        }
+        if constexpr (A::reading) {
+            if (a.document_version < 160) {
+                return true;
+            }
+        }
+        return a(failure, v.subdivision);
+    }
     QCP_FIELDS(asset::ModelLod, v.index, v.surface_start, v.surface_count, v.unavailable_reason)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::ModelGeometry>

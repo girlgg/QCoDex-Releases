@@ -1,6 +1,6 @@
 # 离屏捕获
 
-Preview 的无窗口捕获与桌面共用几何转换、材质准备和Render 场景 / 视图与原生 Vulkan 执行器。归档捕获不创建 Qt 窗口、不读取游戏或联网；输出须为新文件。
+Preview 的无窗口捕获与桌面共用几何转换、材质准备和Render 场景 / 视图与原生 Vulkan 执行器。归档捕获不创建桌面窗口、不读取游戏或联网；输出须为新文件。
 
 ```powershell
 QCoDex-Cmd.exe preview-capture --document <文件.qcpv> --capture-settings <设置.json> --output <新文件.png>

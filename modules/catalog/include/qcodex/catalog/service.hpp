@@ -146,6 +146,8 @@ namespace qcodex::catalog {
     /** @brief 刷新调用者提供的来源处理策略与普通进度 / 安全点；空策略逐项直接处理。 */
     struct RefreshExecution {
         RunSourcePreparations prepare_sources;
+        /// @brief 本次资产行已稳定，允许独立显示名称与目录收尾、文件名称并行；不在写锁内回调。
+        std::function<void(const source::SourceContext &)> directory_committed;
         CatalogProgressSink progress;
         std::function<bool()> safe_point;
     };
@@ -352,7 +354,8 @@ namespace qcodex::catalog {
             const asset::AssetRef &,
             std::shared_ptr<const asset::SourceRecord> &operation_output,
             diagnostics::Failure &operation_failure,
-            std::stop_token cancel = {}) const;
+            std::stop_token cancel = {},
+            bool include_body = false) const;
         bool text(const source::SourceContext &,
             const asset::AssetRef &,
             asset::SourceText &operation_output,

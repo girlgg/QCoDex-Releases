@@ -1,0 +1,816 @@
+# FF25 Scriptable 的三种原生根、事件联合和可递归属性。
+# 224 字节间接表对应 MP 0x1d58fb0 和 0x20f2310，表为 16 字节头和 3 字节行。
+schema_version = 1
+
+[root.73]
+record = "Scriptable"
+alternatives = [{ wire = "scriptable_root224", record = "ScriptableIndirect" }, { wire = "scriptable_root", record = "ScriptableExpanded" }]
+
+[struct.ScriptableTransportRemap]
+size = 8
+transport_script_words = { count = 1, rva = 0x24da830 }
+read_order = []
+[struct.ScriptableTransportRemap.fields]
+
+[struct.ScriptableTextRow]
+size = 16
+read_order = ["text_00"]
+[struct.ScriptableTextRow.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableModelSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.ScriptableModelSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 8, rva = 0x1ddf480 }
+
+[struct.ScriptableWeaponSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.ScriptableWeaponSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x1de0e50 }
+
+[struct.ScriptableUnionWrapper]
+size = 8
+read_order = ["rows_00"]
+[struct.ScriptableUnionWrapper.fields]
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea4ec0, alignment = 1, gated = false, element = "ScriptableUnionRow", fixed_count = 1, extent_before_reference = true, recursive_rows = true }
+
+[struct.ScriptableValueArray]
+size = 16
+read_order = ["rows_08"]
+[struct.ScriptableValueArray.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea4330, alignment = 1, gated = false, element = "ScriptableValueRow", count = "count_04", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableValueText]
+size = 8
+read_order = ["text_00"]
+[struct.ScriptableValueText.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableValueRow]
+size = 40
+recursion_rva = 0x1ea4500
+read_order = ["value"]
+[struct.ScriptableValueRow.fields]
+tag = { at = 0x0, width = 4, encoding = "u32 LE" }
+value = { at = 0x8, width = 16, encoding = "inline selected value", action = "variant", rva = 0x1ea4500, selector = "tag", alternatives = [{ value = 2, record = "ScriptableValueArray" }, { value = 3, record = "ScriptableValueText" }] }
+
+[struct.ScriptableUnionRemapRow]
+size = 16
+read_order = ["script_00", "rows_08"]
+[struct.ScriptableUnionRemapRow.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb1240, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_04", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableMaterialPair]
+size = 16
+read_order = ["asset_00", "asset_08"]
+[struct.ScriptableMaterialPair.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.ScriptableUnionHudExpanded]
+size = 192
+read_order = ["asset_00", "asset_08", "asset_90", "text_98", "text_a0", "text_a8", "text_b0"]
+[struct.ScriptableUnionHudExpanded.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 337, rva = 0x1e7ae80 }
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 145, rva = 0x1c40670 }
+asset_90 = { at = 0x90, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x1dc1680 }
+text_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableOpaque24]
+size = 24
+read_order = []
+[struct.ScriptableOpaque24.fields]
+
+[struct.ScriptableOpaque12]
+size = 12
+read_order = []
+[struct.ScriptableOpaque12.fields]
+
+[struct.ScriptableUnionBody2]
+size = 24
+read_order = ["rows_08"]
+[struct.ScriptableUnionBody2.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea9900, alignment = 1, gated = false, element = "ScriptableValueRow", count = "count_04", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableOpaque16]
+size = 16
+read_order = []
+[struct.ScriptableOpaque16.fields]
+
+[struct.ScriptableUnionBody4]
+size = 56
+read_order = ["rows_08", "rows_18", "rows_28"]
+[struct.ScriptableUnionBody4.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea7be0, alignment = 1, gated = false, element = "ScriptableValueRow", count = "count_04", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea7be0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_10", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea7be0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_20", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody5]
+size = 40
+read_order = ["rows_08", "rows_18"]
+[struct.ScriptableUnionBody5.fields]
+count_04 = { at = 0x4, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea9a80, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_04", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea9a80, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_10", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody6]
+size = 24
+read_order = ["text_00", "script_08"]
+[struct.ScriptableUnionBody6.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ScriptableUnionBody7]
+size = 32
+read_order = ["asset_08", "asset_10"]
+[struct.ScriptableUnionBody7.fields]
+asset_kind = { at = 0x0, width = 1, encoding = "u8 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset_variant", rva = 0x1ea9d80, selector = "asset_kind", alternatives = [{ value = 1, kind = 8, rva = 0x1ddf480 }, { value = 2, kind = 114, rva = 0x1ea3f90 }] }
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 84, rva = 0x1e4d700 }
+
+[struct.ScriptableUnionBody8]
+size = 48
+read_order = ["asset_10", "asset_18", "asset_28"]
+[struct.ScriptableUnionBody8.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 2, rva = 0x1e214d0 }
+asset_18 = { at = 0x18, width = 8, encoding = "asset token", action = "asset", kind = 262, rva = 0x1dd3bd0 }
+asset_kind = { at = 0x20, width = 1, encoding = "u8 LE" }
+asset_28 = { at = 0x28, width = 8, encoding = "asset token", action = "asset_variant", rva = 0x1ea7210, selector = "asset_kind", alternatives = [{ value = 1, kind = 8, rva = 0x1ddf480 }, { value = 2, kind = 114, rva = 0x1ea3f90 }] }
+
+[struct.ScriptableUnionBody9]
+size = 32
+read_order = ["asset_10", "asset_18"]
+[struct.ScriptableUnionBody9.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 2, rva = 0x1e214d0 }
+asset_18 = { at = 0x18, width = 8, encoding = "asset token", action = "asset", kind = 262, rva = 0x1dd3bd0 }
+
+[struct.ScriptableUnionBody10]
+size = 24
+read_order = ["asset_10"]
+[struct.ScriptableUnionBody10.fields]
+asset_kind = { at = 0x9, width = 1, encoding = "u8 LE" }
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset_variant", rva = 0x1ea7390, selector = "asset_kind", alternatives = [{ value = 1, kind = 8, rva = 0x1ddf480 }, { value = 2, kind = 114, rva = 0x1ea3f90 }] }
+
+[struct.ScriptableUnionBody11]
+size = 72
+read_order = ["asset_00", "script_08", "rows_30"]
+[struct.ScriptableUnionBody11.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 6, rva = 0x1df0a90 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea63b0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_28", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody12]
+size = 48
+read_order = ["text_00", "text_10"]
+[struct.ScriptableUnionBody12.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableUnionBody13]
+size = 8
+read_order = ["script_00"]
+[struct.ScriptableUnionBody13.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ScriptableUnionBody14]
+size = 32
+read_order = ["text_08"]
+[struct.ScriptableUnionBody14.fields]
+text_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableUnionBody15]
+size = 16
+read_order = ["rows_08"]
+[struct.ScriptableUnionBody15.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eaa140, alignment = 1, gated = true, element = "ScriptableUnionRemapRow", count = "count_00", count_width = 4, extent_before_reference = true, eager_count = true }
+
+[struct.ScriptableUnionBody16]
+size = 160
+read_order = ["asset_08", "text_18", "text_28", "text_90", "asset_98"]
+[struct.ScriptableUnionBody16.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 8, rva = 0x1ddf480 }
+text_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_98 = { at = 0x98, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.ScriptableUnionBody17]
+size = 232
+read_order = ["rows_18", "rows_28", "text_38", "text_68", "asset_70", "asset_90", "asset_a0"]
+[struct.ScriptableUnionBody17.fields]
+count_07 = { at = 0x7, width = 1, encoding = "u8 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eaa460, alignment = 1, gated = true, stride = 8, count = "count_07", count_width = 1, extent_before_reference = true, eager_count = true }
+count_06 = { at = 0x6, width = 1, encoding = "u8 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eaa460, alignment = 1, gated = true, stride = 8, count = "count_06", count_width = 1, extent_before_reference = true, eager_count = true }
+text_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_70 = { at = 0x70, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+asset_90 = { at = 0x90, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x1de0e50 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "asset token", action = "asset", kind = 222, rva = 0x1ddd540 }
+
+[struct.ScriptableUnionBody18]
+size = 176
+read_order = ["asset_60", "asset_78"]
+[struct.ScriptableUnionBody18.fields]
+asset_60 = { at = 0x60, width = 8, encoding = "asset token", action = "asset", kind = 193, rva = 0x1ddf750 }
+asset_78 = { at = 0x78, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x1de0e50 }
+
+[struct.ScriptableUnionBody19]
+size = 168
+read_order = ["text_00", "asset_20"]
+[struct.ScriptableUnionBody19.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x1de0e50 }
+
+[struct.ScriptableOpaque20]
+size = 20
+read_order = []
+[struct.ScriptableOpaque20.fields]
+
+[struct.ScriptableUnionBody21]
+size = 104
+read_order = ["asset_08", "asset_20", "asset_40", "asset_58"]
+[struct.ScriptableUnionBody21.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_40 = { at = 0x40, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_58 = { at = 0x58, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.ScriptableUnionBody22]
+size = 104
+read_order = ["asset_10", "asset_30", "asset_48"]
+[struct.ScriptableUnionBody22.fields]
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_30 = { at = 0x30, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+asset_48 = { at = 0x48, width = 8, encoding = "asset token", action = "asset", kind = 136, rva = 0x1dd94d0 }
+
+[struct.ScriptableUnionBody23]
+size = 48
+read_order = ["text_08", "text_18", "asset_20"]
+[struct.ScriptableUnionBody23.fields]
+text_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 85, rva = 0x1ddb5c0 }
+
+[struct.ScriptableUnionBody24]
+size = 72
+read_order = ["text_08"]
+[struct.ScriptableUnionBody24.fields]
+text_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableOpaque40]
+size = 40
+read_order = []
+[struct.ScriptableOpaque40.fields]
+
+[struct.ScriptableUnionBody26]
+size = 32
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody26.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 9, rva = 0x1e6faf0 }
+
+[struct.ScriptableOpaque8]
+size = 8
+read_order = []
+[struct.ScriptableOpaque8.fields]
+
+[struct.ScriptableOpaque2]
+size = 2
+read_order = []
+[struct.ScriptableOpaque2.fields]
+
+[struct.ScriptableUnionBody30]
+size = 40
+read_order = ["rows_08", "rows_18"]
+[struct.ScriptableUnionBody30.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea6e90, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_00", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea6e90, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_10", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody31]
+size = 48
+read_order = ["rows_10", "rows_20"]
+[struct.ScriptableUnionBody31.fields]
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eab0b0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_0c", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eab0b0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_18", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody32]
+size = 64
+read_order = ["text_10", "rows_20", "rows_30"]
+[struct.ScriptableUnionBody32.fields]
+text_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eab2b0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_18", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eab2b0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_28", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody33]
+size = 16
+read_order = ["text_08"]
+[struct.ScriptableUnionBody33.fields]
+text_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableUnionBody34]
+size = 24
+read_order = ["text_00", "asset_10"]
+[struct.ScriptableUnionBody34.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 8, rva = 0x1ddf480 }
+
+[struct.ScriptableOpaque56]
+size = 56
+read_order = []
+[struct.ScriptableOpaque56.fields]
+
+[struct.ScriptableOpaque32]
+size = 32
+read_order = []
+[struct.ScriptableOpaque32.fields]
+
+[struct.ScriptableOpaque60]
+size = 60
+read_order = []
+[struct.ScriptableOpaque60.fields]
+
+[struct.ScriptableOpaque36]
+size = 36
+read_order = []
+[struct.ScriptableOpaque36.fields]
+
+[struct.ScriptableUnionBody39]
+size = 144
+read_order = ["asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30", "asset_38", "asset_40", "asset_48", "asset_50", "asset_58", "asset_60", "asset_68", "asset_70", "asset_78", "asset_80", "asset_88"]
+[struct.ScriptableUnionBody39.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_18 = { at = 0x18, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_28 = { at = 0x28, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_30 = { at = 0x30, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_38 = { at = 0x38, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_40 = { at = 0x40, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_48 = { at = 0x48, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_50 = { at = 0x50, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_58 = { at = 0x58, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_60 = { at = 0x60, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_68 = { at = 0x68, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_70 = { at = 0x70, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_78 = { at = 0x78, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_80 = { at = 0x80, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+asset_88 = { at = 0x88, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.ScriptableUnionBody41]
+size = 32
+read_order = ["asset_08"]
+[struct.ScriptableUnionBody41.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 99, rva = 0x1ead580 }
+
+[struct.ScriptableOpaque44]
+size = 44
+read_order = []
+[struct.ScriptableOpaque44.fields]
+
+[struct.ScriptableUnionBody43]
+size = 48
+read_order = ["text_00", "script_08", "text_10", "asset_20", "asset_28"]
+[struct.ScriptableUnionBody43.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+text_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 90, rva = 0x1e20830 }
+asset_28 = { at = 0x28, width = 8, encoding = "asset token", action = "asset", kind = 90, rva = 0x1e20830 }
+
+[struct.ScriptableOpaque1]
+size = 1
+read_order = []
+[struct.ScriptableOpaque1.fields]
+
+[struct.ScriptableUnionBody45]
+size = 48
+read_order = ["rows_20"]
+[struct.ScriptableUnionBody45.fields]
+count_1c = { at = 0x1c, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eabca0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_1c", count_width = 4, extent_before_reference = true, eager_count = true, recursive_rows = true }
+
+[struct.ScriptableUnionBody47]
+size = 184
+read_order = ["asset_00", "asset_88", "text_90", "text_98", "text_a0", "text_a8"]
+[struct.ScriptableUnionBody47.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 337, rva = 0x1e7ae80 }
+asset_88 = { at = 0x88, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x1dc1680 }
+text_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+text_a8 = { at = 0xa8, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+
+[struct.ScriptableOpaque4]
+size = 4
+read_order = []
+[struct.ScriptableOpaque4.fields]
+
+[struct.ScriptableUnionBody51]
+size = 16
+read_order = ["text_00", "script_08"]
+[struct.ScriptableUnionBody51.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ScriptableUnionBody54]
+size = 16
+read_order = ["asset_08"]
+[struct.ScriptableUnionBody54.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 145, rva = 0x1dc92a0 }
+
+[struct.ScriptableUnionMaterialPairs]
+size = 24
+read_order = ["rows_00"]
+[struct.ScriptableUnionMaterialPairs.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eab710, alignment = 1, gated = true, element = "ScriptableMaterialPair", count = "count_08", count_width = 4, extent_before_reference = true, eager_count = true }
+
+[struct.ScriptableUnionBody58]
+size = 24
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody58.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.ScriptableUnionBody60]
+size = 24
+read_order = ["rows_10"]
+[struct.ScriptableUnionBody60.fields]
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eac4c0, alignment = 1, gated = false, stride = 4, count = "count_0c", count_width = 4, extent_before_reference = true, eager_count = true }
+
+[struct.ScriptableUnionBody64]
+size = 4
+read_order = ["script_00"]
+[struct.ScriptableUnionBody64.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ScriptableUnionBody65]
+size = 88
+read_order = ["asset_00", "asset_10"]
+[struct.ScriptableUnionBody65.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 57, rva = 0x1de0e50 }
+asset_10 = { at = 0x10, width = 8, encoding = "asset token", action = "asset", kind = 10, rva = 0x1dc1420 }
+
+[struct.ScriptableUnionBody70]
+size = 16
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody70.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 84, rva = 0x1e4d700 }
+
+[struct.ScriptableUnionBody71]
+size = 32
+read_order = ["asset_00", "script_08"]
+[struct.ScriptableUnionBody71.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 215, rva = 0x1ea6a30 }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string_physical", rva = 0x24da830 }
+
+[struct.ScriptableUnionBody82]
+size = 8
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody82.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 300, rva = 0x1e980f0 }
+
+[struct.ScriptableUnionBody84]
+size = 48
+read_order = ["text_00", "asset_08"]
+[struct.ScriptableUnionBody84.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_08 = { at = 0x8, width = 8, encoding = "asset token", action = "asset", kind = 58, rva = 0x1df1a50 }
+
+[struct.ScriptableUnionBody88]
+size = 8
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody88.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 362, rva = 0x1eaec50 }
+
+[struct.ScriptableUnionBody90]
+size = 8
+read_order = ["asset_00"]
+[struct.ScriptableUnionBody90.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "asset token", action = "asset", kind = 159, rva = 0x1e75790 }
+
+[struct.ScriptableUnionBody95]
+size = 48
+read_order = ["text_00", "asset_20"]
+[struct.ScriptableUnionBody95.fields]
+text_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1ea55d0 }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 404, rva = 0x1e1bfd0 }
+
+[struct.ScriptableUnionMaterialPairsExpanded]
+size = 32
+read_order = ["body_00"]
+[struct.ScriptableUnionMaterialPairsExpanded.fields]
+body_00 = { at = 0x0, encoding = "ScriptableUnionMaterialPairs", action = "embedded", rva = 0x1eab710, record = "ScriptableUnionMaterialPairs" }
+
+[struct.ScriptableUnionRow]
+size = 24
+recursion_rva = 0x1ea81a0
+read_order = ["payload"]
+[struct.ScriptableUnionRow.fields]
+tag = { at = 0xc, width = 2, encoding = "u16 LE" }
+
+[struct.ScriptableUnionRow.fields.payload]
+at = 0x10
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1ea81a0
+selector = "tag"
+probe_slot = true
+visit_empty = true
+alternatives = [
+    { value = 0, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
+    { value = 1, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque12" },
+    { value = 2, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody2" },
+    { value = 3, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 4, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody4" },
+    { value = 5, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody5" },
+    { value = 6, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody6" },
+    { value = 7, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody7" },
+    { value = 8, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody8" },
+    { value = 9, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody9" },
+    { value = 10, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody10" },
+    { value = 11, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody11" },
+    { value = 12, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody12" },
+    { value = 13, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody13" },
+    { value = 14, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody14" },
+    { value = 15, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody15" },
+    { value = 16, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody16" },
+    { value = 17, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody17" },
+    { value = 18, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody18" },
+    { value = 19, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody19" },
+    { value = 20, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque20" },
+    { value = 21, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody21" },
+    { value = 22, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody22" },
+    { value = 23, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody23" },
+    { value = 24, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody24" },
+    { value = 25, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque40" },
+    { value = 26, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody26" },
+    { value = 27, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 28, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque2" },
+    { value = 29, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 30, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody30" },
+    { value = 31, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody31" },
+    { value = 32, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody32" },
+    { value = 33, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody33" },
+    { value = 34, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody34" },
+    { value = 35, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque56" },
+    { value = 36, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque32" },
+    { value = 37, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque60" },
+    { value = 38, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque36" },
+    { value = 39, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody39" },
+    { value = 40, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque20" },
+    { value = 41, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody41" },
+    { value = 42, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque44" },
+    { value = 43, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody43" },
+    { value = 44, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
+    { value = 45, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody45" },
+    { value = 46, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 47, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody47", choices = [{ wire = "scriptable_hud192", record = "ScriptableUnionHudExpanded" }] },
+    { value = 48, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
+    { value = 49, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque20" },
+    { value = 50, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque4" },
+    { value = 51, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody51" },
+    { value = 52, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 53, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque2" },
+    { value = 54, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody54" },
+    { value = 56, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque4" },
+    { value = 57, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
+    { value = 58, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody58" },
+    { value = 59, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionMaterialPairs", choices = [{ wire = "scriptable_material_pairs", record = "ScriptableUnionMaterialPairsExpanded" }] },
+    { value = 60, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody60" },
+    { value = 61, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
+    { value = 62, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
+    { value = 63, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 64, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody64" },
+    { value = 65, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody65" },
+    { value = 66, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 67, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 68, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 69, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 70, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody70" },
+    { value = 71, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody71" },
+    { value = 72, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque60" },
+    { value = 73, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
+    { value = 74, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque1" },
+    { value = 75, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 76, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 77, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 78, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 79, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 80, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 81, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque2" },
+    { value = 82, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody82" },
+    { value = 84, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody84" },
+    { value = 85, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 86, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 87, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
+    { value = 88, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody88" },
+    { value = 89, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque36" },
+    { value = 90, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody90" },
+    { value = 91, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24", choices = [{ wire = "scriptable_event91_body32", record = "ScriptableOpaque32" }] },
+    { value = 92, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 93, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque16" },
+    { value = 94, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque24" },
+    { value = 95, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableUnionBody95" },
+    { value = 96, rva = 0x1ea81a0, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" }
+]
+
+[struct.ScriptableEventWeapon]
+size = 184
+read_order = ["script_08", "rows_60", "rows_70", "rows_80"]
+[struct.ScriptableEventWeapon.fields]
+script_08 = { at = 0x8, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1eb25b0, record = "ScriptableTransportRemap" }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb25b0, alignment = 1, gated = true, stride = 1, count = "count_58", count_width = 4, extent_before_reference = true }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+rows_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb25b0, alignment = 1, gated = true, element = "ScriptableWeaponSlot", count = "count_68", count_width = 4, extent_before_reference = true }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb25b0, alignment = 1, gated = true, stride = 16, count = "count_78", count_width = 4, extent_before_reference = true }
+
+[struct.ScriptableEventRemap]
+size = 16
+read_order = ["script_08"]
+[struct.ScriptableEventRemap.fields]
+script_08 = { at = 0x8, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1eb2360, record = "ScriptableTransportRemap" }
+
+[struct.ScriptableEventImage]
+size = 192
+read_order = ["script_08", "text_68", "text_70", "text_78", "asset_80", "script_b8"]
+[struct.ScriptableEventImage.fields]
+script_08 = { at = 0x8, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1eb2880, record = "ScriptableTransportRemap" }
+text_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1eb2880 }
+text_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1eb2880 }
+text_78 = { at = 0x78, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1eb2880 }
+asset_80 = { at = 0x80, width = 8, encoding = "asset token", action = "asset", kind = 14, rva = 0x1dc1680 }
+script_b8 = { at = 0xb8, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1eb2880, record = "ScriptableTransportRemap" }
+
+[struct.ScriptableEventRow]
+size = 48
+read_order = ["rows_18", "payload"]
+[struct.ScriptableEventRow.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb21c0, alignment = 1, gated = true, element = "ScriptableUnionRow", count = "count_10", count_width = 4, extent_before_reference = true, recursive_rows = true }
+tag = { at = 0x20, width = 4, encoding = "u32 LE" }
+
+[struct.ScriptableEventRow.fields.payload]
+at = 0x28
+width = 8
+encoding = "FastFile token"
+action = "wire_reference"
+rva = 0x1eb2360
+selector = "tag"
+probe_slot = false
+visit_empty = false
+alternatives = [
+    { value = 1, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableEventWeapon" },
+    { value = 2, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableEventRemap" },
+    { value = 3, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableEventImage" },
+    { value = 4, rva = 0x1eb2360, gated = false, extent_before_reference = false, record = "ScriptableOpaque8" },
+    { value = 5, rva = 0x1eb2360, gated = false, extent_before_reference = false, probe_slot_rva = 0x1f255f0, choices = [{ wire = "scriptable_extra_event", record = "ScriptableOpaque12" }] }
+]
+
+[struct.ScriptablePart]
+size = 112
+read_order = ["script_08", "text_20", "rows_38", "rows_50", "rows_60"]
+[struct.ScriptablePart.fields]
+script_08 = { at = 0x8, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1eb1480, record = "ScriptableTransportRemap" }
+text_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "cstring", rva = 0x1eb1480 }
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb1480, alignment = 1, gated = true, element = "ScriptableEventRow", count = "count_30", count_width = 4, extent_before_reference = true }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb1480, alignment = 1, gated = false, stride = 1, count = "count_48", count_width = 4, extent_before_reference = true }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+rows_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb1480, alignment = 1, gated = false, element = "ScriptableTextRow", count = "count_58", count_width = 4, extent_before_reference = true }
+
+[struct.ScriptableTypedItemPayload]
+size = 16
+read_order = ["rows_00"]
+[struct.ScriptableTypedItemPayload.fields]
+count_08 = { at = 0x8, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea7790, alignment = 1, gated = true, stride = 8, count = "count_08", count_width = 1, extent_before_reference = true, eager_count = true }
+
+[struct.ScriptableTypedItem]
+size = 24
+read_order = ["rows_08"]
+[struct.ScriptableTypedItem.fields]
+tag = { at = 0x10, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea51e0, alignment = 1, gated = false, element = "ScriptableTypedItemPayload", fixed_count = 1, extent_before_reference = true, when = { field = "tag", values = [0x56] } }
+
+[struct.ScriptableBuffer]
+size = 48
+read_order = ["rows_18", "rows_28"]
+[struct.ScriptableBuffer.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea4ec0, alignment = 1, gated = true, element = "ScriptableTypedItem", count = "count_10", count_width = 4, extent_before_reference = true }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea4ec0, alignment = 1, gated = false, element = "ScriptableUnionWrapper", count = "count_20", count_width = 4, extent_before_reference = true, stream = 11 }
+
+[struct.ScriptableIndirectTable]
+size = 16
+read_order = ["rows_00"]
+[struct.ScriptableIndirectTable.fields]
+count_08 = { at = 0x8, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d59775, alignment = 1, gated = false, stride = 3, count = "count_08", count_width = 2, extent_before_reference = true }
+
+[struct.Scriptable]
+size = 216
+child_stream = 15
+read_order = ["script_transport", "rows_10", "asset_20", "rows_30", "rows_38", "rows_40", "rows_50", "rows_68", "rows_88", "script_90", "rows_b8", "asset_c0"]
+[struct.Scriptable.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "hash u64 LE" }
+script_transport = { at = 0x8, width = 4, encoding = "raw prefix", action = "script_string_physical", rva = 0x24da830, diagnostic_offset = 0 }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_0c", count_width = 4, extent_before_reference = true }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 73, rva = 0x1de91d0 }
+count_64 = { at = 0x64, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptablePart", count = "count_64", count_width = 1, extent_before_reference = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = false, element = "ScriptableBuffer", fixed_count = 1, extent_before_reference = true }
+count_48 = { at = 0x48, width = 1, encoding = "u8 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_48", count_width = 1, extent_before_reference = true }
+count_58 = { at = 0x58, width = 1, encoding = "u8 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_58", count_width = 1, extent_before_reference = true }
+count_66 = { at = 0x66, width = 1, encoding = "u8 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_66", count_width = 1, extent_before_reference = true, eager_count = true, count_when_different = "count_64" }
+count_84 = { at = 0x84, width = 4, encoding = "u32 LE" }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 8, count = "count_84", count_width = 4, extent_before_reference = true }
+script_90 = { at = 0x90, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1ea5990, record = "ScriptableTransportRemap" }
+count_b4 = { at = 0xb4, width = 4, encoding = "u32 LE" }
+rows_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptableModelSlot", count = "count_b4", count_width = 4, extent_before_reference = true }
+asset_c0 = { at = 0xc0, width = 8, encoding = "asset token", action = "asset", kind = 27, rva = 0x1de6b70 }
+
+[struct.ScriptableIndirect]
+size = 224
+child_stream = 15
+read_order = ["script_transport", "rows_10", "asset_20", "rows_30", "rows_38", "rows_40", "rows_50", "rows_68", "rows_80", "rows_90", "script_98", "rows_c0", "asset_c8"]
+[struct.ScriptableIndirect.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "hash u64 LE" }
+script_transport = { at = 0x8, width = 4, encoding = "raw prefix", action = "script_string_physical", rva = 0x24da830, diagnostic_offset = 0 }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_0c", count_width = 4, extent_before_reference = true }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 73, rva = 0x1de91d0 }
+count_64 = { at = 0x64, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptablePart", count = "count_64", count_width = 1, extent_before_reference = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = false, element = "ScriptableBuffer", fixed_count = 1, extent_before_reference = true }
+count_48 = { at = 0x48, width = 1, encoding = "u8 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_48", count_width = 1, extent_before_reference = true }
+count_58 = { at = 0x58, width = 1, encoding = "u8 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_58", count_width = 1, extent_before_reference = true }
+count_66 = { at = 0x66, width = 1, encoding = "u8 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_66", count_width = 1, extent_before_reference = true, eager_count = true, count_when_different = "count_64" }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d59381, alignment = 1, gated = false, element = "ScriptableIndirectTable", fixed_count = 1, extent_before_reference = true }
+count_8c = { at = 0x8c, width = 4, encoding = "u32 LE" }
+rows_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 8, count = "count_8c", count_width = 4, extent_before_reference = true }
+script_98 = { at = 0x98, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1ea5990, record = "ScriptableTransportRemap" }
+count_bc = { at = 0xbc, width = 4, encoding = "u32 LE" }
+rows_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptableModelSlot", count = "count_bc", count_width = 4, extent_before_reference = true }
+asset_c8 = { at = 0xc8, width = 8, encoding = "asset token", action = "asset", kind = 27, rva = 0x1de6b70 }
+
+[struct.ScriptableExpanded]
+size = 232
+child_stream = 15
+read_order = ["script_transport", "rows_10", "asset_20", "rows_30", "rows_38", "rows_40", "rows_50", "rows_68", "rows_80", "rows_98", "script_a0", "rows_c8", "asset_d0"]
+[struct.ScriptableExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "hash u64 LE" }
+script_transport = { at = 0x8, width = 4, encoding = "raw prefix", action = "script_string_physical", rva = 0x24da830, diagnostic_offset = 0 }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_0c", count_width = 4, extent_before_reference = true }
+asset_20 = { at = 0x20, width = 8, encoding = "asset token", action = "asset", kind = 73, rva = 0x1de91d0 }
+count_64 = { at = 0x64, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptablePart", count = "count_64", count_width = 1, extent_before_reference = true }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = false, element = "ScriptableBuffer", fixed_count = 1, extent_before_reference = true }
+count_48 = { at = 0x48, width = 1, encoding = "u8 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_48", count_width = 1, extent_before_reference = true }
+count_58 = { at = 0x58, width = 1, encoding = "u8 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_58", count_width = 1, extent_before_reference = true }
+count_66 = { at = 0x66, width = 1, encoding = "u8 LE" }
+rows_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 1, count = "count_66", count_width = 1, extent_before_reference = true, eager_count = true, count_when_different = "count_64" }
+count_88 = { at = 0x88, width = 2, encoding = "u16 LE" }
+rows_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f18010, alignment = 1, gated = false, stride = 3, count = "count_88", count_width = 2, extent_before_reference = true }
+count_90 = { at = 0x90, width = 4, encoding = "u32 LE" }
+rows_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, stride = 8, count = "count_90", count_width = 4, extent_before_reference = true }
+script_a0 = { at = 0xa0, encoding = "ScriptableTransportRemap", action = "embedded", rva = 0x1ea5990, record = "ScriptableTransportRemap" }
+count_c4 = { at = 0xc4, width = 4, encoding = "u32 LE" }
+rows_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ea5990, alignment = 1, gated = true, element = "ScriptableModelSlot", count = "count_c4", count_width = 4, extent_before_reference = true }
+asset_d0 = { at = 0xd0, width = 8, encoding = "asset token", action = "asset", kind = 27, rva = 0x1de6b70 }

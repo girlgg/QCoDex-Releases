@@ -2,6 +2,17 @@
 #include <qcodex/database/records.hpp>
 
 namespace qcodex::database {
+    /** @brief 名称事务内的当前操作与本批工作量。回调不得重入数据库，写入计数不代表提交成功。 */
+    enum class NameWriteStep {
+        waiting,
+        verify,
+        update,
+        readiness,
+        summarize,
+        commit
+    };
+    using NameWriteObserver = std::function<void(NameWriteStep, std::size_t, std::size_t)>;
+
     /**
      * @brief 安装根、来源文件观察和依赖维护的业务访问入口。
      */
@@ -80,7 +91,8 @@ namespace qcodex::database {
             Id version = 0,
             std::span<const NameReadiness> readiness = {},
             std::vector<Id> *changed_assets = nullptr,
-            const DefinitionInputs *expected_inputs = nullptr) const;
+            const DefinitionInputs *expected_inputs = nullptr,
+            const NameWriteObserver &observe = {}) const;
         bool clear_import(Id version,
             std::string_view import_key,
             std::uint64_t &operation_output,
@@ -171,6 +183,7 @@ namespace qcodex::database {
             std::span<const names::DictionaryFile>, diagnostics::Failure &, std::stop_token = {}) const;
         /**
          * @brief 全部准备成功后核验 expected 并原子发布暂存条目与当前输入清单，返回差集统计。
+         * @param[in] allow_discarded_choices 为 false 且存在手选损失时，仅发布差集统计，committed 为 false。
          * @note prepared 必须来自本仓库且仅发布一次；失败不修改正式数据，提交后的迟到取消不改写成功。
          */
         bool replace_source_entries(const DictionarySource &,
@@ -182,7 +195,8 @@ namespace qcodex::database {
             names::ImportReport &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token,
-            const names::ProgressSink &) const;
+            const names::ProgressSink &,
+            bool allow_discarded_choices) const;
 
     private:
         explicit DictionaryRepository(std::shared_ptr<State> s) : state(std::move(s)) {}

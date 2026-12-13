@@ -1,4 +1,5 @@
 #pragma once
+#include "image_layout.hpp"
 #include <qcodex/diagnostics/failure.hpp>
 #include "serialization/content.hpp"
 #include "streams.hpp"
@@ -7,6 +8,10 @@
 namespace qcodex::asset_readers::ff24::native {
     struct ImageInput {
         Bytes header, streams, resident;
+        /// @brief 新快照冻结实际字段位置，缺省使用旧材料快照的已知布局。
+        std::optional<ImageCoordinates> source_layout;
+
+        const ImageCoordinates &layout() const;
     };
     bool image_input(const serialization::Memory &,
         std::size_t header,

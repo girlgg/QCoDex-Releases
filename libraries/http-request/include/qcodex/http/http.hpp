@@ -98,7 +98,7 @@ namespace qcodex::http {
          */
         std::uint64_t bytes_per_second = 0;
         ProxyMode proxy = ProxyMode::system;
-        std::string proxy_address, proxy_bypass;
+        std::string proxy_address;
     };
 
     /**

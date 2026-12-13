@@ -661,7 +661,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         // MP 21C8600的D4CB9F1B分支写+6138；23EDF60→23EE140按名称缓存并测试mask。
         // MP 21D53A0和SP 22DC9A0均先请求owner，bit0才追加entities。
         // 此处是明确的本产品来源策略，未观察原游戏配置byte+28或任意会话队列。
-        const auto mask = zone::decode<std::uint32_t>(ByteSpan(metadata.fields).subspan(0x6138, 4));
+        const auto mask = metadata.map_source_mask();
         if (metadata.digest_matches == false || (!client_mp && !(mask & 1))) {
             failure = {
                 "dependency_visibility_unavailable", "FastFile native map metadata does not qualify its source policy"};

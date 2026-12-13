@@ -36,11 +36,18 @@ namespace qcodex::cli {
             }
             if (arguments.front() == "memory-status" || arguments.front() == "renderdoc-status" ||
                 arguments.front() == "renderdoc-replay" || arguments.front() == "measurement-start" ||
-                arguments.front() == "measurement-stop" || arguments.front() == "measurement-report") {
+                arguments.front() == "measurement-stop" || arguments.front() == "measurement-report" ||
+                arguments.front() == "layout-package-check") {
                 return parse_diagnostics(arguments);
             }
             if (arguments.front() == "parse-audit") {
                 return parse_parse_audit(arguments);
+            }
+            if (arguments.front() == "mcp") {
+                if (arguments.size() == 2 && arguments[1] == "--attach") {
+                    return CommandLine{Command::mcp_attach, {}};
+                }
+                return CommandLine{Command::invalid, "Use mcp --attach to connect to the current editor"};
             }
             if (arguments.front() == "ui") {
                 CommandLine result{Command::desktop, {}};
@@ -48,6 +55,10 @@ namespace qcodex::cli {
                     const auto key = arguments[i];
                     if (key == "--offscreen") {
                         result.ui().offscreen = true;
+                        continue;
+                    }
+                    if (key == "--automation") {
+                        result.ui().automation = true;
                         continue;
                     }
                     if (i + 1 == arguments.size()) {
@@ -166,7 +177,8 @@ namespace qcodex::cli {
                 arguments.front() == "names-clear-imports") {
                 return parse_name_imports(arguments);
             }
-            if (arguments.front() == "names-dictionary-status" || arguments.front() == "names-import-csv" ||
+            if (arguments.front() == "names-dictionary-status" || arguments.front() == "names-import" ||
+                arguments.front() == "names-import-csv" ||
                 arguments.front() == "names-sync" || arguments.front() == "names-query" ||
                 arguments.front() == "names-lookup" || arguments.front() == "names-candidates" ||
                 arguments.front() == "names-choose" || arguments.front() == "names-sources" ||

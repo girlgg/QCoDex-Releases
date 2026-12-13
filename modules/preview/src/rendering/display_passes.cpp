@@ -168,6 +168,10 @@ namespace qcodex::preview {
                 pass.vertex = flag == display_normals ? "vs_normal" : "vs_tangent";
                 pass.fragment = "fs_direction";
                 pass.bindings.push_back({1, 0, base + "/directions"});
+                if (mesh.frame_deformation) {
+                    pass.vertex = flag == display_normals ? "vs_deformed_normal" : "vs_deformed_tangent";
+                    pass.bindings.push_back({1, 1, base + "/vertices"});
+                }
                 PassDraw draw;
                 draw.vertex_buffers = {{1, instance_buffer}};
                 draw.count = prepared.samples[n] * 6;

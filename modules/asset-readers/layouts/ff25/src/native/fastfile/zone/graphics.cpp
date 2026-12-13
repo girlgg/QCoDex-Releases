@@ -2,7 +2,7 @@
 // Physical material bodies from vm.rs and shader bodies from registry/misc;
 // retain their serialized buffers, typed fields and source bindings.
 #include "zone.hpp"
-#include "../../material_layout.hpp"
+#include "../../model_record.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     namespace {
@@ -75,449 +75,284 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             },
                 operation_failure);
         }
-        bool shader_node(Context &c, View v, diagnostics::Failure &operation_failure) {
-            return reference(c,
-                v,
-                24,
-                true,
-                0x1e08e60,
-                [&](Context &ctx, Reference &ref, diagnostics::Failure &operation_failure) -> bool {
-                std::int32_t count;
-                if (!ctx.field<std::int32_t>(v, 32, count, operation_failure, 0x1e08e60)) {
+        template<class Count>
+        bool shader_bytecode(Context &c,
+            View record,
+            const iw_fastfile::RecordLayout &layout,
+            std::uint32_t rva,
+            diagnostics::Failure &failure) {
+            const auto slot = layout.at("bytecode");
+            const auto length = layout.count_at("bytecode");
+            return reference(
+                c, record, slot, true, rva, [&](Context &ctx, Reference &ref, diagnostics::Failure &issue) {
+                Count count;
+                if (!ctx.field(record, length, count, issue, rva)) {
                     return false;
                 }
-                if (count < 0) {
-                    operation_failure = ctx.failure(0x1e08e60,
-                        32,
-                        "invalid_input",
-                        qcodex::localization::message("message.graphics.negative_signed_shader_byte_count"));
-                    return false;
+                if constexpr (std::is_signed_v<Count>) {
+                    if (count < 0) {
+                        issue = ctx.failure(rva,
+                            length,
+                            "invalid_input",
+                            localization::message("message.graphics.negative_signed_shader_byte_count"));
+                        return false;
+                    }
                 }
-                ctx.observe_field(v,
-                    24,
+                ctx.observe_field(record,
+                    slot,
                     {.kind = ObservedField::Kind::array,
                         .width = 8,
                         .count = static_cast<std::size_t>(count),
                         .stride = 1,
-                        .reader = 0x1e08e60,
-                        .count_offset = 32,
-                        .count_width = 4,
+                        .reader = rva,
+                        .count_offset = length,
+                        .count_width = sizeof(Count),
                         .name = "bytecode"});
-                ctx.describe_field(v, 32, "bytecode_length");
-                std::pair<View, bool> read_1;
-                if (!ctx.read(static_cast<std::size_t>(count), read_1, operation_failure)) {
-                    return false;
-                }
-                const auto [data, _] = read_1;
-                if (View validated_view; !ctx.bind_reference(ref, data, validated_view, operation_failure)) {
-                    return false;
-                }
-
-                return true;
-            },
-                operation_failure);
+                std::pair<View, bool> body;
+                View bound;
+                return ctx.read(static_cast<std::size_t>(count), body, issue) &&
+                    ctx.bind_reference(ref, body.first, bound, issue);
+            }, failure);
         }
-        bool shader_group(Context &c, View v, std::size_t slot, diagnostics::Failure &operation_failure) {
+
+        bool shader_group(Context &c, View parent, std::size_t slot, diagnostics::Failure &failure) {
+            const auto &layouts = c.input.model_layouts->techset;
+            const auto &group = layouts.compute_group;
+            const auto &variant = layouts.compute_variant;
             return fixed(c,
-                v,
+                parent,
                 slot,
-                24,
+                group.size,
                 true,
                 0x1e094e0,
-                operation_failure,
-                [](Context &c, View group, diagnostics::Failure &operation_failure) -> bool {
-                for (const auto at : {0, 8, 16}) {
-                    if (!fixed(c, group, at, 72, true, 0x1e098b0, operation_failure, shader_node)) {
+                failure,
+                [&](Context &ctx, View header, diagnostics::Failure &issue) {
+                ctx.observe_layout(header, group.words);
+                for (const auto step : group.read_order) {
+                    const auto at = group.at(compute_group_children[step]);
+                    if (!fixed(ctx,
+                            header,
+                            at,
+                            variant.size,
+                            true,
+                            0x1e098b0,
+                            issue,
+                            [&](Context &body, View view, diagnostics::Failure &child_issue) {
+                        body.observe_layout(view, variant.words);
+                        return shader_bytecode<std::int32_t>(body, view, variant, 0x1e08e60, child_issue);
+                    })) {
                         return false;
                     }
                 }
                 return true;
             });
         }
-        bool library_row(Context &c, View v, diagnostics::Failure &operation_failure) {
-            return reference(c,
-                v,
-                16,
-                true,
-                0x1e5c8e0,
-                [&](Context &ctx, Reference &ref, diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t read_1;
-                if (!ctx.field<std::uint32_t>(v, 24, read_1, operation_failure, 0x1e5c8e0)) {
+
+        template<class ReadRecord>
+        bool shader_table(Context &c,
+            View root,
+            const iw_fastfile::RecordLayout &layout,
+            std::string_view table,
+            std::uint32_t rva,
+            std::uint32_t table_rva,
+            ReadRecord read_record,
+            diagnostics::Failure &failure) {
+            const auto &row = c.input.model_layouts->techset.record_slot;
+            const auto slot = layout.at(table);
+            const auto count_at = layout.count_at(table);
+            return reference(c, root, slot, true, rva, [&](Context &ctx, Reference &ref, diagnostics::Failure &issue) {
+                std::uint32_t count;
+                std::size_t size;
+                if (!ctx.field(root, count_at, count, issue, rva) ||
+                    !ctx.checked_size(count, row.size, size, issue, table_rva, count_at)) {
                     return false;
                 }
-                ctx.observe_field(v,
-                    16,
+                ctx.observe_field(root,
+                    slot,
                     {.kind = ObservedField::Kind::array,
                         .width = 8,
-                        .count = read_1,
-                        .stride = 1,
-                        .reader = 0x1e5c8e0,
-                        .count_offset = 24,
+                        .count = count,
+                        .stride = row.size,
+                        .reader = table_rva,
+                        .count_offset = count_at,
                         .count_width = 4,
-                        .name = "bytecode"});
-                ctx.describe_field(v, 24, "bytecode_length");
-                std::pair<View, bool> read_2;
-                if (!ctx.read(read_1, read_2, operation_failure)) {
-                    return false;
-                }
-                const auto [raw, _] = read_2;
-                if (View validated_view; !ctx.bind_reference(ref, raw, validated_view, operation_failure)) {
-                    return false;
-                }
-                return true;
-            },
-                operation_failure);
-        }
-        bool compute_shader(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (!shader_group(c, v, 16, operation_failure)) {
-                return false;
-            }
-
-            if (!shader_group(c, v, 24, operation_failure)) {
-                return false;
-            }
-            c.describe_field(v, 16, "group_10");
-            c.describe_field(v, 24, "group_18");
-            const auto loaded = reference(c,
-                v,
-                32,
-                true,
-                0x1e092e0,
-                [&](Context &ctx, Reference &ref, diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t count;
-                if (!ctx.field<std::uint32_t>(v, 12, count, operation_failure, 0x1e092e0)) {
-                    return false;
-                }
-                std::size_t read_1;
-                if (!ctx.checked_size(count, 8, read_1, operation_failure, 0x1e092e0, 12)) {
-                    return false;
-                }
-                ctx.observe_field(v,
-                    32,
-                    {.kind = ObservedField::Kind::array,
-                        .width = 8,
-                        .count = count,
-                        .stride = 8,
-                        .reader = 0x1e092e0,
-                        .count_offset = 12,
-                        .count_width = 4});
-                std::pair<View, bool> read_2;
-                if (!ctx.read(read_1, read_2, operation_failure)) {
-                    return false;
-                }
-                const auto [data, recurse] = read_2;
+                        .name = table});
+                std::pair<View, bool> body;
                 View values;
-                if (!ctx.bind_reference(ref, data, values, operation_failure)) {
+                if (!ctx.read(size, body, issue) || !ctx.bind_reference(ref, body.first, values, issue)) {
                     return false;
                 }
-                if (recurse) {
-                    for (std::size_t n = 0; n < count; ++n) {
-                        if (!ctx.check(operation_failure)) {
+                if (body.second) {
+                    for (std::size_t index = 0; index < count; ++index) {
+                        View item;
+                        if (!ctx.check(issue) ||
+                            !ctx.subview(values, index * row.size, row.size, item, issue, table_rva) ||
+                            !read_record(ctx, item, row.at("field_00"), issue)) {
                             return false;
                         }
-
-                        if (!shader_group(ctx, values, n * 8, operation_failure)) {
-                            return false;
-                        }
+                        ctx.observe_layout(item, row.words);
                     }
                 }
-
                 return true;
-            },
-                operation_failure);
-            if (loaded) {
-                c.observe_field(
-                    v, 12, {.kind = ObservedField::Kind::unsigned_integer, .width = 4, .name = "group_count"});
-                c.describe_field(v, 32, "groups", "u32(+0x0c) for a local inline target");
-            }
-            return loaded;
+            }, failure);
         }
-        bool shader_library(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (!reference(c,
-                    v,
-                    16,
+
+        bool compute_shader(Context &c, View root, diagnostics::Failure &failure) {
+            const auto &layout = c.input.model_layouts->techset.compute;
+            for (const auto step : layout.read_order) {
+                const auto field = compute_shader_children[step];
+                const bool read = field == "groups"
+                    ? shader_table(c, root, layout, field, 0x1e092e0, 0x1e092e0, shader_group, failure)
+                    : shader_group(c, root, layout.at(field), failure);
+                if (!read) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool shader_library(Context &c, View root, diagnostics::Failure &failure) {
+            const auto &layouts = c.input.model_layouts->techset;
+            const auto &layout = layouts.library;
+            const auto &candidate = layouts.library_candidate;
+            const auto read_candidate = [&](Context &ctx, View row, std::size_t at, diagnostics::Failure &issue) {
+                return fixed(ctx,
+                    row,
+                    at,
+                    candidate.size,
                     true,
-                    0x1e5c5e0,
-                    [&](Context &ctx, Reference &ref, diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t read_1;
-                if (!ctx.field<std::uint32_t>(v, 24, read_1, operation_failure, 0x1e5c5e0)) {
+                    0x1e5c9e0,
+                    issue,
+                    [&](Context &body, View view, diagnostics::Failure &child_issue) {
+                    body.observe_layout(view, candidate.words);
+                    return shader_bytecode<std::uint32_t>(body, view, candidate, 0x1e5c8e0, child_issue);
+                });
+            };
+            for (const auto step : layout.read_order) {
+                const auto field = library_shader_children[step];
+                const bool read = field == "bytecode"
+                    ? shader_bytecode<std::uint32_t>(c, root, layout, 0x1e5c5e0, failure)
+                    : shader_table(c, root, layout, field, 0x1e5c5e0, 0x1e5c9e0, read_candidate, failure);
+                if (!read) {
                     return false;
                 }
-                ctx.observe_field(v,
-                    16,
-                    {.kind = ObservedField::Kind::array,
-                        .width = 8,
-                        .count = read_1,
-                        .stride = 1,
-                        .reader = 0x1e5c5e0,
-                        .count_offset = 24,
-                        .count_width = 4});
-                std::pair<View, bool> read_2;
-                if (!ctx.read(read_1, read_2, operation_failure)) {
-                    return false;
-                }
-                const auto [raw, _] = read_2;
-                if (View validated_view; !ctx.bind_reference(ref, raw, validated_view, operation_failure)) {
-                    return false;
-                }
-                return true;
-            },
-                    operation_failure)) {
-                return false;
             }
-
-            c.describe_field(v, 16, "bytecode", "u32(+0x18) for a local inline target");
-            const auto loaded = reference(c,
-                v,
-                48,
-                true,
-                0x1e5c5e0,
-                [&](Context &ctx, Reference &ref, diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t count;
-                if (!ctx.field<std::uint32_t>(v, 56, count, operation_failure, 0x1e5c5e0)) {
-                    return false;
-                }
-                std::size_t read_1;
-                if (!ctx.checked_size(count, 8, read_1, operation_failure, 0x1e5c9e0)) {
-                    return false;
-                }
-                ctx.observe_field(v,
-                    48,
-                    {.kind = ObservedField::Kind::array,
-                        .width = 8,
-                        .count = count,
-                        .stride = 8,
-                        .reader = 0x1e5c9e0,
-                        .count_offset = 56,
-                        .count_width = 4});
-                std::pair<View, bool> read_2;
-                if (!ctx.read(read_1, read_2, operation_failure)) {
-                    return false;
-                }
-                const auto [data, recurse] = read_2;
-                View values;
-                if (!ctx.bind_reference(ref, data, values, operation_failure)) {
-                    return false;
-                }
-                if (recurse) {
-                    for (std::size_t n = 0; n < count; ++n) {
-                        if (!ctx.check(operation_failure)) {
-                            return false;
-                        }
-
-                        if (!fixed(ctx, values, n * 8, 56, true, 0x1e5c9e0, operation_failure, library_row)) {
-                            return false;
-                        }
-                    }
-                }
-
-                return true;
-            },
-                operation_failure);
-            if (loaded) {
-                c.observe_field(
-                    v, 24, {.kind = ObservedField::Kind::unsigned_integer, .width = 4, .name = "bytecode_length"});
-                c.observe_field(
-                    v, 56, {.kind = ObservedField::Kind::unsigned_integer, .width = 4, .name = "candidate_count"});
-                c.describe_field(v, 48, "candidates", "u32(+0x38) for a local inline target");
-            }
-            return loaded;
+            return true;
         }
-        bool material(Context &c, View v, MaterialLayout layout, diagnostics::Failure &operation_failure) {
+        bool material(Context &c,
+            View view,
+            const MaterialLayout &root,
+            const MaterialLayouts &layouts,
+            diagnostics::Failure &failure) {
+            constexpr auto reader = 0x1e6b4d0;
             std::uint64_t discriminator;
-            if (!c.field<std::uint64_t>(v, layout.offset(0x18), discriminator, operation_failure, 0x1e6b4d0)) {
+            std::uint8_t textures, constants, images, values;
+            if (!c.field(view, root.at("technique_discriminator"), discriminator, failure, reader) ||
+                !c.field(view, root.count_at("table_28"), textures, failure, reader) ||
+                !c.field(view, root.count_at("table_38"), constants, failure, reader) ||
+                !c.field(view, root.count_at("images"), images, failure, reader) ||
+                !c.field(view, root.count_at("values"), values, failure, reader)) {
                 return false;
             }
-            std::uint8_t read_1;
-            if (!c.field<std::uint8_t>(v, layout.offset(0x68), read_1, operation_failure, 0x1e6b4d0)) {
-                return false;
-            }
-            std::uint8_t read_2;
-            if (!c.field<std::uint8_t>(v, layout.offset(0x69), read_2, operation_failure, 0x1e6b4d0)) {
-                return false;
-            }
-            const auto a = read_1, b = read_2;
-            std::uint8_t read_3;
-            if (!c.field<std::uint8_t>(v, layout.offset(0x6d), read_3, operation_failure, 0x1e6b4d0)) {
-                return false;
-            }
-            std::uint8_t read_4;
-            if (!c.field<std::uint8_t>(v, layout.offset(0x6e), read_4, operation_failure, 0x1e6b4d0)) {
-                return false;
-            }
-            const auto count = read_3, d = read_4;
-            if (!c.asset_pointer(v,
-                    layout.offset(0x20),
-                    discriminator == 0x1000000 ? 125 : 13,
-                    discriminator == 0x1000000 ? 0x1e2ba70 : 0x1e6d300,
-                    operation_failure)) {
-                return false;
-            }
-
-            if (std::optional<View> validated_view;
-                !array(c, v, layout.offset(0x28), a, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
-                return false;
-            }
-            if (std::optional<View> validated_view; !array(c,
-                    v,
-                    layout.offset(0x30),
-                    count,
-                    8,
-                    true,
-                    0x1e6b4d0,
-                    validated_view,
-                    operation_failure,
-                    [](Context &c, View slot, diagnostics::Failure &operation_failure) -> bool {
-                return c.asset_pointer(slot, 0, 14, 0x1dc1680, operation_failure);
-            })) {
-                return false;
-            }
-            if (std::optional<View> validated_view;
-                !array(c, v, layout.offset(0x38), b, 2, true, 0x1e6b4d0, validated_view, operation_failure)) {
-                return false;
-            }
-            if (std::optional<View> validated_view;
-                !array(c, v, layout.offset(0x40), d, 16, true, 0x1e6b4d0, validated_view, operation_failure)) {
-                return false;
-            }
-            if (!c.with_stream(3, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
-                std::optional<View> operation_checked;
-                return array(ctx, v, layout.offset(0x48), 1, 32, true, 0x1e6b4d0, operation_checked, operation_failure);
-            }, operation_failure)) {
-                return false;
-            }
-
-            return c.asset_pointer(v, layout.offset(0x50), 171, 0x1dfd150, operation_failure);
-        }
-        bool movie_descriptor(Context &c, View v, diagnostics::Failure &operation_failure) {
-            const bool alternate = v.size == 48;
-            std::optional<View> operation_checked;
-            if (!reference_array(c,
-                    v,
-                    alternate ? 32 : 8,
-                    1,
-                    alternate ? 16 : 24,
-                    false,
-                    0x1e66bb0,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t read_1;
-                if (!c.field<std::uint32_t>(row, 8, read_1, operation_failure, 0x1e666e0)) {
-                    return false;
-                }
-                std::optional<View> operation_checked;
-                return reference_array(
-                    c, row, 0, read_1, 8, false, 0x1e666e0, {}, false, operation_checked, operation_failure);
-            },
-                    false,
-                    operation_checked,
-                    operation_failure)) {
-                return false;
-            }
-
-            return string_field(c, v, alternate ? 40 : 16, 0x1e66bb0, operation_failure);
-        }
-        bool movie(Context &c, View v, diagnostics::Failure &operation_failure) {
-            const bool alternate = v.size == 224;
-            const std::size_t shift = alternate ? 48 : 0;
-            if (!string_field(c, v, 8, 0x1ee5a50, operation_failure)) {
-                return false;
-            }
-
-            for (const auto slot : {0x10, alternate ? 0x40 : 0x28}) {
-                View read_1;
-                if (!c.subview(v, slot, alternate ? 48 : 24, read_1, operation_failure, 0x1ee5a50)) {
-                    return false;
-                }
-                if (!movie_descriptor(c, read_1, operation_failure)) {
-                    return false;
-                }
-            }
-            if (!c.asset_pointer(v, 0x58 + shift, 14, 0x1e29540, operation_failure)) {
-                return false;
-            }
-
-            std::uint32_t read_2;
-            if (!c.field<std::uint32_t>(v, 0x98 + shift, read_2, operation_failure, 0x1ee5a50)) {
-                return false;
-            }
-            if (std::optional<View> validated_view; !reference_array(c,
-                    v,
-                    0x90 + shift,
-                    read_2,
-                    16,
-                    false,
-                    0x1ee5a50,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return c.asset_pointer(row, 8, 171, 0x1e67360, operation_failure);
-            },
-                    false,
-                    validated_view,
-                    operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_3;
-            if (!c.field<std::uint32_t>(v, 0xa8 + shift, read_3, operation_failure, 0x1ee5a50)) {
-                return false;
-            }
-            if (std::optional<View> validated_view; !reference_array(c,
-                    v,
-                    0xa0 + shift,
-                    read_3,
-                    24,
-                    false,
-                    0x1ee5a50,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                std::uint8_t read_1;
-                if (!c.field<std::uint8_t>(row, 12, read_1, operation_failure, 0x1e67080)) {
-                    return false;
-                }
-                if (read_1 == 1) {
-                    if (!string_field(c, row, 16, 0x1e67080, operation_failure)) {
+            const auto decal = discriminator == layouts.decal_discriminator;
+            for (const auto index : root.read_order) {
+                const auto slot = root.at(material_children[index]);
+                std::optional<View> target;
+                switch (static_cast<MaterialChild>(index)) {
+                case MaterialChild::technique:
+                    if (!c.asset_pointer(view, slot, decal ? 125 : 13, decal ? 0x1e2ba70 : 0x1e6d300, failure)) {
                         return false;
                     }
+                    break;
+                case MaterialChild::textures:
+                    if (!array(c, view, slot, textures, layouts.binding.size, true, reader, target, failure)) {
+                        return false;
+                    }
+                    break;
+                case MaterialChild::images:
+                    if (!array(c,
+                            view,
+                            slot,
+                            images,
+                            layouts.image.size,
+                            true,
+                            reader,
+                            target,
+                            failure,
+                            [&](Context &ctx, View row, diagnostics::Failure &issue) {
+                        return ctx.asset_pointer(row, layouts.image.at("asset"), 14, 0x1dc1680, issue);
+                    })) {
+                        return false;
+                    }
+                    break;
+                case MaterialChild::constants:
+                    if (!array(c, view, slot, constants, layouts.binding.size, true, reader, target, failure)) {
+                        return false;
+                    }
+                    break;
+                case MaterialChild::values:
+                    if (!array(c, view, slot, values, layouts.value.size, true, reader, target, failure)) {
+                        return false;
+                    }
+                    break;
+                case MaterialChild::state:
+                    if (!c.with_stream(layouts.state_stream, [&](Context &ctx, diagnostics::Failure &issue) {
+                        return array(ctx, view, slot, 1, layouts.state.size, true, reader, target, issue);
+                    }, failure)) {
+                        return false;
+                    }
+                    break;
+                case MaterialChild::movie:
+                    if (!c.asset_pointer(view, slot, 171, 0x1dfd150, failure)) {
+                        return false;
+                    }
+                    break;
                 }
-
-                return true;
-            },
-                    false,
-                    validated_view,
-                    operation_failure)) {
-                return false;
             }
-
             return true;
         }
     } // namespace
     bool graphics_supports(std::uint32_t kind) {
-        return kind == 10 || kind == 11 || kind == 12 || kind == 46 || kind == 125 || kind == 126 || kind == 171 ||
-            kind == 193;
+        return kind == 10 || kind == 11 || kind == 12;
     }
     bool walk_graphics(Context &ctx, diagnostics::Failure &operation_failure) {
         const auto kind = ctx.kind;
-        const auto material_root =
-            kind == 10 && ctx.alternative(WireLayout::material_root112) ? material_root112 : material_root120;
+        const MaterialLayouts *layouts = nullptr;
+        const iw_fastfile::RecordLayout *configured_root = nullptr;
+        const MaterialLayout *material_root = nullptr;
+        if (kind == 10) {
+            const auto &profile = *ctx.input.model_layouts;
+            if (!profile.material_failure.code.empty()) {
+                operation_failure = profile.material_failure;
+                return false;
+            }
+            layouts = &profile.material;
+            material_root = ctx.alternative(WireLayout::material_root112) ? &layouts->compact : &layouts->root;
+            configured_root = material_root;
+        } else if (kind == 11 || kind == 12) {
+            const auto &profile = *ctx.input.model_layouts;
+            if (!profile.techset_failure.code.empty()) {
+                operation_failure = profile.techset_failure;
+                return false;
+            }
+            configured_root = kind == 11 ? &profile.techset.compute : &profile.techset.library;
+        }
         std::pair<View, bool> read_1;
-        if (!ctx.read(kind == 10                         ? material_root.root_size
-                    : kind == 11                         ? 40
-                    : kind == 12                         ? 64
-                    : kind == 46                         ? 448
-                    : kind == 125                        ? 128
-                    : kind == 126                        ? 24
-                    : kind == 193                        ? 536
-                    : ctx.alternative(WireLayout::movie) ? 224
-                                                         : 176,
-                read_1,
-                operation_failure)) {
+        if (!ctx.read(configured_root->size, read_1, operation_failure)) {
             return false;
         }
         const auto [header, recurse] = read_1;
         if (!recurse) {
             return true;
         }
-        return ctx.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
+        if (kind == 11 || kind == 12) {
+            ctx.observe_layout(header, configured_root->words);
+        }
+        return ctx.with_stream(
+            configured_root->child_stream, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
             switch (kind) {
             case 10: {
-                if (!material(c, header, material_root, operation_failure)) {
+                if (!material(c, header, *material_root, *layouts, operation_failure)) {
                     return false;
                 }
 
@@ -535,90 +370,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
 
-                break;
-            }
-            case 46: {
-                // MP 1C92800 / SP 1DD7D30 各自证实根+8是唯一图像槽。
-                if (!c.asset_pointer(header, 8, 14, 0x1c929bf, operation_failure)) {
-                    return false;
-                }
-                break;
-            }
-            case 125: {
-                for (std::size_t slot = 8; slot <= 0x30; slot += 8) {
-                    if (!c.asset_pointer(header, slot, 14, 0x1dc1680, operation_failure)) {
-                        return false;
-                    }
-                }
-                break;
-            }
-            case 126: {
-                if (!c.asset_pointer(header, 8, 14, 0x1dc1680, operation_failure)) {
-                    return false;
-                }
-
-                break;
-            }
-            case 171: {
-                if (!movie(c, header, operation_failure)) {
-                    return false;
-                }
-
-                break;
-            }
-            case 193: {
-                constexpr auto reader = 0x1edb880;
-                c.observe_field(header,
-                    528,
-                    {.kind = ObservedField::Kind::reference,
-                        .width = 8,
-                        .reader = reader,
-                        .alignment = 8,
-                        .name = "auxiliary_table"});
-                std::uint64_t key;
-                if (!c.field<std::uint64_t>(header, 528, key, operation_failure, reader)) {
-                    return false;
-                }
-                if (!key) {
-                    break;
-                }
-                if (!c.reference_slot(header, 528, reader, key, operation_failure)) {
-                    return false;
-                }
-
-                Reference ref;
-                if (!c.begin_reference(key, 1, true, ref, operation_failure, true, ReferenceEffects::value)) {
-                    return false;
-                }
-                if (ref.inline_data) {
-                    // The root stays 536 bytes; only its raw table grows. Cached
-                    // references do not select a wire shape they never serialize.
-                    const auto size = c.alternative(WireLayout::material_sfx_table) ? 224u : 216u;
-                    std::pair<View, bool> read_2;
-                    if (!c.read(size, read_2, operation_failure, reader, 528)) {
-                        return false;
-                    }
-                    c.observe_field(header,
-                        528,
-                        {.kind = ObservedField::Kind::array,
-                            .width = 8,
-                            .count = 1,
-                            .stride = size,
-                            .reader = reader,
-                            .alignment = 8,
-                            .name = "auxiliary_table",
-                            .branch = "Inline source range"});
-                    const auto [table, _] = read_2;
-                    if (View validated_view; !c.bind_reference(ref, table, validated_view, operation_failure)) {
-                        return false;
-                    }
-                    if (!c.finish_reference(ref, operation_failure)) {
-                        return false;
-                    }
-                } else {
-                    c.describe_field(
-                        header, 528, {}, {}, ref.materialized ? "Existing source definition" : "No local source");
-                }
                 break;
             }
             default: {

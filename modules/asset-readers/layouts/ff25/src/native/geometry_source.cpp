@@ -1,15 +1,23 @@
 #include <qcodex/localization/message.hpp>
 // F0 source validation is separate from native draw command support.
 #include "geometry.hpp"
+#include "model_record.hpp"
 #include <qcodex/crypto/sha256.hpp>
 
 namespace qcodex::asset_readers::ff25::native::geometry {
     namespace {
+        /// @brief ff25.mesh/1 兼容读取所需的固定曲面字段坐标。
+        constexpr SurfaceEvidenceOffsets original_surface{.position_scale = 0x3c,
+            .mayhem_indices = 0x78,
+            .center = {0xc0, 0xc4, 0xc8},
+            .half_size = {0xcc, 0xd0, 0xd4}};
+
         /**
          * @brief 对保留的 F0 页、查找表和 packed 前缀执行同一套实际三角形及顶点覆盖核验。
          * @note 调用者先核验源身份、哈希、尺寸和预览映射；普通记录和旧证据消费共用本步骤。
          */
         bool index_topology(ByteSpan h,
+            const IndexEvidenceLayout &layout,
             ByteSpan tables,
             ByteSpan lookup,
             ByteSpan prefix,
@@ -19,67 +27,20 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             std::uint16_t count,
             const asset::MeshData &mesh,
             diagnostics::Failure &operation_failure) {
-            const auto fits = [&](std::size_t offset,
-                                  std::uint64_t size,
-                                  bool &operation_output,
-                                  diagnostics::Failure &operation_failure) -> bool {
-                std::uint32_t surface_header_field;
-                if (!u32(h, offset, surface_header_field, operation_failure)) {
-                    return false;
-                }
-                const auto start = std::uint64_t(surface_header_field);
-                operation_output = start <= buffer && size <= buffer - start;
-                return true;
-            };
-            bool read_52;
-            if (!fits(0x50, tables.size(), read_52, operation_failure)) {
+            std::uint32_t table_offset, lookup_offset, position_offset, packed_offset, packed_bytes;
+            if (!u32(h, layout.meshlet_offset, table_offset, operation_failure) ||
+                !u32(h, layout.remap_offset, lookup_offset, operation_failure) ||
+                !u32(h, layout.position_offset, position_offset, operation_failure) ||
+                !u32(h, layout.index_bits_offset, packed_offset, operation_failure) ||
+                !u32(h, layout.index_byte_count, packed_bytes, operation_failure)) {
                 return false;
             }
-            bool condition_read_63 = static_cast<bool>(!read_52);
-            if (!condition_read_63) {
-                bool read_53;
-                if (!fits(0x4c, lookup.size(), read_53, operation_failure)) {
-                    return false;
-                }
-                bool condition_read_62 = static_cast<bool>(!read_53);
-                if (!condition_read_62) {
-                    std::uint32_t read_54;
-                    if (!u32(h, 8, read_54, operation_failure)) {
-                        return false;
-                    }
-                    bool read_55;
-                    if (!fits(0x54, read_54, read_55, operation_failure)) {
-                        return false;
-                    }
-                    bool condition_read_61 = static_cast<bool>(!read_55);
-                    if (!condition_read_61) {
-                        std::uint32_t read_56;
-                        if (!u32(h, 0x4c, read_56, operation_failure)) {
-                            return false;
-                        }
-                        std::uint32_t read_57;
-                        if (!u32(h, 0x40, read_57, operation_failure)) {
-                            return false;
-                        }
-                        bool condition_read_60 = static_cast<bool>(std::uint64_t(read_56) + lookup.size() > read_57);
-                        if (!condition_read_60) {
-                            std::uint32_t read_58;
-                            if (!u32(h, 8, read_58, operation_failure)) {
-                                return false;
-                            }
-                            bool condition_read_59 = static_cast<bool>(prefix.size() > read_58);
-                            if (!condition_read_59) {
-                                condition_read_59 = static_cast<bool>(lookup.size() % 2);
-                            }
-                            condition_read_60 = static_cast<bool>(condition_read_59);
-                        }
-                        condition_read_61 = static_cast<bool>(condition_read_60);
-                    }
-                    condition_read_62 = static_cast<bool>(condition_read_61);
-                }
-                condition_read_63 = static_cast<bool>(condition_read_62);
-            }
-            if (condition_read_63) {
+            const auto fits = [buffer](std::uint64_t start, std::uint64_t size) {
+                return start <= buffer && size <= buffer - start;
+            };
+            if (!fits(table_offset, tables.size()) || !fits(lookup_offset, lookup.size()) ||
+                !fits(packed_offset, packed_bytes) || std::uint64_t(lookup_offset) + lookup.size() > position_offset ||
+                prefix.size() > packed_bytes || lookup.size() % 2) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     localization::message("message.geometry-source.iw_ff25_f0_index_source", {"out_of_bounds"})};
                 return false;
@@ -88,13 +49,13 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             std::size_t face_start = 0, lookup_start = 0, packed_start = 0;
             std::vector<bool> used_vertices(vertices, false);
             for (std::size_t n = 0; n < count; ++n) {
-                const auto row = tables.subspan(n * 32, 32);
+                const auto row = tables.subspan(n * layout.meshlet.size, layout.meshlet.size);
                 std::uint32_t fw;
-                if (!u32(row, 0x10, fw, operation_failure)) {
+                if (!u32(row, layout.meshlet.triangle_range, fw, operation_failure)) {
                     return false;
                 }
                 std::uint32_t lw;
-                if (!u32(row, 0x14, lw, operation_failure)) {
+                if (!u32(row, layout.meshlet.remap_range, lw, operation_failure)) {
                     return false;
                 }
                 const auto face_count = std::size_t((fw >> 24) + 1);
@@ -110,7 +71,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                     bool condition_read_65 = static_cast<bool>((lw & 0xffffff) != lookup_start);
                     if (!condition_read_65) {
                         std::uint32_t read_64;
-                        if (!u32(row, 0x18, read_64, operation_failure)) {
+                        if (!u32(row, layout.meshlet.packed_byte_offset, read_64, operation_failure)) {
                             return false;
                         }
                         condition_read_65 = static_cast<bool>(read_64 != packed_start);
@@ -126,7 +87,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
 
                 const auto width = std::size_t(std::bit_width(lookup_count - 1));
                 std::uint32_t read_67;
-                if (!u32(row, 0x1c, read_67, operation_failure)) {
+                if (!u32(row, layout.meshlet.packing_selector, read_67, operation_failure)) {
                     return false;
                 }
                 const auto delta = std::size_t(read_67);
@@ -242,6 +203,108 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             return true;
         }
     }
+    IndexEvidenceLayout index_layout(const ModelLayouts &layouts) {
+        const auto &surface = layouts.surface;
+        const auto &shared = layouts.shared_buffer;
+        const auto &rigid = layouts.rigid_group;
+        const auto &meshlet = layouts.meshlet;
+        const SurfaceEvidenceOffsets surface_offsets{.position_scale = surface.at("position_scale"),
+            .mayhem_indices = surface.at("skin_offset"),
+            .center = {surface.at("bounds_center_x"), surface.at("bounds_center_y"), surface.at("bounds_center_z")},
+            .half_size = {
+                surface.at("bounds_half_size_x"), surface.at("bounds_half_size_y"), surface.at("bounds_half_size_z")}};
+        return {.surface_size = surface.size,
+            .flags = surface.at("flags"),
+            .vertex_count = surface.at("vertex_count"),
+            .triangle_count = surface.at("triangle_count"),
+            .meshlet_count = surface.at("meshlet_count"),
+            .index_byte_count = surface.at("index_byte_count"),
+            .position_offset = surface.at("position_offset"),
+            .remap_offset = surface.at("remap_offset"),
+            .meshlet_offset = surface.at("meshlet_offset"),
+            .index_bits_offset = surface.at("index_bits_offset"),
+            .shared_size = shared.size,
+            .resident_slot = shared.at("inline_data"),
+            .stream_key = shared.at("geometry_stream_key"),
+            .buffer_byte_count = shared.at("buffer_byte_count"),
+            .uv_offset = surface.at("uv_offset"),
+            .frame_offset = surface.at("frame_offset"),
+            .color_offset = surface.at("vertex_color_offset"),
+            .secondary_uv_offset = surface.at("secondary_attributes_offset"),
+            .secondary_frame_offset = surface.at("secondary_frame_offset"),
+            .normal_transform_0_offset = surface.at("normal_transform_0_offset"),
+            .normal_transform_1_offset = surface.at("normal_transform_1_offset"),
+            .uv_set_count = surface.at("uv_set_count"),
+            .rigid_count = surface.count_at("rigid_groups"),
+            .rigid = {.size = rigid.size,
+                .joint = rigid.at("joint"),
+                .reserved = rigid.at("reserved"),
+                .vertex_start = rigid.at("vertex_start"),
+                .vertex_count = rigid.at("vertex_count"),
+                .triangle_start = rigid.at("triangle_start"),
+                .triangle_count = rigid.at("triangle_count"),
+                .meshlet_start = rigid.at("meshlet_start"),
+                .meshlet_count = rigid.at("meshlet_count")},
+            .meshlet = {.size = meshlet.size,
+                .triangle_range = meshlet.at("triangle_range"),
+                .remap_range = meshlet.at("remap_range"),
+                .packed_byte_offset = meshlet.at("packed_byte_offset"),
+                .packing_selector = meshlet.at("packing_selector")},
+            .surface_offsets = surface_offsets == original_surface ? std::nullopt : std::optional(surface_offsets)};
+    }
+
+    const IndexEvidenceLayout &legacy_index_layout() {
+        static constexpr IndexEvidenceLayout original{.surface_size = 0xf0,
+            .flags = 0,
+            .vertex_count = 2,
+            .triangle_count = 4,
+            .meshlet_count = 6,
+            .index_byte_count = 8,
+            .position_offset = 0x40,
+            .remap_offset = 0x4c,
+            .meshlet_offset = 0x50,
+            .index_bits_offset = 0x54,
+            .shared_size = 24,
+            .resident_slot = 0,
+            .stream_key = 8,
+            .buffer_byte_count = 16,
+            .uv_offset = 0x44,
+            .frame_offset = 0x48,
+            .color_offset = 0x5c,
+            .secondary_uv_offset = 0x60,
+            .secondary_frame_offset = 0x64,
+            .normal_transform_0_offset = 0x68,
+            .normal_transform_1_offset = 0x6c,
+            .uv_set_count = 0xe2,
+            .rigid_count = 0x0c,
+            .rigid = {.size = 16,
+                .joint = 0,
+                .reserved = 2,
+                .vertex_start = 4,
+                .vertex_count = 6,
+                .triangle_start = 8,
+                .triangle_count = 10,
+                .meshlet_start = 12,
+                .meshlet_count = 14},
+            .meshlet = {
+                .size = 32, .triangle_range = 16, .remap_range = 20, .packed_byte_offset = 24, .packing_selector = 28}};
+        return original;
+    }
+
+    const IndexEvidenceLayout &index_layout(const ParsedIndices &source) {
+        return source.source_layout ? *source.source_layout : legacy_index_layout();
+    }
+
+    const IndexEvidenceLayout &index_layout(const SourceIndices &source) {
+        return std::visit([](const auto &record) -> const IndexEvidenceLayout & {
+            return record.source_layout ? *record.source_layout : legacy_index_layout();
+        }, source);
+    }
+
+    const SurfaceEvidenceOffsets &surface_evidence_offsets(const IndexEvidenceLayout &layout) {
+        return layout.surface_offsets ? *layout.surface_offsets : original_surface;
+    }
+
     bool validate_source_indices(
         const ParsedIndices &source, const asset::MeshData &mesh, diagnostics::Failure &failure) {
         const auto invalid = [&](const char *issue) {
@@ -251,11 +314,13 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         };
         const ByteSpan h = source.surface_header.bytes, tables = source.table_rows.bytes,
                        lookup = source.lookup_words.bytes, prefix = source.packed_prefix.bytes;
-        if (h.size() != 0xf0) {
+        const auto &layout = index_layout(source);
+        if (h.size() != layout.surface_size) {
             return invalid("header_invalid");
         }
         std::uint16_t vertices, faces, count;
-        if (!u16(h, 2, vertices, failure) || !u16(h, 4, faces, failure) || !u16(h, 6, count, failure)) {
+        if (!u16(h, layout.vertex_count, vertices, failure) || !u16(h, layout.triangle_count, faces, failure) ||
+            !u16(h, layout.meshlet_count, count, failure)) {
             return false;
         }
         const auto &mapping = source.preview_mapping.value;
@@ -263,20 +328,21 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         const auto material = mapping ? mapping->material_slot
                                       : std::uint64_t(source.source_material_slot) + source.preview_material_base;
         if (!vertices || !faces || !count || vertices != mesh.positions.size() || faces != mesh.triangles.size() ||
-            surface != mesh.surface_index || material != mesh.material_slot ||
-            tables.size() != std::size_t(count) * 32 ||
+            surface != mesh.surface_index || material != mesh.material_slot || !layout.meshlet.size ||
+            tables.size() % layout.meshlet.size || tables.size() / layout.meshlet.size != count ||
             source.native_to_preview != std::array<std::uint32_t, 3>{0, 2, 1}) {
             return invalid("actual_triangles_mismatch");
         }
         const auto &origin = source.origin;
         const ByteSpan row = origin.shared_row.bytes;
         if (origin.identity.family.empty() || origin.identity.format_version.empty() ||
-            origin.identity.adapter_revision.empty() || row.size() != 24) {
+            origin.identity.adapter_revision.empty() || row.size() != layout.shared_size) {
             return invalid("source_identity_invalid");
         }
         std::uint32_t buffer;
         std::uint64_t resident, key;
-        if (!u32(row, 16, buffer, failure) || !u64(row, 0, resident, failure) || !u64(row, 8, key, failure)) {
+        if (!u32(row, layout.buffer_byte_count, buffer, failure) ||
+            !u64(row, layout.resident_slot, resident, failure) || !u64(row, layout.stream_key, key, failure)) {
             return false;
         }
         if (buffer != source.buffer_bytes || origin.lod_surface_index != source.surface_index ||
@@ -298,7 +364,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 return invalid("source_hash_mismatch");
             }
         }
-        return index_topology(h, tables, lookup, prefix, source.buffer_bytes, vertices, faces, count, mesh, failure);
+        return index_topology(
+            h, layout, tables, lookup, prefix, source.buffer_bytes, vertices, faces, count, mesh, failure);
     }
     bool read_mesh_snapshot(
         const asset::ProviderPayload &payload, MeshSnapshot &output, diagnostics::Failure &failure) {
@@ -357,8 +424,10 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             });
         }
     }
-    bool validate_native_vertices(
-        const NativeVertexInputs &inputs, std::size_t vertices, diagnostics::Failure &failure) {
+    bool validate_native_vertices(const NativeVertexInputs &inputs,
+        const IndexEvidenceLayout &layout,
+        std::size_t vertices,
+        diagnostics::Failure &failure) {
         if (!validate_channel(inputs.packed_primary_qtangents, vertices, failure) ||
             !validate_channel(inputs.primary_uv_words, vertices, failure) ||
             !validate_channel(inputs.packed_colors, vertices, failure) ||
@@ -377,7 +446,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
             if (channel.state == "decoded" &&
                 (channel.provenance->rule != "ff25-f0-packed-position21-v1" ||
-                    channel.provenance->header_offset != 0x40)) {
+                    channel.provenance->header_offset != layout.position_offset)) {
                 failure = {"invalid_content", "Native packed-position provenance is invalid"};
                 return false;
             }
@@ -389,8 +458,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
             if (channel.state == "decoded" &&
                 (channel.provenance->rule != "ff25-f0-mayhem-skinned-index-v1" ||
-                    channel.provenance->header_offset != 0x78 || !(channel.provenance->surface_flags & 2) ||
-                    !(channel.provenance->surface_flags & 0x300))) {
+                    channel.provenance->header_offset != surface_evidence_offsets(layout).mayhem_indices ||
+                    !(channel.provenance->surface_flags & 2) || !(channel.provenance->surface_flags & 0x300))) {
                 failure = {"invalid_content", "Native MAYHEM index-word provenance is invalid"};
                 return false;
             }
@@ -408,7 +477,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
             const auto &source = *channel.provenance;
             if (source.rule != (uv ? "ff25-f0-primary-uv-v1" : "ff25-f0-primary-qtangent-v1") ||
-                source.header_offset != (uv ? 0x44 : 0x48)) {
+                source.header_offset != (uv ? layout.uv_offset : layout.frame_offset)) {
                 failure = {"invalid_content",
                     localization::message("message.geometry-source.native_primary_vertex_provenance_is_invalid")};
                 return false;
@@ -445,8 +514,9 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 }
                 if (source.rule !=
                         (ordinal ? "ff25-f0-multiple-secondary-uv1-v1" : "ff25-f0-multiple-secondary-uv-v1") ||
-                    source.header_offset != 0x60 || (source.surface_flags & 0xc0) != 0x80 || stride < ordinal + 1 ||
-                    stride > 3 || !same_source || !valid_range(source, 4 * stride) || !finite_uvs(*uv.values)) {
+                    source.header_offset != layout.secondary_uv_offset || (source.surface_flags & 0xc0) != 0x80 ||
+                    stride < ordinal + 1 || stride > 3 || !same_source || !valid_range(source, 4 * stride) ||
+                    !finite_uvs(*uv.values)) {
                     failure = {"invalid_content",
                         localization::message(
                             "message.geometry-source.native_multiple_uv_source_or_stride_is_invalid")};
@@ -464,8 +534,9 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 if ((frame.state == "absent" && source.stream_offset) ||
                     source.rule !=
                         (ordinal ? "ff25-f0-multiple-secondary-normal1-v1" : "ff25-f0-multiple-secondary-normal-v1") ||
-                    source.header_offset != (ordinal ? 0x6c : 0x68) || (source.surface_flags & 0xc0) != 0x80 ||
-                    (ordinal && source.declared_vertices != vertices)) {
+                    source.header_offset !=
+                        (ordinal ? layout.normal_transform_1_offset : layout.normal_transform_0_offset) ||
+                    (source.surface_flags & 0xc0) != 0x80 || (ordinal && source.declared_vertices != vertices)) {
                     failure = {"invalid_content",
                         localization::message("message.geometry-source.native_multiple_frame_provenance_is_invalid")};
                     return false;
@@ -480,7 +551,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             }
             const auto &source = *normal.provenance;
             const auto flags = source.surface_flags;
-            if (source.rule != "ff25-f0-secondary-normal-v1" || source.header_offset != 0x64 ||
+            if (source.rule != "ff25-f0-secondary-normal-v1" || source.header_offset != layout.secondary_frame_offset ||
                 (normal.state == "decoded" ? (!(flags & 0x40) || bool(flags & 0x88)) : bool(flags & 0xc0))) {
                 failure = {"invalid_content",
                     localization::message(

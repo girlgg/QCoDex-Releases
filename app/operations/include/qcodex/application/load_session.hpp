@@ -12,7 +12,7 @@ namespace qcodex::application {
      */
     struct ScanSnapshot {
         jobs::TaskView task;
-        std::shared_ptr<Notification> notification;
+        NotificationTask notification;
         std::uint64_t epoch = 0, revision = 0;
         std::optional<source::SourceContext> installation;
         bool active = false, cancel_requested = false, background = false, directory_ready = false;
@@ -89,8 +89,12 @@ namespace qcodex::application {
     public:
         LoadSession(const catalog::Service &, jobs::Executor &, const CatalogLoading &);
         ~LoadSession();
-        /** @brief 切换当前安装；已有目录可立即接受按需名称请求，来源新鲜度仍由目录报告维护。 */
-        void activate(std::optional<source::SourceContext>, bool directory_ready = false);
+        /** @brief 切换当前安装；已有目录可立即接受按需名称请求，来源新鲜度仍由目录报告维护。
+         * @param[in] plan 当前安装已结算的目录名称计划，只有冻结修订匹配时才复用。
+         */
+        void activate(std::optional<source::SourceContext>,
+            bool directory_ready = false,
+            std::shared_ptr<const catalog::DisplayNamePlan> plan = {});
         /// @brief 已提交词库变化时仅唤醒现有名称需求；目录加载及来源代次保持原样。
         void dictionary_changed();
         LoadSubscription subscribe_scan(std::function<void(const ScanSnapshot &)>);

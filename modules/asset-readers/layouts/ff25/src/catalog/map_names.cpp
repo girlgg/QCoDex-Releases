@@ -58,13 +58,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::SourceDisplayNames &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const catalog::IReferences *references) const try {
+        const catalog::IReferences *references,
+        LocalizationCache &languages) const try {
         asset::SourceDisplayNames result;
         if (!references) {
             operation_failure = {"references_required", "Map names require a frozen catalog view"};
             return false;
         }
-        LocalizationCache languages;
         roster_names::LookupCache lookups;
         for (const auto &target : targets) {
             if ((stop).stop_requested()) {

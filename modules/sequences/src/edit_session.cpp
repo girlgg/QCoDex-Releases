@@ -14,6 +14,7 @@ namespace qcodex::sequence {
         is_dirty = false;
         this->next_id = 1;
         observe_ids(current_document->project);
+        ++document_revision;
         return true;
     }
     void EditSession::observe_ids(const Project &project) {
@@ -34,6 +35,7 @@ namespace qcodex::sequence {
         saved_project = {};
         next_id = 1;
         is_dirty = false;
+        ++document_revision;
     }
     bool EditSession::apply(Project project, bool &operation_output, diagnostics::Failure &operation_failure) {
         if (!current_document) {
@@ -56,6 +58,7 @@ namespace qcodex::sequence {
         observe_ids(current_document->project);
         is_dirty = current_document->project != saved_project;
         operation_output = true;
+        ++document_revision;
         return true;
     }
     bool EditSession::restore(std::vector<Project> &from, std::vector<Project> &to, bool &operation_output) {
@@ -68,6 +71,7 @@ namespace qcodex::sequence {
         from.pop_back();
         is_dirty = current_document->project != saved_project;
         operation_output = true;
+        ++document_revision;
         return true;
     }
     bool EditSession::undo(bool &operation_output, diagnostics::Failure &) {
@@ -87,6 +91,7 @@ namespace qcodex::sequence {
         current_document->name = saved.name;
         saved_project = saved.project;
         is_dirty = current_document->project != saved_project;
+        ++document_revision;
         return true;
     }
     bool EditSession::accept_renamed(const Document &document, diagnostics::Failure &operation_failure) {
@@ -95,6 +100,7 @@ namespace qcodex::sequence {
             return false;
         }
         current_document->name = document.name;
+        ++document_revision;
         return true;
     }
     bool EditSession::add(

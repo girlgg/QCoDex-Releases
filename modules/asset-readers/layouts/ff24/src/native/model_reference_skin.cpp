@@ -93,23 +93,27 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
             }
             const auto &h = snapshot.header;
             const auto &rows = snapshot.reference;
+            const auto layout = snapshot.source_layout.value_or(ReferenceSkeletonCoordinates{});
             std::uint64_t parent_pointer = 0;
-            if (h.size() == 128 && !u64(h, 72, parent_pointer, operation_failure)) {
+            if (h.size() != layout.header_size || layout.ordinary >= h.size() || layout.roots >= h.size() ||
+                !layout.matrix_stride || !u64(h, layout.parent_slot, parent_pointer, operation_failure)) {
+                operation_failure = {"invalid_content", "FF24 reference skeleton layout differs from its source bytes"};
                 return false;
             }
-            const bool client_roots =
-                h.size() == 128 && !h[0] && !h[1] && !parent_pointer && skeleton.root_count == skeleton.bones.size();
-            if (h.size() != 128 || skeleton.bones.empty() || rows.size() != skeleton.bones.size() * 32 ||
-                h[0] != skeleton.ordinary_bone_count || (!client_roots && h[1] != skeleton.root_count)) {
+            const bool client_roots = !h[layout.ordinary] && !h[layout.roots] && !parent_pointer &&
+                skeleton.root_count == skeleton.bones.size();
+            if (skeleton.bones.empty() || rows.size() / layout.matrix_stride != skeleton.bones.size() ||
+                rows.size() % layout.matrix_stride || h[layout.ordinary] != skeleton.ordinary_bone_count ||
+                (!client_roots && h[layout.roots] != skeleton.root_count)) {
                 operation_failure = {"invalid_content",
                     localization::message("message.model-reference-skin.iw_ff24_reference_source_counts_differ")};
                 return false;
             }
             std::uint16_t additional;
-            if (!u16(h, 6, additional, operation_failure)) {
+            if (!u16(h, layout.extra, additional, operation_failure)) {
                 return false;
             }
-            if (std::size_t(h[0]) + additional != skeleton.bones.size()) {
+            if (std::size_t(h[layout.ordinary]) + additional != skeleton.bones.size()) {
                 operation_failure = {"invalid_content",
                     localization::message("message.model-reference-skin.iw_ff24_reference_source_counts_differ")};
                 return false;
@@ -169,7 +173,7 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                 double norm2 = 0;
                 for (std::size_t a = 0; a < 4; ++a) {
                     float read_7;
-                    if (!f32(rows, n * 32 + a * 4, read_7, operation_failure)) {
+                    if (!f32(rows, n * layout.matrix_stride + layout.rotation[a], read_7, operation_failure)) {
                         return false;
                     }
                     q[a] = read_7;
@@ -177,13 +181,13 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                 }
                 for (std::size_t a = 0; a < 3; ++a) {
                     float read_8;
-                    if (!f32(rows, n * 32 + 16 + a * 4, read_8, operation_failure)) {
+                    if (!f32(rows, n * layout.matrix_stride + layout.translation[a], read_8, operation_failure)) {
                         return false;
                     }
                     p[a] = read_8;
                 }
                 float read_9;
-                if (!f32(rows, n * 32 + 28, read_9, operation_failure)) {
+                if (!f32(rows, n * layout.matrix_stride + layout.factor, read_9, operation_failure)) {
                     return false;
                 }
                 const double factor = read_9;
@@ -289,10 +293,11 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                 return false;
             }
             const auto &h = record.header;
+            const auto &layout = snapshot_layout(record);
             const auto &rigid = record.rigid;
             const auto &complex = record.influences;
             std::uint16_t flags;
-            if (!u16(h, 0, flags, operation_failure)) {
+            if (!u16(h, layout.flags, flags, operation_failure)) {
                 return false;
             }
             // 0551f92e..0551f96d 的 0x80 分支为每顶点另预留 16B 输出；
@@ -302,14 +307,14 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
             std::array<std::size_t, 8> counts{};
             for (std::size_t i = 0; i < 8; ++i) {
                 std::uint16_t read_1;
-                if (!u16(h, 0x24 + i * 2, read_1, operation_failure)) {
+                if (!u16(h, layout.skin_counts[i], read_1, operation_failure)) {
                     return false;
                 }
                 counts[i] = read_1;
             }
             const auto vertices = mesh.positions.size();
             asset::SkinWeights skin;
-            if (!validate_surface_skin_layout(h, operation_failure)) {
+            if (!validate_surface_skin_layout(flags, operation_failure)) {
                 return false;
             }
             skin.joints.resize(vertices);
@@ -324,18 +329,18 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                     return false;
                 }
                 std::size_t base = 0;
-                for (std::size_t at = 0; at < rigid.size(); at += 12) {
+                for (std::size_t at = 0; at < rigid.size(); at += layout.rigid_size) {
                     if ((stop).stop_requested()) {
                         operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
 
                     std::uint16_t joint;
-                    if (!u16(rigid, at, joint, operation_failure)) {
+                    if (!u16(rigid, at + layout.rigid_joint, joint, operation_failure)) {
                         return false;
                     }
                     std::uint16_t read_2;
-                    if (!u16(rigid, at + 2, read_2, operation_failure)) {
+                    if (!u16(rigid, at + layout.rigid_vertices, read_2, operation_failure)) {
                         return false;
                     }
                     const auto end = base + read_2;
@@ -365,7 +370,7 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
                     return false;
                 }
                 float read_3;
-                if (!f32(h, 0x3c, read_3, operation_failure)) {
+                if (!f32(h, layout.position_scale, read_3, operation_failure)) {
                     return false;
                 }
                 if (read_3 <= 0) {
@@ -430,11 +435,7 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
             return true;
         }
     } // namespace
-    bool validate_surface_skin_layout(ByteSpan header, diagnostics::Failure &failure) {
-        std::uint16_t flags;
-        if (!u16(header, 0, flags, failure)) {
-            return false;
-        }
+    bool validate_surface_skin_layout(std::uint16_t flags, diagnostics::Failure &failure) {
         // 551f870与568bc90的实际skinned成员分派只读bit1和同一八桶；
         // 已实读0x242仍完整消费原影响记录，bit40/200不改变该成员表。
         constexpr std::array<std::uint16_t, 12> supported = {

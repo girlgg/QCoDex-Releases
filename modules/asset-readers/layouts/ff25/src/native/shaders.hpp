@@ -2,7 +2,9 @@
 #include <qcodex/diagnostics/failure.hpp>
 #include "cdn.hpp"
 #include "fastfile/package.hpp"
+#include "techset_layout.hpp"
 #include <qcodex/asset/diagnostic.hpp>
+#include <tuple>
 
 namespace qcodex::asset_readers::ff25::native {
     struct ShaderFetch {
@@ -18,8 +20,19 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<std::uint64_t> masks;
         std::size_t references_offset = 0, technique_count = 0;
     };
-    bool technique_set_layout(
-        fastfile::ByteSpan, TechniqueSetLayout &operation_output, diagnostics::Failure &operation_failure);
+    /// @brief 根布局来自该资产的已冻结原生会话。
+    bool techset_layouts(
+        const fastfile::PackageGraph &, fastfile::zone::View, const TechsetLayouts *&, diagnostics::Failure &);
+    /// @brief 读取实际根中的掩码和技巧引用数量。
+    bool technique_set_layout(const TechsetLayouts &, fastfile::ByteSpan, TechniqueSetLayout &, diagnostics::Failure &);
+    /// @brief 已核验着色器描述符中的键、存储模式和代码长度。
+    struct ShaderDescriptor {
+        std::uint64_t key = 0, storage = 0;
+        std::uint32_t bytecode_bytes = 0;
+        bool resident = false;
+        std::size_t resident_slot = 0;
+    };
+    bool shader_descriptor(const TechsetLayouts &, fastfile::ByteSpan, ShaderDescriptor &, diagnostics::Failure &);
     bool original_dxbc_sha256(
         fastfile::ByteSpan, std::string &operation_output, diagnostics::Failure &operation_failure, std::stop_token);
     class ShaderReader final {
@@ -64,6 +77,6 @@ namespace qcodex::asset_readers::ff25::native {
         std::shared_ptr<const asset::ISourceLease> lease_snapshot;
         const Streams *lease_streams = nullptr;
         std::vector<std::shared_ptr<const io::ReadOnlyFile>> lease_files;
-        std::map<std::pair<std::uint64_t, std::uint32_t>, ShaderFetch> cache;
+        std::map<std::tuple<const TechsetLayouts *, std::uint64_t, std::uint32_t>, ShaderFetch> cache;
     };
 } // namespace qcodex::asset_readers::ff25::native

@@ -24,7 +24,7 @@ GPU 同 key 合并创建，取消不保存为永久失败；外部仍持有的�
 
 每个 Context 同时持有真实 `VkPipelineCache`。图形和 compute 创建通过该缓存并串行保护它；桌面主窗口与离线渲染将兼容内容原子保存为 shader 缓存目录下的 `driver-pipelines.bin`。加载检查驱动版本、Vulkan 缓存 header、vendor/device 和 pipelineCacheUUID；不兼容、损坏或驱动拒绝的内容回到空缓存。缓存读取 / 保存工作缓冲登记 CPU 成本，驱动快照使用独立 64 MiB 持久化窗口，保存由桌面事件循环结束及离线任务收尾显式调用，Context 析构不写文件；pipeline 创建及取快照由私有 DriverCache 串行保护，文件发布在锁外执行。保存失败不改变渲染结果。该驱动缓存与 DeviceCache 的对象复用分别计时，不报告无法观察的驱动命中率。
 
-同一顶层窗口中的文档共享实际 Context 和 DeviceCache。额外 Qt 顶层窗口使用独立 Context / 队列 / DeviceCache，仍共享 CPU shader 编译；不假设硬件还有额外队列，也不跨实际设备借用 GPU 对象。
+同一桌面会话的主窗和原生浮窗共享实际 Context、队列与 DeviceCache。窗口各自拥有呈现和帧同步，输出纹理按实际窗口的提交状态退休。
 
 报告的 `device_programs.before/after` 为设备缓存累计快照，renderer 内直接复用不额外计 lookup；program 时间包含 shader 工作。CPU / GPU 缓存计数不代表驱动内部命中。采样入口见[性能](performance.md)。
 

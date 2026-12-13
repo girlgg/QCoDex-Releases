@@ -356,6 +356,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     };
 
     namespace {
+        std::size_t range_cost(const RangedSource &source) {
+            return sizeof(RangedSource) + 4096 + (source.blocks ? sizeof(iw_fastfile::Blocks) + 65536 : 0);
+        }
+
         bool reserve_directory(SourceInput &input, diagnostics::Failure &failure) {
             const auto &cpu = input.payload.cpu;
             return !cpu ||
@@ -606,11 +610,98 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     bool ranged_wire(std::shared_ptr<const RangedSource> source, WireInput &output, diagnostics::Failure &failure) {
         WireInput result(source->input.payload.body);
         result.extent = static_cast<std::size_t>(source->body_size);
+        result.source_blocks = source->blocks;
         if (!SparseBody::create(source->blocks, result.extent, source->region.cpu, result.sparse, failure)) {
             return false;
         }
         result.owner = std::move(source);
         output = std::move(result);
+        return true;
+    }
+
+    bool SourceInputLoader::index_input(const source::SourceContext &installation,
+        const std::filesystem::path &path,
+        std::shared_ptr<const RangedSource> &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop,
+        const asset::SourceProgressSink &progress) const {
+        PhysicalSource physical;
+        auto value = std::make_shared<RangedSource>();
+        if (!freeze(installation, path, {}, physical, failure, stop) ||
+            !load(physical, value->input, failure, stop, progress, LoadMode::ranged)) {
+            return false;
+        }
+        if (std::ranges::find(value->input.directory.assets, 0xddc67364u, &AssetRange::type_hash) !=
+                value->input.directory.assets.end() &&
+            !prepare_range(value, failure, stop)) {
+            return false;
+        }
+        output = std::move(value);
+        return true;
+    }
+
+    bool SourceInputLoader::prepare_range(
+        std::shared_ptr<RangedSource> &value, diagnostics::Failure &failure, std::stop_token stop) const {
+        const auto cpu = cache->budget();
+        value->region = value->input.body_source.base;
+        if (!u64(value->input.payload.header, 0x38, value->body_size, failure)) {
+            return false;
+        }
+        // BODY delta也保留有效metadata及物理描述；后续read只完成尚未读取的正文。
+        if (!value->input.body_source.delta_size) {
+            auto &input = value->input;
+            std::uint64_t serialized = 0;
+            for (const auto &entry : input.directory.assets) {
+                if (serialized > value->body_size || entry.size > value->body_size - serialized) {
+                    failure = {"invalid_asset_metadata", "Asset lengths exceed the declared body"};
+                    return false;
+                }
+                serialized += entry.size;
+            }
+            const auto prefix_size = value->body_size - serialized;
+            const auto body_started = std::chrono::steady_clock::now();
+            if (!input.payload.charge(prefix_size, failure) || !decoder(value->decoder, failure, stop)) {
+                return false;
+            }
+            const auto decode = [retained = value->decoder](
+                                    ByteSpan packed, std::span<std::uint8_t> decoded, diagnostics::Failure &error) {
+                return retained->decompress(packed, decoded, error, {});
+            };
+            value->blocks = block_input(value->region, input.body_source.first, value->body_size, decode);
+            if (!value->blocks->read(0, static_cast<std::size_t>(prefix_size), input.payload.body, failure, stop)) {
+                return false;
+            }
+            input.timings.transport_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - body_started).count();
+            const auto directory_started = std::chrono::steady_clock::now();
+            if (!zone::prepare_directory(
+                    input.payload.body, input.directory, input.prepared_directory, failure, stop)) {
+                return false;
+            }
+            std::uint32_t scriptstrings;
+            if (!u32(input.payload.body, 0, scriptstrings, failure)) {
+                return false;
+            }
+            input.directory.scriptstrings = scriptstrings;
+            input.timings.directory_ms +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - directory_started).count();
+            if (input.directory.directory_end != prefix_size) {
+                failure = {"unsupported_layout", "Declared content lengths do not close the source-derived directory"};
+                return false;
+            }
+            auto offset = prefix_size;
+            for (auto &entry : input.directory.assets) {
+                entry.offset = offset;
+                offset += entry.size;
+            }
+            input.receipt.lease = std::make_shared<DecoderLease>(input.receipt.lease, value->decoder);
+            value->available = true;
+        }
+        const auto cost = range_cost(*value);
+        if (!settle_directory(value->input, failure) || !value->input.receipt.lease->verify(failure) ||
+            !cpu->manage(value, cost, failure)) {
+            return false;
+        }
         return true;
     }
 
@@ -676,66 +767,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!load(physical, value->input, failure, stop, progress, LoadMode::ranged)) {
             return false;
         }
-        const auto cpu = cache->budget();
-        value->region = value->input.body_source.base;
-        if (!u64(value->input.payload.header, 0x38, value->body_size, failure)) {
+        if (!prepare_range(value, failure, stop)) {
             return false;
         }
-        // BODY delta也保留有效metadata及物理描述；后续read只完成尚未读取的正文。
-        if (!value->input.body_source.delta_size) {
-            auto &input = value->input;
-            std::uint64_t serialized = 0;
-            for (const auto &entry : input.directory.assets) {
-                if (serialized > value->body_size || entry.size > value->body_size - serialized) {
-                    failure = {"invalid_asset_metadata", "Asset lengths exceed the declared body"};
-                    return false;
-                }
-                serialized += entry.size;
-            }
-            const auto prefix_size = value->body_size - serialized;
-            const auto body_started = std::chrono::steady_clock::now();
-            if (!input.payload.charge(prefix_size, failure) || !decoder(value->decoder, failure, stop)) {
-                return false;
-            }
-            const auto decode = [retained = value->decoder](
-                                    ByteSpan packed, std::span<std::uint8_t> decoded, diagnostics::Failure &error) {
-                return retained->decompress(packed, decoded, error, {});
-            };
-            value->blocks = block_input(value->region, input.body_source.first, value->body_size, decode);
-            if (!value->blocks->read(0, static_cast<std::size_t>(prefix_size), input.payload.body, failure, stop)) {
-                return false;
-            }
-            input.timings.transport_ms +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - body_started).count();
-            const auto directory_started = std::chrono::steady_clock::now();
-            if (!zone::prepare_directory(
-                    input.payload.body, input.directory, input.prepared_directory, failure, stop)) {
-                return false;
-            }
-            std::uint32_t scriptstrings;
-            if (!u32(input.payload.body, 0, scriptstrings, failure)) {
-                return false;
-            }
-            input.directory.scriptstrings = scriptstrings;
-            input.timings.directory_ms +=
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - directory_started).count();
-            if (input.directory.directory_end != prefix_size) {
-                failure = {"unsupported_layout", "Declared content lengths do not close the source-derived directory"};
-                return false;
-            }
-            auto offset = prefix_size;
-            for (auto &entry : input.directory.assets) {
-                entry.offset = offset;
-                offset += entry.size;
-            }
-            input.receipt.lease = std::make_shared<DecoderLease>(input.receipt.lease, value->decoder);
-            value->available = true;
-        }
-        const auto cost = sizeof(RangedSource) + 4096 + (value->blocks ? sizeof(iw_fastfile::Blocks) + 65536 : 0);
-        if (!settle_directory(value->input, failure) || !value->input.receipt.lease->verify(failure) ||
-            !cpu->manage(value, cost, failure)) {
-            return false;
-        }
+        const auto cost = range_cost(*value);
         cache->retain(key,
             value,
             cost + (value->blocks ? 256 * 1024 : 0) + value->input.payload.header.capacity() +

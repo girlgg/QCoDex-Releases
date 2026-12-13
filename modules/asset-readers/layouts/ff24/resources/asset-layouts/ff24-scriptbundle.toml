@@ -1,0 +1,88 @@
+# 03b03260 / 03b036b0 / 03b038a0
+schema_version = 1
+
+[branches]
+4 = { child = "ScriptString", alignment = 8, presence = false }
+5 = { child = "ScriptString", alignment = 8, presence = false }
+6 = { child = "ScriptObject", alignment = 8, presence = true }
+7 = { child = "ScriptObject", alignment = 8, presence = true }
+8 = { child = "ScriptLists", alignment = 8, presence = true }
+9 = { child = "ScriptLongStringReference", alignment = 8, presence = true }
+10 = { child = "ScriptStringReference", alignment = 8, presence = true }
+
+[projection]
+property_keys = "array_08"
+property_values = "values"
+list_values = "values"
+list_rows = "lists"
+list_row_values = "values"
+text_tag = 5
+object_entry_tag = 6
+list_tag = 8
+animation_text_tag = 9
+reference_tag = 15
+index_tag = 2
+
+[struct.ScriptBundle]
+size = 48
+child_stream = 15
+[struct.ScriptBundle.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+data_descriptor = { at = 16, record = "ScriptObject", encoding = "embedded record" }
+
+[struct.ScriptObject]
+size = 32
+read_order = ["array_08", "array_10", "values"]
+[struct.ScriptObject.fields]
+entry_count = { at = 0, width = 4, encoding = "u32 LE" }
+array_08 = { at = 8, width = 8, encoding = "array token", hexadecimal = true, count = "entry_count", count_width = 4, element = "ScriptWord", alignment = 8, presence = false }
+array_10 = { at = 16, width = 8, encoding = "array token", hexadecimal = true, count = "entry_count", count_width = 4, element = "ScriptWord", alignment = 8, presence = false }
+values = { at = 24, width = 8, encoding = "array token", hexadecimal = true, count = "entry_count", count_width = 4, element = "ScriptValue", alignment = 8, presence = true }
+
+[struct.ScriptLists]
+size = 24
+read_order = ["values", "lists"]
+[struct.ScriptLists.fields]
+value_count = { at = 0, width = 4, encoding = "u32 LE" }
+list_count = { at = 4, width = 4, encoding = "u32 LE" }
+values = { at = 8, width = 8, encoding = "array token", hexadecimal = true, count = "value_count", count_width = 4, element = "ScriptValue", alignment = 8, presence = true }
+lists = { at = 16, width = 8, encoding = "array token", hexadecimal = true, count = "list_count", count_width = 4, element = "ScriptListRow", alignment = 8, presence = true }
+
+[struct.ScriptListRow]
+size = 32
+read_order = ["values"]
+[struct.ScriptListRow.fields]
+value_count = { at = 8, width = 4, encoding = "u32 LE" }
+values = { at = 16, width = 8, encoding = "array token", hexadecimal = true, count = "value_count", count_width = 4, element = "ScriptListValue", alignment = 8, presence = true }
+
+[struct.ScriptValue]
+size = 16
+[struct.ScriptValue.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+payload = { at = 8, width = 8, encoding = "variant token", hexadecimal = true }
+
+[struct.ScriptListValue]
+size = 24
+[struct.ScriptListValue.fields]
+tag = { at = 8, width = 1, encoding = "u8" }
+payload = { at = 16, width = 8, encoding = "variant token", hexadecimal = true }
+
+[struct.ScriptString]
+size = 16
+[struct.ScriptString.fields]
+text = { at = 0, width = 8, encoding = "CString token", hexadecimal = true }
+
+[struct.ScriptStringReference]
+size = 16
+[struct.ScriptStringReference.fields]
+text = { at = 0, width = 8, encoding = "record token", hexadecimal = true, target = "ScriptString", alignment = 8, presence = false }
+
+[struct.ScriptLongStringReference]
+size = 24
+[struct.ScriptLongStringReference.fields]
+text = { at = 0, width = 8, encoding = "record token", hexadecimal = true, target = "ScriptString", alignment = 8, presence = false }
+
+[struct.ScriptWord]
+size = 8
+[struct.ScriptWord.fields]
+value = { at = 0, width = 8, encoding = "u64 LE", unknown_use = true }

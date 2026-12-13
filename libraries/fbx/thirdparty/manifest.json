@@ -5,6 +5,20 @@
   "url": "https://damassets.autodesk.net/content/dam/autodesk/www/files/fbx202037_fbxsdk_vs2022_win.exe",
   "archive": "fbx202037_fbxsdk_vs2022_win.exe",
   "sha256": "6911df36f6430da6472dc48859a419f11ad6a69c376416ec6a7e369dd5a712a6",
+  "vendored_archive": {
+    "file": "fbxsdk-2020.3.7-windows-x64.zip",
+    "sha256": "0b957e275ef35fcd5173a502cff4b4781ec0434af06baa537b7f50889e3c435c",
+    "bytes": 37602381,
+    "layout": "Selected official SDK files, unchanged; paths relative to SDK root"
+  },
+  "extract": [
+    "include/*",
+    "lib/x64/release/libfbxsdk-md.lib",
+    "lib/x64/release/libxml2-md.lib",
+    "lib/x64/release/zlib-md.lib",
+    "License.rtf",
+    "readme.txt"
+  ],
   "files": [
     {
       "path": "include/fbxsdk.h",

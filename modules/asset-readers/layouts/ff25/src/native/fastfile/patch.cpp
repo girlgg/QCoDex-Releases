@@ -13,6 +13,7 @@
 namespace qcodex::asset_readers::ff25::native::fastfile {
     namespace {
         constexpr auto max_target = std::numeric_limits<std::size_t>::max() / 2;
+        constexpr std::size_t map_source_offset = 0x6138;
         diagnostics::Failure fail(std::string_view code, std::size_t offset, localization::Text text) {
             return {std::string(code),
                 qcodex::localization::message("message.patch.rva_0x_offset_0x",
@@ -142,7 +143,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             operation_output = static_cast<std::size_t>(count);
             return true;
         }
-        std::uint64_t metadata_word(std::span<const std::uint8_t, 8> bytes) {
+        std::uint64_t metadata_word(ByteSpan bytes) {
             std::uint64_t value = 0;
             for (std::size_t n = 0; n < bytes.size(); ++n) {
                 value |= std::uint64_t(bytes[n]) << (n * 8);
@@ -167,6 +168,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     }
     std::uint64_t MetadataHeader::delta_size() const {
         return metadata_word(std::span(fields).subspan<0x4108, 8>());
+    }
+    std::uint32_t MetadataHeader::map_source_mask() const {
+        return static_cast<std::uint32_t>(metadata_word(std::span(fields).subspan<map_source_offset, 4>()));
     }
     bool metadata_header(ByteSpan bytes,
         std::string_view name,
@@ -258,7 +262,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 field = {{0x6130, 8}};
                 break;
             case 0xd4cb9f1b:
-                field = {{0x6138, 4}};
+                field = {{map_source_offset, 4}};
                 break;
             case 0xab2c5c98:
                 field = {{0x6140, 8}};

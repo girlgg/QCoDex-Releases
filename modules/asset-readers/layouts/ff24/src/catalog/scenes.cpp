@@ -12,9 +12,12 @@
 #include "../native/images.hpp"
 #include "../native/packed_geometry.hpp"
 #include "../native/material_record.hpp"
+#include "../native/material_layout.hpp"
 #include "../native/model_geometry.hpp"
+#include "../native/model_record.hpp"
 #include "../native/sun_shadow.hpp"
 #include "../native/serialization/rawfile.hpp"
+#include "../native/serialization/structured_layouts.hpp"
 #include <qcodex/compression/zlib.hpp>
 #include <qcodex/asset_readers/iw_fastfile/baked_lighting.hpp>
 #include <qcodex/asset_readers/iw_fastfile/native_data.hpp>
@@ -65,15 +68,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::size_t world,
             asset::SceneFallbackProbes &output,
             diagnostics::Failure &failure) {
-            ByteSpan fields;
-            if (!memory.bytes(world + 0x780, 0x90, fields, failure)) {
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &ambient = *world_layout.child("environment_images");
+            const auto &inline_probe = *ambient.element->child("fallback_probe");
+            const auto &variants = *world_layout.child("probe_variants");
+            ByteSpan fields, count_bytes;
+            if (!memory.bytes(
+                    world + ambient.offset + inline_probe.offset, inline_probe.element->layout.size, fields, failure) ||
+                !memory.bytes(world + variants.count_offset, variants.count_width, count_bytes, failure)) {
                 return false;
             }
             // 056f2538–056f2594 从 64 字节变体行复制 58 字节，状态越界时取 World 内联字段。
             asset::SceneFallbackProbes probes;
-            probes.inline_probe = iw_fastfile::fallback_probe_words(fields.first<58>());
+            probes.inline_probe =
+                iw_fastfile::fallback_probe_words(fields.subspan(inline_probe.element->layout.at("words")).first<58>());
             std::uint32_t count;
-            if (!u32(fields, 0x80, count, failure)) {
+            if (!u32(count_bytes, 0, count, failure)) {
                 return false;
             }
             if (std::bit_cast<std::int32_t>(count) < 0) {
@@ -81,15 +91,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             if (count) {
-                constexpr std::size_t stride = 64;
+                const auto stride = variants.stride;
                 std::size_t position;
                 ByteSpan rows;
-                if (!array(memory, world + 0x808, count, stride, position, failure) ||
+                if (!array(memory, world + variants.offset, count, stride, position, failure) ||
                     !memory.bytes(position, std::size_t(count) * stride, rows, failure)) {
                     return false;
                 }
                 for (std::size_t index = 0; index < rows.size(); index += stride) {
-                    probes.variants.push_back(iw_fastfile::fallback_probe_words(rows.subspan(index).first<58>()));
+                    probes.variants.push_back(iw_fastfile::fallback_probe_words(
+                        rows.subspan(index + variants.element->layout.at("words")).first<58>()));
                 }
             }
             output = std::move(probes);
@@ -136,12 +147,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = root.records;
+            const auto &environment = *memory.configuration_record("GraphicsMap").child("environment_images");
+            const auto &layout = environment.element->layout;
+            const auto environment_base = header + environment.offset;
             ByteSpan fields;
-            if (!memory.bytes(header + 0x640, 0x198, fields, failure)) {
+            if (!memory.bytes(environment_base, layout.size, fields, failure)) {
                 return false;
             }
             const auto value = [&](std::size_t offset) {
-                const auto word = iw_fastfile::data_word(fields.subspan(offset - 0x640, 4));
+                const auto word = iw_fastfile::data_word(fields.subspan(offset, 4));
                 return std::bit_cast<float>(static_cast<std::uint32_t>(word));
             };
             const auto vec4 = [&](std::size_t offset) {
@@ -150,40 +164,52 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const auto vec3 = [&](std::size_t offset) {
                 return asset::Vec3{value(offset), value(offset + 4), value(offset + 8)};
             };
-            constexpr std::array<std::size_t, 6> slots{0x640, 0x648, 0x650, 0x658, 0x7c8, 0x7d0};
+            const auto vec2 = [&](std::size_t offset) {
+                return asset::Vec2{value(offset), value(offset + 4)};
+            };
+            const std::array slots{layout.at("image_0"),
+                layout.at("image_8"),
+                layout.at("image_10"),
+                layout.at("image_18"),
+                layout.at("image_188"),
+                layout.at("image_190")};
+            const auto minimum = vec2(layout.at("sky_minimum_xy"));
+            const auto maximum = vec2(layout.at("sky_maximum_xy"));
             // 0571bbb9–0571bc0d 同时要求有效 X 包络和四张原图。
-            if (!(value(0x670) > value(0x660)) ||
-                std::ranges::any_of(std::span(slots).first<4>(), [&](std::size_t slot) {
-                    return iw_fastfile::data_word(fields.subspan(slot - 0x640, 8)) == 0;
-                })) {
+            if (!(maximum[0] > minimum[0]) || std::ranges::any_of(std::span(slots).first<4>(), [&](std::size_t slot) {
+                return iw_fastfile::data_word(fields.subspan(slot, 8)) == 0;
+            })) {
                 return true;
             }
             asset::SceneSkySvd result;
             result.source_layout = asset::SceneSkySvd::SourceLayout::direct_world;
-            result.minimum_xy = {value(0x660), value(0x664)};
-            result.maximum_xy = {value(0x670), value(0x674)};
+            result.minimum_xy = minimum;
+            result.maximum_xy = maximum;
             // Water 008 PS %2415–2416 与 World95e 024 VS %1098–1099 使用同一源空间偏移。
             result.normal_offset = 32.f;
             // 055b0fd8–055b0ffd 注册基础接收距离。普通预览没有 0571bd02 的附加帧偏移。
             result.baked_volume_blend_radius = 4500u;
-            result.coefficient_bias = vec3(0x680);
-            result.coefficient_scale = vec3(0x690);
-            result.column_height_ranges = vec4(0x6a0);
-            result.basis_uv = vec4(0x6b0);
-            result.height_uv = vec4(0x6c0);
-            result.depth_uv = {value(0x6d0), value(0x6d4)};
-            result.basis_bias = {vec4(0x6e0), vec4(0x6f0)};
-            result.lighting_colors = {vec3(0x700), vec3(0x710), vec3(0x720)};
-            result.boundary_coefficients = std::array{vec4(0x760), vec4(0x770)};
+            result.coefficient_bias = vec3(layout.at("sky_coefficient_bias"));
+            result.coefficient_scale = vec3(layout.at("sky_coefficient_scale"));
+            result.column_height_ranges = vec4(layout.at("sky_column_height_ranges"));
+            result.basis_uv = vec4(layout.at("sky_basis_uv"));
+            result.height_uv = vec4(layout.at("sky_height_uv"));
+            result.depth_uv = vec2(layout.at("sky_depth_uv"));
+            const auto basis_bias = layout.at("sky_basis_bias");
+            result.basis_bias = {vec4(basis_bias), vec4(basis_bias + 16)};
+            const auto colors = layout.at("sky_lighting_colors");
+            result.lighting_colors = {vec3(colors), vec3(colors + 16), vec3(colors + 32)};
+            const auto boundary = layout.at("sky_boundary_coefficients");
+            result.boundary_coefficients = std::array{vec4(boundary), vec4(boundary + 16)};
             std::array<asset::SceneImageSource *, slots.size()> textures{
                 &result.detail_mask, &result.height_map, &result.coefficients, &result.basis};
             std::size_t texture_count = 4;
-            if (value(0x740) > 0.f) {
+            if (value(layout.at("sky_block_enable")) > 0.f) {
                 auto &blocks = result.blocks.emplace();
-                blocks.cell_scale = {value(0x730), value(0x734)};
-                blocks.indirection_scale = {value(0x738), value(0x73c)};
-                blocks.atlas_inv_extent = {value(0x748), value(0x74c)};
-                blocks.secondary_distance = asset::Vec2{value(0x750), value(0x754)};
+                blocks.cell_scale = vec2(layout.at("sky_block_cell_scale"));
+                blocks.indirection_scale = vec2(layout.at("sky_block_indirection_scale"));
+                blocks.atlas_inv_extent = vec2(layout.at("sky_block_atlas_inv_extent"));
+                blocks.secondary_distance = vec2(layout.at("sky_block_secondary_distance"));
                 textures[4] = &blocks.indirection;
                 textures[5] = &blocks.atlas;
                 texture_count = slots.size();
@@ -197,7 +223,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::array<asset::SourceImage, slots.size()> sources;
             for (std::size_t index = 0; index < texture_count; ++index) {
                 std::optional<std::size_t> address;
-                if (!memory.resolve_asset(header + slots[index], 21, 64, address, failure)) {
+                if (!memory.resolve_asset(
+                        environment_base + slots[index], 21, memory.root_layout(21).size, address, failure)) {
                     return false;
                 }
                 if (!address) {
@@ -294,9 +321,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             const auto &memory = result.directory.source->records;
+            const auto &root = *memory.root_layout(80).structured;
+            const auto &directory = *root.child("directory");
+            const auto &files = *directory.element->child("transient_files");
             std::optional<std::size_t> source;
-            // 03b113c0／03b13c90：根 +152 指向私有头，+112 的文件表按 +168 的数量读取 24 B 行。
-            if (!memory.resolve(result.directory.header + 152, 192, source, failure)) {
+            if (!memory.resolve(result.directory.header + directory.offset, directory.stride, source, failure)) {
                 return false;
             }
             if (!source) {
@@ -304,8 +333,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             ByteSpan count;
-            if (!memory.bytes(*source + 168, 4, count, failure) || !u32(count, 0, result.count, failure) ||
-                !array(memory, *source + 112, result.count, 24, result.files, failure)) {
+            if (!memory.bytes(*source + files.count_offset, files.count_width, count, failure) ||
+                !u32(count, 0, result.count, failure) ||
+                !array(memory, *source + files.offset, result.count, files.stride, result.files, failure)) {
                 return false;
             }
             output = std::move(result);
@@ -325,12 +355,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             const auto &memory = files.directory.source->records;
-            const auto row = files.files + std::size_t(index) * 24;
+            const auto &root = *memory.root_layout(80).structured;
+            const auto &directory = *root.child("directory")->element;
+            const auto &file_rows = *directory.child("transient_files");
+            const auto row = files.files + std::size_t(index) * file_rows.stride;
+            const auto &layout = file_rows.element->layout;
             std::optional<std::size_t> name_source;
             ByteSpan key_source;
             std::uint64_t key;
-            if (!memory.resolve(row, 1, name_source, failure) || !memory.bytes(row + 8, 8, key_source, failure) ||
-                !u64(key_source, 0, key, failure)) {
+            if (!memory.resolve(row + layout.at("name"), 1, name_source, failure) ||
+                !memory.bytes(row + layout.at("key"), 8, key_source, failure) || !u64(key_source, 0, key, failure)) {
                 return false;
             }
             if (!name_source || key == 0 || key >> 63) {
@@ -375,8 +409,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             ByteSpan identity;
             std::uint32_t owner, partition;
-            if (!zone.source->records.bytes(zone.header + 16, 8, identity, failure) ||
-                !u32(identity, 0, owner, failure) || !u32(identity, 4, partition, failure)) {
+            const auto &partition_wire = zone.source->records.configuration_record("GraphicsZone").layout;
+            if (!zone.source->records.bytes(zone.header, partition_wire.size, identity, failure) ||
+                !u32(identity, partition_wire.at("world_identity"), owner, failure) ||
+                !u32(identity, partition_wire.at("partition_index"), partition, failure)) {
                 return false;
             }
             if (owner != world_id || partition != index) {
@@ -388,8 +424,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 读取原探针描述的空间形状与表面共享的线性辐射响应。 */
-        asset::SceneReflectionProbe world_reflection_descriptor(
-            ByteSpan row, std::uint32_t candidate, std::uint16_t descriptor) {
+        asset::SceneReflectionProbe world_reflection_descriptor(const serialization::StructuredRecord &layout,
+            ByteSpan row,
+            std::uint32_t candidate,
+            std::uint16_t descriptor) {
+            const auto &wire = layout.layout;
+            const auto &constants = layout.constants;
             const auto number = [&](std::size_t offset) {
                 return std::bit_cast<float>(static_cast<std::uint32_t>(iw_fastfile::data_word(row.subspan(offset, 4))));
             };
@@ -401,26 +441,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::SceneReflectionProbe result;
             result.candidate = candidate;
             result.descriptor = descriptor;
-            result.priority = row[0x22];
-            result.statically_disabled = (row[0x23] & 0xa0u) != 0 || number(0x64) <= 0.f;
+            result.priority = row[wire.at("priority")];
+            const auto flags = row[wire.at("flags")];
+            result.statically_disabled =
+                (flags & constants.at("disable_mask")) != 0 || number(wire.at("half_extent")) <= 0.f;
             // 056a1082–056a1282：原始朝向、半轴、衰减分母和视差平面分别写入对应帧记录。
-            vector(result.origin, 0x14);
-            vector(result.center, 0x34);
-            vector(result.half_extent, 0x64);
-            vector(result.negative_fade_width, 0x74);
-            vector(result.positive_fade_width, 0x80);
+            vector(result.origin, wire.at("origin"));
+            vector(result.center, wire.at("center"));
+            vector(result.half_extent, wire.at("half_extent"));
+            vector(result.negative_fade_width, wire.at("negative_fade"));
+            vector(result.positive_fade_width, wire.at("positive_fade"));
             for (std::size_t axis = 0; axis < result.axes.size(); ++axis) {
-                vector(result.axes[axis], 0x40 + 12 * axis);
+                vector(result.axes[axis], wire.at("axes") + sizeof(float) * result.axes[axis].size() * axis);
             }
             for (std::size_t plane = 0; plane < result.parallax_planes.size(); ++plane) {
-                vector(result.parallax_planes[plane], 0x8c + 16 * plane);
+                vector(result.parallax_planes[plane],
+                    wire.at("parallax_planes") + sizeof(float) * result.parallax_planes[plane].size() * plane);
             }
             auto &response = result.response.emplace();
-            response.radiance[0] = number(0xec);
-            vector(response.orientation, 0x24);
-            response.bypass_parallax = (row[0x23] & 1u) != 0;
-            response.directional_edge_fade = (row[0x23] & 8u) != 0;
-            response.limit_to_scene_irradiance = (row[0x23] & 0x10u) == 0;
+            response.radiance[0] = number(wire.at("radiance"));
+            vector(response.orientation, wire.at("orientation"));
+            response.bypass_parallax = (flags & constants.at("bypass_parallax_mask")) != 0;
+            response.directional_edge_fade = (flags & constants.at("directional_fade_mask")) != 0;
+            response.limit_to_scene_irradiance = (flags & constants.at("unbounded_irradiance_mask")) == 0;
             return result;
         }
 
@@ -439,35 +482,56 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             ContentLease &lease,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::size_t probe_stride = 52, descriptor_stride = 244, route_stride = 16;
             const auto &memory = root.records;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
+            const auto &reflection = *world_layout.child("reflection_probes");
+            const auto &reflection_layout = *reflection.element;
+            const auto &probe_table = *reflection_layout.child("probes");
+            const auto &images_table = *reflection_layout.child("images_a");
+            const auto &routes = *reflection_layout.child("routes");
+            const auto &descriptors = *reflection_layout.child("descriptors");
+            const auto &route_entries = *routes.element->child("entries");
+            const auto &route_entry = route_entries.element->layout;
             ByteSpan header;
-            if (!memory.bytes(world_header, 20440, header, failure)) {
+            if (!memory.bytes(world_header, world_layout.layout.size, header, failure)) {
                 return false;
             }
             const auto count = [&](std::size_t offset) {
                 return static_cast<std::uint32_t>(iw_fastfile::data_word(header.subspan(offset, 4)));
             };
-            const bool partitioned = header[0x810] != 0;
-            const auto probe_count = count(0x814), image_count = count(0x818), zone_count = count(5660);
-            const auto candidate_count = count(partitioned ? 0x878 : 0x868);
+            const bool partitioned = header[reflection.offset + reflection_layout.layout.at("partitioned")] != 0;
+            const auto probe_count = count(reflection.offset + probe_table.count_offset),
+                       image_count = count(reflection.offset + images_table.count_offset),
+                       zone_count = count(world_layout.layout.at("zone_count"));
+            const auto &candidate_table = partitioned ? routes : descriptors;
+            const auto candidate_count = count(reflection.offset + candidate_table.count_offset);
             if (!candidate_count) {
                 return true;
             }
-            if (zone_count > 1536 || (!partitioned && candidate_count > UINT16_MAX + 1u)) {
+            if (zone_count > *zone_slots.fixed_count || (!partitioned && candidate_count > UINT16_MAX + 1u)) {
                 failure = {"invalid_content", "FF24 reflection probe indices exceed their original tables"};
                 return false;
             }
             std::size_t probes, candidates, images;
-            const auto candidate_stride = partitioned ? route_stride : descriptor_stride;
-            if (!array(memory, world_header + 0x828, probe_count, probe_stride, probes, failure) ||
+            if (!array(memory,
+                    world_header + reflection.offset + probe_table.offset,
+                    probe_count,
+                    probe_table.stride,
+                    probes,
+                    failure) ||
                 !array(memory,
-                    world_header + (partitioned ? 0x880 : 0x870),
+                    world_header + reflection.offset + candidate_table.offset,
                     candidate_count,
-                    candidate_stride,
+                    candidate_table.stride,
                     candidates,
                     failure) ||
-                !array(memory, world_header + 0x820, image_count, 8, images, failure)) {
+                !array(memory,
+                    world_header + reflection.offset + images_table.offset,
+                    image_count,
+                    images_table.stride,
+                    images,
+                    failure)) {
                 return false;
             }
 
@@ -505,9 +569,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             };
             const auto load_partition = [&](std::uint32_t index, Partition &output, diagnostics::Failure &problem) {
                 ResolvedRecord zone;
-                const auto slot = world_header + 5664 + std::size_t(index) * 8;
+                const auto slot = world_header + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                    std::size_t(index) * zone_slots.stride;
                 std::optional<std::size_t> direct;
-                if (!memory.resolve_asset(slot, 51, 376, direct, problem)) {
+                if (!memory.resolve_asset(slot,
+                        zone_slots.element->child("asset")->kind,
+                        memory.root_layout(zone_slots.element->child("asset")->kind).size,
+                        direct,
+                        problem)) {
                     return false;
                 }
                 if (direct) {
@@ -520,21 +589,31 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         if (!read_world_transient_files(references_in_world,
                                 dependencies,
                                 world,
-                                iw_fastfile::data_word(header.first(8)),
+                                iw_fastfile::data_word(
+                                    header.subspan(world_layout.layout.at("registered_asset_key"), 8)),
                                 files,
                                 problem)) {
                             return false;
                         }
                         transient_files = std::move(files);
                     }
-                    if (!read_world_transient_zone(
-                            *transient_files, index, count(24), references_in_world, dependencies, zone, problem)) {
+                    if (!read_world_transient_zone(*transient_files,
+                            index,
+                            count(world_layout.layout.at("transient_zone_identity")),
+                            references_in_world,
+                            dependencies,
+                            zone,
+                            problem)) {
                         return false;
                     }
                 }
                 const auto &zone_memory = zone.source->records;
+                const auto &source_field = *zone_memory.configuration_record("GraphicsZone").child("data_refs");
+                const auto &source_record = *source_field.element;
+                const auto &descriptors_field = *source_record.child("rows");
+                const auto &images_field = *source_record.child("data_refs");
                 std::optional<std::size_t> body;
-                if (!zone_memory.resolve(zone.header + 0x88, 32, body, problem)) {
+                if (!zone_memory.resolve(zone.header + source_field.offset, source_record.layout.size, body, problem)) {
                     return false;
                 }
                 if (!body) {
@@ -545,10 +624,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 std::uint16_t descriptor_count;
                 std::uint32_t zone_image_count;
                 std::size_t descriptor_rows, image_rows;
-                if (!zone_memory.bytes(*body, 32, fields, problem) || !u16(fields, 0, descriptor_count, problem) ||
-                    !u32(fields, 4, zone_image_count, problem) ||
-                    !array(zone_memory, *body + 0x10, descriptor_count, descriptor_stride, descriptor_rows, problem) ||
-                    !array(zone_memory, *body + 0x18, zone_image_count, 32, image_rows, problem)) {
+                if (!zone_memory.bytes(*body, source_record.layout.size, fields, problem) ||
+                    !u16(fields, descriptors_field.count_offset, descriptor_count, problem) ||
+                    !u32(fields, images_field.count_offset, zone_image_count, problem) ||
+                    !array(zone_memory,
+                        *body + descriptors_field.offset,
+                        descriptor_count,
+                        descriptors_field.stride,
+                        descriptor_rows,
+                        problem) ||
+                    !array(zone_memory,
+                        *body + images_field.offset,
+                        zone_image_count,
+                        images_field.stride,
+                        image_rows,
+                        problem)) {
                     return false;
                 }
                 asset::AssetRef resolved;
@@ -576,7 +666,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const auto load_world_image =
                 [&](std::uint16_t index, asset::SceneImageSource &output, diagnostics::Failure &problem) {
                 std::optional<std::size_t> image_header;
-                if (!memory.resolve_asset(images + std::size_t(index) * 8, 21, 64, image_header, problem)) {
+                if (!memory.resolve_asset(images + std::size_t(index) * images_table.stride +
+                            images_table.element->child("image")->offset,
+                        21,
+                        memory.root_layout(21).size,
+                        image_header,
+                        problem)) {
                     return false;
                 }
                 if (!image_header) {
@@ -644,8 +739,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!occurrence(ref, occurrence_info, problem) ||
                     !load_records(
                         cpu_cache, installation, ref, decoder, resident, problem, stop, occurrence_info.ordinal) ||
-                    !resident->header(ref, zone_header, problem) ||
-                    !resident->records.resolve(zone_header + 0x88, 32, probe_header, problem)) {
+                    !resident->header(ref, zone_header, problem)) {
+                    return false;
+                }
+                const auto &probe_field = *resident->records.configuration_record("GraphicsZone").child("data_refs");
+                const auto &probe_record = *probe_field.element;
+                const auto &images_field = *probe_record.child("data_refs");
+                if (!resident->records.resolve(
+                        zone_header + probe_field.offset, probe_record.layout.size, probe_header, problem)) {
                     return false;
                 }
                 if (!probe_header) {
@@ -654,15 +755,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 ByteSpan fields;
                 std::uint32_t image_count;
-                if (!resident->records.bytes(*probe_header, 8, fields, problem) ||
-                    !u32(fields, 4, image_count, problem)) {
+                if (!resident->records.bytes(*probe_header, probe_record.layout.size, fields, problem) ||
+                    !u32(fields, images_field.count_offset, image_count, problem)) {
                     return false;
                 }
                 if (image_count != part.image_count) {
                     problem = {"invalid_content", "FF24 resident probe occurrence declares a different image count"};
                     return false;
                 }
-                if (!array(resident->records, *probe_header + 0x18, image_count, 32, part.resident_images, problem) ||
+                if (!array(resident->records,
+                        *probe_header + images_field.offset,
+                        image_count,
+                        images_field.stride,
+                        part.resident_images,
+                        problem) ||
                     !source_components(scene, resident->receipt, problem)) {
                     return false;
                 }
@@ -680,14 +786,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 output.source = part.source.source;
-                const auto row_offset = std::size_t(image) * 32;
+                const auto &zone_layout = part.owner->records.configuration_record("GraphicsZone");
+                const auto &image_field = *zone_layout.child("data_refs")->element->child("data_refs");
+                const auto &reference = *image_field.element->child("data_ref");
+                const auto row_offset = std::size_t(image) * image_field.stride;
                 const auto row = part.images + row_offset;
                 ByteSpan fields;
                 std::uint32_t flags;
-                if (!part.owner->records.bytes(row + 12, 4, fields, problem) || !u32(fields, 0, flags, problem)) {
+                const auto &payload = *reference.element->child("payload");
+                if (!part.owner->records.bytes(row + reference.offset + payload.flags_offset, 4, fields, problem) ||
+                    !u32(fields, 0, flags, problem)) {
                     return false;
                 }
-                const bool resident = (flags & 0x80000000u) != 0;
+                const bool resident = (flags & payload.payload_mask) != 0;
                 if (resident && !part.resident_owner && !load_resident_images(part, problem)) {
                     return false;
                 }
@@ -710,17 +821,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (partitioned) {
                     ByteSpan route, pair;
                     std::uint16_t pairs;
-                    const auto row = candidates + std::size_t(index) * route_stride;
-                    if (!memory.bytes(row, route_stride, route, failure) || !u16(route, 0, pairs, failure)) {
+                    const auto row = candidates + std::size_t(index) * routes.stride;
+                    if (!memory.bytes(row, routes.stride, route, failure) ||
+                        !u16(route, route_entries.count_offset, pairs, failure)) {
                         return false;
                     }
                     if (!pairs) {
                         continue;
                     }
                     std::size_t entries;
-                    if (!array(memory, row + 8, pairs, 4, entries, failure) ||
-                        !memory.bytes(entries, 4, pair, failure) || !u16(pair, 0, partition, failure) ||
-                        !u16(pair, 2, descriptor, failure)) {
+                    if (!array(memory, row + route_entries.offset, pairs, route_entries.stride, entries, failure) ||
+                        !memory.bytes(entries, route_entries.stride, pair, failure) ||
+                        !u16(pair, route_entry.at("partition"), partition, failure) ||
+                        !u16(pair, route_entry.at("descriptor"), descriptor, failure)) {
                         return false;
                     }
                     if (partition >= zone_count) {
@@ -737,32 +850,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     continue;
                 }
                 const auto &descriptor_memory = part.owner ? part.owner->records : memory;
+                const auto &descriptor_layout =
+                    descriptor_memory.configuration_record("WorldReflectionProbeDescriptor");
+                const auto descriptor_extent = descriptor_layout.layout.size;
                 ByteSpan shape;
-                if (!descriptor_memory.bytes(part.descriptors + std::size_t(descriptor) * descriptor_stride,
-                        descriptor_stride,
+                if (!descriptor_memory.bytes(part.descriptors + std::size_t(descriptor) * descriptor_extent,
+                        descriptor_extent,
                         shape,
                         failure)) {
                     return false;
                 }
-                auto probe = world_reflection_descriptor(shape, index, descriptor);
+                auto probe = world_reflection_descriptor(descriptor_layout, shape, index, descriptor);
                 if (!probe.valid()) {
                     ++omitted["invalid_descriptor"];
                     continue;
                 }
                 std::uint16_t probe_index;
-                if (!u16(shape, 0x20, probe_index, failure)) {
+                if (!u16(shape, descriptor_layout.layout.at("probe_index"), probe_index, failure)) {
                     return false;
                 }
                 if (!probe.statically_disabled && probe_index < probe_count) {
                     ByteSpan address;
                     std::uint32_t word;
-                    if (!memory.bytes(probes + std::size_t(probe_index) * probe_stride + 0x30, 4, address, failure) ||
+                    if (!memory.bytes(probes + std::size_t(probe_index) * probe_table.stride +
+                                probe_table.element->layout.at("image_route"),
+                            4,
+                            address,
+                            failure) ||
                         !u32(address, 0, word, failure)) {
                         return false;
                     }
                     const auto image = static_cast<std::uint16_t>(word);
-                    constexpr std::uint32_t world_image_route = 0xfff;
-                    const auto image_partition = partitioned ? word >> 20 : world_image_route;
+                    const auto world_image_route =
+                        static_cast<std::uint32_t>(probe_table.element->constants.at("world_image_route"));
+                    const auto image_partition = partitioned
+                        ? word >> probe_table.element->constants.at("image_route_shift")
+                        : world_image_route;
                     const bool world_image = image_partition == world_image_route;
                     if (world_image ? image >= image_count : image_partition >= zone_count) {
                         ++omitted["invalid_image_slot"];
@@ -835,10 +958,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (probes.variants.size() != 1 || !probes.states.empty()) {
                 return true;
             }
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
+            const auto &cell_table = *world_layout.child("environment_cells");
             ByteSpan cells, zones;
             std::uint32_t cell_count, zone_count;
-            if (!memory.bytes(world + 0x898, 4, cells, failure) || !u32(cells, 0, cell_count, failure) ||
-                !memory.bytes(world + 5660, 4, zones, failure) || !u32(zones, 0, zone_count, failure)) {
+            if (!memory.bytes(world + cell_table.count_offset, cell_table.count_width, cells, failure) ||
+                !u32(cells, 0, cell_count, failure) ||
+                !memory.bytes(world + world_layout.layout.at("zone_count"), 4, zones, failure) ||
+                !u32(zones, 0, zone_count, failure)) {
                 return false;
             }
             if (cell_count != 1 || zone_count != 1) {
@@ -848,44 +976,56 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::size_t cell;
             ByteSpan row;
             std::uint32_t geometry_count;
-            if (!array(memory, world + 0x8a0, 1, 72, cell, failure) || !memory.bytes(cell, 72, row, failure) ||
-                !u32(row, 0x18, geometry_count, failure)) {
+            if (!array(memory, world + cell_table.offset, 1, cell_table.stride, cell, failure) ||
+                !memory.bytes(cell, cell_table.stride, row, failure) ||
+                !u32(row, cell_table.element->child("array_28")->count_offset, geometry_count, failure)) {
                 return false;
             }
             if (!geometry_count) {
                 return true;
             }
             std::optional<std::size_t> partition, legacy, neural;
-            if (!memory.resolve_asset(world + 5664, 51, 376, partition, failure)) {
+            if (!memory.resolve_asset(world + zone_slots.offset + zone_slots.element->child("asset")->offset,
+                    zone_slots.element->child("asset")->kind,
+                    memory.root_layout(zone_slots.element->child("asset")->kind).size,
+                    partition,
+                    failure)) {
                 return false;
             }
             if (!partition) {
                 return true;
             }
             // 0548248d–4d2 / 054826e0–2724：普通视图的两种原网格都可用作者点覆盖。
-            if (!memory.resolve(*partition + 0x58, 232, legacy, failure) ||
-                !memory.resolve(*partition + 0x60, 144, neural, failure)) {
+            const auto &group = *memory.configuration_record("GraphicsZone").child("geometry_group");
+            const auto &legacy_field = *group.element->child("legacy");
+            const auto &neural_field = *group.element->child("neural");
+            if (!memory.resolve(
+                    *partition + group.offset + legacy_field.offset, legacy_field.stride, legacy, failure) ||
+                !memory.resolve(
+                    *partition + group.offset + neural_field.offset, neural_field.stride, neural, failure)) {
                 return false;
             }
             if (legacy) {
                 ByteSpan legacy_fields;
                 std::uint32_t legacy_count;
-                if (!memory.bytes(*legacy, 8, legacy_fields, failure) ||
-                    !u32(legacy_fields, 0, legacy_count, failure)) {
+                const auto &wire = legacy_field.element->layout;
+                if (!memory.bytes(*legacy, wire.size, legacy_fields, failure) ||
+                    !u32(legacy_fields, legacy_field.element->child("array_60")->count_offset, legacy_count, failure)) {
                     return false;
                 }
-                if (legacy_count && legacy_fields[4]) {
+                if (legacy_count && legacy_fields[wire.at("available")]) {
                     return true;
                 }
             }
             if (neural) {
                 ByteSpan neural_fields;
                 std::uint32_t state_count;
-                if (!memory.bytes(*neural, 144, neural_fields, failure) ||
-                    !u32(neural_fields, 0x80, state_count, failure)) {
+                const auto &wire = neural_field.element->layout;
+                if (!memory.bytes(*neural, wire.size, neural_fields, failure) ||
+                    !u32(neural_fields, neural_field.element->child("rows")->count_offset, state_count, failure)) {
                     return false;
                 }
-                if (state_count && neural_fields[0]) {
+                if (state_count && neural_fields[wire.at("available")]) {
                     return true;
                 }
             }
@@ -949,8 +1089,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             output = *selected;
             return true;
         }
-        /** @brief 从两个同源 200 B 记录提取无需光型图或动态调制的局部灯。 */
-        bool read_world_local_light(ByteSpan row,
+        /** @brief 从两条同源灯光记录提取无需光型图或动态调制的局部灯。 */
+        bool read_world_local_light(const iw_fastfile::RecordLayout &layout,
+            ByteSpan row,
             ByteSpan peer,
             std::uint16_t id,
             asset::SceneLocalLighting &lighting,
@@ -958,14 +1099,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::uint32_t flags, peer_flags;
             std::uint16_t curve;
             std::uint64_t profile;
-            if (!u32(row, 0x80, flags, failure) || !u32(peer, 0x80, peer_flags, failure) ||
-                !u16(row, 0xac, curve, failure) || !u64(row, 0xc0, profile, failure)) {
+            const auto flags_offset = layout.at("flags");
+            if (!u32(row, flags_offset, flags, failure) || !u32(peer, flags_offset, peer_flags, failure) ||
+                !u16(row, layout.at("curve"), curve, failure) || !u64(row, layout.at("definition"), profile, failure)) {
                 return false;
             }
             // 两份表低三位的差异不改变下面的数值输入。保留曲线、光型和需要全局覆盖的记录供诊断。
-            if (!std::ranges::equal(row.first(0x80), peer.first(0x80)) ||
-                !std::ranges::equal(row.subspan(0x84), peer.subspan(0x84)) || ((flags ^ peer_flags) & ~7u) ||
-                (flags & 0x4000u) || row[6] || curve != 0xffff || profile) {
+            const auto flags_end = flags_offset + sizeof(flags);
+            if (!std::ranges::equal(row.first(flags_offset), peer.first(flags_offset)) ||
+                !std::ranges::equal(row.subspan(flags_end), peer.subspan(flags_end)) || ((flags ^ peer_flags) & ~7u) ||
+                (flags & 0x4000u) || row[layout.at("profile_flag")] || curve != 0xffff || profile) {
                 return true;
             }
 
@@ -973,25 +1116,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             light.record_id = id;
             asset::SceneLocalLightSoftDistance distance;
             float width, near_cosine, outer, inner, exposure_weight;
-            if (!f32(row, 0x18, light.intensity, failure) || !f32(row, 0x4c, light.radius, failure) ||
-                !f32(row, 0x58, width, failure) || !f32(row, 0x68, outer, failure) || !f32(row, 0x6c, inner, failure) ||
-                !f32(row, 0x84, exposure_weight, failure) || !f32(row, 0x9c, near_cosine, failure) ||
-                !f32(row, 0xa0, distance.camera_fade_start, failure) ||
-                !f32(row, 0xa4, distance.camera_fade_length, failure)) {
+            if (!f32(row, layout.at("intensity"), light.intensity, failure) ||
+                !f32(row, layout.at("radius"), light.radius, failure) ||
+                !f32(row, layout.at("width"), width, failure) || !f32(row, layout.at("outer_cosine"), outer, failure) ||
+                !f32(row, layout.at("inner_cosine"), inner, failure) ||
+                !f32(row, layout.at("exposure_weight"), exposure_weight, failure) ||
+                !f32(row, layout.at("near_cosine"), near_cosine, failure) ||
+                !f32(row, layout.at("fade_start"), distance.camera_fade_start, failure) ||
+                !f32(row, layout.at("fade_length"), distance.camera_fade_length, failure)) {
                 return false;
             }
             if (exposure_weight != 0 || !std::isfinite(width) || !std::isfinite(near_cosine) || near_cosine >= 1) {
                 return true;
             }
             for (std::size_t axis = 0; axis < light.position.size(); ++axis) {
-                if (!f32(row, 0x1c + axis * 4, light.linear_rgb[axis], failure) ||
-                    !f32(row, 0x28 + axis * 4, light.direction[axis], failure) ||
-                    !f32(row, 0x40 + axis * 4, light.position[axis], failure) ||
-                    !f32(row, 0x5c + axis * 4, light.segment[axis], failure)) {
+                const auto relative = axis * sizeof(float);
+                if (!f32(row, layout.at("linear_rgb") + relative, light.linear_rgb[axis], failure) ||
+                    !f32(row, layout.at("direction") + relative, light.direction[axis], failure) ||
+                    !f32(row, layout.at("position") + relative, light.position[axis], failure) ||
+                    !f32(row, layout.at("segment") + relative, light.segment[axis], failure)) {
                     return false;
                 }
             }
-            if (row[0] == 2 || row[1]) {
+            if (row[layout.at("kind")] == 2 || row[layout.at("shape_flag")]) {
                 if (!std::isfinite(outer) || outer <= -1 || outer >= 1 || !std::isfinite(inner) || inner <= outer ||
                     inner > 1) {
                     return true;
@@ -1016,25 +1163,33 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 从两组同源 ComMap 记录冻结一个静态方向光。 */
-        bool read_world_directional_light(ByteSpan row,
+        bool read_world_directional_light(const iw_fastfile::RecordLayout &layout,
+            ByteSpan row,
             ByteSpan peer,
             std::uint16_t id,
             const asset::AssetRef &source,
             std::optional<asset::SceneDirectionalLight> &output,
             diagnostics::Failure &failure) {
-            if (row.front() != 1 || peer.front() != 1 ||
-                !std::ranges::equal(row.subspan(0x18, 7 * sizeof(float)), peer.subspan(0x18, 7 * sizeof(float))) ||
-                !std::ranges::equal(row.last(8), peer.last(8))) {
+            if (row[layout.at("kind")] != 1 || peer[layout.at("kind")] != 1) {
                 return true;
+            }
+            for (const auto name : {"intensity", "linear_rgb", "direction", "definition"}) {
+                const auto &field = layout.fields.at(name);
+                if (!std::ranges::equal(
+                        row.subspan(field.offset, field.width), peer.subspan(field.offset, field.width))) {
+                    return true;
+                }
             }
             asset::SceneDirectionalLight light;
             std::uint64_t definition;
-            if (!u64(row, 0xc0, definition, failure) || !f32(row, 0x18, light.intensity, failure)) {
+            if (!u64(row, layout.at("definition"), definition, failure) ||
+                !f32(row, layout.at("intensity"), light.intensity, failure)) {
                 return false;
             }
             for (std::size_t axis = 0; axis < light.direction.size(); ++axis) {
-                if (!f32(row, 0x1c + axis * 4, light.linear_rgb[axis], failure) ||
-                    !f32(row, 0x28 + axis * 4, light.direction[axis], failure)) {
+                const auto relative = axis * sizeof(float);
+                if (!f32(row, layout.at("linear_rgb") + relative, light.linear_rgb[axis], failure) ||
+                    !f32(row, layout.at("direction") + relative, light.direction[axis], failure)) {
                     return false;
                 }
             }
@@ -1064,25 +1219,36 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             const auto &memory = root.records;
             ByteSpan fields;
             std::uint32_t directional_count;
-            if (!memory.bytes(world_header + 0x3b0, 4, fields, failure) ||
+            if (!memory.bytes(
+                    world_header + memory.configuration_record("GraphicsMap").layout.at("directional_light_count"),
+                    4,
+                    fields,
+                    failure) ||
                 !u32(fields, 0, directional_count, failure)) {
                 return false;
             }
             std::uint32_t count = 0;
             std::size_t header = 0;
+            const auto &light_source = memory.configuration_record("CommonMap");
+            const auto &primary_records = *light_source.child("light_records_0");
+            const auto &secondary_records = *light_source.child("light_records_1");
+            const auto &record_ids = *light_source.child("light_record_ids");
+            const auto &light_layout = primary_records.element->layout;
+            const auto &id_layout = record_ids.element->layout;
             if (common &&
-                (!root.header(common->ref, header, failure) || !memory.bytes(header, 480, fields, failure) ||
-                    !u32(fields, 0x6c, count, failure))) {
+                (!root.header(common->ref, header, failure) ||
+                    !memory.bytes(header, light_source.layout.size, fields, failure) ||
+                    !u32(fields, primary_records.count_offset, count, failure))) {
                 return false;
             }
-            constexpr std::size_t stride = 200;
+            const auto stride = primary_records.stride;
             std::size_t primary = 0, secondary = 0, ids = 0;
             ByteSpan id_values;
             if (count &&
-                (!array(memory, header + 0x70, count, stride, primary, failure) ||
-                    !array(memory, header + 0xf0, count, stride, secondary, failure) ||
-                    !array(memory, header + 0xf8, count, 2, ids, failure) ||
-                    !memory.bytes(ids, std::size_t(count) * 2, id_values, failure))) {
+                (!array(memory, header + primary_records.offset, count, stride, primary, failure) ||
+                    !array(memory, header + secondary_records.offset, count, stride, secondary, failure) ||
+                    !array(memory, header + record_ids.offset, count, record_ids.stride, ids, failure) ||
+                    !memory.bytes(ids, std::size_t(count) * record_ids.stride, id_values, failure))) {
                 return false;
             }
 
@@ -1100,19 +1266,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 std::uint16_t id;
-                if (!u16(id_values, index * 2, id, failure)) {
+                if (!u16(id_values, index * record_ids.stride + id_layout.at("id"), id, failure)) {
                     return false;
                 }
-                if (a.front() == 2 || a.front() == 3 || b.front() == 2 || b.front() == 3) {
+                const auto a_kind = a[light_layout.at("kind")], b_kind = b[light_layout.at("kind")];
+                if (a_kind == 2 || a_kind == 3 || b_kind == 2 || b_kind == 3) {
                     ++authored_local_count;
-                    if ((a.front() == 2 || a.front() == 3) &&
-                        !read_world_local_light(a, b, id, local_lighting, failure)) {
+                    if ((a_kind == 2 || a_kind == 3) &&
+                        !read_world_local_light(light_layout, a, b, id, local_lighting, failure)) {
                         return false;
                     }
                 }
                 if (id && id <= directional_count) {
                     const auto [record, inserted] = directionals.try_emplace(id);
-                    if (inserted && !read_world_directional_light(a, b, id, common->ref, record->second, failure)) {
+                    if (inserted &&
+                        !read_world_directional_light(light_layout, a, b, id, common->ref, record->second, failure)) {
                         return false;
                     }
                 }
@@ -1136,7 +1304,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!collision) {
                 return true;
             }
-            if (!root.header(collision->ref, header, failure) || !memory.bytes(header + 32, 1, fields, failure)) {
+            const auto &collision_layout = memory.configuration_record("CollisionMap");
+            const auto &collision_objects = *collision_layout.child("collision_objects");
+            if (!root.header(collision->ref, header, failure) ||
+                !memory.bytes(
+                    header + collision_objects.count_offset, collision_objects.count_width, fields, failure)) {
                 return false;
             }
             const auto row_count = fields.front();
@@ -1144,15 +1316,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             std::size_t objects;
-            if (!array(memory, header + 24, row_count, 104, objects, failure)) {
+            if (!array(
+                    memory, header + collision_objects.offset, row_count, collision_objects.stride, objects, failure)) {
                 return false;
             }
             // 02936429–02936466 从 1 起写原正向表和 (区, 原 ID) 反向表。
             // 02fecd94 的普通环境选择器使用区 0；056905a0 最终按反向 ID 查同区 ComMap。
             asset::SceneDirectionalLighting selection;
             selection.collision = collision->ref;
+            const auto light_selector = collision_objects.element->layout.at("directional_light_selector");
             for (std::size_t i = 0; i < row_count; ++i) {
-                if (!memory.bytes(objects + i * 104 + 54, 1, fields, failure)) {
+                if (!memory.bytes(objects + i * collision_objects.stride + light_selector, 1, fields, failure)) {
                     return false;
                 }
                 auto &row = selection.rows.emplace_back();
@@ -1181,14 +1355,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::string &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            namespace rawfile = native::serialization::rawfile;
             const auto &memory = root.records;
+            const auto &layout = memory.rawfile_layout();
             std::size_t header;
             ByteSpan fields;
             std::uint32_t compressed, plain;
-            if (!root.header(vision, header, failure) || !memory.bytes(header, 32, fields, failure) ||
-                !u32(fields, rawfile::compressed_size, compressed, failure) ||
-                !u32(fields, rawfile::plain_size, plain, failure)) {
+            if (!root.header(vision, header, failure) || !memory.bytes(header, layout.record.size, fields, failure) ||
+                !u32(fields, layout.record.at("compressed_payload_length"), compressed, failure) ||
+                !u32(fields, layout.record.at("plain_payload_length"), plain, failure)) {
                 return false;
             }
             // FF24 0x5422a60 → 0x3cf9190 的 vision 文本读取使用 0x19000 B 缓冲。
@@ -1198,8 +1372,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             std::size_t offset;
             ByteSpan stored;
-            const auto size = rawfile::stored_size(compressed, plain);
-            if (!array(memory, header + rawfile::presence, size, 1, offset, failure) ||
+            const auto size = layout.stored_size(compressed, plain);
+            if (!array(memory, header + layout.record.at("payload_slot"), size, 1, offset, failure) ||
                 !memory.bytes(offset, size, stored, failure)) {
                 return false;
             }
@@ -1211,7 +1385,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 bytes = decoded;
             } else {
-                if (stored.back() != 0) {
+                if (stored.size() <= plain || stored[plain] != 0) {
                     failure = {"invalid_content", "FF24 uncompressed vision has no original terminator"};
                     return false;
                 }
@@ -1330,21 +1504,27 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             ByteSpan grade_fields;
             std::optional<std::size_t> image_header;
             const auto &memory = root.records;
+            const auto &layout = *memory.root_layout(54).structured;
+            const auto &image_slot = *layout.child("field_10");
             if (!root.header(grade->ref, grade_header, failure) ||
-                !memory.bytes(grade_header, 24, grade_fields, failure) ||
-                !memory.resolve_asset(grade_header + 16, 21, 64, image_header, failure)) {
+                !memory.bytes(grade_header, layout.layout.size, grade_fields, failure) ||
+                !memory.resolve_asset(grade_header + image_slot.offset,
+                    image_slot.kind,
+                    memory.root_layout(image_slot.kind).size,
+                    image_header,
+                    failure)) {
                 return false;
             }
             // 0x574de80 读取根 +8 并经 0x574d780 发布至 cs_universal_clut_generate 的 b0。
             // 编码 1 由采样分支使用 PQ 原色空间，读写均不做额外的 Rec.2020 → Rec.709 转换。
-            if (!image_header || grade_fields[8] != 1) {
+            if (!image_header || grade_fields[layout.layout.at("color_encoding")] != 1) {
                 failure = {"unsupported_layout", "FF24 color grade does not declare a supported PQ volume"};
                 return false;
             }
             asset::SceneColorGrade result;
             result.configuration = vision;
             result.source = grade->ref;
-            if (!scene_dependency(memory, candidates, 21, *image_header, result.image_ref, failure)) {
+            if (!scene_dependency(memory, candidates, image_slot.kind, *image_header, result.image_ref, failure)) {
                 return false;
             }
             asset::ImageReadOptions options;
@@ -1418,19 +1598,26 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             const auto &memory = root.records;
+            const auto &layout = *memory.root_layout(55).structured;
+            const auto &image_slot = *layout.child("image");
             std::size_t header;
             ByteSpan values;
             std::optional<std::size_t> image_header;
-            if (!root.header(fog->ref, header, failure) || !memory.bytes(header, 32, values, failure) ||
-                !f32(values, 16, result.start_distance, failure) || !f32(values, 20, result.half_distance, failure) ||
-                !f32(values, 24, result.range, failure) ||
-                !memory.resolve_asset(header + 8, 21, 64, image_header, failure)) {
+            if (!root.header(fog->ref, header, failure) || !memory.bytes(header, layout.layout.size, values, failure) ||
+                !f32(values, layout.layout.at("start_distance"), result.start_distance, failure) ||
+                !f32(values, layout.layout.at("weighted_divisor_parameter"), result.half_distance, failure) ||
+                !f32(values, layout.layout.at("range"), result.range, failure) ||
+                !memory.resolve_asset(header + image_slot.offset,
+                    image_slot.kind,
+                    memory.root_layout(image_slot.kind).size,
+                    image_header,
+                    failure)) {
                 return false;
             }
             result.configuration = vision;
             result.source = fog->ref;
             if (image_header) {
-                if (!scene_dependency(memory, candidates, 21, *image_header, result.image_ref, failure)) {
+                if (!scene_dependency(memory, candidates, image_slot.kind, *image_header, result.image_ref, failure)) {
                     return false;
                 }
             } else {
@@ -1579,22 +1766,34 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::size_t header,
             MapEnvironmentConfiguration &output,
             diagnostics::Failure &failure) {
+            const auto &root = memory.configuration_record("HardwareConfig");
+            const auto &nodes = *root.child("nodes");
+            const auto &conditions = *nodes.element->child("conditions");
+            const auto &items = *conditions.element->child("values");
+            const auto &item_layout = items.element->layout;
+            const auto &payload = *items.element->child("payload");
+            const auto &value_layout = memory.configuration_record("HardwareConfigValue");
+            const auto &rules = root.constants;
             ByteSpan fields;
             std::uint32_t selector, group_count, node_count;
-            if (!memory.bytes(header, 48, fields, failure) || !u32(fields, 8, selector, failure) ||
-                !u32(fields, 16, group_count, failure) || !u32(fields, 32, node_count, failure)) {
+            if (!memory.bytes(header, root.layout.size, fields, failure) ||
+                !u32(fields, root.layout.at("selector"), selector, failure) ||
+                !u32(fields, root.child("groups")->count_offset, group_count, failure) ||
+                !u32(fields, nodes.count_offset, node_count, failure)) {
                 return false;
             }
-            if (selector != 4 || group_count != 0 || node_count != 1) {
+            if (selector != rules.at("environment_selector") || group_count != 0 || node_count != 1) {
                 return true;
             }
             std::size_t node;
             ByteSpan node_fields;
             std::uint32_t condition_count, name_count;
             std::uint64_t node_flags;
-            if (!array(memory, header + 40, node_count, 56, node, failure) ||
-                !memory.bytes(node, 56, node_fields, failure) || !u64(node_fields, 0, node_flags, failure) ||
-                !u32(node_fields, 8, condition_count, failure) || !u32(node_fields, 24, name_count, failure)) {
+            if (!array(memory, header + nodes.offset, node_count, nodes.stride, node, failure) ||
+                !memory.bytes(node, nodes.stride, node_fields, failure) ||
+                !u64(node_fields, nodes.element->layout.at("flags"), node_flags, failure) ||
+                !u32(node_fields, conditions.count_offset, condition_count, failure) ||
+                !u32(node_fields, nodes.element->child("names")->count_offset, name_count, failure)) {
                 return false;
             }
             if (node_flags || condition_count != 1 || name_count) {
@@ -1603,28 +1802,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::size_t condition, values;
             ByteSpan condition_fields;
             std::uint32_t count;
-            if (!array(memory, node + 16, condition_count, 32, condition, failure) ||
-                !memory.bytes(condition, 32, condition_fields, failure) || !u32(condition_fields, 0, count, failure) ||
-                !u32(condition_fields, 16, name_count, failure)) {
+            if (!array(memory, node + conditions.offset, condition_count, conditions.stride, condition, failure) ||
+                !memory.bytes(condition, conditions.stride, condition_fields, failure) ||
+                !u32(condition_fields, items.count_offset, count, failure) ||
+                !u32(condition_fields, conditions.element->child("names")->count_offset, name_count, failure)) {
                 return false;
             }
             if (name_count) {
                 return true;
             }
-            if (!array(memory, condition + 8, count, 16, values, failure)) {
+            if (!array(memory, condition + items.offset, count, items.stride, values, failure)) {
                 return false;
             }
             for (std::size_t index = 0; index < count; ++index) {
-                const auto row = values + index * 16;
+                const auto row = values + index * items.stride;
                 ByteSpan tag;
-                if (!memory.bytes(row, 1, tag, failure)) {
+                if (!memory.bytes(row + item_layout.at("type"), 1, tag, failure)) {
                     return false;
                 }
-                if (tag[0] != 0) {
+                if (tag[0] != rules.at("environment_value_tag")) {
                     continue;
                 }
                 std::optional<std::size_t> value;
-                if (!memory.resolve(row + 8, 48, value, failure)) {
+                if (!memory.resolve(row + payload.offset, value_layout.layout.size, value, failure)) {
                     return false;
                 }
                 if (!value) {
@@ -1633,8 +1833,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 ByteSpan value_fields;
                 std::uint64_t name_key;
                 std::uint32_t value_type;
-                if (!memory.bytes(*value, 48, value_fields, failure) || !u64(value_fields, 0, name_key, failure) ||
-                    !u32(value_fields, 8, value_type, failure)) {
+                if (!memory.bytes(*value, value_layout.layout.size, value_fields, failure) ||
+                    !u64(value_fields, value_layout.layout.at("name_key"), name_key, failure) ||
+                    !u32(value_fields, value_layout.layout.at("value_type"), value_type, failure)) {
                     return false;
                 }
                 // 0354d510 / 0354d750 选择原资源，056b94a6 检查光学开关，其他两项进入实际 b3。
@@ -1646,16 +1847,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 constexpr auto wetness_key = 0x8adcf05d62fe94fdull;
                 constexpr auto rain_key = 0x1d03444cd52cc348ull;
                 const bool weather_scalar = name_key == wetness_key || name_key == rain_key;
-                if (value_fields[12] != 1 ||
-                    !(((name_key == cloud_key || name_key == noise_key) && value_type == 4) ||
-                        (name_key == optics_key && value_type == 0) ||
-                        ((name_key == rational_key || name_key == lod_key || weather_scalar) && value_type == 3))) {
+                if (value_fields[value_layout.layout.at("string_flag_0")] != rules.at("string_available") ||
+                    !(((name_key == cloud_key || name_key == noise_key) &&
+                          value_type == rules.at("resource_value_type")) ||
+                        (name_key == optics_key && value_type == rules.at("boolean_value_type")) ||
+                        ((name_key == rational_key || name_key == lod_key || weather_scalar) &&
+                            value_type == rules.at("scalar_value_type")))) {
                     continue;
                 }
                 std::optional<std::size_t> text;
                 std::string name;
                 bool terminated = false;
-                if (!memory.resolve(*value + 16, 1, text, failure) ||
+                if (!memory.resolve(*value + value_layout.child("name_0")->offset, 1, text, failure) ||
                     (text && !memory.text(*text, 256, name, terminated, failure))) {
                     return false;
                 }
@@ -1756,19 +1959,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             std::size_t header;
             ByteSpan fields;
-            if (!root.header(cloud->ref, header, failure) || !memory.bytes(header, 128, fields, failure)) {
+            const auto &cloud_layout = memory.configuration_record("VolumetricCloud");
+            const auto &wire = cloud_layout.layout;
+            if (!root.header(cloud->ref, header, failure) || !memory.bytes(header, wire.size, fields, failure)) {
                 return false;
             }
             asset::SceneCloudShape result;
             result.source = cloud->ref;
             for (std::size_t axis = 0; axis < 3; ++axis) {
-                if (!f32(fields, 0x38 + 4 * axis, result.minimum[axis], failure) ||
-                    !f32(fields, 0x44 + 4 * axis, result.extent[axis], failure)) {
+                if (!f32(fields, wire.at("minimum") + 4 * axis, result.minimum[axis], failure) ||
+                    !f32(fields, wire.at("extent") + 4 * axis, result.extent[axis], failure)) {
                     return false;
                 }
             }
             std::optional<std::size_t> distance_header;
-            if (!memory.resolve_asset(header + 24, 21, 64, distance_header, failure)) {
+            if (!memory.resolve_asset(header + cloud_layout.child("field_18")->offset,
+                    cloud_layout.child("field_18")->kind,
+                    memory.root_layout(21).size,
+                    distance_header,
+                    failure)) {
                 return false;
             }
             if (!distance_header) {
@@ -1807,9 +2016,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::optional<std::size_t> type_header, profile_header;
             diagnostics::Failure profile_failure;
             std::shared_ptr<ContentLease> accepted_profile_lease;
-            if (memory.resolve_asset(header + 8, 21, 64, type_header, profile_failure) &&
-                memory.resolve_asset(header + 16, 21, 64, profile_header, profile_failure) && type_header &&
-                profile_header) {
+            if (memory.resolve_asset(header + cloud_layout.child("field_08")->offset,
+                    cloud_layout.child("field_08")->kind,
+                    memory.root_layout(21).size,
+                    type_header,
+                    profile_failure) &&
+                memory.resolve_asset(header + cloud_layout.child("field_10")->offset,
+                    cloud_layout.child("field_10")->kind,
+                    memory.root_layout(21).size,
+                    profile_header,
+                    profile_failure) &&
+                type_header && profile_header) {
                 // cs_fog_raymarching_clouds 的 t8 取离散类型，t9 按四个类型的剖面列插值。
                 asset::SceneCloudProfile profile;
                 auto profile_lease = std::make_shared<ContentLease>();
@@ -1838,16 +2055,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 asset::Vec3 velocity;
                 // 原云程序使用 b3[43].xyz，对应 +0x50 的原 RGB。+0x5c 缩放的是另一路颜色。
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    if (!f32(fields, 0x20 + 4 * axis, optics.frequencies[axis], failure) ||
-                        !f32(fields, 0x2c + 4 * axis, velocity[axis], failure) ||
-                        !f32(fields, 0x50 + 4 * axis, optics.color[axis], failure)) {
+                    if (!f32(fields, wire.at("noise_frequencies") + 4 * axis, optics.frequencies[axis], failure) ||
+                        !f32(fields, wire.at("noise_velocity") + 4 * axis, velocity[axis], failure) ||
+                        !f32(fields, wire.at("color_rgb") + 4 * axis, optics.color[axis], failure)) {
                         return false;
                     }
                 }
                 // 0354d63d..0354d6c4 → 056b9601..056b9656 → 0571f5cd..0571f759。
                 float profile_limit;
-                if (!f32(fields, 0x6c, optics.density[0], failure) || !f32(fields, 0x70, optics.density[1], failure) ||
-                    !f32(fields, 0x60, profile_limit, failure) || !f32(fields, 0x64, optics.exponent, failure)) {
+                if (!f32(fields, wire.at("density"), optics.density[0], failure) ||
+                    !f32(fields, wire.at("density") + 4, optics.density[1], failure) ||
+                    !f32(fields, wire.at("profile_limit"), profile_limit, failure) ||
+                    !f32(fields, wire.at("noise_exponent"), optics.exponent, failure)) {
                     return false;
                 }
                 if (!std::isfinite(profile_limit)) {
@@ -1987,10 +2206,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (weather.configuration.asset_id.empty()) {
                 return true;
             }
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &cell_table = *world_layout.child("environment_cells");
+            const auto &cell_layout = *cell_table.element;
+            const auto &depth_table = *world_layout.child("array_8b0");
+            const auto &depth_layout = *depth_table.element;
+            const auto &depth_image = *depth_layout.child("image");
             ByteSpan header;
             std::uint32_t cell_count, depth_count;
-            if (!memory.bytes(world_header, 0x8b8, header, failure) || !u32(header, 0x898, cell_count, failure) ||
-                !u32(header, 0x8a8, depth_count, failure)) {
+            if (!memory.bytes(world_header, world_layout.layout.size, header, failure) ||
+                !u32(header, cell_table.count_offset, cell_count, failure) ||
+                !u32(header, depth_table.count_offset, depth_count, failure)) {
                 return false;
             }
             // 05723780 逆序选 +0x8a0 的 72B 相机区；056fd482 以原区号选 +0x8b0 的 96B 投影行。
@@ -1999,8 +2225,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return false;
             }
             std::size_t cells, projections = 0;
-            if (!array(memory, world_header + 0x8a0, cell_count, 72, cells, failure) ||
-                (depth_count && !array(memory, world_header + 0x8b0, depth_count, 96, projections, failure))) {
+            if (!array(memory, world_header + cell_table.offset, cell_count, cell_table.stride, cells, failure) ||
+                (depth_count &&
+                    !array(memory,
+                        world_header + depth_table.offset,
+                        depth_count,
+                        depth_table.stride,
+                        projections,
+                        failure))) {
                 return false;
             }
 
@@ -2031,13 +2263,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 auto &bounds = region.bounds.emplace();
                 ByteSpan cell_fields;
                 std::uint32_t geometry_count;
-                if (!memory.bytes(cells + std::size_t(i) * 72, 72, cell_fields, failure) ||
-                    !u32(cell_fields, 0x18, geometry_count, failure)) {
+                if (!memory.bytes(
+                        cells + std::size_t(i) * cell_table.stride, cell_table.stride, cell_fields, failure) ||
+                    !u32(cell_fields, cell_layout.child("array_28")->count_offset, geometry_count, failure)) {
                     return false;
                 }
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    if (!f32(cell_fields, axis * 4, bounds.center[axis], failure) ||
-                        !f32(cell_fields, 12 + axis * 4, bounds.half_extent[axis], failure)) {
+                    if (!f32(cell_fields, cell_layout.layout.at("center") + axis * 4, bounds.center[axis], failure) ||
+                        !f32(cell_fields,
+                            cell_layout.layout.at("half_extent") + axis * 4,
+                            bounds.half_extent[axis],
+                            failure)) {
                         return false;
                     }
                 }
@@ -2045,22 +2281,26 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!region.has_geometry || i >= depth_count) {
                     continue;
                 }
-                const auto projection_header = projections + std::size_t(i) * 96;
+                const auto projection_header = projections + std::size_t(i) * depth_table.stride;
                 std::optional<std::size_t> image_header;
-                if (!memory.resolve_asset(projection_header + 88, 21, 64, image_header, failure)) {
+                if (!memory.resolve_asset(projection_header + depth_image.offset,
+                        depth_image.kind,
+                        memory.root_layout(depth_image.kind).size,
+                        image_header,
+                        failure)) {
                     return false;
                 }
                 if (!image_header) {
                     continue;
                 }
                 ByteSpan fields;
-                if (!memory.bytes(projection_header, 96, fields, failure)) {
+                if (!memory.bytes(projection_header, depth_table.stride, fields, failure)) {
                     return false;
                 }
                 auto &projection = region.projection.emplace();
                 asset::Vec3 half_extent;
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    if (!f32(fields, 12 + axis * 4, half_extent[axis], failure)) {
+                    if (!f32(fields, depth_layout.layout.at("half_extent") + axis * 4, half_extent[axis], failure)) {
                         return false;
                     }
                 }
@@ -2073,7 +2313,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 for (std::size_t row = 0; row < 3; ++row) {
                     for (std::size_t column = 0; column < 4; ++column) {
-                        if (!f32(fields, 0x18 + (column * 4 + row) * 4, projection.projection[row][column], failure)) {
+                        if (!f32(fields,
+                                depth_layout.layout.at("projection") + (column * 4 + row) * 4,
+                                projection.projection[row][column],
+                                failure)) {
                             return false;
                         }
                     }
@@ -2173,14 +2416,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!collision) {
                 return true;
             }
+            const auto &collision_layout = memory.configuration_record("CollisionMap");
+            const auto &object_table = *collision_layout.child("collision_objects");
+            const auto &objects_layout = *object_table.element;
+            const auto &groups_field = *objects_layout.child("aux");
+            const auto &plane_field = *groups_field.element->child("data");
+            const auto &sky_slot = *objects_layout.child("time_lapse_sky");
+            const auto &material_slot = *objects_layout.child("material");
+            const auto &sky_layout = memory.configuration_record("TimeLapseSky");
+            const auto &color_table = *sky_layout.child("image_table_0");
+            const auto &motion_table = *sky_layout.child("image_table_1");
+            const auto &parameter_table = *sky_layout.child("sample_records");
+            const auto &color_slot = *color_table.element->child("image");
+            const auto &motion_slot = *motion_table.element->child("image");
+            const auto &wrapper_layout = memory.material_layout();
             std::size_t header;
             native::ByteSpan root_bytes;
-            if (!root->header(collision->ref, header, failure) || !memory.bytes(header, 8720, root_bytes, failure)) {
+            if (!root->header(collision->ref, header, failure) ||
+                !memory.bytes(header, collision_layout.layout.size, root_bytes, failure)) {
                 return false;
             }
-            const auto count = std::size_t(root_bytes[32]);
+            const auto count = std::size_t(root_bytes[object_table.count_offset]);
             std::size_t objects;
-            if (!array(memory, header + 24, count, 104, objects, failure)) {
+            if (!array(memory, header + object_table.offset, count, object_table.stride, objects, failure)) {
                 return false;
             }
             const auto read_atlas_binding = [&](std::size_t material,
@@ -2201,25 +2459,35 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 std::size_t color_frames;
                 if (sky) {
                     native::ByteSpan sequence;
-                    if (!scene_dependency(memory, candidates, 167, *sky, result.timeline, atlas_failure) ||
-                        !memory.bytes(*sky, 56, sequence, atlas_failure) ||
-                        !u32(sequence, 8, sample_count, atlas_failure)) {
+                    if (!scene_dependency(memory, candidates, sky_slot.kind, *sky, result.timeline, atlas_failure) ||
+                        !memory.bytes(*sky, sky_layout.layout.size, sequence, atlas_failure) ||
+                        !u32(sequence, color_table.count_offset, sample_count, atlas_failure)) {
                         return false;
                     }
                     if (!sample_count) {
                         atlas_failure = {"invalid_content", "FF24 sky sequence has no color images"};
                         return false;
                     }
-                    if (!array(memory, *sky + 24, sample_count, 8, color_frames, atlas_failure)) {
+                    if (!array(memory,
+                            *sky + color_table.offset,
+                            sample_count,
+                            color_table.stride,
+                            color_frames,
+                            atlas_failure)) {
                         return false;
                     }
                 } else {
                     const auto slot = std::size_t(*program.image_slot);
                     std::size_t image_table;
-                    if (!array(memory, material + 48, slot + 1, 8, image_table, atlas_failure)) {
+                    if (!array(memory,
+                            material + wrapper_layout.root.at("images"),
+                            slot + 1,
+                            wrapper_layout.image.size,
+                            image_table,
+                            atlas_failure)) {
                         return false;
                     }
-                    color_frames = image_table + slot * 8;
+                    color_frames = image_table + slot * wrapper_layout.image.size + wrapper_layout.image.at("asset");
                 }
                 atlas_options.metadata_only = false;
                 atlas_options.rgba = false;
@@ -2232,7 +2500,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                             asset::SourceImage &output,
                                             diagnostics::Failure &image_failure) -> bool {
                     std::optional<std::size_t> header;
-                    if (!memory.resolve_asset(slot, 21, 64, header, image_failure)) {
+                    if (!memory.resolve_asset(slot, 21, memory.root_layout(21).size, header, image_failure)) {
                         return false;
                     }
                     if (!header) {
@@ -2261,7 +2529,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return true;
                 };
                 asset::SourceImage color;
-                if (!read_atlas(color_frames, atlas_options, 95, result.image_ref, color, atlas_failure)) {
+                if (!read_atlas(color_frames + (sky ? color_slot.offset : 0),
+                        atlas_options,
+                        95,
+                        result.image_ref,
+                        color,
+                        atlas_failure)) {
                     return false;
                 }
                 const auto append_input = [&](const asset::SourceReceipt &input) -> bool {
@@ -2291,10 +2564,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     const auto read_sequence = [&]() -> bool {
                         std::size_t motion_frames, parameter_rows;
                         native::ByteSpan parameters;
-                        if (!array(memory, *sky + 32, sample_count, 8, motion_frames, sequence_failure) ||
-                            !array(memory, *sky + 40, sample_count, 16, parameter_rows, sequence_failure) ||
-                            !memory.bytes(
-                                parameter_rows, std::size_t(sample_count) * 16, parameters, sequence_failure)) {
+                        if (!array(memory,
+                                *sky + motion_table.offset,
+                                sample_count,
+                                motion_table.stride,
+                                motion_frames,
+                                sequence_failure) ||
+                            !array(memory,
+                                *sky + parameter_table.offset,
+                                sample_count,
+                                parameter_table.stride,
+                                parameter_rows,
+                                sequence_failure) ||
+                            !memory.bytes(parameter_rows,
+                                std::size_t(sample_count) * parameter_table.stride,
+                                parameters,
+                                sequence_failure)) {
                             return false;
                         }
                         auto color_options = atlas_options;
@@ -2310,13 +2595,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             }
                             asset::SceneSkyInterval interval;
                             asset::SourceImage next, motion;
-                            if (!read_atlas(color_frames + (n + 1) * 8,
+                            if (!read_atlas(color_frames + (n + 1) * color_table.stride + color_slot.offset,
                                     color_options,
                                     95,
                                     interval.next_ref,
                                     next,
                                     sequence_failure) ||
-                                !read_atlas(motion_frames + n * 8,
+                                !read_atlas(motion_frames + n * motion_table.stride + motion_slot.offset,
                                     motion_options,
                                     83,
                                     interval.motion_ref,
@@ -2335,7 +2620,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             }
                             for (std::size_t lane = 0; lane < interval.displacement.size(); ++lane) {
                                 std::uint32_t bits;
-                                if (!u32(parameters, n * 16 + lane * 4, bits, sequence_failure)) {
+                                if (!u32(parameters,
+                                        n * parameter_table.stride +
+                                            parameter_table.element->layout.at("displacement") + lane * 4,
+                                        bits,
+                                        sequence_failure)) {
                                     return false;
                                 }
                                 interval.displacement[lane] = std::bit_cast<float>(bits);
@@ -2380,7 +2669,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                          asset::SceneSkyRegion &region,
                                          diagnostics::Failure &group_failure) {
                 std::size_t groups;
-                if (!array(memory, row + 80, count, 16, groups, group_failure)) {
+                if (!array(memory, row + groups_field.offset, count, groups_field.stride, groups, group_failure)) {
                     return false;
                 }
                 for (std::size_t i = 0; i < count; ++i) {
@@ -2388,10 +2677,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         group_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                    const auto group = groups + 16 * i;
+                    const auto group = groups + groups_field.stride * i;
                     ByteSpan fields;
                     std::uint32_t plane_count;
-                    if (!memory.bytes(group, 4, fields, group_failure) || !u32(fields, 0, plane_count, group_failure)) {
+                    if (!memory.bytes(
+                            group + plane_field.count_offset, plane_field.count_width, fields, group_failure) ||
+                        !u32(fields, 0, plane_count, group_failure)) {
                         return false;
                     }
                     auto &planes = region.groups.emplace_back();
@@ -2400,15 +2691,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     std::size_t table;
                     ByteSpan coefficients;
-                    if (!array(memory, group + 8, plane_count, 16, table, group_failure) ||
-                        !memory.bytes(table, std::size_t(plane_count) * 16, coefficients, group_failure)) {
+                    if (!array(memory,
+                            group + plane_field.offset,
+                            plane_count,
+                            plane_field.stride,
+                            table,
+                            group_failure) ||
+                        !memory.bytes(
+                            table, std::size_t(plane_count) * plane_field.stride, coefficients, group_failure)) {
                         return false;
                     }
                     planes.reserve(plane_count);
                     for (std::size_t n = 0; n < plane_count; ++n) {
                         std::array<float, 4> plane;
                         for (std::size_t axis = 0; axis < plane.size(); ++axis) {
-                            if (!f32(coefficients, n * 16 + axis * 4, plane[axis], group_failure)) {
+                            if (!f32(coefficients,
+                                    n * plane_field.stride + plane_field.element->layout.at("coefficients") + axis * 4,
+                                    plane[axis],
+                                    group_failure)) {
                                 return false;
                             }
                         }
@@ -2434,10 +2734,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto row = objects + std::size_t(index) * 104;
+                const auto row = objects + std::size_t(index) * object_table.stride;
                 ByteSpan fields;
                 std::uint16_t group_count;
-                if (!memory.bytes(row + 52, 2, fields, failure) || !u16(fields, 0, group_count, failure)) {
+                if (!memory.bytes(row + groups_field.count_offset, groups_field.count_width, fields, failure) ||
+                    !u16(fields, 0, group_count, failure)) {
                     return false;
                 }
                 asset::SceneSkyRegion region;
@@ -2459,8 +2760,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 diagnostics::Failure row_failure;
                 std::optional<std::size_t> timeline, material;
-                if (memory.resolve_asset(row + 96, 167, 56, timeline, row_failure) &&
-                    memory.resolve_asset(row + 72, 11, 120, material, row_failure)) {
+                if (memory.resolve_asset(
+                        row + sky_slot.offset, sky_slot.kind, sky_layout.layout.size, timeline, row_failure) &&
+                    memory.resolve_asset(row + material_slot.offset,
+                        material_slot.kind,
+                        wrapper_layout.root.size,
+                        material,
+                        row_failure)) {
                     if (material) {
                         auto [entry, inserted] = prepared.try_emplace(std::pair{*material, timeline}, std::nullopt);
                         if (inserted) {
@@ -2500,6 +2806,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             scene.scene.sky_regions = std::move(regions);
             return true;
         }
+        /// @brief 从当前分区的布局解释内联图像的共享字段。
+        bool read_zone_texture_fields(ByteSpan row,
+            const iw_fastfile::RecordLayout &wire,
+            iw_fastfile::InlineTextureFields &texture,
+            diagnostics::Failure &failure) {
+            texture.format = row[wire.at("format")];
+            texture.mip_count = row[wire.at("mip_count")];
+            return u16(row, wire.at("width"), texture.width, failure) &&
+                u16(row, wire.at("height"), texture.height, failure) &&
+                u16(row, wire.at("depth"), texture.depth, failure) &&
+                u16(row, wire.at("layers"), texture.layers, failure) &&
+                u32(row, wire.at("flags"), texture.flags, failure) &&
+                u32(row, wire.at("byte_count"), texture.byte_count, failure);
+        }
+
         /** @brief 从实际分区读取原始烘焙体纹理和采样表。 */
         bool read_partition_baked_lighting(const ResolvedRecord &zone,
             std::uint32_t partition,
@@ -2509,8 +2830,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = zone.source->records;
+            const auto &group = *memory.configuration_record("GraphicsZone").child("geometry_group");
+            const auto &baked_slot = *group.element->child("blob_group");
+            const auto &baked_layout = *baked_slot.element;
+            const auto &locations_field = *baked_layout.child("locations");
+            const auto &transforms_field = *baked_layout.child("transforms");
+            const auto &location_wire = locations_field.element->layout;
+            const auto &transform_wire = transforms_field.element->layout;
             std::optional<std::size_t> baked;
-            if (!memory.resolve(zone.header + 128, 128, baked, failure)) {
+            if (!memory.resolve(
+                    zone.header + group.offset + baked_slot.offset, baked_layout.layout.size, baked, failure)) {
                 return false;
             }
             if (!baked) {
@@ -2519,7 +2848,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::SceneBakedLighting result;
             result.partition = partition;
             native::ByteSpan header;
-            if (!memory.bytes(*baked, 128, header, failure) || !u32(header, 8, result.sample_count, failure)) {
+            if (!memory.bytes(*baked, baked_layout.layout.size, header, failure) ||
+                !u32(header, locations_field.count_offset, result.sample_count, failure)) {
                 return false;
             }
             if (result.sample_count == 0) {
@@ -2527,25 +2857,41 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             std::size_t locations, transforms;
             // 原始 03aeb490 读取本分区独有的 32 B 与 64 B 表。
-            if (!array(memory, *baked + 96, result.sample_count, 32, locations, failure) ||
-                !array(memory, *baked + 112, result.sample_count, 64, transforms, failure)) {
+            if (!array(memory,
+                    *baked + locations_field.offset,
+                    result.sample_count,
+                    locations_field.stride,
+                    locations,
+                    failure) ||
+                !array(memory,
+                    *baked + transforms_field.offset,
+                    result.sample_count,
+                    transforms_field.stride,
+                    transforms,
+                    failure)) {
                 return false;
             }
-            for (const auto &[offset, format, dxgi, image] :
-                {std::tuple{16u, 35u, 26u, &result.lighting}, std::tuple{56u, 6u, 28u, &result.high_bands}}) {
-                std::uint32_t size;
+            for (const auto &[name, format, dxgi, image] : {std::tuple{"lighting", 35u, 26u, &result.lighting},
+                     std::tuple{"high_bands", 6u, 28u, &result.high_bands}}) {
+                const auto &texture_slot = *baked_layout.child(name);
+                const auto &texture_layout = *texture_slot.element;
+                const auto &payload = *texture_layout.child("payload");
+                iw_fastfile::InlineTextureFields fields;
                 std::size_t pixel_address;
                 native::ByteSpan pixels;
-                if (!u32(header, offset + 8, size, failure) ||
-                    !array(memory, *baked + offset + 32, size, 1, pixel_address, failure) ||
-                    !memory.bytes(pixel_address, size, pixels, failure) ||
-                    !iw_fastfile::read_baked_volume_image(header.subspan(offset, 40),
-                        pixels,
-                        static_cast<std::uint8_t>(format),
-                        dxgi,
-                        *image,
-                        failure,
-                        stop)) {
+                if (!read_zone_texture_fields(header.subspan(texture_slot.offset, texture_layout.layout.size),
+                        texture_layout.layout,
+                        fields,
+                        failure) ||
+                    !array(memory,
+                        *baked + texture_slot.offset + payload.offset,
+                        fields.byte_count,
+                        1,
+                        pixel_address,
+                        failure) ||
+                    !memory.bytes(pixel_address, fields.byte_count, pixels, failure) ||
+                    !iw_fastfile::read_baked_volume_image(
+                        fields, pixels, static_cast<std::uint8_t>(format), dxgi, *image, failure, stop)) {
                     return false;
                 }
             }
@@ -2560,21 +2906,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 native::ByteSpan location, transform;
-                if (!memory.bytes(locations + index * 32, 32, location, failure) ||
-                    !memory.bytes(transforms + index * 64, 64, transform, failure)) {
+                if (!memory.bytes(locations + index * locations_field.stride, location_wire.size, location, failure) ||
+                    !memory.bytes(
+                        transforms + index * transforms_field.stride, transform_wire.size, transform, failure)) {
                     return false;
                 }
-                if (std::ranges::any_of(transform.last(16),
+                const auto &tail = transform_wire.fields.at("tail");
+                if (std::ranges::any_of(transform.subspan(tail.offset, tail.width),
                         [](std::uint8_t byte) {
                     return byte != 0;
                 }) ||
-                    location[15] != 1) {
+                    location[location_wire.at("active")] != 1) {
                     continue;
                 }
                 asset::SceneBakedSample sample;
                 for (std::size_t axis = 0; axis < sample.rows.size(); ++axis) {
                     float scale, first;
-                    if (!f32(location, 4 * axis, scale, failure) || !f32(location, 16 + 4 * axis, first, failure)) {
+                    const auto axis_offset = sizeof(float) * axis;
+                    if (!f32(location, location_wire.at("scale") + axis_offset, scale, failure) ||
+                        !f32(location, location_wire.at("first_sample") + axis_offset, first, failure)) {
                         return false;
                     }
                     const auto dimension = float(dimensions[axis]);
@@ -2584,7 +2934,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     const float rounded_span = std::round(span);
                     if (!std::isfinite(start) || !std::isfinite(span) || rounded_start < 0 || rounded_span < 0 ||
                         rounded_start + rounded_span >= dimension || std::abs(start - rounded_start) > 1e-4f ||
-                        std::abs(span - rounded_span) > 1e-4f || rounded_span + 1.0f != location[12 + axis]) {
+                        std::abs(span - rounded_span) > 1e-4f ||
+                        rounded_span + 1.0f != location[location_wire.at("cell_counts") + axis]) {
                         failure = {"invalid_content", "FF24 baked lighting sample exceeds its source grid"};
                         return false;
                     }
@@ -2592,7 +2943,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     sample.span[axis] = static_cast<std::uint16_t>(rounded_span);
                     auto &row = sample.rows[axis];
                     for (std::size_t component = 0; component < row.size(); ++component) {
-                        if (!f32(transform, 16 * axis + 4 * component, row[component], failure)) {
+                        if (!f32(transform,
+                                transform_wire.at("rows") + (row.size() * axis + component) * sizeof(float),
+                                row[component],
+                                failure)) {
                             return false;
                         }
                     }
@@ -2631,16 +2985,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = root.records;
-            const auto models_header = world_header + 560;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
+            const auto &placements_field = *world_layout.child("placements");
+            const auto &selection = *placements_field.element->child("array_98");
+            const auto &selection_layout = *selection.element;
+            const auto models_header = world_header + placements_field.offset;
             native::ByteSpan models, zones;
             std::uint32_t instances, zone_count;
             std::size_t selectors;
-            if (!memory.bytes(world_header + 5660, 4, zones, failure) || !u32(zones, 0, zone_count, failure) ||
-                !memory.bytes(models_header, 384, models, failure) || !u32(models, 12, instances, failure) ||
-                !array(memory, models_header + 152, instances, 8, selectors, failure)) {
+            if (!memory.bytes(world_header + world_layout.layout.at("zone_count"), 4, zones, failure) ||
+                !u32(zones, 0, zone_count, failure) ||
+                !memory.bytes(models_header, placements_field.element->layout.size, models, failure) ||
+                !u32(models, selection.count_offset, instances, failure) ||
+                !array(memory, models_header + selection.offset, instances, selection.stride, selectors, failure)) {
                 return false;
             }
-            if (zone_count > 1536) {
+            if (zone_count > *zone_slots.fixed_count) {
                 failure = {"invalid_content", "FF24 baked lighting zone count exceeds the World array"};
                 return false;
             }
@@ -2654,12 +3015,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 const auto &payload = scene.scene.model_instances[index].payload;
-                if (payload.provider_id != "native" || payload.format != "ff24.placement" || payload.version != 1) {
+                if (payload.provider_id != "native" || payload.format != "ff24.placement" ||
+                    (payload.version != 1 && payload.version != 2)) {
                     continue;
                 }
                 PlacementSnapshot placement;
-                if (const auto error = glz::read_cbor(placement, payload.bytes);
-                    error || error.count != payload.bytes.size()) {
+                WorldPlacementLayout placement_layout;
+                if (!read_world_placement(payload, placement, placement_layout)) {
                     failure = {"invalid_content", "FF24 baked lighting could not read the source placement identity"};
                     return false;
                 }
@@ -2669,12 +3031,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 native::ByteSpan selector;
                 std::uint32_t low, high;
-                if (!memory.bytes(selectors + std::size_t(placement.instance_index) * 8, 8, selector, failure) ||
-                    !u32(selector, 0, low, failure) || !u32(selector, 4, high, failure)) {
+                if (!memory.bytes(selectors + std::size_t(placement.instance_index) * selection.stride,
+                        selection.stride,
+                        selector,
+                        failure) ||
+                    !u32(selector, selection_layout.layout.at("sample_index"), low, failure) ||
+                    !u32(selector, selection_layout.layout.at("partition_word"), high, failure)) {
                     return false;
                 }
                 // 原 024 VS %179/%182/%183：第一个词是区内采样索引，第二词的高 16 位选择 t67 分区。
-                const auto partition = high >> 16;
+                const auto partition = high >> selection_layout.constants.at("partition_shift");
                 if (low && partition < zone_count) {
                     by_partition[partition].push_back({static_cast<std::uint32_t>(index), low});
                 }
@@ -2687,7 +3053,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 ResolvedRecord zone;
                 diagnostics::Failure zone_failure;
-                if (!resolve_zone(world_header + 5664 + std::size_t(partition) * 8, zone, zone_failure) ||
+                if (!resolve_zone(world_header + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                            std::size_t(partition) * zone_slots.stride,
+                        zone,
+                        zone_failure) ||
                     !read_partition_baked_lighting(
                         zone, partition, placements, candidates, scene, zone_failure, stop)) {
                     if (!asset::isolatable_content_error(zone_failure.code) &&
@@ -2710,61 +3079,75 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::optional<asset::SceneSurfaceLightmap> &output,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            // 03aeb900 读取原 16 B 前缀后的 96 个 40 B 图像描述。
-            const auto group = 16 + std::size_t(layer) * 120;
-            if (atlas_header[group] == 0 && atlas_header[group + 40] == 0 && atlas_header[group + 80] == 0) {
+            const auto &atlas_layout = *memory.configuration_record("GraphicsZone").child("blob_table")->element;
+            const auto &layer_field = *atlas_layout.child("layers");
+            if (layer >= *layer_field.fixed_count) {
+                return true;
+            }
+            const auto &layer_layout = *layer_field.element;
+            const auto group = layer_field.offset + std::size_t(layer) * layer_field.stride;
+            const auto format_at = [&](std::string_view name) {
+                const auto &slot = *layer_layout.child(name);
+                return std::uint32_t(atlas_header[group + slot.offset + slot.element->layout.at("format")]);
+            };
+            const auto weight_format = format_at("weight");
+            const auto lighting_format = format_at("lighting");
+            const auto direction_format = format_at("direction");
+            if (!weight_format && !lighting_format && !direction_format) {
                 return true;
             }
             asset::SceneSurfaceLightmap result;
             result.layer = layer;
             // 原图集加载器逐个读取图像描述。保留压缩与线性的原始通道组合。
-            const bool compressed = atlas_header[group] == 42 && atlas_header[group + 80] == 43;
-            const bool linear = atlas_header[group] == 1 && atlas_header[group + 80] == 4;
-            const auto lighting_format = std::uint32_t(atlas_header[group + 40]);
+            const bool compressed = weight_format == 42 && direction_format == 43;
+            const bool linear = weight_format == 1 && direction_format == 4;
             const bool bc6h_lighting = compressed && lighting_format == 45;
             if ((!compressed && !linear) || (lighting_format != 35 && !bc6h_lighting)) {
                 failure = {"unsupported_layout",
                     std::format("FF24 lightmap layer {} native formats are [{}, {}, {}]",
                         layer,
-                        atlas_header[group],
-                        atlas_header[group + 40],
-                        atlas_header[group + 80])};
+                        weight_format,
+                        lighting_format,
+                        direction_format)};
                 return false;
             }
-            for (const auto &[offset, native_format, dxgi_format, output] :
-                {std::tuple{0u, compressed ? 42u : 1u, compressed ? 80u : 61u, &result.weight},
-                    std::tuple{40u, lighting_format, bc6h_lighting ? 95u : 26u, &result.lighting},
-                    std::tuple{80u, compressed ? 43u : 4u, compressed ? 83u : 49u, &result.direction}}) {
-                const auto header = atlas_header.subspan(group + offset, 40);
-                std::uint32_t flags, size;
-                std::uint16_t width, height, depth, layers;
-                if (!u32(header, 4, flags, failure) || !u32(header, 8, size, failure) ||
-                    !u16(header, 12, width, failure) || !u16(header, 14, height, failure) ||
-                    !u16(header, 16, depth, failure) || !u16(header, 18, layers, failure)) {
+            for (const auto &[name, native_format, dxgi_format, output] :
+                {std::tuple{"weight", weight_format, compressed ? 80u : 61u, &result.weight},
+                    std::tuple{"lighting", lighting_format, bc6h_lighting ? 95u : 26u, &result.lighting},
+                    std::tuple{"direction", direction_format, compressed ? 83u : 49u, &result.direction}}) {
+                const auto &slot = *layer_layout.child(name);
+                const auto &texture_layout = *slot.element;
+                const auto offset = group + slot.offset;
+                const auto header = atlas_header.subspan(offset, texture_layout.layout.size);
+                iw_fastfile::InlineTextureFields fields;
+                if (!read_zone_texture_fields(header, texture_layout.layout, fields, failure)) {
                     return false;
                 }
-                if (header[0] != native_format || flags != 0x803 || depth != 1 || layers != 1 || header[20] != 1) {
+                if (fields.format != native_format || fields.flags != 0x803 || fields.depth != 1 ||
+                    fields.layers != 1 || fields.mip_count != 1) {
                     failure = {"unsupported_layout", "FF24 surface lightmap differs from the verified layer format"};
                     return false;
                 }
                 std::size_t expected_size, address;
                 native::ByteSpan pixels;
-                if (!qcodex::image::encoded_size(width, height, dxgi_format, expected_size, failure)) {
+                if (!qcodex::image::encoded_size(fields.width, fields.height, dxgi_format, expected_size, failure)) {
                     return false;
                 }
-                if (size != expected_size) {
+                if (fields.byte_count != expected_size) {
                     failure = {"invalid_content", "FF24 surface lightmap payload size differs from its image header"};
                     return false;
                 }
-                if (!array(memory, atlas + group + offset + 32, size, 1, address, failure) ||
-                    !memory.bytes(address, size, pixels, failure) ||
+                const auto &payload = *texture_layout.child("payload");
+                if (!array(
+                        memory, atlas + offset + payload.offset, fields.byte_count, payload.stride, address, failure) ||
+                    !memory.bytes(address, fields.byte_count, pixels, failure) ||
                     !crypto::sha256(std::as_bytes(pixels), output->source_sha256, failure, stop)) {
                     return false;
                 }
                 output->internal_format = native_format;
                 output->dxgi_format = dxgi_format;
-                output->width = width;
-                output->height = height;
+                output->width = fields.width;
+                output->height = fields.height;
                 output->mip_count = 1;
                 output->selected_mip = 0;
                 output->mip_selectable = false;
@@ -2784,17 +3167,37 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = root.records;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
+            const auto &world_geometry = *world_layout.child("geometry");
+            const auto &surface_table = *world_geometry.element->child("surfaces");
+            const auto &draw_table = *world_geometry.element->child("draws");
+            const auto &surface_layout = surface_table.element->layout;
+            const auto &draw_layout = draw_table.element->layout;
             native::ByteSpan table, declaration;
             std::uint32_t surface_count, draw_count, zone_count;
             std::size_t surfaces, draws;
-            if (!memory.bytes(world_header + 192, 176, table, failure) ||
-                !memory.bytes(world_header + 5660, 4, declaration, failure) || !u32(table, 0, surface_count, failure) ||
-                !u32(table, 8, draw_count, failure) || !u32(declaration, 0, zone_count, failure) ||
-                !array(memory, world_header + 304, surface_count, 40, surfaces, failure) ||
-                !array(memory, world_header + 360, draw_count, 128, draws, failure)) {
+            if (!memory.bytes(
+                    world_header + world_geometry.offset, world_geometry.element->layout.size, table, failure) ||
+                !memory.bytes(world_header + world_layout.layout.at("zone_count"), 4, declaration, failure) ||
+                !u32(table, surface_table.count_offset, surface_count, failure) ||
+                !u32(table, draw_table.count_offset, draw_count, failure) ||
+                !u32(declaration, 0, zone_count, failure) ||
+                !array(memory,
+                    world_header + world_geometry.offset + surface_table.offset,
+                    surface_count,
+                    surface_table.stride,
+                    surfaces,
+                    failure) ||
+                !array(memory,
+                    world_header + world_geometry.offset + draw_table.offset,
+                    draw_count,
+                    draw_table.stride,
+                    draws,
+                    failure)) {
                 return false;
             }
-            if (zone_count > 1536) {
+            if (zone_count > *zone_slots.fixed_count) {
                 failure = {"invalid_content", "FF24 lightmap zone count exceeds the World array"};
                 return false;
             }
@@ -2803,6 +3206,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 std::uint32_t mesh, layer, offset;
             };
             std::map<std::uint32_t, std::vector<Receiver>> by_partition;
+            const auto &zone_layout = memory.configuration_record("GraphicsZone");
+            const auto layer_count = *zone_layout.child("blob_table")->element->child("layers")->fixed_count;
             for (const auto &placement : scene.scene.instances) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
@@ -2818,24 +3223,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = {"invalid_content", "FF24 lightmap receiver has an invalid world surface"};
                     return false;
                 }
-                if (!memory.bytes(surfaces + std::size_t(mesh.surface_index) * 40, 40, surface, failure) ||
-                    !u32(surface, 12, draw_index, failure)) {
+                if (!memory.bytes(surfaces + std::size_t(mesh.surface_index) * surface_table.stride,
+                        surface_table.stride,
+                        surface,
+                        failure) ||
+                    !u32(surface, surface_layout.at("draw_index"), draw_index, failure)) {
                     return false;
                 }
                 if (draw_index >= draw_count) {
                     failure = {"invalid_content", "FF24 lightmap receiver has an invalid draw descriptor"};
                     return false;
                 }
-                if (!memory.bytes(draws + std::size_t(draw_index) * 128, 128, draw, failure) ||
-                    !u32(draw, 16, zone_index, failure) || !u32(draw, 24, layer, failure) ||
-                    !u32(draw, 48, coordinate_offset, failure)) {
+                if (!memory.bytes(
+                        draws + std::size_t(draw_index) * draw_table.stride, draw_table.stride, draw, failure) ||
+                    !u32(draw, draw_layout.at("zone"), zone_index, failure) ||
+                    !u32(draw, draw_layout.at("lightmap_layer"), layer, failure) ||
+                    !u32(draw, draw_layout.at("lightmap_offset"), coordinate_offset, failure)) {
                     return false;
                 }
                 if (zone_index >= zone_count) {
                     failure = {"invalid_content", "FF24 lightmap receiver has an invalid world zone"};
                     return false;
                 }
-                if (layer < 32 && coordinate_offset != 0) {
+                if (layer < layer_count && coordinate_offset != 0) {
                     by_partition[zone_index].push_back({placement.mesh_index, layer, coordinate_offset});
                 }
             }
@@ -2847,12 +3257,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 const auto read_partition = [&](diagnostics::Failure &zone_failure) -> bool {
                     ResolvedRecord zone;
-                    if (!resolve_zone(world_header + 5664 + std::size_t(partition) * 8, zone, zone_failure)) {
+                    if (!resolve_zone(world_header + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                                std::size_t(partition) * zone_slots.stride,
+                            zone,
+                            zone_failure)) {
                         return false;
                     }
                     const auto &owner = zone.source->records;
+                    const auto &layout = owner.configuration_record("GraphicsZone");
+                    const auto &atlas_field = *layout.child("blob_table");
+                    const auto &geometry_field = *layout.child("geometry_arrays");
+                    const auto &vertex_field = *geometry_field.element->child("array_10");
                     std::optional<std::size_t> atlas;
-                    if (!owner.resolve(zone.header + 80, 3856, atlas, zone_failure)) {
+                    if (!owner.resolve(zone.header + atlas_field.offset, atlas_field.stride, atlas, zone_failure)) {
                         return false;
                     }
                     if (!atlas) {
@@ -2861,10 +3278,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     native::ByteSpan atlas_header, geometry;
                     std::uint32_t vertex_bytes;
                     std::size_t vertices;
-                    if (!owner.bytes(*atlas, 3856, atlas_header, zone_failure) ||
-                        !owner.bytes(zone.header + 24, 4, geometry, zone_failure) ||
-                        !u32(geometry, 0, vertex_bytes, zone_failure) ||
-                        !array(owner, zone.header + 40, vertex_bytes, 1, vertices, zone_failure) ||
+                    if (!owner.bytes(*atlas, atlas_field.stride, atlas_header, zone_failure) ||
+                        !owner.bytes(zone.header + geometry_field.offset,
+                            geometry_field.element->layout.size,
+                            geometry,
+                            zone_failure) ||
+                        !u32(geometry, vertex_field.count_offset, vertex_bytes, zone_failure) ||
+                        !array(owner,
+                            zone.header + geometry_field.offset + vertex_field.offset,
+                            vertex_bytes,
+                            vertex_field.stride,
+                            vertices,
+                            zone_failure) ||
                         !owner.bytes(vertices, vertex_bytes, geometry, zone_failure)) {
                         return false;
                     }
@@ -2950,18 +3375,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 还原 World 48 B 静态贴花的三条投影行和普通颜色分支遮罩取样。 */
-        bool world_decal_projection(
-            ByteSpan row, std::uint32_t index, asset::SceneDecalProjection &result, diagnostics::Failure &failure) {
+        bool world_decal_projection(const iw_fastfile::RecordLayout &layout,
+            ByteSpan row,
+            std::uint32_t index,
+            asset::SceneDecalProjection &result,
+            diagnostics::Failure &failure) {
             std::uint32_t packed_rotation, packed_extent, packed_mask, flags, distance;
             std::array<std::uint16_t, 6> uv_codes{};
-            if (!f32(row, 0, result.center[0], failure) || !f32(row, 4, result.center[1], failure) ||
-                !f32(row, 8, result.center[2], failure) || !u32(row, 12, packed_rotation, failure) ||
-                !u32(row, 16, packed_extent, failure) || !u32(row, 20, packed_mask, failure) ||
-                !u32(row, 40, flags, failure) || !u32(row, 44, distance, failure)) {
+            const auto center = layout.at("center");
+            if (!f32(row, center, result.center[0], failure) ||
+                !f32(row, center + sizeof(float), result.center[1], failure) ||
+                !f32(row, center + 2 * sizeof(float), result.center[2], failure) ||
+                !u32(row, layout.at("rotation"), packed_rotation, failure) ||
+                !u32(row, layout.at("extent"), packed_extent, failure) ||
+                !u32(row, layout.at("mask"), packed_mask, failure) || !u32(row, layout.at("flags"), flags, failure) ||
+                !u32(row, layout.at("distance"), distance, failure)) {
                 return false;
             }
             for (std::size_t lane = 0; lane < uv_codes.size(); ++lane) {
-                if (!u16(row, 24 + lane * 2, uv_codes[lane], failure)) {
+                if (!u16(row, layout.at("uv") + lane * sizeof(std::uint16_t), uv_codes[lane], failure)) {
                     return false;
                 }
             }
@@ -3042,27 +3474,53 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop) {
             const auto &memory = root.records;
             const auto &owner = zone.source->records;
+            const auto &decal_field = *owner.configuration_record("GraphicsZone").child("array_90");
+            const auto &row_field = *decal_field.element->child("array_38");
+            const auto &row_layout = row_field.element->layout;
             std::optional<std::size_t> decals;
-            if (!owner.resolve(zone.header + 144, 96, decals, failure)) {
+            if (!owner.resolve(zone.header + decal_field.offset, decal_field.stride, decals, failure)) {
                 return false;
             }
             if (!decals) {
                 return true;
             }
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &input = *world_layout.child("decal_inputs");
+            const auto &material_slots = *input.element->child("materials");
+            const auto &material_layout = memory.material_layout();
+            const auto &decal_layout = memory.configuration_record("DecalVolumeMaterial");
+            const auto &mask_layout = memory.configuration_record("DecalVolumeMask");
+            const auto decal_metadata = memory.image_layout().root.at("decal_channel_metadata");
+            const auto color_mask = decal_layout.constants.at("color_mask");
+            const auto surface_mask = decal_layout.constants.at("surface_mask");
+            const auto &mask_slots = *input.element->child("masks");
             ByteSpan tables, header;
             std::uint32_t material_count, mask_count, count;
-            if (!memory.bytes(world_header + 5600, 12, tables, failure) || !owner.bytes(*decals, 96, header, failure) ||
-                !u32(header, 0, count, failure) || !u32(tables, 0, material_count, failure) ||
-                !u32(tables, 4, mask_count, failure)) {
+            if (!memory.bytes(world_header + input.offset, input.element->layout.size, tables, failure) ||
+                !owner.bytes(*decals, decal_field.stride, header, failure) ||
+                !u32(header, row_field.count_offset, count, failure) ||
+                !u32(tables, material_slots.count_offset, material_count, failure) ||
+                !u32(tables, mask_slots.count_offset, mask_count, failure)) {
                 return false;
             }
             if (!count || !material_count) {
                 return true;
             }
             std::size_t rows, materials, masks = 0;
-            if (!array(owner, *decals + 56, count, 48, rows, failure) ||
-                !array(memory, world_header + 5616, material_count, 8, materials, failure) ||
-                (mask_count && !array(memory, world_header + 5624, mask_count, 8, masks, failure))) {
+            if (!array(owner, *decals + row_field.offset, count, row_field.stride, rows, failure) ||
+                !array(memory,
+                    world_header + input.offset + material_slots.offset,
+                    material_count,
+                    material_slots.stride,
+                    materials,
+                    failure) ||
+                (mask_count &&
+                    !array(memory,
+                        world_header + input.offset + mask_slots.offset,
+                        mask_count,
+                        mask_slots.stride,
+                        masks,
+                        failure))) {
                 return false;
             }
             asset::SceneDecals result;
@@ -3110,7 +3568,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     native::ImageInput snapshot;
                     asset::ImageData data;
                     if (!native::image_input(memory, bound_header, snapshot, failure) ||
-                        !u32(snapshot.header, 28, entry->second.metadata, failure) ||
+                        !u32(snapshot.header, decal_metadata, entry->second.metadata, failure) ||
                         !read_image_data(
                             snapshot, installation, image_options, cdn, decoder, *texture_lease, data, failure, stop)) {
                         return false;
@@ -3163,8 +3621,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 ByteSpan row;
                 std::uint32_t assignment;
-                if (!owner.bytes(rows + std::size_t(index) * 48, 48, row, failure) ||
-                    !u32(row, 36, assignment, failure)) {
+                if (!owner.bytes(rows + std::size_t(index) * row_field.stride, row_field.stride, row, failure) ||
+                    !u32(row, row_layout.at("assignment"), assignment, failure)) {
                     return false;
                 }
                 const auto material_index = assignment & 4095, mask_index = (assignment >> 12) & 1023;
@@ -3177,9 +3635,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 auto [entry, inserted] = image_sets.try_emplace({material_index, mask_index});
                 if (inserted) {
                     std::optional<std::size_t> wrapper, material, mask;
-                    if (!memory.resolve_asset(materials + std::size_t(material_index) * 8, 11, 120, wrapper, failure) ||
+                    if (!memory.resolve_asset(materials + std::size_t(material_index) * material_slots.stride +
+                                material_slots.element->child("asset")->offset,
+                            11,
+                            memory.root_layout(11).size,
+                            wrapper,
+                            failure) ||
                         (mask_index != use_coverage_as_mask &&
-                            !memory.resolve_asset(masks + std::size_t(mask_index) * 8, 132, 16, mask, failure))) {
+                            !memory.resolve_asset(masks + std::size_t(mask_index) * mask_slots.stride +
+                                    mask_slots.element->child("asset")->offset,
+                                132,
+                                memory.root_layout(132).size,
+                                mask,
+                                failure))) {
                         return false;
                     }
                     if (!wrapper || (mask_index != use_coverage_as_mask && !mask)) {
@@ -3187,24 +3655,31 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     ByteSpan definition;
                     std::uint32_t selector, material_flags, tint;
-                    if (!memory.bytes(*wrapper, 120, definition, failure) || !u32(definition, 16, selector, failure)) {
+                    if (!memory.bytes(*wrapper, material_layout.root.size, definition, failure) ||
+                        !u32(definition, material_layout.root.at("technique_selector"), selector, failure)) {
                         return false;
                     }
-                    if (selector != 0x800000) {
+                    if (selector != material_layout.decal_selector) {
                         continue;
                     }
-                    if (!memory.resolve_asset(*wrapper + 32, 131, 136, material, failure)) {
+                    if (!memory.resolve_asset(*wrapper + material_layout.root.at("technique"),
+                            131,
+                            decal_layout.layout.size,
+                            material,
+                            failure)) {
                         return false;
                     }
                     if (!material) {
                         continue;
                     }
-                    if (!memory.bytes(*material, 136, definition, failure) ||
-                        !u32(definition, 0x5c, material_flags, failure) || !u32(definition, 0x60, tint, failure)) {
+                    if (!memory.bytes(*material, decal_layout.layout.size, definition, failure) ||
+                        !u32(definition, decal_layout.layout.at("flags"), material_flags, failure) ||
+                        !u32(definition, decal_layout.layout.at("tint"), tint, failure)) {
                         return false;
                     }
                     // PS 024 的普通分支分别以 bit 2 和 bit 3 选择颜色反射率与合并表面。
-                    if ((material_flags & 0xcu) == 0 || (material_flags & ~0x4du)) {
+                    if ((material_flags & (color_mask | surface_mask)) == 0 ||
+                        (material_flags & ~decal_layout.constants.at("supported_flags"))) {
                         continue;
                     }
                     asset::SceneDecalImages input;
@@ -3220,12 +3695,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     const auto valid_input =
                         [&](std::size_t slot, TextureUse use, asset::AssetRef &out, std::uint32_t &metadata) {
                         std::optional<std::size_t> address;
-                        return memory.resolve_asset(slot, 21, 64, address, failure) &&
+                        return memory.resolve_asset(slot, 21, memory.root_layout(21).size, address, failure) &&
                             (!address || read_texture(*address, use, out, metadata));
                     };
                     std::uint32_t unused_metadata = 0;
-                    if (!valid_input(*material + 24, TextureUse::coverage, input.coverage_image, unused_metadata) ||
-                        (mask && !valid_input(*mask + 8, TextureUse::coverage, input.mask_image, unused_metadata))) {
+                    if (!valid_input(*material + decal_layout.child("coverage")->offset,
+                            TextureUse::coverage,
+                            input.coverage_image,
+                            unused_metadata) ||
+                        (mask &&
+                            !valid_input(*mask + mask_layout.child("image")->offset,
+                                TextureUse::coverage,
+                                input.mask_image,
+                                unused_metadata))) {
                         if (!source_failure_isolatable(failure)) {
                             return false;
                         }
@@ -3241,15 +3723,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         continue;
                     }
                     std::uint32_t color_metadata = 0, surface_metadata = 0;
-                    if ((material_flags & 4) &&
-                        !valid_input(*material + 8, TextureUse::color, input.color_image, color_metadata)) {
+                    if ((material_flags & color_mask) &&
+                        !valid_input(*material + decal_layout.child("color")->offset,
+                            TextureUse::color,
+                            input.color_image,
+                            color_metadata)) {
                         if (!source_failure_isolatable(failure)) {
                             return false;
                         }
                         failure = {};
                     }
-                    if ((material_flags & 8) &&
-                        !valid_input(*material + 16, TextureUse::surface, input.surface_image, surface_metadata)) {
+                    if ((material_flags & surface_mask) &&
+                        !valid_input(*material + decal_layout.child("surface")->offset,
+                            TextureUse::surface,
+                            input.surface_image,
+                            surface_metadata)) {
                         if (!source_failure_isolatable(failure)) {
                             return false;
                         }
@@ -3275,7 +3763,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (entry->second.index) {
                     asset::SceneDecalProjection projection;
-                    if (!world_decal_projection(row, index, projection, failure)) {
+                    if (!world_decal_projection(row_layout, row, index, projection, failure)) {
                         return false;
                     }
                     if (projection.distance_class < 3) {
@@ -3339,13 +3827,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = root.records;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
             ByteSpan count_bytes;
             std::uint32_t partitions;
-            if (!memory.bytes(world_header + 5660, 4, count_bytes, failure) ||
+            if (!memory.bytes(world_header + world_layout.layout.at("zone_count"), 4, count_bytes, failure) ||
                 !u32(count_bytes, 0, partitions, failure)) {
                 return false;
             }
-            if (partitions > 1536) {
+            if (partitions > *zone_slots.fixed_count) {
                 failure = {"invalid_content", "FF24 decal partitions exceed the World table"};
                 return false;
             }
@@ -3354,7 +3844,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto slot = world_header + 5664 + std::size_t(partition) * 8;
+                const auto slot = world_header + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                    std::size_t(partition) * zone_slots.stride;
                 ByteSpan raw;
                 std::uint64_t declaration;
                 if (!memory.bytes(slot, 8, raw, failure) || !u64(raw, 0, declaration, failure)) {
@@ -3421,10 +3912,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             const auto &memory = root.records;
+            const auto &entity_map = *memory.configuration_record("CollisionMap").child("entity_map");
+            const auto &entity_layout = *memory.root_layout(entity_map.kind).structured;
+            const auto &profile_table = *entity_layout.child("optical_profile_rows");
+            const auto &selection_table = *entity_layout.child("optical_tile_rows");
+            const auto &profiles = *profile_table.element;
+            const auto &row = profiles.layout;
+            const auto &waves_field = *profiles.child("waves");
+            const auto &wave_layout = waves_field.element->layout;
+            const auto &layer_field = *profiles.child("surface_layers");
+            const auto &layer_layout = layer_field.element->layout;
             std::size_t collision_header;
             std::optional<std::size_t> ents;
             if (!root.header(collision->ref, collision_header, failure) ||
-                !memory.resolve_asset(collision_header + 16, 47, 2928, ents, failure)) {
+                !memory.resolve_asset(
+                    collision_header + entity_map.offset, entity_map.kind, entity_layout.layout.size, ents, failure)) {
                 return false;
             }
             if (!ents) {
@@ -3432,8 +3934,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             ByteSpan header;
             std::uint32_t profile_count, selection_count;
-            if (!memory.bytes(*ents, 2928, header, failure) || !u32(header, 0x890, profile_count, failure) ||
-                !u32(header, 0x8b8, selection_count, failure)) {
+            if (!memory.bytes(*ents, entity_layout.layout.size, header, failure) ||
+                !u32(header, profile_table.count_offset, profile_count, failure) ||
+                !u32(header, selection_table.count_offset, selection_count, failure)) {
                 return false;
             }
             if (!profile_count || !selection_count) {
@@ -3447,9 +3950,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             NativeWaterOpticalInputs result;
             result.collision = collision->ref;
             result.entities = *ents;
-            if (!scene_dependency(memory, candidates, 47, *ents, result.data.source, failure) ||
-                !array(memory, *ents + 0x8d8, profile_count, 948, result.profile_rows, failure) ||
-                !array(memory, *ents + 0x8e8, selection_count, 36, result.tile_layers, failure)) {
+            if (!scene_dependency(memory, candidates, entity_map.kind, *ents, result.data.source, failure) ||
+                !array(memory,
+                    *ents + profile_table.offset,
+                    profile_count,
+                    profile_table.stride,
+                    result.profile_rows,
+                    failure) ||
+                !array(memory,
+                    *ents + selection_table.offset,
+                    selection_count,
+                    selection_table.stride,
+                    result.tile_layers,
+                    failure)) {
                 return false;
             }
             result.data.profiles.reserve(profile_count);
@@ -3460,14 +3973,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 ByteSpan raw;
                 asset::SceneWaterOpticalProfile profile;
-                if (!memory.bytes(result.profile_rows + index * 948, 948, raw, failure) ||
-                    !f32(raw, 44, profile.phase, failure)) {
+                if (!memory.bytes(
+                        result.profile_rows + index * profile_table.stride, profile_table.stride, raw, failure) ||
+                    !f32(raw, row.at("phase"), profile.phase, failure)) {
                     return false;
                 }
                 // 原 PS8 %358–361、%1630–1631：对瓦片第三路采样的红通道直接应用剖面 +72/+76。
                 asset::SceneWaterThinFilm film;
                 film.tile_depth_affine = true;
-                if (!f32(raw, 72, film.scale_bias[0], failure) || !f32(raw, 76, film.scale_bias[1], failure)) {
+                if (!f32(raw, row.at("thin_film"), film.scale_bias[0], failure) ||
+                    !f32(raw, row.at("thin_film") + 4, film.scale_bias[1], failure)) {
                     return false;
                 }
                 if (film.valid()) {
@@ -3476,17 +3991,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
                 asset::SceneWaterSurfaceResponse surface_response;
                 std::uint32_t surface_flags;
-                if (!u32(raw, 0, surface_flags, failure) || !f32(raw, 36, surface_response.reflectance, failure)) {
+                if (!u32(raw, row.at("surface_flags"), surface_flags, failure) ||
+                    !f32(raw, row.at("reflectance"), surface_response.reflectance, failure)) {
                     return false;
                 }
                 std::array<float, 4> base_surface_layers;
                 std::array<asset::Vec2, 4> base_surface_alpha_scale_bias;
                 // PS8 %365、%714–715 读取原层，%662–668、%833–840 按层响应纹理 alpha。
                 for (std::size_t band = 0; band < base_surface_layers.size(); ++band) {
-                    const auto offset = 228 + band * 72;
+                    const auto offset = layer_field.offset + band * layer_field.stride;
                     auto &alpha = base_surface_alpha_scale_bias[band];
-                    if (!f32(raw, offset, base_surface_layers[band], failure) ||
-                        !f32(raw, offset + 64, alpha[0], failure) || !f32(raw, offset + 68, alpha[1], failure)) {
+                    if (!f32(raw, offset + layer_layout.at("value"), base_surface_layers[band], failure) ||
+                        !f32(raw, offset + layer_layout.at("alpha"), alpha[0], failure) ||
+                        !f32(raw, offset + layer_layout.at("alpha") + 4, alpha[1], failure)) {
                         return false;
                     }
                 }
@@ -3502,21 +4019,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 // 原 FF24 水面片段 t47 先读 +24 的 RGBA，再从 +44 读体光学输入。
                 // +0 的 bit 5 选择混合原色贴图（原片段 %1573–%1618）。
-                surface_response.textured = (surface_flags & 0x20u) != 0;
+                surface_response.textured = (surface_flags & profiles.constants.at("textured_mask")) != 0;
                 for (std::size_t channel = 0; channel < 3; ++channel) {
-                    if (!f32(raw, 24 + channel * 4, surface_response.color[channel], failure) ||
-                        !f32(raw, 48 + channel * 4, profile.scattering[channel], failure) ||
-                        !f32(raw, 60 + channel * 4, profile.absorption[channel], failure)) {
+                    if (!f32(raw, row.at("surface_color") + channel * 4, surface_response.color[channel], failure) ||
+                        !f32(raw, row.at("scattering") + channel * 4, profile.scattering[channel], failure) ||
+                        !f32(raw, row.at("absorption") + channel * 4, profile.absorption[channel], failure)) {
                         return false;
                     }
                 }
                 asset::SceneWaterSmoothness smoothness;
                 // 原 PS %355–357、%369–374、%1596–1606 消费原基态及视深曲线。
-                if (!f32(raw, 40, smoothness.base, failure)) {
+                if (!f32(raw, row.at("smoothness"), smoothness.base, failure)) {
                     return false;
                 }
                 for (std::size_t index = 0; index < smoothness.distance_curve.size(); ++index) {
-                    if (!f32(raw, 520 + index * 4, smoothness.distance_curve[index], failure)) {
+                    if (!f32(raw, row.at("smoothness_curve") + index * 4, smoothness.distance_curve[index], failure)) {
                         return false;
                     }
                 }
@@ -3525,24 +4042,24 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 // 原 FF24 PS8 从 +648 读取常量泡沫 RGBA，原色图分支在 +668 读取纵坐标。
                 asset::SceneWaterFoamResponse foam;
-                if (!f32(raw, 648, foam.constant_color[0], failure) ||
-                    !f32(raw, 652, foam.constant_color[1], failure) ||
-                    !f32(raw, 656, foam.constant_color[2], failure) ||
-                    !f32(raw, 660, foam.constant_reflectance, failure)) {
+                if (!f32(raw, row.at("foam_color"), foam.constant_color[0], failure) ||
+                    !f32(raw, row.at("foam_color") + 4, foam.constant_color[1], failure) ||
+                    !f32(raw, row.at("foam_color") + 8, foam.constant_color[2], failure) ||
+                    !f32(raw, row.at("foam_reflectance"), foam.constant_reflectance, failure)) {
                     return false;
                 }
                 if (surface_response.textured) {
                     float texture_row;
-                    if (!f32(raw, 668, texture_row, failure)) {
+                    if (!f32(raw, row.at("foam_texture_row"), texture_row, failure)) {
                         return false;
                     }
                     foam.texture_row = texture_row;
                 }
                 // 原 PS8 %1480 与 %1541–1544 从 bit 4 和 +840 读取投影调制分支。
                 asset::SceneWaterProjectedFoam projected;
-                if ((surface_flags & 0x10u) != 0) {
+                if ((surface_flags & profiles.constants.at("projected_mask")) != 0) {
                     float world_frequency;
-                    if (!f32(raw, 840, world_frequency, failure)) {
+                    if (!f32(raw, row.at("projected_frequency"), world_frequency, failure)) {
                         return false;
                     }
                     projected.world_frequency = world_frequency;
@@ -3552,36 +4069,37 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 // cs_water_tile_process_verts 从 +624 读取仿射系数，bit 8 以反向遮罩调节累积。
                 asset::SceneWaterVertexFoam vertex_foam;
-                if (!f32(raw, 624, vertex_foam.wave_response_scale_bias[0], failure) ||
-                    !f32(raw, 628, vertex_foam.wave_response_scale_bias[1], failure)) {
+                if (!f32(raw, row.at("wave_foam_response"), vertex_foam.wave_response_scale_bias[0], failure) ||
+                    !f32(raw, row.at("wave_foam_response") + 4, vertex_foam.wave_response_scale_bias[1], failure)) {
                     return false;
                 }
                 asset::Vec2 crest_widths;
                 float foam_smoothness;
-                if (!f32(raw, 632, crest_widths[0], failure) || !f32(raw, 636, crest_widths[1], failure) ||
-                    !f32(raw, 664, foam_smoothness, failure)) {
+                if (!f32(raw, row.at("crest_widths"), crest_widths[0], failure) ||
+                    !f32(raw, row.at("crest_widths") + 4, crest_widths[1], failure) ||
+                    !f32(raw, row.at("foam_smoothness"), foam_smoothness, failure)) {
                     return false;
                 }
                 vertex_foam.crest_phase_widths = crest_widths;
                 vertex_foam.surface_smoothness = foam_smoothness;
-                vertex_foam.multiply_inverse_mask = (surface_flags & 0x100u) != 0;
+                vertex_foam.multiply_inverse_mask = (surface_flags & profiles.constants.at("inverse_wave_mask")) != 0;
                 if (vertex_foam.valid()) {
                     foam.vertex = vertex_foam;
                 }
                 // 原 PS8 %395–401、%1171–1183、%1192–1252 和 %1550–1567。
                 asset::SceneWaterLocalFoam local;
-                local.animation_enabled = (surface_flags & 0x4u) != 0;
-                local.detail_coverage_enabled = (surface_flags & 0x40u) != 0;
+                local.animation_enabled = (surface_flags & profiles.constants.at("animation_mask")) != 0;
+                local.detail_coverage_enabled = (surface_flags & profiles.constants.at("detail_mask")) != 0;
                 const auto read_pair = [&](std::size_t offset, asset::Vec2 &value) {
                     return f32(raw, offset, value[0], failure) && f32(raw, offset + 4, value[1], failure);
                 };
-                if (!read_pair(616, local.depth_coverage_scale_bias) ||
-                    !read_pair(640, local.texture_coverage_scale_bias)) {
+                if (!read_pair(row.at("local_depth_coverage"), local.depth_coverage_scale_bias) ||
+                    !read_pair(row.at("local_texture_coverage"), local.texture_coverage_scale_bias)) {
                     return false;
                 }
-                if ((surface_flags & 0x8u) != 0) {
+                if ((surface_flags & profiles.constants.at("coverage_remap_mask")) != 0) {
                     float remap_width;
-                    if (!f32(raw, 832, remap_width, failure)) {
+                    if (!f32(raw, row.at("coverage_remap_width"), remap_width, failure)) {
                         return false;
                     }
                     local.coverage_remap_width = remap_width;
@@ -3589,8 +4107,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (*local.detail_coverage_enabled) {
                     // 原 PS8 %416、%419、%422 和 %473–474 读取细节幅度、边沿参数和两轴采样倍率。
                     asset::SceneWaterLocalFoamDetail detail;
-                    if (!f32(raw, 672, detail.coverage_scale, failure) || !read_pair(676, detail.edge_width_power) ||
-                        !read_pair(820, detail.uv_scale)) {
+                    if (!f32(raw, row.at("detail_coverage"), detail.coverage_scale, failure) ||
+                        !read_pair(row.at("detail_edge"), detail.edge_width_power) ||
+                        !read_pair(row.at("detail_uv_scale"), detail.uv_scale)) {
                         return false;
                     }
                     if (detail.valid()) {
@@ -3599,14 +4118,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (local.animation_enabled) {
                     asset::SceneWaterLocalFoamMotion motion;
-                    if (!f32(raw, 736, motion.coordinate_offset_scale, failure) ||
-                        !f32(raw, 740, motion.direction_strength, failure) ||
-                        !f32(raw, 744, motion.mask_direction_frequency[0], failure) ||
-                        !f32(raw, 756, motion.mask_direction_frequency[1], failure) ||
-                        !f32(raw, 764, motion.phase_variation_frequency, failure) ||
-                        !f32(raw, 768, motion.tile_flow_mix, failure) || !f32(raw, 776, motion.phase_speed, failure) ||
-                        !f32(raw, 780, motion.phase_period, failure) || !f32(raw, 784, motion.phase_frequency, failure) ||
-                        !read_pair(800, motion.mask_scale_bias) || !read_pair(812, motion.drive_scale_bias)) {
+                    if (!f32(raw, row.at("motion_coord_offset"), motion.coordinate_offset_scale, failure) ||
+                        !f32(raw, row.at("motion_direction"), motion.direction_strength, failure) ||
+                        !f32(raw, row.at("motion_mask_frequency_x"), motion.mask_direction_frequency[0], failure) ||
+                        !f32(raw, row.at("motion_mask_frequency_y"), motion.mask_direction_frequency[1], failure) ||
+                        !f32(raw, row.at("motion_phase_variation"), motion.phase_variation_frequency, failure) ||
+                        !f32(raw, row.at("motion_tile_flow"), motion.tile_flow_mix, failure) ||
+                        !f32(raw, row.at("motion_phase_speed"), motion.phase_speed, failure) ||
+                        !f32(raw, row.at("motion_phase_period"), motion.phase_period, failure) ||
+                        !f32(raw, row.at("motion_phase_frequency"), motion.phase_frequency, failure) ||
+                        !read_pair(row.at("motion_mask_scale_bias"), motion.mask_scale_bias) ||
+                        !read_pair(row.at("motion_drive_scale_bias"), motion.drive_scale_bias)) {
                         return false;
                     }
                     if (motion.valid()) {
@@ -3624,22 +4146,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 // 原 FF24 cs_water_tile_process_verts %703–%729 从 +88 读取 28 B 波分量。
                 std::uint32_t wave_count;
-                if (!u32(raw, 4, wave_count, failure)) {
+                if (!u32(raw, row.at("wave_count"), wave_count, failure)) {
                     return false;
                 }
-                if (wave_count <= 5) {
+                if (wave_count <= *waves_field.fixed_count) {
                     std::vector<asset::SceneWaterWave> waves;
                     waves.reserve(wave_count);
                     for (std::uint32_t wave_index = 0; wave_index < wave_count; ++wave_index) {
-                        const auto start = 88u + wave_index * 28u;
+                        const auto start = waves_field.offset + wave_index * waves_field.stride;
                         asset::SceneWaterWave wave;
-                        if (!f32(raw, start, wave.wave_number, failure) ||
-                            !f32(raw, start + 4, wave.amplitude, failure) ||
-                            !f32(raw, start + 8, wave.angular_speed, failure) ||
-                            !f32(raw, start + 12, wave.horizontal_strength, failure) ||
-                            !f32(raw, start + 16, wave.direction[0], failure) ||
-                            !f32(raw, start + 20, wave.direction[1], failure) ||
-                            !f32(raw, start + 24, wave.phase, failure)) {
+                        if (!f32(raw, start + wave_layout.at("wave_number"), wave.wave_number, failure) ||
+                            !f32(raw, start + wave_layout.at("amplitude"), wave.amplitude, failure) ||
+                            !f32(raw, start + wave_layout.at("angular_speed"), wave.angular_speed, failure) ||
+                            !f32(raw,
+                                start + wave_layout.at("horizontal_strength"),
+                                wave.horizontal_strength,
+                                failure) ||
+                            !f32(raw, start + wave_layout.at("direction"), wave.direction[0], failure) ||
+                            !f32(raw, start + wave_layout.at("direction") + 4, wave.direction[1], failure) ||
+                            !f32(raw, start + wave_layout.at("phase"), wave.phase, failure)) {
                             return false;
                         }
                         waves.push_back(wave);
@@ -3647,7 +4172,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (std::ranges::all_of(waves, &asset::SceneWaterWave::valid)) {
                         if (!waves.empty()) {
                             float vertical_depth_scale;
-                            if (!f32(raw, 84, vertical_depth_scale, failure)) {
+                            if (!f32(raw, row.at("vertical_depth_scale"), vertical_depth_scale, failure)) {
                                 return false;
                             }
                             float amplitude = 0.0f;
@@ -3657,8 +4182,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             // 036c986f 发布阈值。原顶点 %628–667 选择遮罩、垂直水深响应和曲线。
                             if (std::isfinite(amplitude)) {
                                 const auto end = amplitude > 30.0f ? water_wave_long_end : water_wave_short_end;
-                                const asset::SceneWaterWaveResponse response{
-                                    {end * 0.9f, end}, vertical_depth_scale, (surface_flags & 0x100u) != 0};
+                                const asset::SceneWaterWaveResponse response{{end * 0.9f, end},
+                                    vertical_depth_scale,
+                                    (surface_flags & profiles.constants.at("inverse_wave_mask")) != 0};
                                 if (response.valid()) {
                                     profile.wave_response = response;
                                 }
@@ -3691,23 +4217,60 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             const auto &memory = root.records;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &water_slot = *world_layout.child("water_system");
+            const auto &entities_layout = memory.configuration_record("MapEntities");
+            const auto &optical_profiles = *entities_layout.child("optical_profile_rows");
+            const auto &optical_profile_layout = optical_profiles.element->layout;
+            const auto &optical_tiles = *entities_layout.child("optical_tile_rows");
+            const auto &optical_tile_layout = *optical_tiles.element;
+            const auto &tile_profiles = *optical_tile_layout.child("profiles");
+            const auto &configuration_table = *entities_layout.child("water_visibility");
+            const auto &configuration_slot = *configuration_table.element->child("asset");
+            const auto &configuration_selectors = *entities_layout.child("water_visibility_selectors");
+            const auto &system = *memory.root_layout(148).structured;
             std::optional<std::size_t> water;
-            if (!memory.resolve_asset(world_header + 0x1540, 148, 216, water, failure)) {
+            if (!memory.resolve_asset(
+                    world_header + water_slot.offset, water_slot.kind, system.layout.size, water, failure)) {
                 return false;
             }
             if (!water) {
                 return true;
             }
             ReferenceCandidates candidates(root, world, references, stop);
+            const auto &embedded_grid = *system.child("grid");
+            const auto &grid = *embedded_grid.element;
+            const auto &provider_table = *grid.child("providers");
+            const auto &tiles_table = *grid.child("grid_tile_records");
+            const auto &shader_table = *grid.child("grid_tile_shader_records");
+            const auto &index_table = *grid.child("grid_record_indices");
+            const auto &optical_pool = *grid.child("optical_images");
+            const auto &alternate_pool = *grid.child("alternate_images");
+            const auto &tile_layout = tiles_table.element->layout;
+            const auto &shader_layout = shader_table.element->layout;
+            const auto &tile_optical = *tiles_table.element->child("optical_selectors");
+            const auto &shader_optical = *shader_table.element->child("optical_layers");
+            const auto &selectors = tiles_table.element->constants;
+            const auto code_image_selector = selectors.at("code_image_selector");
+            const auto unbound_texture_selector = selectors.at("unbound_texture_selector");
+            const auto alternate_pool_mask = selectors.at("alternate_pool_mask");
+            const auto texture_index_mask = selectors.at("texture_index_mask");
+            const auto empty_tile_index = grid.constants.at("empty_tile_index");
+            const auto grid_at = *water + embedded_grid.offset;
             asset::SceneWater result;
             native::ByteSpan header;
             std::uint32_t width, height, height_extent, tile_count, provider_count, optical_count, alternate_count;
             float flow_velocity;
-            if (!memory.bytes(*water, 216, header, failure) || !f32(header, 0x34, result.tile_size, failure) ||
-                !f32(header, 0x38, flow_velocity, failure) || !u32(header, 0x54, width, failure) ||
-                !u32(header, 0x58, height, failure) || !u32(header, 0x40, height_extent, failure) ||
-                !u32(header, 0x44, provider_count, failure) || !u32(header, 0x48, tile_count, failure) ||
-                !u32(header, 0x4c, optical_count, failure) || !u32(header, 0x50, alternate_count, failure)) {
+            if (!memory.bytes(grid_at, grid.layout.size, header, failure) ||
+                !f32(header, grid.layout.at("tile_size"), result.tile_size, failure) ||
+                !f32(header, grid.layout.at("flow_velocity"), flow_velocity, failure) ||
+                !u32(header, grid.layout.at("grid_width"), width, failure) ||
+                !u32(header, grid.layout.at("grid_height"), height, failure) ||
+                !u32(header, grid.layout.at("height_extent"), height_extent, failure) ||
+                !u32(header, provider_table.count_offset, provider_count, failure) ||
+                !u32(header, tiles_table.count_offset, tile_count, failure) ||
+                !u32(header, optical_pool.count_offset, optical_count, failure) ||
+                !u32(header, alternate_pool.count_offset, alternate_count, failure)) {
                 return false;
             }
             // 036cabb5 / 036cac5a–60 将此原作者值乘 1.0 写到水 PS 的 cb3[386].w。
@@ -3730,16 +4293,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::size_t providers, tiles, shader_rows, indices;
             const auto count = std::size_t(width) * height;
             if (!scene_dependency(memory, candidates, 148, *water, result.source, failure) ||
-                !array(memory, *water + 0x60, provider_count, 64, providers, failure) ||
-                !array(memory, *water + 0x68, tile_count, 48, tiles, failure) ||
-                !array(memory, *water + 0x80, tile_count, 148, shader_rows, failure) ||
-                !array(memory, *water + 0x90, count, 4, indices, failure)) {
+                !array(memory,
+                    grid_at + provider_table.offset,
+                    provider_count,
+                    provider_table.stride,
+                    providers,
+                    failure) ||
+                !array(memory, grid_at + tiles_table.offset, tile_count, tiles_table.stride, tiles, failure) ||
+                !array(memory, grid_at + shader_table.offset, tile_count, shader_table.stride, shader_rows, failure) ||
+                !array(memory, grid_at + index_table.offset, count, index_table.stride, indices, failure)) {
                 return false;
             }
             native::ByteSpan index_words;
             std::array<float, 2> grid_origin;
-            if (!memory.bytes(indices, count * 4, index_words, failure) ||
-                !f32(header, 0x18, grid_origin[0], failure) || !f32(header, 0x1c, grid_origin[1], failure)) {
+            if (!memory.bytes(indices, count * index_table.stride, index_words, failure) ||
+                !f32(header, grid.layout.at("origin_x"), grid_origin[0], failure) ||
+                !f32(header, grid.layout.at("origin_y"), grid_origin[1], failure)) {
                 return false;
             }
             std::optional<NativeWaterOpticalInputs> optics;
@@ -3834,31 +4403,38 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                              std::map<std::size_t, std::uint32_t> &known_images,
                                              std::uint32_t &image_index_output) {
                 std::size_t pool;
-                const std::size_t image_index = selector & 0xfffu;
+                const std::size_t image_index = selector & texture_index_mask;
                 const bool optical = mip != 0;
-                const bool use_optical_pool = optical && (selector & 0x8000u) == 0;
+                const bool use_optical_pool = optical && (selector & alternate_pool_mask) == 0;
                 std::uint32_t images = use_optical_pool ? optical_count : alternate_count;
-                std::size_t image_slot = *water + (use_optical_pool ? 0x70 : 0x78);
-                if (!optical && !(selector & 0x8000u)) {
+                const auto *image_table = use_optical_pool ? &optical_pool : &alternate_pool;
+                auto image_slot = grid_at + image_table->offset;
+                if (!optical && !(selector & alternate_pool_mask)) {
                     if (provider_index >= provider_count) {
                         failure = {"invalid_content", "FF24 water texture refers to an unavailable provider"};
                         return false;
                     }
-                    const auto provider = providers + std::size_t(provider_index) * 64;
+                    const auto provider = providers + std::size_t(provider_index) * provider_table.stride;
+                    image_table = provider_table.element->child("images");
                     native::ByteSpan provider_header;
-                    if (!memory.bytes(provider, 64, provider_header, failure) ||
-                        !u32(provider_header, 32, images, failure)) {
+                    if (!memory.bytes(provider, provider_table.stride, provider_header, failure) ||
+                        !u32(provider_header, image_table->count_offset, images, failure)) {
                         return false;
                     }
-                    image_slot = provider + 56;
+                    image_slot = provider + image_table->offset;
                 }
                 if (image_index >= images) {
                     failure = {"invalid_content", "FF24 water texture index exceeds its bound image table"};
                     return false;
                 }
                 std::optional<std::size_t> image_header;
-                if (!array(memory, image_slot, images, 8, pool, failure) ||
-                    !memory.resolve_asset(pool + image_index * 8, 21, 64, image_header, failure)) {
+                const auto &image_member = image_table->element->fields.front();
+                if (!array(memory, image_slot, images, image_table->stride, pool, failure) ||
+                    !memory.resolve_asset(pool + image_index * image_table->stride + image_member.offset,
+                        image_member.kind,
+                        memory.root_layout(image_member.kind).size,
+                        image_header,
+                        failure)) {
                     return false;
                 }
                 if (!image_header) {
@@ -3960,10 +4536,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 std::uint32_t index;
-                if (!u32(index_words, cell * 4, index, failure)) {
+                if (!u32(index_words,
+                        cell * index_table.stride + index_table.element->layout.at("tile_index"),
+                        index,
+                        failure)) {
                     return false;
                 }
-                if (index == 0xffffffffu) {
+                if (index == empty_tile_index) {
                     continue;
                 }
                 if (index >= tile_count || placed[index]) {
@@ -3975,12 +4554,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 float height_scale, mask_layer;
                 asset::SceneWaterTile surface;
                 std::uint16_t provider_index, mask_selector, height_selector;
-                if (!memory.bytes(shader_rows + std::size_t(index) * 148, 148, shader, failure) ||
-                    !memory.bytes(tiles + std::size_t(index) * 48, 48, tile, failure) ||
-                    !f32(shader, 4, surface.origin[0], failure) || !f32(shader, 8, surface.origin[1], failure) ||
-                    !f32(shader, 20, height_scale, failure) || !f32(shader, 24, surface.origin[2], failure) ||
-                    !f32(shader, 36, mask_layer, failure) || !u16(tile, 0, provider_index, failure) ||
-                    !u16(tile, 20, mask_selector, failure) || !u16(tile, 22, height_selector, failure)) {
+                if (!memory.bytes(
+                        shader_rows + std::size_t(index) * shader_table.stride, shader_table.stride, shader, failure) ||
+                    !memory.bytes(tiles + std::size_t(index) * tiles_table.stride, tiles_table.stride, tile, failure) ||
+                    !f32(shader, shader_layout.at("origin_x"), surface.origin[0], failure) ||
+                    !f32(shader, shader_layout.at("origin_y"), surface.origin[1], failure) ||
+                    !f32(shader, shader_layout.at("height_scale"), height_scale, failure) ||
+                    !f32(shader, shader_layout.at("origin_z"), surface.origin[2], failure) ||
+                    !f32(shader, shader_layout.at("mask_layer"), mask_layer, failure) ||
+                    !u16(tile, tile_layout.at("provider_index"), provider_index, failure) ||
+                    !u16(tile, tile_layout.at("coverage_selector"), mask_selector, failure) ||
+                    !u16(tile, tile_layout.at("height_selector"), height_selector, failure)) {
                     return false;
                 }
                 if (surface.origin[0] != grid_origin[0] + float(cell % width) * result.tile_size ||
@@ -3990,12 +4574,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 // 036c1f3c–036c1fef 中 FFFF 绑定原图，覆盖和高度的 4000 分支未得到可采样的图。
-                if (mask_selector == 0x4000u ||
+                if (mask_selector == unbound_texture_selector ||
                     (height_scale != 0 &&
-                        (height_selector == 0x4000u || (height_selector != UINT16_MAX && height_extent != 128)))) {
+                        (height_selector == unbound_texture_selector ||
+                            (height_selector != code_image_selector && height_extent != 128)))) {
                     continue;
                 }
-                if (mask_selector == UINT16_MAX) {
+                if (mask_selector == code_image_selector) {
                     if (!read_code_image(true, result.masks, receipts, default_coverage, surface.mask)) {
                         return false;
                     }
@@ -4015,13 +4600,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (height_scale != 0) {
                     // cs_water_tile_process_verts 从 t0 行 +96/+40 取高度图和层，经 b3[365].zw 采样。
                     asset::SceneWaterHeight height_input;
-                    if (height_selector == UINT16_MAX) {
+                    if (height_selector == code_image_selector) {
                         if (!read_code_image(false, result.height_maps, receipts, default_height, height_input.image)) {
                             return false;
                         }
                     } else {
                         float height_layer;
-                        if (!f32(shader, 40, height_layer, failure) ||
+                        if (!f32(shader, shader_layout.at("height_layer"), height_layer, failure) ||
                             !read_tile_image(provider_index,
                                 height_selector,
                                 height_layer,
@@ -4040,21 +4625,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 // 036c204d–20a5 从 Tile48 +26 选择基态流向图，原水 PS 从着色行 +48 取数组层。
                 std::uint16_t flow_selector;
                 float flow_layer;
-                if (!u16(tile, 26, flow_selector, failure) || !f32(shader, 48, flow_layer, failure)) {
+                if (!u16(tile, tile_layout.at("flow_selector"), flow_selector, failure) ||
+                    !f32(shader, shader_layout.at("flow_layer"), flow_layer, failure)) {
                     return false;
                 }
                 asset::SceneWaterFlow flow;
                 bool flow_ready = false;
-                if (flow_selector == UINT16_MAX) {
+                if (flow_selector == code_image_selector) {
                     flow_ready = read_code_image(false, result.flow_maps, receipts, default_flow, flow.image);
-                } else if (flow_selector == 0x4000u) {
+                } else if (flow_selector == unbound_texture_selector) {
                     failure = {"missing_dependency", "FF24 flow selector has no source texture"};
                 } else {
                     flow_ready = read_tile_image(
                         provider_index, flow_selector, flow_layer, 83, 0, result.flow_maps, flow_indices, flow.image);
                 }
                 if (flow_ready) {
-                    flow.layer = flow_selector == UINT16_MAX ? 0u : static_cast<std::uint32_t>(flow_layer);
+                    flow.layer = flow_selector == code_image_selector ? 0u : static_cast<std::uint32_t>(flow_layer);
                     surface.flow = flow;
                 } else {
                     if (!asset::isolatable_content_error(failure.code) && failure.code != "unsupported_image_format" &&
@@ -4070,18 +4656,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 // 036c20a8–036c2100 发布深度图句柄，旧 technique_008 从着色行 +52 取层并直接使用红通道。
                 std::uint16_t depth_selector;
                 float depth_layer;
-                if (!u16(tile, 28, depth_selector, failure) || !f32(shader, 52, depth_layer, failure) ||
+                if (!u16(tile, tile_layout.at("depth_selector"), depth_selector, failure) ||
+                    !f32(shader, shader_layout.at("depth_layer"), depth_layer, failure) ||
                     !read_depth(provider_index, depth_selector, depth_layer, surface.depth.emplace())) {
                     return false;
                 }
                 if (optics) {
                     ByteSpan selections;
                     std::uint32_t layers;
-                    if (!memory.bytes(optics->tile_layers + std::size_t(index) * 36, 36, selections, failure) ||
-                        !u32(selections, 0, layers, failure)) {
+                    if (!memory.bytes(optics->tile_layers + std::size_t(index) * optical_tiles.stride,
+                            optical_tiles.stride,
+                            selections,
+                            failure) ||
+                        !u32(selections, optical_tile_layout.layout.at("layer_count"), layers, failure)) {
                         return false;
                     }
-                    if (layers > 8) {
+                    if (layers > *tile_profiles.fixed_count || layers > *tile_optical.fixed_count ||
+                        layers > *shader_optical.fixed_count) {
                         optical_failure = {"invalid_content", "FF24 optical tile has more than eight source layers"};
                     }
                     struct Selection {
@@ -4093,17 +4684,31 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     for (std::size_t lane = 0; lane < layers && optical_failure.code.empty(); ++lane) {
                         std::uint32_t raw_profile;
                         Selection selected;
-                        if (!u32(selections, 4 + lane * 4, raw_profile, failure) ||
-                            !u16(tile, 32 + lane * 2, selected.texture, failure) ||
-                            !f32(shader, 60 + lane * 4, selected.layer, failure)) {
+                        if (!u32(selections,
+                                tile_profiles.offset + lane * tile_profiles.stride +
+                                    tile_profiles.element->layout.at("profile"),
+                                raw_profile,
+                                failure) ||
+                            !u16(tile,
+                                tile_optical.offset + lane * tile_optical.stride +
+                                    tile_optical.element->layout.at("value"),
+                                selected.texture,
+                                failure) ||
+                            !f32(shader,
+                                shader_optical.offset + lane * shader_optical.stride +
+                                    shader_optical.element->layout.at("value"),
+                                selected.layer,
+                                failure)) {
                             return false;
                         }
-                        selected.profile = raw_profile & 0x7fffu;
+                        selected.profile =
+                            raw_profile & static_cast<std::uint32_t>(optical_tile_layout.constants.at("profile_mask"));
                         // 原 t49 选择行的低 15 位索引 t47。t48 对应的图像和层来自 WaterSystem 行。
                         // 只发布八通道中实际活动层全部具有已核验图像的水块。
-                        const auto pool_count = (selected.texture & 0x8000u) ? alternate_count : optical_count;
-                        if ((selected.texture != UINT16_MAX && selected.texture != 0x4000u &&
-                                (selected.texture & 0xfffu) >= pool_count) ||
+                        const auto pool_count =
+                            (selected.texture & alternate_pool_mask) ? alternate_count : optical_count;
+                        if ((selected.texture != code_image_selector && selected.texture != unbound_texture_selector &&
+                                (selected.texture & texture_index_mask) >= pool_count) ||
                             selected.profile >= optics->data.profiles.size() ||
                             !optics->data.profiles[selected.profile].valid()) {
                             break;
@@ -4160,7 +4765,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         // 036c2103–036c2160 把 Tile48 +30 发布到 GpuTile148 +112，原 PS8 从 +56 取图层。
                         std::uint16_t film_selector;
                         float film_layer;
-                        if (!u16(tile, 30, film_selector, failure) || !f32(shader, 56, film_layer, failure) ||
+                        if (!u16(tile, tile_layout.at("film_selector"), film_selector, failure) ||
+                            !f32(shader, shader_layout.at("film_layer"), film_layer, failure) ||
                             !read_depth(provider_index, film_selector, film_layer, surface.thin_film_depth.emplace())) {
                             return false;
                         }
@@ -4169,9 +4775,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     std::uint16_t wave_depth_selector;
                     float wave_depth_layer;
                     auto &wave_depth = surface.wave_depth.emplace();
-                    if (!u16(tile, 24, wave_depth_selector, failure) || !f32(shader, 44, wave_depth_layer, failure) ||
-                        !f32(shader, 28, wave_depth.scale_bias[0], failure) ||
-                        !f32(shader, 32, wave_depth.scale_bias[1], failure) ||
+                    if (!u16(tile, tile_layout.at("wave_depth_selector"), wave_depth_selector, failure) ||
+                        !f32(shader, shader_layout.at("wave_depth_layer"), wave_depth_layer, failure) ||
+                        !f32(shader, shader_layout.at("wave_depth_scale"), wave_depth.scale_bias[0], failure) ||
+                        !f32(shader, shader_layout.at("wave_depth_bias"), wave_depth.scale_bias[1], failure) ||
                         !read_depth(provider_index, wave_depth_selector, wave_depth_layer, wave_depth)) {
                         return false;
                     }
@@ -4228,13 +4835,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 result.height_uv = {120.0f / 128.0f, 4.5f / 128.0f};
             }
             if (optics && !optics->data.masks.empty()) {
+                const auto &visibility = *memory.root_layout(159).structured;
+                const auto moving_slot = visibility.layout.at("moving_normal");
+                const auto projected_slot = visibility.layout.at("projected_foam");
+                const auto color_slot = visibility.layout.at("surface_color");
+                const auto detail_slot = visibility.layout.at("local_foam_detail");
+                const auto direction_slot = visibility.layout.at("local_foam_direction");
                 const auto select_water_vis = [&](std::size_t profile_index,
                                                   std::optional<std::size_t> &configuration,
                                                   diagnostics::Failure &problem) {
                     // 036c1e50–7a 按 MapEnts +0x8a0 的 i32 选择 +0x898 中的 WaterVis。
                     ByteSpan count_bytes, selector_bytes;
                     std::uint32_t configuration_count, selector;
-                    if (!memory.bytes(optics->entities + 0x894, 4, count_bytes, problem) ||
+                    if (!memory.bytes(optics->entities + configuration_table.count_offset,
+                            configuration_table.count_width,
+                            count_bytes,
+                            problem) ||
                         !u32(count_bytes, 0, configuration_count, problem)) {
                         return false;
                     }
@@ -4242,8 +4858,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return true;
                     }
                     std::size_t selectors;
-                    if (!array(memory, optics->entities + 0x8a0, optics->data.profiles.size(), 4, selectors, problem) ||
-                        !memory.bytes(selectors + profile_index * 4, 4, selector_bytes, problem) ||
+                    if (!array(memory,
+                            optics->entities + configuration_selectors.offset,
+                            optics->data.profiles.size(),
+                            configuration_selectors.stride,
+                            selectors,
+                            problem) ||
+                        !memory.bytes(selectors + profile_index * configuration_selectors.stride,
+                            configuration_selectors.stride,
+                            selector_bytes,
+                            problem) ||
                         !u32(selector_bytes, 0, selector, problem)) {
                         return false;
                     }
@@ -4255,9 +4879,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     std::size_t configurations;
-                    return array(memory, optics->entities + 0x898, configuration_count, 8, configurations, problem) &&
-                        memory.resolve_asset(
-                            configurations + std::size_t(selector) * 8, 159, 480, configuration, problem);
+                    return array(memory,
+                               optics->entities + configuration_table.offset,
+                               configuration_count,
+                               configuration_table.stride,
+                               configurations,
+                               problem) &&
+                        memory.resolve_asset(configurations + std::size_t(selector) * configuration_table.stride +
+                                configuration_slot.offset,
+                            configuration_slot.kind,
+                            visibility.layout.size,
+                            configuration,
+                            problem);
                 };
                 const auto read_visibility_image = [&](std::size_t configuration,
                                                        std::size_t slot,
@@ -4276,7 +4909,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         packed = 0;
                     } else {
                         std::optional<std::size_t> image_header;
-                        if (!memory.resolve_asset(configuration + slot, 21, 64, image_header, problem)) {
+                        if (!memory.resolve_asset(
+                                configuration + slot, 21, memory.root_layout(21).size, image_header, problem)) {
                             return false;
                         }
                         if (!image_header) {
@@ -4290,9 +4924,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             return false;
                         }
                     }
-                    const bool moving_normal = slot == 0x188;
-                    const bool projected_foam = slot == 0x190;
-                    const bool local_foam = slot == 0x1a0 || slot == 0x1b0;
+                    const bool moving_normal = slot == moving_slot;
+                    const bool projected_foam = slot == projected_slot;
+                    const bool local_foam = slot == detail_slot || slot == direction_slot;
                     const auto existing = std::ranges::find(textures, image_ref, &asset::SceneWaterImage::source);
                     const auto image_index = static_cast<std::uint32_t>(existing - textures.begin());
                     if (existing == textures.end()) {
@@ -4351,11 +4985,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         continue;
                     }
                     ByteSpan configuration_bytes;
-                    if (!memory.bytes(*configuration, 480, configuration_bytes, failure)) {
+                    if (!memory.bytes(*configuration, visibility.layout.size, configuration_bytes, failure)) {
                         return false;
                     }
                     // 036cb38e–0416 用配置的 +0xb8/+0xc4 决定是否提交 +0x188 的法线图和 G/A 编码倍率。
-                    const bool moving_normal = configuration_bytes[0xb8] != 0 || configuration_bytes[0xc4] != 0;
+                    const bool moving_normal = configuration_bytes[visibility.layout.at("moving_normal_gate_a")] != 0 ||
+                        configuration_bytes[visibility.layout.at("moving_normal_gate_b")] != 0;
                     const bool surface_color = response && response->textured;
                     const bool projected_foam = response && response->foam && response->foam->projected &&
                         response->foam->projected->world_frequency;
@@ -4378,8 +5013,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         // 036cb46b–4a8 将原色图与图像 alpha 的反射编码提交给水 PS %1578–1590。
                         response->color_configuration = configuration_ref;
                         std::uint32_t texture, packed;
-                        if (read_visibility_image(
-                                *configuration, 0x198, optics->data.surface_colors, texture, packed, profile_failure)) {
+                        if (read_visibility_image(*configuration,
+                                color_slot,
+                                optics->data.surface_colors,
+                                texture,
+                                packed,
+                                profile_failure)) {
                             response->texture_reflectance = {
                                 float(packed & 255u) / 255.0f, float((packed >> 8) & 255u) / 255.0f};
                             response->color_texture = texture;
@@ -4391,12 +5030,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         auto &projected = *response->foam->projected;
                         // 036cb44a 将 WaterVis +0x190 图像提交到原水剖面 GPU 行的 +920。
                         projected.configuration = configuration_ref;
-                        projected.image_declared = std::ranges::any_of(
-                            configuration_bytes.subspan(0x190, 8), [](std::uint8_t value) { return value != 0; });
+                        projected.image_declared =
+                            std::ranges::any_of(configuration_bytes.subspan(projected_slot, 8), [](std::uint8_t value) {
+                            return value != 0;
+                        });
                         std::uint32_t texture, packed;
                         if (projected.image_declared &&
                             read_visibility_image(*configuration,
-                                0x190,
+                                projected_slot,
                                 optics->data.projected_foam_masks,
                                 texture,
                                 packed,
@@ -4436,12 +5077,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             // PS8 %497、%541 从剖面 +920 取局部红遮罩，与浅水投影共用 +0x190。
                             local_foam->configuration = configuration_ref;
                             std::uint32_t unused_packed;
-                            if (!bind_local_image(0x190,
+                            if (!bind_local_image(projected_slot,
                                     optics->data.projected_foam_masks,
                                     black_key,
                                     local_foam->animated_mask,
                                     unused_packed) ||
-                                !bind_local_image(0x1b0,
+                                !bind_local_image(direction_slot,
                                     optics->data.local_foam_images,
                                     black_key,
                                     local_foam->direction,
@@ -4454,7 +5095,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             detail->configuration = configuration_ref;
                             std::uint32_t packed;
                             constexpr std::uint64_t identity_packed_key = 0x5c2d1c3e952cb190ull;
-                            if (!bind_local_image(0x1a0,
+                            if (!bind_local_image(detail_slot,
                                     optics->data.local_foam_images,
                                     identity_packed_key,
                                     detail->image,
@@ -4473,20 +5114,32 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         ByteSpan raw;
                         asset::SceneWaterMovingNormal normal{std::move(configuration_ref)};
                         normal.image_declared =
-                            std::ranges::any_of(configuration_bytes.subspan(0x188, 8), [](std::uint8_t value) {
+                            std::ranges::any_of(configuration_bytes.subspan(moving_slot, 8), [](std::uint8_t value) {
                             return value != 0;
                         });
                         // 水 PS %375–393 和 %979–1018 读取原基态流向法线系数。
-                        if (!memory.bytes(optics->profile_rows + index * 948, 948, raw, failure) ||
-                            !f32(raw, 540, normal.world_frequency, failure) ||
-                            !f32(raw, 548, normal.uv_scale[0], failure) ||
-                            !f32(raw, 552, normal.uv_scale[1], failure) ||
-                            !f32(raw, 560, normal.velocity_scale_bias[0], failure) ||
-                            !f32(raw, 564, normal.velocity_scale_bias[1], failure) ||
-                            !f32(raw, 568, normal.speed_multiplier, failure) ||
-                            !f32(raw, 572, normal.cell_frequency, failure) ||
-                            !f32(raw, 576, normal.cell_uv_scale, failure) ||
-                            !f32(raw, 580, normal.flow_mip_floor, failure)) {
+                        if (!memory.bytes(optics->profile_rows + index * optical_profiles.stride,
+                                optical_profiles.stride,
+                                raw,
+                                failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_frequency"), normal.world_frequency, failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_uv_scale"), normal.uv_scale[0], failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_uv_scale") + 4, normal.uv_scale[1], failure) ||
+                            !f32(raw,
+                                optical_profile_layout.at("normal_velocity"),
+                                normal.velocity_scale_bias[0],
+                                failure) ||
+                            !f32(raw,
+                                optical_profile_layout.at("normal_velocity") + 4,
+                                normal.velocity_scale_bias[1],
+                                failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_speed"), normal.speed_multiplier, failure) ||
+                            !f32(raw,
+                                optical_profile_layout.at("normal_cell_frequency"),
+                                normal.cell_frequency,
+                                failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_cell_scale"), normal.cell_uv_scale, failure) ||
+                            !f32(raw, optical_profile_layout.at("normal_mip_floor"), normal.flow_mip_floor, failure)) {
                             return false;
                         }
                         if (!normal.valid()) {
@@ -4496,8 +5149,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         }
                         std::uint32_t texture, packed;
                         if (normal.image_declared &&
-                            read_visibility_image(
-                                *configuration, 0x188, optics->data.moving_normals, texture, packed, profile_failure)) {
+                            read_visibility_image(*configuration,
+                                moving_slot,
+                                optics->data.moving_normals,
+                                texture,
+                                packed,
+                                profile_failure)) {
                             normal.texture = texture;
                             normal.slope_scale = float((packed >> 16) & 255u) / 255.0f;
                         } else if (normal.image_declared && !save_optical_failure(profile_failure)) {
@@ -4584,7 +5241,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     base_surface.diagnostic = asset::DataDiagnostic{base_problem.code, base_problem.message};
                     return save_optical_failure(base_problem);
                 };
-                if (!memory.resolve_asset(world_header + 0x1538, 21, 64, base_header, base_problem)) {
+                if (!memory.resolve_asset(world_header + world_layout.child("image_1538")->offset,
+                        21,
+                        memory.root_layout(21).size,
+                        base_header,
+                        base_problem)) {
                     base_surface.declared = true;
                     if (!save_base_problem()) {
                         return false;
@@ -4694,19 +5355,26 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             const auto &memory = root.records;
+            const auto &world_layout = memory.configuration_record("GraphicsMap");
+            const auto &zone_slots = *world_layout.child("zones");
+            const auto &shadow_field = *world_layout.child("compressed_sun_shadow");
+            const auto &shadow_layout = *shadow_field.element;
+            const auto enabled_and_streaming =
+                shadow_layout.constants.at("enabled_mask") | shadow_layout.constants.at("streaming_mask");
             ByteSpan flags;
-            if (!memory.bytes(world_header + 0x4764, 1, flags, failure)) {
+            if (!memory.bytes(
+                    world_header + shadow_field.offset + shadow_layout.layout.at("flags"), 1, flags, failure)) {
                 return false;
             }
             std::vector<SunShadowZone> zones;
-            if ((flags[0] & 3u) == 3u) {
+            if ((flags[0] & enabled_and_streaming) == enabled_and_streaming) {
                 ByteSpan count_bytes;
                 std::uint32_t count;
-                if (!memory.bytes(world_header + 5660, 4, count_bytes, failure) ||
+                if (!memory.bytes(world_header + world_layout.layout.at("zone_count"), 4, count_bytes, failure) ||
                     !u32(count_bytes, 0, count, failure)) {
                     return false;
                 }
-                if (count > 1536) {
+                if (count > *zone_slots.fixed_count) {
                     failure = {"invalid_content", "FF24 water sun shadow partition count exceeds the World table"};
                     return false;
                 }
@@ -4717,7 +5385,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                    const auto slot = world_header + 5664 + std::size_t(index) * 8;
+                    const auto slot = world_header + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                        std::size_t(index) * zone_slots.stride;
                     ByteSpan token;
                     std::uint64_t declaration;
                     if (!memory.bytes(slot, 8, token, failure) || !u64(token, 0, declaration, failure)) {
@@ -4783,9 +5452,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
         asset::SceneTransform identity() {
             return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        }
-        bool pose(ByteSpan row, asset::SceneTransform &operation_output, diagnostics::Failure &operation_failure) {
-            return world_file_pose(row, operation_output, operation_failure);
         }
         struct SceneReader {
             const source::SourceContext &installation;
@@ -4933,49 +5599,78 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             bool surfaces(std::size_t world, diagnostics::Failure &operation_failure) {
                 const auto &memory = root->records;
-                const auto table = world + 192;
+                const auto &world_layout = memory.configuration_record("GraphicsMap");
+                const auto &zone_slots = *world_layout.child("zones");
+                const auto &geometry_field = *world_layout.child("geometry");
+                const auto &surface_table = *geometry_field.element->child("surfaces");
+                const auto &draw_table = *geometry_field.element->child("draws");
+                const auto &surface_layout = surface_table.element->layout;
+                const auto &draw_layout = draw_table.element->layout;
+                const WorldMeshLayout retained_layout{surface_layout.size,
+                    draw_layout.size,
+                    surface_layout.at("vertex_count"),
+                    draw_layout.at("stream_source"),
+                    draw_layout.at("layer_count"),
+                    draw_layout.at("vertex_count"),
+                    draw_layout.at("colour_offset"),
+                    draw_layout.at("normal1_offset"),
+                    draw_layout.at("normal2_offset"),
+                    static_cast<std::uint32_t>(draw_table.element->constants.at("file_stream_source"))};
+                const bool legacy_mesh = retained_layout == WorldMeshLayout{};
+                const auto &material_table = *geometry_field.element->child("material_table");
+                const auto table = world + geometry_field.offset;
                 qcodex::asset_readers::ff24::native::ByteSpan header;
-                if (!memory.bytes(table, 312, header, operation_failure)) {
+                if (!memory.bytes(table, geometry_field.element->layout.size, header, operation_failure)) {
                     return false;
                 }
                 std::uint32_t count;
-                if (!u32(header, 0, count, operation_failure)) {
+                if (!u32(header, surface_table.count_offset, count, operation_failure)) {
                     return false;
                 }
                 std::uint32_t ugb_count;
-                if (!u32(header, 8, ugb_count, operation_failure)) {
+                if (!u32(header, draw_table.count_offset, ugb_count, operation_failure)) {
                     return false;
                 }
                 std::uint32_t material_count;
-                if (!u32(header, 12, material_count, operation_failure)) {
+                if (!u32(header, material_table.count_offset, material_count, operation_failure)) {
                     return false;
                 }
                 std::size_t rows;
-                if (!array(memory, table + 112, count, 40, rows, operation_failure)) {
+                if (!array(
+                        memory, table + surface_table.offset, count, surface_table.stride, rows, operation_failure)) {
                     return false;
                 }
                 std::size_t ugb;
-                if (!array(memory, table + 168, ugb_count, 128, ugb, operation_failure)) {
+                if (!array(memory, table + draw_table.offset, ugb_count, draw_table.stride, ugb, operation_failure)) {
                     return false;
                 }
                 std::size_t handles;
-                if (!array(memory, table + 152, material_count, 8, handles, operation_failure)) {
+                if (!array(memory,
+                        table + material_table.offset,
+                        material_count,
+                        material_table.stride,
+                        handles,
+                        operation_failure)) {
                     return false;
                 }
                 for (std::uint32_t n = 0; n < material_count; ++n) {
-                    if (!material_handle(root, handles + std::size_t(n) * 8, n, operation_failure)) {
+                    if (!material_handle(root,
+                            handles + std::size_t(n) * material_table.stride +
+                                material_table.element->child("asset")->offset,
+                            n,
+                            operation_failure)) {
                         return false;
                     }
                 }
                 qcodex::asset_readers::ff24::native::ByteSpan read_1;
-                if (!memory.bytes(world + 5660, 4, read_1, operation_failure)) {
+                if (!memory.bytes(world + world_layout.layout.at("zone_count"), 4, read_1, operation_failure)) {
                     return false;
                 }
                 std::uint32_t zone_count;
                 if (!u32(std::move(read_1), 0, zone_count, operation_failure)) {
                     return false;
                 }
-                if (zone_count > 1536) {
+                if (zone_count > *zone_slots.fixed_count) {
                     operation_failure =
                         diagnostics::Failure{"invalid_content", "World transient count exceeds its native array"};
                     return false;
@@ -4988,11 +5683,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
 
                     qcodex::asset_readers::ff24::native::ByteSpan row;
-                    if (!memory.bytes(rows + std::size_t(n) * 40, 40, row, operation_failure)) {
+                    if (!memory.bytes(rows + std::size_t(n) * surface_table.stride,
+                            surface_table.stride,
+                            row,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t index;
-                    if (!u32(row, 12, index, operation_failure)) {
+                    if (!u32(row, surface_layout.at("draw_index"), index, operation_failure)) {
                         return false;
                     }
                     if (index >= ugb_count) {
@@ -5001,15 +5699,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     qcodex::asset_readers::ff24::native::ByteSpan data;
-                    if (!memory.bytes(ugb + std::size_t(index) * 128, 128, data, operation_failure)) {
+                    if (!memory.bytes(
+                            ugb + std::size_t(index) * draw_table.stride, draw_table.stride, data, operation_failure)) {
                         return false;
                     }
                     std::uint32_t zone;
-                    if (!u32(data, 16, zone, operation_failure)) {
+                    if (!u32(data, draw_layout.at("zone"), zone, operation_failure)) {
                         return false;
                     }
                     std::uint32_t slot;
-                    if (!u32(row, 16, slot, operation_failure)) {
+                    if (!u32(row, surface_layout.at("material_index"), slot, operation_failure)) {
                         return false;
                     }
                     if (zone >= zone_count || slot >= material_count) {
@@ -5021,7 +5720,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (found == zones.end()) {
                         ResolvedRecord resolved;
                         diagnostics::Failure source_failure;
-                        if (resolve(root, world + 5664 + std::size_t(zone) * 8, 51, 376, resolved, source_failure)) {
+                        if (resolve(root,
+                                world + zone_slots.offset + zone_slots.element->child("asset")->offset +
+                                    std::size_t(zone) * zone_slots.stride,
+                                zone_slots.element->child("asset")->kind,
+                                memory.root_layout(zone_slots.element->child("asset")->kind).size,
+                                resolved,
+                                source_failure)) {
                             found = zones.emplace(zone, std::move(resolved)).first;
                         } else {
                             if (!asset::isolatable_content_error(source_failure.code) &&
@@ -5040,61 +5745,90 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     const auto &z = *found->second;
                     const auto &owner = z.source->records;
+                    const auto &zone_geometry = *owner.configuration_record("GraphicsZone").child("geometry_arrays");
+                    const auto &geometry_arrays = *zone_geometry.element;
+                    const auto &vertices_field = *geometry_arrays.child("array_10");
+                    const auto &lookup_field = *geometry_arrays.child("array_18");
+                    const auto &tables_field = *geometry_arrays.child("array_20");
+                    const auto clusters =
+                        triangle_cluster_layout(tables_field.element->layout, lookup_field.element->layout);
+                    const auto &packed_field = *geometry_arrays.child("array_28");
+                    const auto geometry_base = z.header + zone_geometry.offset;
                     qcodex::asset_readers::ff24::native::ByteSpan h;
-                    if (!owner.bytes(z.header + 24, 48, h, operation_failure)) {
+                    if (!owner.bytes(geometry_base, geometry_arrays.layout.size, h, operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_3;
-                    if (!u32(h, 0, read_3, operation_failure)) {
+                    if (!u32(h, vertices_field.count_offset, read_3, operation_failure)) {
                         return false;
                     }
                     std::size_t positions;
-                    if (!array(owner, z.header + 40, read_3, 1, positions, operation_failure)) {
+                    if (!array(owner,
+                            geometry_base + vertices_field.offset,
+                            read_3,
+                            vertices_field.stride,
+                            positions,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_4;
-                    if (!u32(h, 4, read_4, operation_failure)) {
+                    if (!u32(h, lookup_field.count_offset, read_4, operation_failure)) {
                         return false;
                     }
                     std::size_t lookup;
-                    if (!array(owner, z.header + 48, read_4, 2, lookup, operation_failure)) {
+                    if (!array(owner,
+                            geometry_base + lookup_field.offset,
+                            read_4,
+                            lookup_field.stride,
+                            lookup,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_5;
-                    if (!u32(h, 8, read_5, operation_failure)) {
+                    if (!u32(h, tables_field.count_offset, read_5, operation_failure)) {
                         return false;
                     }
                     std::size_t tables;
-                    if (!array(owner, z.header + 56, read_5, 40, tables, operation_failure)) {
+                    if (!array(owner,
+                            geometry_base + tables_field.offset,
+                            read_5,
+                            tables_field.stride,
+                            tables,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_6;
-                    if (!u32(h, 12, read_6, operation_failure)) {
+                    if (!u32(h, packed_field.count_offset, read_6, operation_failure)) {
                         return false;
                     }
                     std::size_t packed;
-                    if (!array(owner, z.header + 64, read_6, 1, packed, operation_failure)) {
+                    if (!array(owner,
+                            geometry_base + packed_field.offset,
+                            read_6,
+                            packed_field.stride,
+                            packed,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint16_t read_7;
-                    if (!u16(row, 24, read_7, operation_failure)) {
+                    if (!u16(row, surface_layout.at("vertex_count"), read_7, operation_failure)) {
                         return false;
                     }
                     const auto vertices = std::uint32_t(read_7);
                     std::uint16_t read_8;
-                    if (!u16(row, 20, read_8, operation_failure)) {
+                    if (!u16(row, surface_layout.at("face_count"), read_8, operation_failure)) {
                         return false;
                     }
                     const auto faces = std::uint32_t(read_8);
                     std::uint32_t layers;
-                    if (!u32(data, 28, layers, operation_failure)) {
+                    if (!u32(data, draw_layout.at("layer_count"), layers, operation_failure)) {
                         return false;
                     }
                     if (!vertices || !faces) {
                         continue;
                     }
                     std::uint32_t read_9;
-                    if (!u32(data, 32, read_9, operation_failure)) {
+                    if (!u32(data, draw_layout.at("vertex_count"), read_9, operation_failure)) {
                         return false;
                     }
                     if (vertices != read_9) {
@@ -5104,19 +5838,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
 
                     std::uint32_t xyz;
-                    if (!u32(data, 40, xyz, operation_failure)) {
+                    if (!u32(data, draw_layout.at("position_offset"), xyz, operation_failure)) {
                         return false;
                     }
                     std::uint32_t tangent;
-                    if (!u32(data, 44, tangent, operation_failure)) {
+                    if (!u32(data, draw_layout.at("tangent_offset"), tangent, operation_failure)) {
                         return false;
                     }
                     std::uint32_t uv;
-                    if (!u32(data, 56, uv, operation_failure)) {
+                    if (!u32(data, draw_layout.at("uv_offset"), uv, operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_10;
-                    if (!u32(h, 0, read_10, operation_failure)) {
+                    if (!u32(h, vertices_field.count_offset, read_10, operation_failure)) {
                         return false;
                     }
                     qcodex::asset_readers::ff24::native::ByteSpan vertex_bytes;
@@ -5144,15 +5878,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         }
                     }
                     std::uint32_t half2_offset, stream_source;
-                    if (!u32(data, 84, half2_offset, operation_failure) ||
-                        !u32(data, 20, stream_source, operation_failure)) {
+                    if (!u32(data, draw_layout.at("half2_offset"), half2_offset, operation_failure) ||
+                        !u32(data, draw_layout.at("stream_source"), stream_source, operation_failure)) {
                         return false;
                     }
                     std::optional<Bytes> ugb84_half2;
                     if (!half2_offset) {
                         // 原 3758470 对 +84=0 不改写；只保留缺流事实，不在文件载荷填 half2(0,1)。
                         ugb84_half2.emplace();
-                    } else if (stream_source == UINT16_MAX) {
+                    } else if (stream_source == retained_layout.file_stream_source) {
                         // 原 3758F90 的 +0x14=FFFF 支从同一 zone vertex 源 +84 取 vertex_count*4。
                         // 3758470 改写为页基址，copy_world_surf_data 再将该字段精确发布到 GPU +84。
                         ByteSpan packed_half2;
@@ -5174,6 +5908,19 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         mesh.uvs.emplace();
                     }
                     mesh.positions.reserve(vertices);
+                    asset::Vec3 position_bias;
+                    float position_scale;
+                    if (!f32(data, draw_layout.at("position_scale"), position_scale, operation_failure)) {
+                        return false;
+                    }
+                    for (std::size_t axis = 0; axis < position_bias.size(); ++axis) {
+                        if (!f32(data,
+                                draw_layout.at("position_bias") + axis * sizeof(float),
+                                position_bias[axis],
+                                operation_failure)) {
+                            return false;
+                        }
+                    }
                     for (std::size_t v = 0; v < vertices; ++v) {
                         if (!(v % 1024)) {
                             if ((stop).stop_requested()) {
@@ -5187,15 +5934,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         }
                         asset::Vec3 point;
                         for (std::size_t a = 0; a < 3; ++a) {
-                            float read_11;
-                            if (!f32(data, 12, read_11, operation_failure)) {
-                                return false;
-                            }
-                            float read_12;
-                            if (!f32(data, a * 4, read_12, operation_failure)) {
-                                return false;
-                            }
-                            point[a] = float((word >> (a * 21)) & 0x1fffff) * read_11 + read_12;
+                            point[a] = float((word >> (a * 21)) & 0x1fffff) * position_scale + position_bias[a];
                         }
                         mesh.positions.push_back(point);
                         std::uint32_t read_13;
@@ -5218,42 +5957,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         }
                     }
                     std::uint32_t first_table;
-                    if (!u32(row, 8, first_table, operation_failure)) {
+                    if (!u32(row, surface_layout.at("first_table"), first_table, operation_failure)) {
                         return false;
                     }
                     std::uint16_t read_16;
-                    if (!u16(row, 22, read_16, operation_failure)) {
+                    if (!u16(row, surface_layout.at("table_count"), read_16, operation_failure)) {
                         return false;
                     }
                     const auto table_count = std::uint32_t(read_16);
                     std::uint32_t first_lookup;
-                    if (!u32(row, 4, first_lookup, operation_failure)) {
+                    if (!u32(row, surface_layout.at("first_lookup"), first_lookup, operation_failure)) {
                         return false;
                     }
                     std::uint32_t first_packed;
-                    if (!u32(row, 36, first_packed, operation_failure)) {
+                    if (!u32(row, surface_layout.at("first_packed"), first_packed, operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_17;
-                    if (!u32(h, 8, read_17, operation_failure)) {
+                    if (!u32(h, tables_field.count_offset, read_17, operation_failure)) {
                         return false;
                     }
                     bool condition_read_23 = static_cast<bool>(first_table > read_17);
                     if (!condition_read_23) {
                         std::uint32_t read_18;
-                        if (!u32(h, 8, read_18, operation_failure)) {
+                        if (!u32(h, tables_field.count_offset, read_18, operation_failure)) {
                             return false;
                         }
                         bool condition_read_22 = static_cast<bool>(table_count > read_18 - first_table);
                         if (!condition_read_22) {
                             std::uint32_t read_19;
-                            if (!u32(h, 4, read_19, operation_failure)) {
+                            if (!u32(h, lookup_field.count_offset, read_19, operation_failure)) {
                                 return false;
                             }
                             bool condition_read_21 = static_cast<bool>(first_lookup > read_19);
                             if (!condition_read_21) {
                                 std::uint32_t read_20;
-                                if (!u32(h, 12, read_20, operation_failure)) {
+                                if (!u32(h, packed_field.count_offset, read_20, operation_failure)) {
                                     return false;
                                 }
                                 condition_read_21 = static_cast<bool>(first_packed > read_20);
@@ -5269,25 +6008,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
 
                     qcodex::asset_readers::ff24::native::ByteSpan read_24;
-                    if (!owner.bytes(tables + std::size_t(first_table) * 40,
-                            std::size_t(table_count) * 40,
+                    if (!owner.bytes(tables + std::size_t(first_table) * tables_field.stride,
+                            std::size_t(table_count) * tables_field.stride,
                             read_24,
                             operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_25;
-                    if (!u32(h, 4, read_25, operation_failure)) {
+                    if (!u32(h, lookup_field.count_offset, read_25, operation_failure)) {
                         return false;
                     }
                     qcodex::asset_readers::ff24::native::ByteSpan read_26;
-                    if (!owner.bytes(lookup + std::size_t(first_lookup) * 2,
-                            std::size_t(read_25 - first_lookup) * 2,
+                    if (!owner.bytes(lookup + std::size_t(first_lookup) * lookup_field.stride,
+                            std::size_t(read_25 - first_lookup) * lookup_field.stride,
                             read_26,
                             operation_failure)) {
                         return false;
                     }
                     std::uint32_t read_27;
-                    if (!u32(h, 12, read_27, operation_failure)) {
+                    if (!u32(h, packed_field.count_offset, read_27, operation_failure)) {
                         return false;
                     }
                     qcodex::asset_readers::ff24::native::ByteSpan read_28;
@@ -5298,6 +6037,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (!triangle_clusters(std::move(read_24),
                             std::move(read_26),
                             std::move(read_28),
+                            clusters,
                             faces,
                             vertices,
                             read_29,
@@ -5308,14 +6048,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     mesh.triangles = std::move(read_29);
                     std::optional<WorldSourceReference> layer_source;
                     std::optional<Bytes> packed_colour, packed_normal1, packed_normal2;
-                    if (world_reference && world_reference->source && stream_source == UINT16_MAX && layers == 1) {
+                    if (world_reference && world_reference->source &&
+                        stream_source == retained_layout.file_stream_source && layers == 1) {
                         // 单 UV World 也冻结同一完整来源；不读取或授予额外颜色、NF 或原生页表。
                         layer_source = world_reference->source;
                     }
-                    if (world_reference && world_reference->source && stream_source == UINT16_MAX &&
-                        (layers == 2 || layers == 3)) {
+                    if (world_reference && world_reference->source &&
+                        stream_source == retained_layout.file_stream_source && (layers == 2 || layers == 3)) {
                         // 实际两/三层 World 文件平面只从已装载的同 zone 取；不创建页表或当前 draw 输入。
-                        const auto retain_layer_plane = [&](std::uint32_t field, std::optional<Bytes> &output) {
+                        const auto retain_layer_plane = [&](std::size_t field, std::optional<Bytes> &output) {
                             std::uint32_t offset;
                             if (!u32(data, field, offset, operation_failure)) {
                                 return false;
@@ -5332,8 +6073,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             output.emplace(source_bytes.begin(), source_bytes.end());
                             return true;
                         };
-                        if (!retain_layer_plane(52, packed_colour) || !retain_layer_plane(68, packed_normal1) ||
-                            (layers == 3 && !retain_layer_plane(72, packed_normal2))) {
+                        if (!retain_layer_plane(retained_layout.colour, packed_colour) ||
+                            !retain_layer_plane(retained_layout.normal1, packed_normal1) ||
+                            (layers == 3 && !retain_layer_plane(retained_layout.normal2, packed_normal2))) {
                             return false;
                         }
                         layer_source = world_reference->source;
@@ -5350,11 +6092,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         std::move(packed_normal1),
                         std::move(packed_normal2)};
                     Bytes wire;
-                    if (const auto error = glz::write_cbor(snapshot, wire)) {
+                    const auto error = legacy_mesh
+                        ? glz::write_cbor(snapshot, wire)
+                        : glz::write_cbor(WorldMeshSnapshotV2{std::move(snapshot), retained_layout}, wire);
+                    if (error) {
                         operation_failure = diagnostics::Failure{"invalid_content", glz::format_error(error, wire)};
                         return false;
                     }
-                    mesh.payload = {"native", "ff24.world_mesh", 1, std::move(wire)};
+                    mesh.payload = {"native", "ff24.world_mesh", legacy_mesh ? 1u : 2u, std::move(wire)};
                     if (!mesh.validate(operation_failure)) {
                         return false;
                     }
@@ -5391,34 +6136,39 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 const auto &memory = record.source->records;
                 qcodex::asset_readers::ff24::native::ByteSpan header;
-                if (!memory.bytes(record.header, 232, header, operation_failure)) {
+                const auto &model_layouts = memory.model_layouts();
+                const auto &layout = model_layouts.model;
+                const auto lod_stride = model_layouts.lod.size;
+                const auto material_stride = model_layouts.model_child("materials").stride;
+                if (!memory.bytes(record.header, layout.size, header, operation_failure)) {
                     return false;
                 }
-                const auto lod_count = header[18];
+                const auto lod_count = header[layout.count_at("lods")];
                 asset::SceneModel model;
                 // Preview projection reference, not an inferred native camera constant.
                 model.reference_vertical_fov_radians = std::numbers::pi_v<float> / 4;
                 const auto first_slot = static_cast<std::uint32_t>(result.material_keys.size());
-                std::uint16_t read_1;
-                if (!u16(header, 16, read_1, operation_failure)) {
-                    return false;
-                }
-                std::size_t handles;
-                if (!array(memory, record.header + 144, read_1, 8, handles, operation_failure)) {
-                    return false;
-                }
                 std::uint16_t material_count;
-                if (!u16(header, 16, material_count, operation_failure)) {
+                std::size_t handles;
+                if (!u16(header, layout.count_at("materials"), material_count, operation_failure) ||
+                    !array(memory,
+                        record.header + layout.at("materials"),
+                        material_count,
+                        material_stride,
+                        handles,
+                        operation_failure)) {
                     return false;
                 }
                 for (std::uint32_t slot = 0; slot < material_count; ++slot) {
-                    if (!material_handle(
-                            record.source, handles + std::size_t(slot) * 8, first_slot + slot, operation_failure)) {
+                    if (!material_handle(record.source,
+                            handles + std::size_t(slot) * material_stride,
+                            first_slot + slot,
+                            operation_failure)) {
                         return false;
                     }
                 }
                 std::size_t lods;
-                if (!array(memory, record.header + 152, lod_count, 72, lods, operation_failure)) {
+                if (!array(memory, record.header + layout.at("lods"), lod_count, lod_stride, lods, operation_failure)) {
                     return false;
                 }
                 for (std::uint32_t level = 0; level < lod_count; ++level) {
@@ -5445,11 +6195,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     asset::SceneModelLod lod;
                     // The verified distance selector reads LodDistance[clamp(level,0,2)].
                     qcodex::asset_readers::ff24::native::ByteSpan read_2;
-                    if (!memory.bytes(lods + std::size_t(level) * 72, 72, read_2, operation_failure)) {
+                    if (!memory.bytes(lods + std::size_t(level) * lod_stride, lod_stride, read_2, operation_failure)) {
                         return false;
                     }
                     float read_3;
-                    if (!f32(std::move(read_2), 16 + std::min(level, 2u) * 4, read_3, operation_failure)) {
+                    constexpr std::array distances{"distance_0", "distance_1", "distance_2"};
+                    const auto distance =
+                        model_layouts.lod.at(distances[std::min<std::size_t>(level, distances.size() - 1)]);
+                    if (!f32(read_2, distance, read_3, operation_failure)) {
                         return false;
                     }
                     lod.max_distance = read_3;
@@ -5494,41 +6247,79 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             bool placements(std::size_t world, diagnostics::Failure &operation_failure) {
                 const auto &memory = root->records;
-                const auto start = world + 560;
+                const auto &world_layout = memory.configuration_record("GraphicsMap");
+                const auto &placement_field = *world_layout.child("placements");
+                const auto &placement = *placement_field.element;
+                const auto &model_rows = *placement.child("model_rows");
+                const auto &model_slot = *model_rows.element->child("model");
+                const auto &collections_field = *placement.child("array_68");
+                const auto &collection = collections_field.element->layout;
+                const auto &poses_field = *placement.child("array_a8");
+                const auto &pose_record = *poses_field.element;
+                const WorldPlacementLayout pose_layout{collection.size,
+                    collection.at("first_instance"),
+                    collection.at("instance_count"),
+                    collection.at("model_index"),
+                    pose_record.layout.size,
+                    pose_record.layout.at("position"),
+                    pose_record.layout.at("quaternion"),
+                    pose_record.layout.at("scale"),
+                    static_cast<std::uint32_t>(pose_record.constants.at("position_divisor"))};
+                const bool legacy_pose = pose_layout == WorldPlacementLayout{};
+                const auto &source31_metadata = *placement.child("array_50");
+                const auto &source31_data = *placement.child("array_c8");
+                const auto start = world + placement_field.offset;
                 qcodex::asset_readers::ff24::native::ByteSpan h;
-                if (!memory.bytes(start, 384, h, operation_failure)) {
+                if (!memory.bytes(start, placement.layout.size, h, operation_failure)) {
                     return false;
                 }
                 std::uint32_t models;
-                if (!u32(h, 4, models, operation_failure)) {
+                if (!u32(h, model_rows.count_offset, models, operation_failure)) {
                     return false;
                 }
                 std::uint32_t collections;
-                if (!u32(h, 8, collections, operation_failure)) {
+                if (!u32(h, collections_field.count_offset, collections, operation_failure)) {
                     return false;
                 }
                 std::uint32_t instances;
-                if (!u32(h, 12, instances, operation_failure)) {
+                if (!u32(h, poses_field.count_offset, instances, operation_failure)) {
                     return false;
                 }
                 std::size_t model_table;
-                if (!array(memory, start + 88, models, 16, model_table, operation_failure)) {
+                if (!array(
+                        memory, start + model_rows.offset, models, model_rows.stride, model_table, operation_failure)) {
                     return false;
                 }
                 std::size_t groups;
-                if (!array(memory, start + 104, collections, 16, groups, operation_failure)) {
+                if (!array(memory,
+                        start + collections_field.offset,
+                        collections,
+                        collections_field.stride,
+                        groups,
+                        operation_failure)) {
                     return false;
                 }
                 std::size_t poses;
-                if (!array(memory, start + 168, instances, 24, poses, operation_failure)) {
+                if (!array(
+                        memory, start + poses_field.offset, instances, poses_field.stride, poses, operation_failure)) {
                     return false;
                 }
                 if (world_reference && world_reference->smodel_source) {
                     std::uint32_t surfaces;
                     std::size_t metadata_at, data_at;
-                    if (!u32(h, 0, surfaces, operation_failure) ||
-                        !array(memory, start + 80, surfaces, 4, metadata_at, operation_failure) ||
-                        !array(memory, start + 200, surfaces, 32, data_at, operation_failure)) {
+                    if (!u32(h, source31_metadata.count_offset, surfaces, operation_failure) ||
+                        !array(memory,
+                            start + source31_metadata.offset,
+                            surfaces,
+                            source31_metadata.stride,
+                            metadata_at,
+                            operation_failure) ||
+                        !array(memory,
+                            start + source31_data.offset,
+                            surfaces,
+                            source31_data.stride,
+                            data_at,
+                            operation_failure)) {
                         return false;
                     }
                     // 原加载器把声明 stream4 映到物理 stream3。这里仅接受同原 World 的真实文件区间。
@@ -5537,8 +6328,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             size <= memory.sizes[3] - (at - memory.starts[3]);
                     };
                     if (surfaces &&
-                        (!file_range(metadata_at, std::size_t(surfaces) * 4) ||
-                            !file_range(data_at, std::size_t(surfaces) * 32))) {
+                        (!file_range(metadata_at, std::size_t(surfaces) * source31_metadata.stride) ||
+                            !file_range(data_at, std::size_t(surfaces) * source31_data.stride))) {
                         operation_failure = {
                             "invalid_content", "World Source31 planes lack original file-stream ranges"};
                         return false;
@@ -5546,8 +6337,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     for (std::uint32_t row = 0; row < surfaces; ++row) {
                         native::ByteSpan metadata, data;
                         std::uint16_t model_index;
-                        if (!memory.bytes(metadata_at + std::size_t(row) * 4, 4, metadata, operation_failure) ||
-                            !memory.bytes(data_at + std::size_t(row) * 32, 32, data, operation_failure) ||
+                        if (!memory.bytes(metadata_at + std::size_t(row) * source31_metadata.stride,
+                                source31_metadata.stride,
+                                metadata,
+                                operation_failure) ||
+                            !memory.bytes(data_at + std::size_t(row) * source31_data.stride,
+                                source31_data.stride,
+                                data,
+                                operation_failure) ||
                             !u16(metadata, 0, model_index, operation_failure)) {
                             return false;
                         }
@@ -5575,19 +6372,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
 
                     qcodex::asset_readers::ff24::native::ByteSpan row;
-                    if (!memory.bytes(groups + std::size_t(n) * 16, 16, row, operation_failure)) {
+                    if (!memory.bytes(groups + std::size_t(n) * collections_field.stride,
+                            collections_field.stride,
+                            row,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t first;
-                    if (!u32(row, 0, first, operation_failure)) {
+                    if (!u32(row, collection.at("first_instance"), first, operation_failure)) {
                         return false;
                     }
                     std::uint32_t count;
-                    if (!u32(row, 4, count, operation_failure)) {
+                    if (!u32(row, collection.at("instance_count"), count, operation_failure)) {
                         return false;
                     }
                     std::uint16_t read_1;
-                    if (!u16(row, 8, read_1, operation_failure)) {
+                    if (!u16(row, collection.at("model_index"), read_1, operation_failure)) {
                         return false;
                     }
                     const auto model_index = std::uint32_t(read_1);
@@ -5596,12 +6396,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             "invalid_content", "World static collection exceeds its declared arrays"};
                         return false;
                     }
-                    if (row[14]) {
-                        ++collection_flags[row[14]];
+                    if (row[collection.at("flags")]) {
+                        ++collection_flags[row[collection.at("flags")]];
                     }
                     ResolvedRecord record;
-                    if (!resolve(
-                            root, model_table + std::size_t(model_index) * 16, 9, 232, record, operation_failure)) {
+                    if (!resolve(root,
+                            model_table + std::size_t(model_index) * model_rows.stride + model_slot.offset,
+                            model_slot.kind,
+                            memory.root_layout(model_slot.kind).size,
+                            record,
+                            operation_failure)) {
                         return false;
                     }
                     std::uint32_t index;
@@ -5610,11 +6414,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     for (std::uint32_t i = 0; i < count; ++i) {
                         qcodex::asset_readers::ff24::native::ByteSpan source_pose;
-                        if (!memory.bytes(poses + std::size_t(first + i) * 24, 24, source_pose, operation_failure)) {
+                        if (!memory.bytes(poses + std::size_t(first + i) * poses_field.stride,
+                                poses_field.stride,
+                                source_pose,
+                                operation_failure)) {
                             return false;
                         }
                         asset::SceneTransform read_2;
-                        if (!pose(source_pose, read_2, operation_failure)) {
+                        if (!world_file_pose(source_pose, pose_layout, read_2, operation_failure)) {
                             return false;
                         }
                         PlacementSnapshot snapshot{
@@ -5624,12 +6431,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                 *world_reference->file_pose, *world_reference->source, model_index, instances};
                         }
                         Bytes wire;
-                        if (const auto error = glz::write_cbor(snapshot, wire)) {
+                        const auto error = legacy_pose
+                            ? glz::write_cbor(snapshot, wire)
+                            : glz::write_cbor(WorldPlacementSnapshotV2{std::move(snapshot), pose_layout}, wire);
+                        if (error) {
                             operation_failure = diagnostics::Failure{"invalid_content", glz::format_error(error, wire)};
                             return false;
                         }
-                        result.model_instances.push_back(
-                            {index, partition, std::move(read_2), {"native", "ff24.placement", 1, std::move(wire)}});
+                        result.model_instances.push_back({index,
+                            partition,
+                            std::move(read_2),
+                            {"native", "ff24.placement", legacy_pose ? 1u : 2u, std::move(wire)}});
                     }
                 }
                 for (const auto &[flags, count] : collection_flags) {
@@ -6245,7 +7057,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     {water_failure.code, localization::Text("FF24 water coverage: ") + water_failure.message});
             }
             const auto resolve_zone = [&](std::size_t slot, ResolvedRecord &zone, diagnostics::Failure &failure) {
-                return reader.resolve(root, slot, 51, 376, zone, failure);
+                return reader.resolve(root, slot, 51, root->records.root_layout(51).size, zone, failure);
             };
             diagnostics::Failure reflection_failure;
             if (!read_world_reflection_probes(cpu_cache,

@@ -697,12 +697,12 @@ namespace qcodex::sources {
         }
         return report;
     }
-    source::RegistrationChange Library::remove(std::string_view id) const {
+    source::RegistrationChange Library::remove(std::string_view id, std::stop_token stop) const {
         source::RegistrationChange report;
         diagnostics::Failure mutation_failure;
         const auto apply = [&]() -> bool {
             source::LibrarySnapshot state;
-            if (!snapshot(state, mutation_failure)) {
+            if (!snapshot(state, mutation_failure, stop)) {
                 return false;
             }
             source::InstallationFolder root;
@@ -712,7 +712,7 @@ namespace qcodex::sources {
             const database::Version expected{numeric_id(root.id), root.root};
             {
                 const std::lock_guard lock(impl->mutex);
-                if (!version_repository.remove(expected, mutation_failure)) {
+                if (!version_repository.remove(expected, mutation_failure, stop)) {
                     return false;
                 }
                 report.changed = report.committed = true;

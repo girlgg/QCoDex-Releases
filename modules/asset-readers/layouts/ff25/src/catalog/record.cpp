@@ -1,3 +1,4 @@
+#include "../native/model_record.hpp"
 #include <qcodex/asset/scene.hpp>
 #include <qcodex/localization/message.hpp>
 #include "record.hpp"
@@ -36,29 +37,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         using iw_fastfile::SourceWord;
         constexpr SourceWord key_layout[] = {{"registered_asset_key", 0, 8, "u64 LE", true}};
-        constexpr SourceWord image_layout[] = {key_layout[0],
-            {"optional_buffer", 8, 8, "FastFile token", true},
-            {"flags", 20, 4, "u32 LE", true},
-            {"resident_bytes", 24, 4, "u32 LE"},
-            {"width", 32, 2, "u16 LE"},
-            {"height", 34, 2, "u16 LE"},
-            {"depth", 36, 2, "u16 LE"},
-            {"array_layers", 38, 2, "u16 LE"},
-            {"optional_buffer_bytes", 40, 2, "u16 LE"},
-            {"internal_format", 42, 1, "u8"},
-            {"mip_count", 44, 1, "u8"},
-            {"stream_count_word", 46, 1, "u8"},
-            {"streams", 48, 8, "FastFile token", true},
-            {"resident", 56, 8, "FastFile token", true}};
         constexpr SourceWord world_layout[] = {key_layout[0], {"world", 8, 8, "world body token", true}};
-        constexpr SourceWord localized_layout[] = {key_layout[0], {"value", 8, 8, "localized CString token", true}};
-        constexpr SourceWord rawfile_layout[] = {key_layout[0],
-            {"packed_length", 12, 4, "i32 LE"},
-            {"plain_length", 16, 4, "i32 LE"},
-            {"buffer", 24, 8, "rawfile reference token", true}};
         // 可独立核对的字段布局。读取器未闭合时，以下字段仍可由同一发生项的有界来源核验。
-        constexpr SourceWord tacgraph_prefix[] = {
-            key_layout[0], {"records", 8, 8, "FastFile token", true}, {"record_count", 16, 4, "i32 LE"}};
         constexpr SourceWord vehicle_prefix[] = {
             key_layout[0], {"cstring_08", 8, 8, "CString token", true}, {"cstring_10", 16, 8, "CString token", true}};
         constexpr SourceWord suit_prefix[] = {{"slot_00", 0, 8, "FastFile token", true},
@@ -66,73 +46,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             {"slot_10", 16, 8, "FastFile token", true},
             {"descriptor_count", 24, 4, "u32 LE"},
             {"registered_asset_key", 32, 8, "u64 LE", true}};
-        constexpr SourceWord spline_prefix[] = {key_layout[0],
-            {"array_08", 8, 8, "FastFile token", true},
-            {"array_10", 16, 8, "FastFile token", true},
-            {"count_18", 24, 4, "u32 LE"},
-            {"array_20", 32, 8, "FastFile token", true},
-            {"array_28", 40, 8, "FastFile token", true},
-            {"array_30", 48, 8, "FastFile token", true},
-            {"array_38", 56, 8, "FastFile token", true},
-            {"array_40", 64, 8, "FastFile token", true},
-            {"array_48", 72, 8, "FastFile token", true},
-            {"array_50", 80, 8, "FastFile token", true},
-            {"array_58", 88, 8, "FastFile token", true},
-            {"count_60", 96, 4, "u32 LE"},
-            {"count_64", 100, 4, "u32 LE"},
-            {"count_68", 104, 4, "u32 LE"},
-            {"count_6c", 108, 4, "u32 LE"},
-            {"count_70", 112, 4, "u32 LE"},
-            {"count_74", 116, 4, "u32 LE"},
-            {"count_78", 120, 4, "u32 LE"},
-            {"count_7c", 124, 4, "u32 LE"},
-            {"count_80", 128, 4, "u32 LE"}};
         constexpr SourceWord weather_state_prefix[] = {key_layout[0],
             {"count_08", 8, 4, "u32 LE"},
             {"array_10", 16, 8, "FastFile token", true},
             {"count_18", 24, 4, "u32 LE"},
             {"array_20", 32, 8, "FastFile token", true}};
-        constexpr SourceWord ml_deformer_prefix[] = {
-            key_layout[0], {"records", 8, 8, "FastFile token", true}, {"record_count", 20, 2, "u16 LE"}};
-        constexpr SourceWord ml_binding_prefix[] = {key_layout[0],
-            {"type_240", 8, 8, "asset token", true},
-            {"count_10", 16, 4, "u32 LE"},
-            {"array_18", 24, 8, "FastFile token", true},
-            {"array_20", 32, 8, "FastFile token", true},
-            {"descriptor.length", 40, 4, "u32 LE"},
-            {"descriptor.state", 44, 4, "i32 LE"},
-            {"descriptor.owner_08", 48, 8, "FastFile token", true},
-            {"descriptor.owner_10", 56, 8, "FastFile token", true},
-            {"descriptor.flags", 72, 4, "u32 LE"},
-            {"array_50", 80, 8, "FastFile token", true},
-            {"array_58", 88, 8, "FastFile token", true},
-            {"array_60", 96, 8, "FastFile token", true},
-            {"count_68", 104, 2, "u16 LE"},
-            {"count_6a", 106, 2, "u16 LE"},
-            {"count_6c", 108, 2, "u16 LE"},
-            {"count_6e", 110, 2, "u16 LE"}};
-        constexpr SourceWord gpu_buffer_prefix[] = {key_layout[0],
-            {"descriptor.length", 24, 4, "u32 LE"},
-            {"descriptor.state", 28, 4, "i32 LE"},
-            {"descriptor.owner_08", 32, 8, "FastFile token", true},
-            {"descriptor.owner_10", 40, 8, "FastFile token", true},
-            {"descriptor.flags", 56, 4, "u32 LE"}};
-
         struct VerifiedPrefix {
             std::uint32_t kind;
             std::size_t length;
             std::span<const SourceWord> fields;
         };
-        constexpr VerifiedPrefix verified_prefixes[] = {{14, 64, image_layout},
-            {34, 24, tacgraph_prefix},
-            {69, 32, vehicle_prefix},
-            {81, 40, suit_prefix},
-            {240, 24, ml_deformer_prefix},
-            {241, 112, ml_binding_prefix},
-            {243, 136, spline_prefix},
-            {257, 40, weather_state_prefix},
-            {324, 8, key_layout},
-            {382, 64, gpu_buffer_prefix}};
+        constexpr VerifiedPrefix verified_prefixes[] = {
+            {69, 32, vehicle_prefix}, {81, 40, suit_prefix}, {257, 40, weather_state_prefix}, {324, 8, key_layout}};
 
         /// @brief 保留有界 BODY 字节的只读所有权，进入载荷后按原位置读取。
         asset::DataField bounded_bytes(const std::shared_ptr<const BoundedAsset> &source,
@@ -164,42 +89,79 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         bool read_verified_prefix(const source::SourceContext &installation,
             const asset::AssetRef &ref,
             const ff::PackageLoader &packages,
+            const ModelLayouts &layouts,
             const Entry &entry,
             const asset::DataDiagnostic &stop_reason,
             std::optional<std::size_t> read_stop,
             asset::SourceRecord &output,
             diagnostics::Failure &failure,
-            std::stop_token stop) {
+            std::stop_token stop,
+            bool include_body) {
             using namespace iw_fastfile;
             using asset::DataFieldState;
-            const auto layout = std::ranges::find(verified_prefixes, entry.kind, &VerifiedPrefix::kind);
-            if (layout == std::end(verified_prefixes)) {
+            const auto registered = std::ranges::find(verified_prefixes, entry.kind, &VerifiedPrefix::kind);
+            VerifiedPrefix configured{};
+            const VerifiedPrefix *layout = registered != std::end(verified_prefixes) ? registered : nullptr;
+            const native::FeatureRecord *feature = nullptr;
+            if (entry.kind == 14) {
+                if (!layouts.image_failure.code.empty()) {
+                    failure = layouts.image_failure;
+                    return false;
+                }
+                configured = {entry.kind, layouts.image.root.size, layouts.image.root.words};
+                layout = &configured;
+            } else if (const auto root = layouts.features.roots.find(entry.kind);
+                layouts.feature_failure.code.empty() && root != layouts.features.roots.end() &&
+                root->second.bounded_prefix) {
+                feature = root->second.fallback;
+                configured = {entry.kind, feature->wire.size, feature->wire.words};
+                layout = &configured;
+            }
+            if (!layout) {
                 failure = {stop_reason.code, stop_reason.message};
                 return false;
             }
             BoundedAsset bounded;
-            if (!bounded_asset(installation, ref, packages.inputs(), bounded, failure, stop)) {
+            if (!bounded_asset(installation, ref, packages.inputs(), bounded, failure, stop, include_body)) {
                 return false;
             }
-            const auto key = ff::zone::asset_identity_offset(entry.kind);
-            if (!key || bounded.bytes().size() < layout->length ||
+            const auto key = ff::zone::asset_identity_offset(entry.kind, layout->length, &layouts);
+            if (!key || bounded.bytes().size() < layout->length || *key > layout->length ||
+                layout->length - *key < sizeof(std::uint64_t) ||
                 data_word(bounded.bytes().subspan(*key, 8)) != bounded.range.key) {
                 failure = {stop_reason.code, stop_reason.message};
                 return false;
             }
             auto storage = std::make_shared<const BoundedAsset>(std::move(bounded));
-            auto fields = source_words(storage->bytes().first(layout->length), layout->fields);
-            locate_fields(fields, asset::DataPosition{std::nullopt, storage->range.offset, true});
-            for (auto &field : fields) {
-                if (field.data.encoding && field.data.encoding->format.ends_with(" token")) {
-                    if (data_word(field.data.encoding->bytes)) {
-                        field.data.state = DataFieldState::unbound_reference;
-                    } else {
-                        field.data.value = std::monostate{};
-                        field.data.state = DataFieldState::empty_reference;
+            const auto raw = storage->bytes().first(layout->length);
+            auto fields = source_words(raw, layout->fields);
+            const auto classify_tokens = [](asset::DataValue::Object &fields) {
+                for (auto &field : fields) {
+                    if (field.data.encoding && field.data.encoding->format.ends_with(" token")) {
+                        if (data_word(field.data.encoding->bytes)) {
+                            field.data.state = DataFieldState::unbound_reference;
+                        } else {
+                            field.data.value = std::monostate{};
+                            field.data.state = DataFieldState::empty_reference;
+                        }
                     }
                 }
+            };
+            classify_tokens(fields);
+            if (feature) {
+                for (const auto &field : feature->fields) {
+                    if (field.action != native::FeatureAction::buffer) {
+                        continue;
+                    }
+                    const auto &descriptor = layouts.features.buffer.wire;
+                    const auto bytes = raw.subspan(field.offset, descriptor.size);
+                    auto members = source_words(bytes, descriptor.words);
+                    classify_tokens(members);
+                    native_slot(fields, field.offset) =
+                        with_encoding({std::move(members)}, field.offset, "inline structure", bytes);
+                }
             }
+            locate_fields(fields, asset::DataPosition{std::nullopt, storage->range.offset, true});
             asset::DataValue stop_field;
             stop_field.state = DataFieldState::boundary_stop;
             stop_field.diagnostic = stop_reason;
@@ -227,6 +189,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             result.record.bytes.assign(prefix.begin(), prefix.end());
             result.data = std::make_shared<const asset::DataValue>(asset::DataValue{std::move(fields)});
             result.data_partial = true;
+            result.body = storage->body;
             result.data_body_range =
                 asset::DataBodyRange{storage->range.offset, storage->range.offset + storage->range.size, false};
             if (!result.lease->verify(failure)) {
@@ -242,6 +205,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         bool project_bounded_text(std::shared_ptr<const BoundedAsset> source,
             const source::SourceContext &installation,
+            const ModelLayouts &layouts,
             bool rawfile,
             asset::SourceRecord &record,
             diagnostics::Failure &failure,
@@ -249,16 +213,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             using namespace iw_fastfile;
             using asset::DataFieldState;
             const auto bytes = source->bytes();
-            const auto root_size = rawfile ? 32u : 16u;
+            const auto &layout = rawfile
+                ? layouts.rawfile
+                : layouts.features.roots.at(*localized_kind(source->range.type_hash)).fallback->wire;
+            const auto root_size = layout.size;
             if (bytes.size() < root_size) {
                 record.data_failure =
                     diagnostics::Failure{"record_size_mismatch", "The source is shorter than its native text root"};
                 return true;
             }
-            auto fields = source_words(bytes.first(root_size),
-                rawfile ? std::span<const SourceWord>(rawfile_layout) : std::span<const SourceWord>(localized_layout));
+            auto fields = source_words(bytes.first(root_size), layout.words);
             locate_fields(fields, asset::DataPosition{std::nullopt, source->range.offset, true});
-            auto &slot = native_slot(fields, rawfile ? 24u : 8u);
+            auto &slot = native_slot(fields, layout.at(rawfile ? "buffer" : "value"));
             const auto token = data_word(slot.encoding->bytes);
             asset::DataReadRule rule{.count = bytes.size() - root_size,
                 .stride = 1,
@@ -271,7 +237,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     record.data_failure = std::move(issue);
                     return true;
                 }
-                if (!bounded_localize(bytes, source->range, record.asset.ordinal, localized, failure, stop, codec)) {
+                if (!bounded_localize(
+                        bytes, source->range, layout, record.asset.ordinal, localized, failure, stop, codec)) {
                     return false;
                 }
             }
@@ -281,12 +248,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             } else if (rawfile || localized.raw) {
                 asset::DataValue::Object views;
                 if (rawfile) {
-                    const bool packed = data_word(bytes.subspan(12, 4)) != 0;
+                    const bool packed = data_word(bytes.subspan(layouts.rawfile.at("packed_length"), 4)) != 0;
                     views.push_back(
                         bounded_bytes(source, root_size, "Stored payload", packed ? "packed bytes" : "bytes"));
-                    rule.count_offset = packed ? 12u : 16u;
+                    rule.count_offset =
+                        packed ? layouts.rawfile.at("packed_length") : layouts.rawfile.at("plain_length");
                     rule.count_width = 4;
-                    rule.condition = "Packed length when nonzero, otherwise plain length plus one";
+                    rule.condition = layouts.rawfile_plain_suffix == 1
+                        ? "Packed length when nonzero, otherwise plain length plus one"
+                        : std::format("Packed length when nonzero, otherwise plain length plus {}",
+                              layouts.rawfile_plain_suffix);
                     rule.branch = packed ? "Packed inline" : "Plain inline";
                     slot.navigation_field = 0;
                 } else {
@@ -324,12 +295,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             std::span<const SourceWord> fields;
         };
 
-        std::optional<SourceHeader> preview_header(std::uint32_t kind) {
+        std::optional<SourceHeader> preview_header(std::uint32_t kind, const ModelLayouts &layouts) {
             switch (kind) {
             case 14:
-                return SourceHeader{64, image_layout};
+                return SourceHeader{layouts.image.root.size, layouts.image.root.words};
             case 186:
-                return SourceHeader{native::sndasset::root_size, native::sndasset::fields};
+                return SourceHeader{layouts.sound.root.size, layouts.sound.root.words};
             default:
                 return {};
             }
@@ -343,9 +314,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             SourceHeader layout,
             asset::SourceRecord &output,
             diagnostics::Failure &failure,
-            std::stop_token stop) {
+            std::stop_token stop,
+            bool include_body) {
             BoundedAsset bounded;
-            if (!bounded_asset(installation, ref, packages.inputs(), bounded, failure, stop)) {
+            if (!bounded_asset(installation, ref, packages.inputs(), bounded, failure, stop, include_body)) {
                 return false;
             }
             const auto bytes = bounded.bytes();
@@ -357,6 +329,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto header = bytes.first(layout.size);
             asset::SourceRecord result;
             static_cast<asset::SourceReceipt &>(result) = bounded.receipt;
+            result.body = bounded.body;
             result.asset = ref;
             result.data_body_range =
                 asset::DataBodyRange{bounded.range.offset, bounded.range.offset + bounded.range.size, false};
@@ -369,18 +342,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             auto fields = iw_fastfile::source_words(header, layout.fields);
             iw_fastfile::locate_fields(fields, asset::DataPosition{std::nullopt, bounded.range.offset, true});
             if (entry.kind == 186) {
-                namespace sound = native::sndasset;
-                auto &slot = iw_fastfile::native_slot(fields, sound::inline_slot);
-                const auto inline_branch = (header[sound::source_flags] & 0x18) == 0x10;
+                const auto &sound = packages.model_configuration(installation)->sound;
+                const auto &record_layout = sound.root;
+                const auto slot_name = "inline_token_or_resident_key";
+                auto &slot = iw_fastfile::native_slot(fields, record_layout.at(slot_name));
+                const auto flags_at = record_layout.at("source_flags");
+                const auto count_at = record_layout.count_at(slot_name);
+                const auto inline_branch = sound.inline_bytes(header[flags_at]);
                 const auto token = iw_fastfile::data_word(slot.encoding->bytes);
-                const auto size = iw_fastfile::data_word(header.subspan(sound::inline_size, 4));
+                const auto size = iw_fastfile::data_word(header.subspan(count_at, 4));
                 const auto tail_size = bytes.size() - header.size();
                 if (inline_branch) {
-                    asset::DataReadRule rule{.count_offset = sound::inline_size,
+                    asset::DataReadRule rule{.count_offset = count_at,
                         .count_width = 4,
                         .count = size,
                         .stride = 1,
-                        .condition = "(u8(+0x30) & 0x18) == 0x10"};
+                        .condition = std::format(
+                            "(u8(+0x{:x}) & 0x{:x}) == 0x{:x}", flags_at, sound.storage_mask, sound.inline_storage)};
                     if (!token) {
                         slot.value = std::monostate{};
                         slot.state = asset::DataFieldState::empty_reference;
@@ -427,28 +405,30 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             std::optional<ff::zone::View> world, partitions;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
                 return true;
             }
             native::WorldSourceLayout layout;
-            if (!native::world_source_layout(world->size, layout, failure)) {
+            if (!native::world_source_layout(graph, *world, layout, failure)) {
                 return false;
             }
             ff::zone::View surfaces;
             ff::ByteSpan surface_fields;
-            if (!graph.subview(*world, 0xd8, 0x180, surfaces, failure) ||
+            const auto &inputs = *layout.draw_inputs->element;
+            const auto &partition_table = *inputs.child("surface_partitions");
+            if (!graph.subview(*world, layout.draw_inputs->offset, inputs.wire.size, surfaces, failure) ||
                 !graph.bytes(surfaces, surface_fields, failure) ||
-                !graph.resolve(surfaces, 0x98, partitions, failure)) {
+                !graph.resolve(surfaces, partition_table.offset, partitions, failure)) {
                 return false;
             }
-            const auto count = ff::zone::decode<std::uint32_t>(surface_fields.first(4));
+            const auto count = ff::zone::decode<std::uint32_t>(surface_fields.subspan(partition_table.count_offset, 4));
             if (count == 0 && !partitions) {
                 return true;
             }
-            if (!partitions || partitions->size != 2ull * count) {
+            if (!partitions || partitions->size != partition_table.stride * std::uint64_t(count)) {
                 failure = {"invalid_content", "World surface partition table differs from its declaration"};
                 return false;
             }
@@ -462,8 +442,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto index = ff::zone::decode<std::uint16_t>(bytes.subspan(2 * n, 2));
-                if (index >= 2016) {
+                const auto index = ff::zone::decode<std::uint16_t>(bytes.subspan(partition_table.stride * n, 2));
+                if (index >= layout.transient_count) {
                     failure = {"invalid_content", "World surface uses a partition outside the original table"};
                     return false;
                 }
@@ -471,10 +451,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             // 偏移以 GfxWorld 主体为基准。引用零值仍可由 World 的原 FastFile 声明解析。
             for (const auto &[index, surface_count] : uses) {
-                data.fields.push_back({static_cast<std::uint32_t>(layout.transient_slots + 8 * index),
-                    8,
-                    "world_surface_partition",
-                    std::format("index={}, surfaces={}", index, surface_count)});
+                data.fields.push_back(
+                    {static_cast<std::uint32_t>(layout.transient_slots + layout.transient_stride * index),
+                        8,
+                        "world_surface_partition",
+                        std::format("index={}, surfaces={}", index, surface_count)});
             }
             return true;
         }
@@ -485,7 +466,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             std::optional<ff::zone::View> world, water;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
@@ -493,13 +474,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             native::WorldSourceLayout layout;
             ff::ByteSpan world_fields;
-            if (!native::world_source_layout(world->size, layout, failure) ||
+            if (!native::world_source_layout(graph, *world, layout, failure) ||
                 !graph.bytes(*world, world_fields, failure)) {
                 return false;
             }
-            const auto slot = static_cast<std::uint32_t>(layout.water_system_slot);
+            const auto slot = static_cast<std::uint32_t>(layout.water_system->offset);
             const auto token = ff::zone::decode<std::uint64_t>(world_fields.subspan(slot, 8));
-            const bool resolved = graph.asset_field(*world, slot, 142, water, failure);
+            const bool resolved = graph.asset_field(*world, slot, layout.water_system->kind, water, failure);
             if (!resolved || !water) {
                 const auto state = !resolved || token ? "unresolved" : "absent";
                 data.fields.push_back(
@@ -510,7 +491,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*water, fields, failure)) {
                 return false;
             }
-            if (fields.size() != 256 && fields.size() != 264) {
+            const auto *water_layouts = graph.model_layouts(*water, failure);
+            if (!water_layouts) {
+                return false;
+            }
+            const auto *grid = water_layouts->features.water_scene_grid(water->size);
+            if (!grid) {
                 failure = {"unsupported_layout", "FF25 watersystem grid differs from the verified MP and SP layouts"};
                 data.fields.push_back(
                     {slot, 8, "world_water_system", std::format("token=0x{:016x}, unsupported_layout", token)});
@@ -519,15 +505,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto key = ff::zone::decode<std::uint64_t>(fields.first(8));
             data.fields.push_back(
                 {slot, 8, "world_water_system", std::format("token=0x{:016x}, bound_key=0x{:016x}", token, key)});
-            const std::uint32_t start = fields.size() == 264 ? 16u : 24u;
-            for (const auto &[offset, role] : {std::pair{0x2cu, "world_water_provider_count"},
-                     std::pair{0x30u, "world_water_tile_count"},
-                     std::pair{0x3cu, "world_water_grid_width"},
-                     std::pair{0x40u, "world_water_grid_height"}}) {
-                data.fields.push_back({start + offset,
-                    4,
-                    role,
-                    std::to_string(ff::zone::decode<std::uint32_t>(fields.subspan(start + offset, 4)))});
+            const auto &wire = grid->element->wire;
+            for (const auto &[name, role] : {std::pair{"provider_count", "world_water_provider_count"},
+                     std::pair{"grid_tile_count", "world_water_tile_count"},
+                     std::pair{"grid_width", "world_water_grid_width"},
+                     std::pair{"grid_height", "world_water_grid_height"}}) {
+                const auto offset = static_cast<std::uint32_t>(grid->offset + wire.at(name));
+                data.fields.push_back(
+                    {offset, 4, role, std::to_string(ff::zone::decode<std::uint32_t>(fields.subspan(offset, 4)))});
             }
             return true;
         }
@@ -536,31 +521,42 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             ff::zone::View rows,
             std::uint32_t offset,
             std::uint32_t index,
-            ff::ByteSpan descriptor,
+            ff::ByteSpan fields,
+            const iw_fastfile::RecordLayout &entry_layout,
             std::string_view role,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            const auto source_word = ff::zone::decode<std::uint64_t>(descriptor.first<8>());
-            const auto selector = ff::zone::decode<std::int32_t>(descriptor.subspan<4, 4>());
-            const auto flags = ff::zone::decode<std::uint32_t>(descriptor.subspan<32, 4>());
-            const auto header_token = ff::zone::decode<std::uint64_t>(descriptor.subspan<8, 8>());
-            const auto data_token = ff::zone::decode<std::uint64_t>(descriptor.subspan<16, 8>());
-            const auto mode = flags & 0xc0u;
+            const auto *profile = graph.model_layouts(rows, failure);
+            if (!profile) {
+                return false;
+            }
+            const auto &layout = profile->features.buffer;
+            const auto descriptor = fields.subspan(offset, layout.wire.size);
+            const auto header_slot = layout.wire.at("inline_bytes");
+            const auto data_slot = layout.wire.at("external_bytes");
+            const auto source_word =
+                ff::zone::decode<std::uint64_t>(descriptor.subspan(layout.wire.at("stream_key"), 8));
+            const auto selector = ff::zone::decode<std::int32_t>(descriptor.subspan(layout.wire.at("active"), 4));
+            const auto flags = ff::zone::decode<std::uint32_t>(descriptor.subspan(layout.wire.at("flags"), 4));
+            const auto header_token = ff::zone::decode<std::uint64_t>(descriptor.subspan(header_slot, 8));
+            const auto data_token = ff::zone::decode<std::uint64_t>(descriptor.subspan(data_slot, 8));
+            const auto mode = flags & layout.mode_mask;
             std::optional<ff::zone::View> source_metadata, payload;
-            if (((mode == 0u || mode == 0x80u) && !graph.resolve(rows, offset + 8, source_metadata, failure)) ||
-                (selector < 0 && !graph.resolve(rows, offset + 16, payload, failure))) {
+            if ((std::ranges::find(layout.inline_modes, mode) != layout.inline_modes.end() &&
+                    !graph.resolve(rows, offset + header_slot, source_metadata, failure)) ||
+                (selector < layout.byte_source_below && !graph.resolve(rows, offset + data_slot, payload, failure))) {
                 return false;
             }
             const char *state = "absent";
             if (payload) {
                 state = "bound";
-            } else if (selector >= 0 && (source_word || flags || header_token || data_token)) {
+            } else if (selector >= layout.byte_source_below && (source_word || flags || header_token || data_token)) {
                 state = "runtime_selected";
             } else if (data_token) {
                 state = "unresolved";
             }
             data.fields.push_back({offset,
-                40,
+                static_cast<std::uint32_t>(layout.wire.size),
                 std::string(role),
                 std::format("row={}, source_word=0x{:016x}, flags=0x{:08x}, "
                             "metadata_token=0x{:016x}, metadata_bytes={}, data_token=0x{:016x}, "
@@ -573,24 +569,32 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     data_token,
                     payload ? payload->size : 0,
                     state)});
-            if (source_metadata && source_metadata->size == 32) {
+            if (source_metadata && source_metadata->size == entry_layout.size * 2) {
                 ff::ByteSpan metadata;
                 if (!graph.bytes(*source_metadata, metadata, failure)) {
                     return false;
                 }
                 const auto metadata_role = std::string(role) + "_metadata";
+                const auto stride = static_cast<std::uint32_t>(entry_layout.size);
                 for (std::uint32_t slot = 0; slot != 2; ++slot) {
-                    const auto entry = metadata.subspan(slot * 16, 16);
-                    data.fields.push_back({slot * 16,
-                        16,
+                    const auto entry = metadata.subspan(slot * stride, stride);
+                    const auto word = [&](std::string_view name) {
+                        return ff::zone::decode<std::uint32_t>(entry.subspan(entry_layout.at(name), 4));
+                    };
+                    const auto half = [&](std::string_view name) {
+                        return std::uint32_t{ff::zone::decode<std::uint16_t>(entry.subspan(entry_layout.at(name), 2))};
+                    };
+                    data.fields.push_back({slot * stride,
+                        stride,
                         metadata_role,
                         std::format("row={}, entry={}, words={:08x} {:08x} {:08x} {:08x}",
                             index,
                             slot,
-                            ff::zone::decode<std::uint32_t>(entry.first<4>()),
-                            ff::zone::decode<std::uint32_t>(entry.subspan<4, 4>()),
-                            ff::zone::decode<std::uint32_t>(entry.subspan<8, 4>()),
-                            ff::zone::decode<std::uint32_t>(entry.last<4>()))});
+                            word("length"),
+                            half("width") | (half("height") << 16),
+                            half("extent") | (std::uint32_t{entry[entry_layout.at("flags")]} << 16) |
+                                (std::uint32_t{entry[entry_layout.at("format")]} << 24),
+                            word("stream_offset"))});
                 }
             }
             return true;
@@ -600,22 +604,29 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         bool report_world_ctskylight_sources(const ff::PackageGraph &graph,
             ff::zone::View owner,
             ff::ByteSpan fields,
-            std::uint32_t start,
+            const native::FeatureField &frame_images,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            constexpr std::array<std::pair<std::uint32_t, std::string_view>, 6> images{{{0x00, "detail_mask"},
-                {0x08, "height_map"},
-                {0x10, "svd_coefficient"},
-                {0x18, "svd_basis"},
-                {0x180, "block_indirection"},
-                {0x188, "block_atlas"}}};
-            const auto scalar = [&](std::size_t offset) {
-                return ff::zone::decode<float>(fields.subspan(start + offset, 4));
+            const auto &layout = *frame_images.element;
+            const auto start = static_cast<std::uint32_t>(frame_images.offset);
+            constexpr std::array<std::pair<std::string_view, std::string_view>, 6> images{{{"image_000", "detail_mask"},
+                {"image_008", "height_map"},
+                {"image_010", "svd_coefficient"},
+                {"image_018", "svd_basis"},
+                {"image_180", "block_indirection"},
+                {"image_188", "block_atlas"}}};
+            const auto location = [&](std::string_view name) {
+                return start + static_cast<std::uint32_t>(layout.wire.at(name));
+            };
+            const auto scalar = [&](std::string_view name, std::size_t component = 0) {
+                return ff::zone::decode<float>(
+                    fields.subspan(location(name) + component * sizeof(float), sizeof(float)));
             };
             std::array<bool, images.size()> declared{};
             for (std::size_t index = 0; index < images.size(); ++index) {
-                const auto [relative_slot, label] = images[index];
-                const auto slot = start + relative_slot;
+                const auto [name, label] = images[index];
+                const auto &image_field = *layout.child(name);
+                const auto slot = location(name);
                 const auto token = ff::zone::decode<std::uint64_t>(fields.subspan(slot, 8));
                 declared[index] = token != 0;
                 if (!token) {
@@ -626,7 +637,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 std::optional<ff::zone::View> image;
                 diagnostics::Failure image_failure;
                 ff::ByteSpan header;
-                if (!graph.asset_field(owner, slot, ff::zone::image_kind, image, image_failure) ||
+                if (!graph.asset_field(owner, slot, image_field.kind, image, image_failure) ||
                     (image && !graph.bytes(*image, header, image_failure))) {
                     if (!asset::isolatable_content_error(image_failure.code)) {
                         failure = std::move(image_failure);
@@ -636,7 +647,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         std::format("slot={}, state=unresolved, code={}", label, image_failure.code)});
                     continue;
                 }
-                if (!image || header.size() != 64) {
+                const auto *profile = image ? graph.model_layouts(*image, failure) : nullptr;
+                if (image && !profile) {
+                    return false;
+                }
+                if (profile && !profile->image_failure.code.empty()) {
+                    failure = profile->image_failure;
+                    return false;
+                }
+                if (!profile || header.size() != profile->image.root.size) {
                     data.fields.push_back({slot, 8, "world_ctskylight_image_source",
                         std::format("slot={}, state={}", label, image ? "unsupported_header" : "unresolved")});
                     continue;
@@ -644,45 +663,80 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 const auto size = [&](std::size_t offset) {
                     return ff::zone::decode<std::uint16_t>(header.subspan(offset, 2));
                 };
-                data.fields.push_back({slot, 8, "world_ctskylight_image_source",
-                    std::format("slot={}, state=bound_header, key=0x{:016x}, extent={}x{}x{}, layers={}, format=0x{:02x}, "
-                                "mips={}, flags=0x{:08x}, bytes={}, streams={}",
+                const auto &layout = profile->image.coordinates;
+                data.fields.push_back({slot,
+                    8,
+                    "world_ctskylight_image_source",
+                    std::format(
+                        "slot={}, state=bound_header, key=0x{:016x}, extent={}x{}x{}, layers={}, format=0x{:02x}, "
+                        "mips={}, flags=0x{:08x}, bytes={}, streams={}",
                         label,
-                        ff::zone::decode<std::uint64_t>(header.first(8)) & ff::zone::name_mask,
-                        size(32), size(34), size(36), size(38), header[42], header[44],
-                        ff::zone::decode<std::uint32_t>(header.subspan(20, 4)),
-                        ff::zone::decode<std::uint32_t>(header.subspan(24, 4)), header[46] & 15)});
+                        ff::zone::decode<std::uint64_t>(header.subspan(layout.asset_key, 8)) & ff::zone::name_mask,
+                        size(layout.width),
+                        size(layout.height),
+                        size(layout.depth),
+                        size(layout.array_layers),
+                        header[layout.internal_format],
+                        header[layout.mip_count],
+                        ff::zone::decode<std::uint32_t>(header.subspan(layout.flags, 4)),
+                        ff::zone::decode<std::uint32_t>(header.subspan(layout.resident_bytes, 4)),
+                        header[layout.stream_count] & layout.stream_count_mask)});
             }
 
             // MP 087c4c60–087c4c92 / SP 08635b50–08635b82 在 144 B 行的 +0x88 选择光照状态。
-            const auto count_slot = start + 0x1b8;
-            const auto pointer_slot = start + 0x1c0;
+            const auto &buffers = *layout.child("buffers");
+            const auto &row_layout = *buffers.element;
+            const auto &buffer_field = *row_layout.child("buffer");
+            const auto count_slot = start + static_cast<std::uint32_t>(buffers.count_offset);
+            const auto pointer_slot = start + static_cast<std::uint32_t>(buffers.offset);
             const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(count_slot, 4));
             // MP 0b492f9b–0b493014 / SP 0b3117bb–0b311831 的普通静态来源门控。
-            const bool authored_route = scalar(0x40) > scalar(0x30) && declared[0] && declared[1] &&
-                ((declared[2] && declared[3]) || count >= 2);
-            data.fields.push_back({start + 0x30, 24, "world_ctskylight_bounds",
+            const bool authored_route = scalar("sky_maximum_xy") > scalar("sky_minimum_xy") && declared[0] &&
+                declared[1] && ((declared[2] && declared[3]) || count >= 2);
+            const auto minimum = location("sky_minimum_xy");
+            const auto maximum = location("sky_maximum_xy");
+            const auto bounds_begin = std::min(minimum, maximum);
+            const auto bounds_size = std::max(minimum, maximum) + 2 * sizeof(float) - bounds_begin;
+            data.fields.push_back({bounds_begin,
+                static_cast<std::uint32_t>(bounds_size),
+                "world_ctskylight_bounds",
                 std::format("min_xy=({}, {}), max_xy=({}, {}), authored_route={}",
-                    scalar(0x30), scalar(0x34), scalar(0x40), scalar(0x44), authored_route)});
+                    scalar("sky_minimum_xy"),
+                    scalar("sky_minimum_xy", 1),
+                    scalar("sky_maximum_xy"),
+                    scalar("sky_maximum_xy", 1),
+                    authored_route)});
 
             // MP 086e308a–086e309a / SP 0855c8d7–0855c8e7 选择原探针重算的边界系数。
-            data.fields.push_back({start + 0xcc,
+            const auto boundary_gate = scalar("sky_boundary_weight_0", 3);
+            data.fields.push_back({location("sky_boundary_weight_0") + 3 * std::uint32_t{sizeof(float)},
                 4,
                 "world_ctskylight_boundary_reprojection",
-                std::format("gate={}, authored_route={}", scalar(0xcc), authored_route && scalar(0xcc) > 0.f)});
+                std::format("gate={}, authored_route={}", boundary_gate, authored_route && boundary_gate > 0.f)});
 
             // MP 086f462b 与 SP 0856db22 按同一标量开启原块分支。
             // MP %9920–9963 与 SP %9653–9696 采用这里的四个寻址分量与两个逆尺寸。
-            const auto block_gate = scalar(0x100);
-            data.fields.push_back({start + 0xf0,
-                32,
+            const auto block_gate = scalar("sky_blocks_gate");
+            const auto cell_at = location("sky_cell_scale");
+            const auto indirection_at = location("sky_indirection_scale");
+            const auto atlas_at = location("sky_atlas_inv_extent");
+            const auto gate_at = location("sky_blocks_gate");
+            const auto block_begin = std::min({cell_at, indirection_at, atlas_at, gate_at});
+            const auto block_end = std::max({cell_at + 8, indirection_at + 8, atlas_at + 8, gate_at + 4});
+            data.fields.push_back({block_begin,
+                block_end - block_begin,
                 "world_ctskylight_block_lookup",
                 std::format("gate={}, authored_route={}, source_pair={}, cell_scale=({}, {}), "
                             "indirection_scale=({}, {}), atlas_inv_extent=({}, {})",
                     block_gate,
                     authored_route && block_gate > 0.f,
                     declared[4] && declared[5],
-                    scalar(0xf0), scalar(0xf4), scalar(0xf8), scalar(0xfc), scalar(0x108), scalar(0x10c))});
+                    scalar("sky_cell_scale"),
+                    scalar("sky_cell_scale", 1),
+                    scalar("sky_indirection_scale"),
+                    scalar("sky_indirection_scale", 1),
+                    scalar("sky_atlas_inv_extent"),
+                    scalar("sky_atlas_inv_extent", 1))});
             std::optional<ff::zone::View> rows;
             if (!graph.resolve(owner, pointer_slot, rows, failure)) {
                 return false;
@@ -692,7 +746,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!rows) {
                 return true;
             }
-            constexpr std::uint32_t stride = 144;
+            const auto stride = static_cast<std::uint32_t>(buffers.stride);
             if (rows->size != std::uint64_t(count) * stride || rows->size > std::numeric_limits<std::uint32_t>::max()) {
                 failure = {"invalid_content", "FF25 CTSkyLight state table differs from its declared rows"};
                 return false;
@@ -702,20 +756,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             for (std::uint32_t index = 0; index < count; ++index) {
-                const auto offset = index * stride + 0x88;
+                const auto offset = index * stride + static_cast<std::uint32_t>(row_layout.wire.at("selection_mask"));
                 data.fields.push_back({offset,
                     8,
                     "world_ctskylight_state_mask",
                     std::format(
                         "row={}, mask=0x{:016x}", index, ff::zone::decode<std::uint64_t>(table.subspan(offset, 8)))});
-                // 144 B 原 SVD 状态行在 +0x60 内嵌通用变体记录。
-                const auto buffer_offset = index * stride + 0x60;
+                const auto buffer_offset = index * stride + static_cast<std::uint32_t>(buffer_field.offset);
                 if (count > 1 &&
                     !report_ctskylight_texture_buffer(graph,
                         *rows,
                         buffer_offset,
                         index,
-                        table.subspan(buffer_offset, 40),
+                        table,
+                        buffer_field.buffer_inline_element->wire,
                         "world_ctskylight_state_buffer",
                         data,
                         failure)) {
@@ -731,7 +785,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             std::optional<ff::zone::View> world, layers;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
@@ -739,7 +793,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             native::WorldSourceLayout layout;
             ff::ByteSpan world_fields;
-            if (!native::world_source_layout(world->size, layout, failure) ||
+            if (!native::world_source_layout(graph, *world, layout, failure) ||
                 !graph.bytes(*world, world_fields, failure)) {
                 return false;
             }
@@ -748,40 +802,47 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             if (regions) {
-                constexpr auto stride = native::WorldFallbackProbeRegions::stride;
+                const auto stride = static_cast<std::uint32_t>(regions->table->stride);
+                const auto &wire = regions->table->element->wire;
                 const auto count = static_cast<std::uint32_t>(regions->rows.size() / stride);
-                data.fields.push_back({regions->table_slot,
+                data.fields.push_back({static_cast<std::uint32_t>(regions->table->offset),
                     8,
                     "world_fallback_probe_region_table",
                     std::format("rows={}, {}", count, count ? "bound" : "absent")});
-                data.fields.push_back({regions->table_slot + 8,
+                data.fields.push_back({regions->layered_destination_slot,
                     4,
                     "world_fallback_probe_region_layered_destination",
                     std::to_string(regions->layered_destination)});
-                data.fields.push_back({regions->table_slot + 12,
+                data.fields.push_back({regions->first_on_miss_slot,
                     1,
                     "world_fallback_probe_region_first_on_miss",
                     regions->first_on_miss ? "true" : "false"});
                 for (std::uint32_t index = 0; index < count; ++index) {
                     const auto offset = index * stride;
                     const auto row = regions->rows.subspan(offset, stride);
-                    const auto value = [&](std::size_t lane) {
-                        return ff::zone::decode<float>(row.subspan(lane * 4, 4));
+                    const auto value = [&](std::string_view field, std::size_t axis) {
+                        return ff::zone::decode<float>(
+                            row.subspan(wire.at(field) + axis * sizeof(float), sizeof(float)));
                     };
                     data.fields.push_back({offset,
                         stride,
                         "world_fallback_probe_region",
                         std::format("row={}, center=({}, {}, {}), half_extent=({}, {}, {})",
                             index,
-                            value(0),
-                            value(1),
-                            value(2),
-                            value(3),
-                            value(4),
-                            value(5))});
+                            value("center", 0),
+                            value("center", 1),
+                            value("center", 2),
+                            value("half_extent", 0),
+                            value("half_extent", 1),
+                            value("half_extent", 2))});
                 }
             }
-            const auto slot = *native::world_environment_frame_slot(world->size);
+            const auto *record_layout = native::world_body_layout(graph, *world, failure);
+            if (!record_layout) {
+                return false;
+            }
+            const auto &environment = *record_layout->child("environment");
+            const auto slot = static_cast<std::uint32_t>(environment.offset);
             const auto token = ff::zone::decode<std::uint64_t>(world_fields.subspan(slot, 8));
             if (!graph.resolve(*world, slot, layers, failure)) {
                 return false;
@@ -801,14 +862,19 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*layers, fields, failure)) {
                 return false;
             }
-            if (fields.size() != 0x230 && fields.size() != 0x238) {
-                failure = {"unsupported_layout", "FF25 World environment frame has an unexpected original layout"};
+            const auto *frame_layout = native::world_environment_layout(graph, *layers, failure);
+            if (!frame_layout) {
                 return false;
             }
+            const auto &frame_images = *frame_layout->child("images_and_buffers");
+            const auto &sky = frame_images.element->wire;
+            const auto &probe_variants = *frame_layout->child("probe_variants");
+            const auto &probe_states = *frame_layout->child("buffers");
             // MP 0b492f50 / SP 0b311770 从扩展行 +0x48 检查四个已声明的 Image14 槽。
-            const auto start = fields.size() == 0x238 ? 0x48u : 0x40u;
-            for (std::uint32_t index = 0; index < 4; ++index) {
-                const auto offset = start + index * 8;
+            const auto start = static_cast<std::uint32_t>(frame_images.offset);
+            constexpr std::string_view image_fields[] = {"image_000", "image_008", "image_010", "image_018"};
+            for (std::uint32_t index = 0; index < std::size(image_fields); ++index) {
+                const auto offset = start + static_cast<std::uint32_t>(sky.at(image_fields[index]));
                 const auto image = ff::zone::decode<std::uint64_t>(fields.subspan(offset, 8));
                 data.fields.push_back({offset,
                     8,
@@ -816,35 +882,38 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     std::format("index={}, token=0x{:016x}", index, image)});
             }
             // MP 0b493226–0b49324a 从该行计算帧中的两套归一化范围和图像层倍率。
-            for (const auto offset : {0x30u, 0x34u, 0x40u, 0x44u, 0x50u, 0x54u}) {
-                const auto value = ff::zone::decode<float>(fields.subspan(start + offset, 4));
-                data.fields.push_back({start + offset, 4, "world_environment_frame_scalar", std::format("{}", value)});
+            for (const auto name : {"sky_minimum_xy", "sky_maximum_xy", "sky_column_height_ranges"}) {
+                const auto offset = start + static_cast<std::uint32_t>(sky.at(name));
+                for (const auto scalar : {offset, offset + std::uint32_t{sizeof(float)}}) {
+                    const auto value = ff::zone::decode<float>(fields.subspan(scalar, sizeof(float)));
+                    data.fields.push_back({scalar, 4, "world_environment_frame_scalar", std::format("{}", value)});
+                }
             }
-            if (!report_world_ctskylight_sources(graph, *layers, fields, start, data, failure)) {
+            if (!report_world_ctskylight_sources(graph, *layers, fields, frame_images, data, failure)) {
                 return false;
             }
-            const auto state_count_offset = fields.size() == 0x238 ? 0x228u : 0x220u;
+            const auto state_count_offset = static_cast<std::uint32_t>(probe_states.count_offset);
             const auto state_count = ff::zone::decode<std::uint32_t>(fields.subspan(state_count_offset, 4));
             data.fields.push_back(
                 {state_count_offset, 4, "world_environment_frame_variant_count", std::to_string(state_count)});
-            const auto collision_limit = ff::zone::decode<std::int32_t>(fields.subspan(state_count_offset - 8, 4));
-            const auto light_limit = ff::zone::decode<std::int32_t>(fields.subspan(state_count_offset - 4, 4));
-            data.fields.push_back({state_count_offset - 8,
-                4,
-                "world_environment_collision_override_limit",
-                std::to_string(collision_limit)});
+            const auto collision_slot = static_cast<std::uint32_t>(frame_layout->wire.at("collision_limit"));
+            const auto light_slot = static_cast<std::uint32_t>(frame_layout->wire.at("lighting_limit"));
+            const auto collision_limit = ff::zone::decode<std::int32_t>(fields.subspan(collision_slot, 4));
+            const auto light_limit = ff::zone::decode<std::int32_t>(fields.subspan(light_slot, 4));
             data.fields.push_back(
-                {state_count_offset - 4, 4, "world_environment_light_state_limit", std::to_string(light_limit)});
+                {collision_slot, 4, "world_environment_collision_override_limit", std::to_string(collision_limit)});
+            data.fields.push_back({light_slot, 4, "world_environment_light_state_limit", std::to_string(light_limit)});
             // MP 086e055f–086e0ada、SP 08559da9–0855a327：原回退探针有 29 个半精度通道。
             // 普通布局的后续字段随前部图像区间一起前移八字节。
             constexpr std::uint32_t probe_bytes = 58;
-            const auto base_offset = fields.size() == 0x238 ? 0x17cu : 0x174u;
+            const auto base_offset = start + static_cast<std::uint32_t>(frame_images.element->wire.at("inline_probe"));
             data.fields.push_back(iw_fastfile::fallback_probe_field(
                 fields.subspan(base_offset).first<probe_bytes>(), base_offset, "world_fallback_probe_base", "inline"));
-            const auto variant_count_offset = fields.size() == 0x238 ? 0x210u : 0x208u;
-            const auto report_table = [&](std::uint32_t count_at, std::uint32_t stride, std::string_view role) {
-                const auto count = ff::zone::decode<std::int32_t>(fields.subspan(count_at, 4));
-                const auto table_at = count_at + 8;
+            const auto report_table = [&](const native::FeatureField &table_layout, std::string_view role) {
+                const auto &row_layout = *table_layout.element;
+                const auto stride = static_cast<std::uint32_t>(table_layout.stride);
+                const auto count = ff::zone::decode<std::int32_t>(fields.subspan(table_layout.count_offset, 4));
+                const auto table_at = static_cast<std::uint32_t>(table_layout.offset);
                 const auto table_token = ff::zone::decode<std::uint64_t>(fields.subspan(table_at, 8));
                 std::optional<ff::zone::View> table;
                 if (!graph.resolve(*layers, table_at, table, failure)) {
@@ -873,35 +942,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                     for (std::uint32_t row = 0; row < std::uint32_t(count); ++row) {
                         const auto offset = row * stride;
+                        const auto coefficients =
+                            offset + static_cast<std::uint32_t>(row_layout.wire.at("probe_coefficients"));
                         data.fields.push_back(
-                            iw_fastfile::fallback_probe_field(rows.subspan(offset).first<probe_bytes>(),
-                                offset,
+                            iw_fastfile::fallback_probe_field(rows.subspan(coefficients).first<probe_bytes>(),
+                                coefficients,
                                 std::string(role),
                                 std::format("row={}", row)));
-                        if (count_at == state_count_offset && stride == 128) {
+                        if (row_layout.wire.fields.contains("selection_mask")) {
                             // MP 087beed0/087bf060、SP 0862fc20/0862fdb0 匹配当前和过渡光照状态。
-                            const auto mask = ff::zone::decode<std::uint64_t>(rows.subspan(offset + 0x70, 8));
-                            const auto exponent = ff::zone::decode<std::int32_t>(rows.subspan(offset + 0x40, 4));
-                            data.fields.push_back({offset + 0x70,
+                            const auto mask_slot =
+                                offset + static_cast<std::uint32_t>(row_layout.wire.at("selection_mask"));
+                            const auto exponent_slot =
+                                offset + static_cast<std::uint32_t>(row_layout.wire.at("scale_exponent"));
+                            const auto mask = ff::zone::decode<std::uint64_t>(rows.subspan(mask_slot, 8));
+                            const auto exponent = ff::zone::decode<std::int32_t>(rows.subspan(exponent_slot, 4));
+                            data.fields.push_back({mask_slot,
                                 8,
                                 "world_fallback_probe_state_mask",
                                 std::format("row={}, mask=0x{:016x}", row, mask)});
-                            data.fields.push_back({offset + 0x40,
+                            data.fields.push_back({exponent_slot,
                                 4,
                                 "world_fallback_probe_state_scale_exponent",
                                 std::format("row={}, exponent={}", row, exponent)});
                             // MP 087c684d / SP 0863773d 仅为原启用位为 1 的行请求纹理。
-                            data.fields.push_back({offset + 0x78,
+                            const auto texture_gate =
+                                offset + static_cast<std::uint32_t>(row_layout.wire.at("sky_texture_gate"));
+                            data.fields.push_back({texture_gate,
                                 1,
                                 "world_ctskylight_fallback_texture_gate",
-                                std::format("row={}, value={}", row, rows[offset + 0x78])});
+                                std::format("row={}, value={}", row, rows[texture_gate])});
                             // MP 087c4d60–087c4dc6 / SP 08635c50–08635cb6 从 +0x48 绑定高处回退图。
-                            const auto buffer_offset = offset + 0x48;
+                            const auto &buffer = *row_layout.child("buffer");
+                            const auto buffer_offset = offset + static_cast<std::uint32_t>(buffer.offset);
                             if (!report_ctskylight_texture_buffer(graph,
                                     *table,
                                     buffer_offset,
                                     row,
-                                    rows.subspan(buffer_offset, 40),
+                                    rows,
+                                    buffer.buffer_inline_element->wire,
                                     "world_ctskylight_fallback_buffer",
                                     data,
                                     failure)) {
@@ -912,8 +991,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 return true;
             };
-            if (!report_table(variant_count_offset, 64, "world_fallback_probe_variant") ||
-                !report_table(state_count_offset, fields.size() == 0x238 ? 128 : 120, "world_fallback_probe_state")) {
+            if (!report_table(probe_variants, "world_fallback_probe_variant") ||
+                !report_table(probe_states, "world_fallback_probe_state")) {
                 return false;
             }
             return true;
@@ -925,35 +1004,39 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             std::optional<ff::zone::View> world;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
                 return true;
             }
-            native::WorldSourceLayout layout;
+            const auto *layout = native::world_body_layout(graph, *world, failure);
             ff::ByteSpan fields;
-            if (!native::world_source_layout(world->size, layout, failure) || !graph.bytes(*world, fields, failure)) {
+            if (!layout || !graph.bytes(*world, fields, failure)) {
                 return false;
             }
-            const auto base = world->size == 0xb370 ? 0x5a08u : 0x5c10u;
-            const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(base, 4));
+            const auto &field = *layout->child("light_records");
+            const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(field.count_offset, field.count_width));
             std::optional<ff::zone::View> rows;
-            if (!graph.resolve(*world, base + 8, rows, failure)) {
+            if (!graph.resolve(*world, field.offset, rows, failure)) {
                 return false;
             }
-            if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * 280)) {
+            if ((count && !rows) || (rows && rows->size != std::uint64_t(count) * field.stride)) {
                 failure = {"invalid_content", "FF25 World light table differs from its native count"};
                 return false;
             }
-            data.fields.push_back({base, 4, "world_light_record_count", std::to_string(count)});
+            data.fields.push_back({static_cast<std::uint32_t>(field.count_offset),
+                static_cast<std::uint32_t>(field.count_width),
+                "world_light_record_count",
+                std::to_string(count)});
             // MP 089a48bd–089a494e 和 SP 0881603d–088160ce 的五个范围读取同一组字段。
             // 旧布局使用不同字段位置，暂只报告已由各自原始范围重建程序核对的布局。
-            if (world->size != 0xb370) {
-                for (const auto offset : {0x10u, 0x14u, 0x1cu, 0x20u, 0x24u, 0x28u, 0x2cu, 0x30u, 0x34u}) {
-                    const auto at = base + offset;
-                    const auto value = ff::zone::decode<std::uint32_t>(fields.subspan(at, 4));
-                    data.fields.push_back({at, 4, "world_light_namespace_range_word", std::to_string(value)});
+            if (layout->wire.fields.contains("directional_record_count")) {
+                for (const auto name : native::world_light_range_fields) {
+                    const auto at = static_cast<std::uint32_t>(layout->wire.at(name));
+                    const auto value = ff::zone::decode<std::uint32_t>(fields.subspan(at, sizeof(std::uint32_t)));
+                    data.fields.push_back(
+                        {at, sizeof(std::uint32_t), "world_light_namespace_range_word", std::to_string(value)});
                 }
             }
             return true;
@@ -968,43 +1051,56 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!native::read_com_map_light_tables(graph, header, tables, failure)) {
                 return false;
             }
-            constexpr auto stride = native::ComMapLightTables::stride;
-            data.fields.push_back(
-                {tables.count_slot, 4, "com_map_authored_light_count", std::to_string(tables.primary.size() / stride)});
+            const auto &body = *tables.body_layout;
+            const auto &primary = *body.child("light_records_0");
+            const auto primary_slot = static_cast<std::uint32_t>(primary.offset);
+            const auto secondary_slot = static_cast<std::uint32_t>(body.child("light_records_1")->offset);
+            const auto &row_layout = tables.row_layout->wire;
+            const auto stride = row_layout.size;
+            const auto type_slot = tables.authored_layout->wire.at("type");
+            const auto profile_slot = tables.authored_layout->wire.at("profile");
+            const auto intensity_slot = row_layout.at("intensity");
+            data.fields.push_back({static_cast<std::uint32_t>(primary.count_offset),
+                static_cast<std::uint32_t>(primary.count_width),
+                "com_map_authored_light_count",
+                std::to_string(tables.primary.size() / stride)});
             if (tables.primary.empty()) {
                 return true;
             }
-            data.fields.push_back({tables.count_slot + 4,
+            data.fields.push_back({primary_slot,
                 8,
                 "com_map_authored_light_row_layout",
-                std::format("stride={}, type_offset=0x{:x}, profile_offset=0x{:x}",
-                    stride, tables.type_slot(), tables.profile_slot)});
+                std::format("stride={}, type_offset=0x{:x}, profile_offset=0x{:x}", stride, type_slot, profile_slot)});
             data.fields.push_back(iw_fastfile::common_map_light_table_field(
-                tables.primary, tables.count_slot + 4, stride, tables.type_slot(), 0x38));
+                tables.primary, primary_slot, stride, type_slot, intensity_slot));
             data.fields.push_back(iw_fastfile::common_map_light_table_field(
-                tables.secondary, tables.count_slot + 0x84, stride, tables.type_slot(), 0x38));
-            for (std::size_t index = 0; index < tables.ids.size() / 2; ++index) {
-                const auto id = ff::zone::decode<std::uint16_t>(tables.ids.subspan(index * 2, 2));
+                tables.secondary, secondary_slot, stride, type_slot, intensity_slot));
+            for (std::size_t index = 0; index < tables.ids.size() / tables.id_layout->wire.size; ++index) {
+                const auto id = tables.id(index);
                 const auto add_directional_row = [&](ff::ByteSpan table, std::uint32_t slot) {
                     const auto row = table.subspan(index * stride, stride);
-                    if (row[tables.type_slot()] != 1) {
+                    if (row[type_slot] != 1) {
                         return;
                     }
                     // 保留原字节与独立记录身份，避免将盘面字段解释为运行时太阳输入。
                     data.fields.push_back({slot,
                         8,
                         "com_map_directional_light_row",
-                        std::format("row={}, id={}, intensity={}, flags_a8={:#010x}, e0={:#010x}, e4={:#010x}, e8={:#010x}",
+                        std::format(
+                            "row={}, id={}, intensity={}, flags_a8={:#010x}, e0={:#010x}, e4={:#010x}, e8={:#010x}",
                             index,
                             id,
-                            ff::zone::decode<float>(row.subspan(0x38, 4)),
-                            ff::zone::decode<std::uint32_t>(row.subspan(0xa8, 4)),
-                            ff::zone::decode<std::uint32_t>(row.subspan(0xe0, 4)),
-                            ff::zone::decode<std::uint32_t>(row.subspan(0xe4, 4)),
-                            ff::zone::decode<std::uint32_t>(row.subspan(0xe8, 4)))});
+                            ff::zone::decode<float>(row.subspan(intensity_slot, sizeof(float))),
+                            ff::zone::decode<std::uint32_t>(row.subspan(row_layout.at("flags"), sizeof(std::uint32_t))),
+                            ff::zone::decode<std::uint32_t>(
+                                row.subspan(row_layout.at("field_e0"), sizeof(std::uint32_t))),
+                            ff::zone::decode<std::uint32_t>(
+                                row.subspan(row_layout.at("water_sun_scale"), sizeof(std::uint32_t))),
+                            ff::zone::decode<std::uint32_t>(
+                                row.subspan(row_layout.at("field_e8"), sizeof(std::uint32_t))))});
                 };
-                add_directional_row(tables.primary, tables.count_slot + 4);
-                add_directional_row(tables.secondary, tables.count_slot + 0x84);
+                add_directional_row(tables.primary, primary_slot);
+                add_directional_row(tables.secondary, secondary_slot);
             }
             return true;
         }
@@ -1012,13 +1108,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         /** @brief 报告原反射探针候选映射中的分区和描述行范围。 */
         bool world_reflection_probe_routes(const ff::PackageGraph &graph,
             ff::zone::View owner,
+            const native::FeatureRecord &layout,
             std::uint32_t world_offset,
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t route_slot = 0x30, count_slot = 0x5c;
+            const auto &routes_field = *layout.child("routes");
+            const auto route_slot = static_cast<std::uint32_t>(routes_field.offset);
+            const auto count_slot = static_cast<std::uint32_t>(routes_field.count_offset);
             native::WorldReflectionProbeRoutes source;
-            if (!native::read_world_reflection_probe_routes(graph, owner, source, failure, stop)) {
+            if (!native::read_world_reflection_probe_routes(graph, owner, layout, source, failure, stop)) {
                 return false;
             }
             data.fields.push_back({world_offset + count_slot,
@@ -1067,64 +1166,79 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             std::optional<ff::zone::View> world;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
                 return true;
             }
             native::WorldSourceLayout layout;
-            if (!native::world_source_layout(world->size, layout, failure)) {
+            if (!native::world_source_layout(graph, *world, layout, failure)) {
                 return false;
             }
             // MP 081600ec 与 SP 07fe009c 单独把相邻的嵌入记录传给原 SH 上传函数。
-            const auto table_offset = native::world_reflection_probe_table_offset(world->size);
-            const auto sh_count_offset = world->size == 0xb370 ? 0x40u : 0x60u;
+            const auto table_offset = static_cast<std::uint32_t>(layout.probes->offset);
+            const auto &probe_layout = *layout.probes->element;
+            const auto &addresses = *probe_layout.child("addresses");
+            const auto &sh = *probe_layout.child("sh_rows");
+            const auto sh_count_offset = static_cast<std::uint32_t>(sh.count_terms[0].offset);
+            const auto sh_slot = static_cast<std::uint32_t>(sh.offset);
+            const auto probe_count_slot = static_cast<std::uint32_t>(addresses.count_offset);
             ff::zone::View table;
             ff::ByteSpan fields;
             std::optional<ff::zone::View> probe_rows, sh_rows;
-            if (!graph.subview(*world, table_offset, 144, table, failure) || !graph.bytes(table, fields, failure) ||
-                !graph.resolve(table, 8, probe_rows, failure) || !graph.resolve(table, 0x38, sh_rows, failure)) {
+            if (!graph.subview(*world, table_offset, layout.probes->element->wire.size, table, failure) ||
+                !graph.bytes(table, fields, failure) || !graph.resolve(table, addresses.offset, probe_rows, failure) ||
+                !graph.resolve(table, sh.offset, sh_rows, failure)) {
                 return false;
             }
-            const auto probe_count = ff::zone::decode<std::uint32_t>(fields.subspan(0x40, 4));
+            const auto probe_count =
+                ff::zone::decode<std::uint32_t>(fields.subspan(probe_count_slot, addresses.count_width));
             const auto sh_count = ff::zone::decode<std::uint32_t>(fields.subspan(sh_count_offset, 4));
-            if ((probe_rows && probe_rows->size != std::uint64_t(probe_count) * 52) ||
-                (sh_rows && sh_rows->size != std::uint64_t(sh_count) * 4 * 36)) {
+            if ((probe_rows && probe_rows->size != std::uint64_t(probe_count) * addresses.stride) ||
+                (sh_rows && sh_rows->size != std::uint64_t(sh_count) * *sh.count_terms[1].literal * sh.stride)) {
                 failure = {"invalid_content", "FF25 reflection probe arrays differ from their native declarations"};
                 return false;
             }
             data.fields.push_back(
-                {table_offset + 0x40, 4, "world_reflection_probe_count", std::to_string(probe_count)});
+                {table_offset + probe_count_slot, 4, "world_reflection_probe_count", std::to_string(probe_count)});
             data.fields.push_back(
                 {table_offset + sh_count_offset, 4, "world_reflection_probe_sh_count", std::to_string(sh_count)});
             // MP 0815f677 / SP 07fdf637 测试四个状态位；每个启用状态各上传 probe_count*4 条 36 B。
-            if (world->size != 0xb370) {
-                const auto state_flags = static_cast<unsigned>(fields[0x81]);
-                data.fields.push_back({table_offset + 0x81,
+            if (layout.expanded) {
+                const auto state_slot = static_cast<std::uint32_t>(probe_layout.wire.at("sh_states"));
+                const auto state_flags = static_cast<unsigned>(fields[state_slot]);
+                data.fields.push_back({table_offset + state_slot,
                     1,
                     "world_reflection_probe_sh_state_word",
                     std::format("0x{:02x}", state_flags)});
-                const auto state_count = std::popcount(state_flags & 15u);
+                const auto state_count = std::popcount(state_flags & probe_layout.constants.at("sh_state_mask"));
                 if (sh_rows && sh_count != std::uint64_t(probe_count) * state_count) {
                     failure = {"invalid_content", "FF25 reflection probe SH count differs from enabled state ranges"};
                     return false;
                 }
             }
-            data.fields.push_back({table_offset + 0x38,
+            data.fields.push_back({table_offset + sh_slot,
                 8,
                 "world_reflection_probe_sh_rows",
                 std::format("token=0x{:016x}, bytes={}",
-                    ff::zone::decode<std::uint64_t>(fields.subspan(0x38, 8)),
+                    ff::zone::decode<std::uint64_t>(fields.subspan(sh_slot, sizeof(std::uint64_t))),
                     sh_rows ? sh_rows->size : 0)});
-            if (world->size != 0xb370) {
+            if (layout.expanded) {
                 // MP 08631b80 / SP 084b0eb0 用 28 B 行的首个索引定位 52 B 探针。
-                constexpr std::size_t instance_stride = 28;
-                const auto instance_count = ff::zone::decode<std::uint32_t>(fields.subspan(0x4c, 4));
-                data.fields.push_back(
-                    {table_offset + 0x4c, 4, "world_reflection_probe_instance_count", std::to_string(instance_count)});
+                const auto &instance_field = *probe_layout.child("instances");
+                const auto instance_stride = instance_field.stride;
+                const auto instance_slot = static_cast<std::uint32_t>(instance_field.offset);
+                const auto instance_count_slot = static_cast<std::uint32_t>(instance_field.count_offset);
+                const auto probe_index = instance_field.element->wire.at("probe_index");
+                const auto instance_count =
+                    ff::zone::decode<std::uint32_t>(fields.subspan(instance_count_slot, instance_field.count_width));
+                data.fields.push_back({table_offset + instance_count_slot,
+                    4,
+                    "world_reflection_probe_instance_count",
+                    std::to_string(instance_count)});
                 std::optional<ff::zone::View> instances;
-                if (!graph.resolve(table, 0x10, instances, failure)) {
+                if (!graph.resolve(table, instance_slot, instances, failure)) {
                     return false;
                 }
                 if (instance_count && (!instances || !probe_rows)) {
@@ -1142,21 +1256,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         return false;
                     }
                     for (std::size_t offset = 0; offset < rows.size(); offset += instance_stride) {
-                        if (ff::zone::decode<std::uint32_t>(rows.subspan(offset, 4)) >= probe_count) {
+                        if (ff::zone::decode<std::uint32_t>(
+                                rows.subspan(offset + probe_index, sizeof(std::uint32_t))) >= probe_count) {
                             failure = {
                                 "invalid_content", "FF25 reflection probe instance points outside the probe table"};
                             return false;
                         }
                     }
                 }
-                data.fields.push_back({table_offset + 0x10,
+                data.fields.push_back({table_offset + instance_slot,
                     8,
                     "world_reflection_probe_instance_rows",
                     std::format("token=0x{:016x}, bytes={}",
-                        ff::zone::decode<std::uint64_t>(fields.subspan(0x10, 8)),
+                        ff::zone::decode<std::uint64_t>(fields.subspan(instance_slot, sizeof(std::uint64_t))),
                         instances ? instances->size : 0)});
                 std::vector<native::WorldProbeOctahedronAddress> octahedra;
-                if (!native::read_world_probe_octahedron_addresses(graph, table, octahedra, failure, stop)) {
+                if (!native::read_world_probe_octahedron_addresses(
+                        graph, table, probe_layout, octahedra, failure, stop)) {
                     return false;
                 }
                 struct OctahedronPartition {
@@ -1174,7 +1290,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     const auto location = slot == native::WorldProbeOctahedronAddress::world_images
                         ? std::string("world_images")
                         : std::format("partition={}", slot);
-                    data.fields.push_back({table_offset + 8,
+                    data.fields.push_back({table_offset + static_cast<std::uint32_t>(addresses.offset),
                         8,
                         "world_reflection_probe_octahedron_addresses",
                         std::format("{}, probes={}, highest_image={}, relighting_coefficients={}",
@@ -1185,14 +1301,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 if (octahedron_partitions.contains(native::WorldProbeOctahedronAddress::world_images)) {
                     native::WorldProbeOctahedronTable bank;
-                    if (!native::read_world_probe_image_table(graph, table, bank, failure)) {
+                    if (!native::read_world_probe_image_table(graph, table, probe_layout, bank, failure)) {
                         return false;
                     }
-                    data.fields.push_back({table_offset + 0x48,
-                        4,
-                        "world_reflection_probe_images_per_state",
-                        std::to_string(bank.images_per_state)});
-                    data.fields.push_back({table_offset + 0x54,
+                    data.fields.push_back(
+                        {table_offset + static_cast<std::uint32_t>(probe_layout.wire.at("images_per_state")),
+                            4,
+                            "world_reflection_probe_images_per_state",
+                            std::to_string(bank.images_per_state)});
+                    data.fields.push_back({table_offset + static_cast<std::uint32_t>(bank.image_rows->count_offset),
                         4,
                         "world_reflection_probe_image_pointer_count",
                         std::to_string(bank.row_count)});
@@ -1206,7 +1323,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             std::optional<ff::zone::View> image;
                             diagnostics::Failure image_failure;
                             ff::ByteSpan header;
-                            if (!graph.asset_field(*bank.rows, std::size_t(index) * 8, 14, image, image_failure) ||
+                            const auto &image_slot = *bank.image_rows->element->child("image");
+                            const auto row_offset = std::size_t(index) * bank.image_rows->stride + image_slot.offset;
+                            if (!graph.asset_field(*bank.rows, row_offset, image_slot.kind, image, image_failure) ||
                                 (image && !graph.bytes(*image, header, image_failure))) {
                                 if (!asset::isolatable_content_error(image_failure.code)) {
                                     failure = std::move(image_failure);
@@ -1214,7 +1333,19 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 }
                                 continue;
                             }
-                            if (!image || header.size() != 64) {
+                            if (!image) {
+                                continue;
+                            }
+                            const auto *profile = graph.model_layouts(*image, failure);
+                            if (!profile) {
+                                return false;
+                            }
+                            if (!profile->image_failure.code.empty()) {
+                                failure = profile->image_failure;
+                                return false;
+                            }
+                            const auto &image_layout = profile->image.coordinates;
+                            if (header.size() != image_layout.root_size) {
                                 continue;
                             }
                             data.fields.push_back({table_offset,
@@ -1223,15 +1354,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 std::format(
                                     "index={}, key={:016x}, flags=0x{:08x}, bytes={}, format=0x{:02x}, streams={}",
                                     index,
-                                    ff::zone::decode<std::uint64_t>(header.first(8)) & ff::zone::name_mask,
-                                    ff::zone::decode<std::uint32_t>(header.subspan(20, 4)),
-                                    ff::zone::decode<std::uint32_t>(header.subspan(24, 4)),
-                                    header[42],
-                                    header[46] & 15)});
+                                    ff::zone::decode<std::uint64_t>(header.subspan(image_layout.asset_key, 8)) &
+                                        ff::zone::name_mask,
+                                    ff::zone::decode<std::uint32_t>(header.subspan(image_layout.flags, 4)),
+                                    ff::zone::decode<std::uint32_t>(header.subspan(image_layout.resident_bytes, 4)),
+                                    header[image_layout.internal_format],
+                                    header[image_layout.stream_count] & image_layout.stream_count_mask)});
                         }
                     }
                 }
-                return world_reflection_probe_routes(graph, table, table_offset, data, failure, stop);
+                return world_reflection_probe_routes(graph, table, probe_layout, table_offset, data, failure, stop);
             }
             return true;
         }
@@ -1314,7 +1446,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t count_slot = 0x18, interval_bytes = 12;
+            const auto *layout = native::world_weather_state_layout(graph, weather_state, failure);
+            if (!layout) {
+                return false;
+            }
+            const auto &prefix = *layout->child("prefix");
+            const auto &script_rows = *prefix.element->child("script_rows");
+            const auto &intervals = *script_rows.element;
+            const auto count_slot = static_cast<std::uint32_t>(prefix.offset + script_rows.count_offset);
+            const auto interval_bytes = static_cast<std::uint32_t>(intervals.wire.size);
             const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(count_slot, 4));
             data.fields.push_back({count_slot,
                 4,
@@ -1324,7 +1464,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return true;
             }
             std::optional<ff::zone::View> table;
-            if (!graph.resolve(weather_state, count_slot + 8, table, failure)) {
+            if (!graph.resolve(weather_state, prefix.offset + script_rows.offset, table, failure)) {
                 return false;
             }
             if (!table || table->size != std::uint64_t(count) * interval_bytes || table->size > UINT32_MAX) {
@@ -1349,9 +1489,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     std::format("world_row={}, interval={}, script_token=0x{:08x}, start={}, end={}",
                         world_row,
                         index,
-                        ff::zone::decode<std::uint32_t>(row.first<4>()),
-                        ff::zone::decode<float>(row.subspan(4, 4)),
-                        ff::zone::decode<float>(row.subspan(8, 4)))});
+                        ff::zone::decode<std::uint32_t>(row.subspan(intervals.wire.at("script"), 4)),
+                        ff::zone::decode<float>(row.subspan(intervals.wire.at("start_phase"), 4)),
+                        ff::zone::decode<float>(row.subspan(intervals.wire.at("end_phase"), 4)))});
             }
             return true;
         }
@@ -1364,9 +1504,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr std::uint32_t secondary_bytes = 24, parameter_bytes = 16;
+            const auto *layout = native::world_weather_state_layout(graph, weather_state, failure);
+            if (!layout) {
+                return false;
+            }
+            const auto &secondary = *layout->child("tail_rows");
+            const auto &row_layout = *secondary.element;
+            const auto &parameters_layout = *row_layout.child("parameters");
+            const auto &parameter = *parameters_layout.element;
+            const auto secondary_bytes = static_cast<std::uint32_t>(row_layout.wire.size);
+            const auto parameter_bytes = static_cast<std::uint32_t>(parameter.wire.size);
             // MP 01f8616d–01f861d5 / SP 01f5b1cd–01f5b235 加载各自布局的原选择表。
-            const auto count_slot = fields.size() == 448 ? 0x128u : 0x120u;
+            const auto count_slot = static_cast<std::uint32_t>(secondary.count_offset);
             const auto count = ff::zone::decode<std::uint32_t>(fields.subspan(count_slot, 4));
             data.fields.push_back({count_slot,
                 4,
@@ -1376,7 +1525,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return true;
             }
             std::optional<ff::zone::View> table;
-            if (!graph.resolve(weather_state, count_slot + 8, table, failure)) {
+            if (!graph.resolve(weather_state, secondary.offset, table, failure)) {
                 return false;
             }
             if (!table || table->size != std::uint64_t(count) * secondary_bytes || table->size > UINT32_MAX) {
@@ -1394,8 +1543,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 const auto offset = index * secondary_bytes;
                 const auto row = rows.subspan(offset, secondary_bytes);
-                const auto key = ff::zone::decode<std::uint64_t>(row.first<8>());
-                const auto parameter_count = ff::zone::decode<std::uint8_t>(row.subspan(8, 1));
+                const auto key = ff::zone::decode<std::uint64_t>(row.subspan(row_layout.wire.at("key"), 8));
+                const auto parameter_count =
+                    ff::zone::decode<std::uint8_t>(row.subspan(parameters_layout.count_offset, 1));
                 data.fields.push_back({offset,
                     secondary_bytes,
                     "world_weather_state_secondary_row",
@@ -1408,7 +1558,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     continue;
                 }
                 std::optional<ff::zone::View> parameters;
-                if (!graph.resolve(*table, offset + 16, parameters, failure)) {
+                if (!graph.resolve(*table, offset + parameters_layout.offset, parameters, failure)) {
                     return false;
                 }
                 if (!parameters || parameters->size != std::uint32_t(parameter_count) * parameter_bytes) {
@@ -1424,8 +1574,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 for (std::uint32_t lane = 0; lane < parameter_count; ++lane) {
                     const auto entry_offset = lane * parameter_bytes;
                     const auto entry = entries.subspan(entry_offset, parameter_bytes);
-                    const auto parameter_key = ff::zone::decode<std::uint64_t>(entry.first<8>());
-                    const auto bits = ff::zone::decode<std::uint64_t>(entry.last<8>());
+                    const auto parameter_key =
+                        ff::zone::decode<std::uint64_t>(entry.subspan(parameter.wire.at("key"), 8));
+                    const auto phase_bits_slot = parameter.wire.at("phase_bits");
+                    const auto bits = ff::zone::decode<std::uint64_t>(entry.subspan(phase_bits_slot, 8));
                     data.fields.push_back({entry_offset,
                         parameter_bytes,
                         "world_weather_state_secondary_parameter",
@@ -1436,7 +1588,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             lane,
                             parameter_key,
                             bits,
-                            ff::zone::decode<float>(entry.subspan(8, 4)))});
+                            ff::zone::decode<float>(entry.subspan(phase_bits_slot, 4)))});
                 }
             }
             return true;
@@ -1447,6 +1599,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             std::uint32_t state_slot,
             std::uint32_t layer,
             std::string_view source_state,
+            const native::FeatureRecord *layout,
             ff::ByteSpan fields,
             asset::RecordData &data) {
             for (const auto &route : native::world_weather_spatial_routes) {
@@ -1459,12 +1612,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     route.source_slot,
                     route.group,
                     source_state);
-                if (native::world_weather_layer_layout(fields.size())) {
-                    if (native::world_weather_layer_enabled(fields, route)) {
-                        const auto group = native::world_weather_layer_group(fields.size(), route.group);
-                        const auto image_slot = native::world_weather_layer_image_slot(fields, group);
+                if (layout && layout->constants.at("surface_supported")) {
+                    if (native::world_weather_layer_enabled(*layout, fields, route)) {
+                        const auto group = native::world_weather_layer_group(*layout, route.group);
+                        const auto image_slot = native::world_weather_layer_image_slot(*layout, fields, group);
+                        const auto &image_record = *layout->child(image_slot == group ? "groups" : "common")->element;
                         const auto token = [&](std::size_t index) {
-                            return ff::zone::decode<std::uint64_t>(fields.subspan(image_slot + index * 8, 8));
+                            const auto slot = image_record.child(native::world_weather_image_fields[index])->offset;
+                            return ff::zone::decode<std::uint64_t>(fields.subspan(image_slot + slot, 8));
                         };
                         value += std::format(", author=enabled, image_set={}, colour_reflectance=0x{:016x}, "
                                              "normal_surface=0x{:016x}, coverage=0x{:016x}, emission=0x{:016x}",
@@ -1493,15 +1648,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             // MP 08a2b81e 与 SP 0889c757 从对应的 WeatherState 布局选择 WeatherLayer。
-            const std::uint32_t first = fields.size() == 448 ? 0x138 : 0x130;
-            for (std::uint32_t layer = 0; layer < 6; ++layer) {
-                const auto offset = first + layer * 8;
+            const auto *layout = native::world_weather_state_layout(graph, weather_state, failure);
+            if (!layout) {
+                return false;
+            }
+            std::uint32_t layer = 0;
+            for (const auto &field : layout->fields) {
+                if (field.action != native::FeatureAction::asset || field.kind != 372) {
+                    continue;
+                }
+                const auto offset = static_cast<std::uint32_t>(field.offset);
                 const auto token = ff::zone::decode<std::uint64_t>(fields.subspan(offset, 8));
                 std::string state = token ? "declared" : "absent";
                 std::optional<ff::zone::View> source;
                 ff::ByteSpan source_fields;
+                const native::FeatureRecord *source_layout = nullptr;
                 diagnostics::Failure source_failure;
-                if (!graph.asset_field(weather_state, offset, 372, source, source_failure)) {
+                if (!graph.asset_field(weather_state, offset, field.kind, source, source_failure)) {
                     if (!asset::isolatable_content_error(source_failure.code) &&
                         !source_failure.code.starts_with("dependency_index_")) {
                         failure = std::move(source_failure);
@@ -1515,6 +1678,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     if (!graph.bytes(*source, source_fields, failure)) {
                         return false;
                     }
+                    source_layout = native::world_weather_layer_layout(graph, *source, failure);
+                    if (!source_layout && !failure.code.empty()) {
+                        return false;
+                    }
                     state = source_fields.size() < 8
                         ? "unsupported_layout"
                         : std::format("bound_key=0x{:016x}", ff::zone::decode<std::uint64_t>(source_fields.first(8)));
@@ -1523,7 +1690,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     8,
                     "world_weather_state_surface_layer",
                     std::format("world_row={}, layer={}, token=0x{:016x}, {}", world_row, layer, token, state)});
-                weather_state_spatial_layers(world_row, offset, layer, state, source_fields, data);
+                weather_state_spatial_layers(world_row, offset, layer, state, source_layout, source_fields, data);
+                ++layer;
             }
             return true;
         }
@@ -1534,12 +1702,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         void describe_world_weather_volume_records(ff::ByteSpan bytes,
             std::uint32_t row,
             std::uint32_t offset,
-            std::uint32_t stride,
+            const native::FeatureRecord &layout,
+            bool is_bounds,
             asset::RecordData &data) {
+            const auto stride = layout.wire.size;
             for (std::size_t at = 0; at < bytes.size(); at += stride) {
                 const auto volume = bytes.subspan(at, stride);
-                if (stride == native::world_weather_volume_bounds_bytes) {
-                    const auto bounds = native::world_weather_volume_bounds(volume);
+                if (is_bounds) {
+                    const auto bounds = native::world_weather_volume_bounds(layout, volume);
                     const auto vector = [](const asset::Vec3 &v) {
                         return std::format("[{},{},{}]", v[0], v[1], v[2]);
                     };
@@ -1555,7 +1725,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             vector(bounds.axes[2]),
                             vector(bounds.extents))});
                 } else {
-                    const auto descriptor = native::world_weather_volume_descriptor(volume);
+                    const auto descriptor = native::world_weather_volume_descriptor(layout, volume);
                     data.fields.push_back({offset,
                         8,
                         "world_weather_volume_descriptor",
@@ -1594,6 +1764,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         /** @brief 报告 176 B 描述符中投影索引对应的原图。运行时门控和回退由帧组装器选择。 */
         bool describe_world_weather_projection_images(const ff::PackageGraph &graph,
+            const native::FeatureRecord &layout,
             ff::zone::View rows,
             ff::ByteSpan row_bytes,
             std::uint32_t row,
@@ -1603,12 +1774,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             const bool first = group == native::WorldWeatherProjectionGroup::first;
-            const auto slot = first ? 0x60u : 0x70u;
             const auto label = first ? "first" : "second";
-            constexpr auto descriptor_stride = native::WorldWeatherVolumeDescriptor::bytes;
+            const auto &descriptor = *layout.child("rows_28")->element;
+            const auto descriptor_stride = descriptor.wire.size;
             native::WorldWeatherProjectionTable table;
             diagnostics::Failure table_failure;
-            if (!native::read_world_weather_projection_table(graph, rows, row, row_bytes, group, table, table_failure)) {
+            if (!native::read_world_weather_projection_table(
+                    graph, layout, rows, row, row_bytes, group, table, table_failure)) {
                 if (!asset::isolatable_content_error(table_failure.code) &&
                     !table_failure.code.starts_with("dependency_index_")) {
                     failure = std::move(table_failure);
@@ -1619,9 +1791,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         table_failure.message});
                 return true;
             }
+            const auto slot = static_cast<std::uint32_t>(table.slot);
             for (std::size_t at = 0; at < descriptors.size(); at += descriptor_stride) {
-                const auto descriptor = native::world_weather_volume_descriptor(descriptors.subspan(at, descriptor_stride));
-                const auto image_index = descriptor.image_indices[first ? 0 : 1];
+                const auto volume =
+                    native::world_weather_volume_descriptor(descriptor, descriptors.subspan(at, descriptor_stride));
+                const auto image_index = volume.image_indices[first ? 0 : 1];
                 std::string binding = "absent";
                 std::optional<ff::zone::View> image;
                 diagnostics::Failure image_failure;
@@ -1642,30 +1816,39 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                     binding = header.size() < 8 ? "unsupported_layout" :
                         std::format("bound_key=0x{:016x}", ff::zone::decode<std::uint64_t>(header.first(8)));
-                } else if (image_index != 0xffff) {
+                } else if (image_index != table.absent_index) {
                     binding = "empty_source_slot";
                 }
                 data.fields.push_back({row + slot, 8,
                     first ? "world_weather_volume_first_projection" : "world_weather_volume_second_projection",
                     std::format("world_row={}, volume={}, index={}, count={}, binding={}",
                         index, at / descriptor_stride, image_index, table.count, binding)});
-                if (!first && image_index != 0xffff) {
-                    data.fields.push_back({row + slot, 8, "world_weather_volume_second_projection_transform",
-                        std::format("world_row={}, volume={}, extent=[{},{}], scale=[{},{}], offset=[{},{}], border=[{},{},{},{}]",
-                            index, at / descriptor_stride,
-                            descriptor.second_projection_extent[0], descriptor.second_projection_extent[1],
-                            descriptor.second_projection_scale[0], descriptor.second_projection_scale[1],
-                            descriptor.second_projection_offset[0], descriptor.second_projection_offset[1],
-                            descriptor.second_projection_border[0], descriptor.second_projection_border[1],
-                            descriptor.second_projection_border[2], descriptor.second_projection_border[3])});
+                if (!first && image_index != table.absent_index) {
+                    data.fields.push_back({row + slot,
+                        8,
+                        "world_weather_volume_second_projection_transform",
+                        std::format(
+                            "world_row={}, volume={}, extent=[{},{}], scale=[{},{}], offset=[{},{}], border=[{},{},{},{}]",
+                            index,
+                            at / descriptor_stride,
+                            volume.second_projection_extent[0],
+                            volume.second_projection_extent[1],
+                            volume.second_projection_scale[0],
+                            volume.second_projection_scale[1],
+                            volume.second_projection_offset[0],
+                            volume.second_projection_offset[1],
+                            volume.second_projection_border[0],
+                            volume.second_projection_border[1],
+                            volume.second_projection_border[2],
+                            volume.second_projection_border[3])});
                 }
-
             }
             return true;
         }
 
         /** @brief 记录紧凑 MP 二维页第三投影的原累计组、区域索引及有依据的白图回退。 */
         bool describe_world_weather_rain_groups(const ff::PackageGraph &graph,
+            const native::FeatureRecord &layout,
             ff::zone::View rows,
             ff::ByteSpan row_bytes,
             std::uint32_t row,
@@ -1673,10 +1856,19 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             ff::ByteSpan descriptors,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            constexpr std::size_t group_stride = 40;
-            constexpr auto descriptor_stride = native::WorldWeatherVolumeDescriptor::bytes;
-            const auto group_count = ff::zone::decode<std::uint16_t>(row_bytes.subspan(0x78, 2));
-            data.fields.push_back({row + 0x78, 2, "world_weather_rain_group_count",
+            const auto &groups_field = *layout.child("rows_88");
+            const auto &indices_field = *layout.child("rows_80");
+            const auto &descriptor = *layout.child("rows_28")->element;
+            const auto &group_layout = *groups_field.element;
+            const auto &group_image = *group_layout.child("image");
+            const auto &group_weather = *layout.child("weather_volume");
+            const auto group_stride = groups_field.stride;
+            const auto descriptor_stride = descriptor.wire.size;
+            const auto group_count =
+                ff::zone::decode<std::uint16_t>(row_bytes.subspan(groups_field.count_offset, groups_field.count_width));
+            data.fields.push_back({static_cast<std::uint32_t>(row + groups_field.count_offset),
+                static_cast<std::uint32_t>(groups_field.count_width),
+                "world_weather_rain_group_count",
                 std::format("world_row={}, count={}", index, group_count)});
             if (!group_count) {
                 return true;
@@ -1692,13 +1884,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             };
             std::optional<ff::zone::View> groups, indices;
             diagnostics::Failure table_failure;
-            if (!graph.resolve(rows, row + 0x88, groups, table_failure) ||
-                !graph.resolve(rows, row + 0x80, indices, table_failure)) {
+            if (!graph.resolve(rows, row + groups_field.offset, groups, table_failure) ||
+                !graph.resolve(rows, row + indices_field.offset, indices, table_failure)) {
                 return report(table_failure, std::format("World weather row {} rain groups: ", index));
             }
             const auto volume_count = descriptors.size() / descriptor_stride;
-            if (!groups || groups->size != std::size_t(group_count) * group_stride ||
-                !indices || indices->size != volume_count * 2) {
+            if (!groups || groups->size != std::size_t(group_count) * group_stride || !indices ||
+                indices->size != volume_count * indices_field.stride) {
                 data.diagnostics.push_back({"invalid_content",
                     std::format("World weather row {} rain group tables differ from their declared extents", index)});
                 return true;
@@ -1711,7 +1903,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 std::optional<ff::zone::View> weather, image;
                 std::string weather_key = "absent", mode = "unknown", image_binding = "white_fallback";
                 diagnostics::Failure source_failure;
-                if (!graph.asset_field(*groups, offset, 256, weather, source_failure)) {
+                if (!graph.asset_field(*groups,
+                        offset + group_layout.wire.at("weather"),
+                        group_weather.kind,
+                        weather,
+                        source_failure)) {
                     weather_key = "unresolved";
                     if (!report(source_failure, std::format("World weather row {} rain group {} Weather: ", index, group))) {
                         return false;
@@ -1721,15 +1917,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     if (!graph.bytes(*weather, fields, failure)) {
                         return false;
                     }
-                    if (fields.size() == 168) {
+                    const auto *profile = graph.model_layouts(*weather, failure);
+                    if (!profile) {
+                        return false;
+                    }
+                    const auto *weather_layout = profile->features.root_for_extent(group_weather.kind, fields.size());
+                    if (weather_layout && !weather_layout->constants.at("legacy_surface")) {
                         weather_key = asset_key(fields);
-                        mode = std::to_string(fields[0x0a]);
+                        mode = std::to_string(fields[weather_layout->wire.at("mode")]);
                     } else {
                         weather_key = "unsupported_layout";
                     }
                 }
                 // 原加载器 01cedb5d–01cedb66 读取累计组 +0x18 的 Image，087a7eb0–087a7eea 选择原白图。
-                if (!graph.asset_field(*groups, offset + 0x18, ff::zone::image_kind, image, source_failure)) {
+                if (!graph.asset_field(*groups, offset + group_image.offset, group_image.kind, image, source_failure)) {
                     image_binding = "unresolved_image";
                     if (!report(source_failure, std::format("World weather row {} rain group {} Image: ", index, group))) {
                         return false;
@@ -1741,54 +1942,70 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                     image_binding = fields.size() < 8 ? "unsupported_layout" : "bound_key=" + asset_key(fields);
                 }
-                data.fields.push_back({row + 0x88, 8, "world_weather_rain_group",
+                data.fields.push_back({static_cast<std::uint32_t>(row + groups_field.offset),
+                    8,
+                    "world_weather_rain_group",
                     std::format("world_row={}, group={}, weather_key={}, mode={}, image_binding={}",
-                        index, group, weather_key, mode, image_binding)});
+                        index,
+                        group,
+                        weather_key,
+                        mode,
+                        image_binding)});
             }
             ff::ByteSpan index_bytes;
             if (!graph.bytes(*indices, index_bytes, failure)) {
                 return false;
             }
             for (std::size_t volume = 0; volume < volume_count; ++volume) {
-                const auto group = ff::zone::decode<std::uint16_t>(index_bytes.subspan(volume * 2, 2));
+                const auto group =
+                    ff::zone::decode<std::uint16_t>(index_bytes.subspan(volume * indices_field.stride, 2));
                 const auto fields = descriptors.subspan(volume * descriptor_stride, descriptor_stride);
-                const auto number = [&](std::size_t offset) {
-                    return ff::zone::decode<float>(fields.subspan(offset, 4));
-                };
-                const auto selection = group == 0xffff ? "white_fallback" :
-                    group < group_count ? "group" : "index_out_of_range";
+                const auto input = native::world_weather_volume_descriptor(descriptor, fields);
+                const auto selection = group == layout.constants.at("absent_rain_group") ? "white_fallback"
+                    : group < group_count                                                ? "group"
+                                                                                         : "index_out_of_range";
                 // CS8F06 %195–%233 使用描述符 +0x88/+0x90/+0x98/+0xa0 的原第三投影参数。
-                data.fields.push_back({row + 0x80, 8, "world_weather_volume_rain_projection",
+                data.fields.push_back({static_cast<std::uint32_t>(row + indices_field.offset),
+                    8,
+                    "world_weather_volume_rain_projection",
                     std::format("world_row={}, volume={}, group={}, selection={}, extent=[{},{}], "
                                 "scale=[{},{}], offset=[{},{}], border_r={}",
-                        index, volume, group, selection, number(0x88), number(0x8c), number(0x90), number(0x94),
-                        number(0x98), number(0x9c), number(0xa0))});
+                        index,
+                        volume,
+                        group,
+                        selection,
+                        input.rain_projection_extent[0],
+                        input.rain_projection_extent[1],
+                        input.rain_projection_scale[0],
+                        input.rain_projection_scale[1],
+                        input.rain_projection_offset[0],
+                        input.rain_projection_offset[1],
+                        input.rain_projection_border)});
             }
             return true;
         }
 
         /** @brief 核验 World 天气体计数及由原加载器按此计数读取的并行数组。 */
         bool world_weather_volume_arrays(const ff::PackageGraph &graph,
+            const native::FeatureRecord &layout,
             ff::zone::View rows,
             ff::ByteSpan bytes,
             std::uint32_t index,
-            std::uint32_t row_bytes,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            const auto row = index * row_bytes;
+            const auto row_bytes = layout.wire.size;
+            const auto row = static_cast<std::uint32_t>(index * row_bytes);
             // MP 08a331e7、SP 0889f270 和 088a05ee 均读取活动天气行的该计数。
             // body_1e402c0 为七个并行数组使用同一原始计数。
-            const auto count = native::world_weather_volume_count(bytes.subspan(row, row_bytes));
-            data.fields.push_back(
-                {row + 0x20, 2, "world_weather_volume_count", std::format("world_row={}, count={}", index, count)});
-            constexpr std::array tables{std::pair{0x28u, 64u},
-                std::pair{0x30u, static_cast<unsigned>(native::world_weather_volume_bounds_bytes)},
-                std::pair{0x38u, 1u},
-                std::pair{0x40u, 16u},
-                std::pair{0x48u, 8u},
-                std::pair{0x50u, 2u},
-                std::pair{0x80u, 2u}};
-            for (const auto &[slot, stride] : tables) {
+            const auto &descriptor = *layout.child("rows_28");
+            const auto count = native::world_weather_volume_count(layout, bytes.subspan(row, row_bytes));
+            data.fields.push_back({static_cast<std::uint32_t>(row + descriptor.count_offset),
+                static_cast<std::uint32_t>(descriptor.count_width),
+                "world_weather_volume_count",
+                std::format("world_row={}, count={}", index, count)});
+            for (const auto name : {"rows_28", "rows_30", "rows_38", "rows_40", "rows_48", "rows_50", "rows_80"}) {
+                const auto &field = *layout.child(name);
+                const auto slot = static_cast<std::uint32_t>(field.offset);
                 const auto offset = row + slot;
                 const auto token = ff::zone::decode<std::uint64_t>(bytes.subspan(offset, 8));
                 std::string_view binding = token ? "unresolved" : "absent";
@@ -1807,9 +2024,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 const auto length = source ? source->size : std::size_t{};
                 const auto actual_stride = source && count && length % count == 0 ? length / count : 0;
                 if (source) {
-                    const bool extent_matches =
-                        count != 0 && (actual_stride == stride ||
-                            (slot == 0x28 && actual_stride == native::WorldWeatherVolumeDescriptor::bytes));
+                    const bool extent_matches = count != 0 && actual_stride == field.stride;
                     binding = extent_matches ? "bound" : "invalid_extent";
                 }
                 data.fields.push_back({offset,
@@ -1822,22 +2037,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         binding,
                         length,
                         actual_stride)});
-                if (binding == "bound" && (slot == 0x30 ||
-                        (slot == 0x28 && actual_stride == native::WorldWeatherVolumeDescriptor::bytes))) {
+                const bool is_bounds = std::string_view(name) == "rows_30";
+                const bool is_descriptor = &field == &descriptor;
+                if (binding == "bound" && field.element && (is_bounds || is_descriptor)) {
                     ff::ByteSpan records;
                     if (!graph.bytes(*source, records, failure)) {
                         return false;
                     }
-                    describe_world_weather_volume_records(
-                        records, index, offset, static_cast<std::uint32_t>(actual_stride), data);
-                    if (slot == 0x28 &&
-                        (!describe_world_weather_projection_images(graph, rows, bytes.subspan(row, row_bytes), row, index,
-                             records, native::WorldWeatherProjectionGroup::first, data, failure) ||
-                            !describe_world_weather_projection_images(graph, rows, bytes.subspan(row, row_bytes), row, index,
-                                records, native::WorldWeatherProjectionGroup::second, data, failure) ||
-                            (row_bytes == 240 &&
-                                !describe_world_weather_rain_groups(
-                                    graph, rows, bytes.subspan(row, row_bytes), row, index, records, data, failure)))) {
+                    describe_world_weather_volume_records(records, index, offset, *field.element, is_bounds, data);
+                    if (is_descriptor &&
+                        (!describe_world_weather_projection_images(graph,
+                             layout,
+                             rows,
+                             bytes.subspan(row, row_bytes),
+                             row,
+                             index,
+                             records,
+                             native::WorldWeatherProjectionGroup::first,
+                             data,
+                             failure) ||
+                            !describe_world_weather_projection_images(graph,
+                                layout,
+                                rows,
+                                bytes.subspan(row, row_bytes),
+                                row,
+                                index,
+                                records,
+                                native::WorldWeatherProjectionGroup::second,
+                                data,
+                                failure) ||
+                            (layout.constants.at("nearest_puddle_page") &&
+                                !describe_world_weather_rain_groups(graph,
+                                    layout,
+                                    rows,
+                                    bytes.subspan(row, row_bytes),
+                                    row,
+                                    index,
+                                    records,
+                                    data,
+                                    failure)))) {
                         return false;
                     }
                 }
@@ -1854,19 +2092,26 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(world, fields, failure)) {
                 return false;
             }
-            const auto [count_slot, table_slot, selector_slot] = native::world_weather_depth_layout(world.size);
-            const auto count = ff::zone::decode<std::int32_t>(fields.subspan(count_slot, 4));
-            data.fields.push_back({count_slot, 4, "world_weather_depth_region_count", std::to_string(count)});
-            if (selector_slot) {
-                const auto source = native::world_weather_depth_source(fields, *selector_slot);
-                data.fields.push_back({*selector_slot,
+            const auto *layout = native::world_body_layout(graph, world, failure);
+            if (!layout) {
+                return false;
+            }
+            const auto &table = *layout->child("image_rows");
+            const auto table_slot = table.offset;
+            const auto count = ff::zone::decode<std::int32_t>(fields.subspan(table.count_offset, table.count_width));
+            data.fields.push_back({static_cast<std::uint32_t>(table.count_offset),
+                static_cast<std::uint32_t>(table.count_width),
+                "world_weather_depth_region_count",
+                std::to_string(count)});
+            if (const auto source = native::world_weather_depth_source(*layout, fields)) {
+                data.fields.push_back({static_cast<std::uint32_t>(source->selector_slot),
                     1,
                     "world_weather_depth_step_selector",
-                    std::to_string(source.selector)});
-                data.fields.push_back({*selector_slot + 4,
+                    std::to_string(source->selector)});
+                data.fields.push_back({static_cast<std::uint32_t>(source->minimum_slot),
                     8,
                     "world_weather_depth_height_range",
-                    std::format("minimum_z={}, maximum_z={}", source.minimum_z, source.maximum_z)});
+                    std::format("minimum_z={}, maximum_z={}", source->minimum_z, source->maximum_z)});
             }
             if (count <= 0) {
                 return true;
@@ -1875,7 +2120,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.resolve(world, table_slot, regions, failure)) {
                 return false;
             }
-            constexpr std::size_t stride = 96;
+            const auto stride = table.stride;
+            const auto &image_slot = *table.element->child("image");
+            const auto &wire = table.element->wire;
             if (!regions || regions->size != std::uint64_t(count) * stride) {
                 data.diagnostics.push_back({"dependency_unresolved",
                     "FF25 projected weather depth region table is unbound or has invalid extent"});
@@ -1891,7 +2138,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 std::optional<ff::zone::View> image;
                 diagnostics::Failure image_failure;
                 std::string binding = "absent";
-                if (!graph.asset_field(*regions, offset + 0x58, 14, image, image_failure)) {
+                if (!graph.asset_field(*regions, offset + image_slot.offset, image_slot.kind, image, image_failure)) {
                     if (!asset::isolatable_content_error(image_failure.code) &&
                         !image_failure.code.starts_with("dependency_index_")) {
                         failure = std::move(image_failure);
@@ -1907,9 +2154,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     binding = image_fields.size() >= 8 ? std::format("bound_key={:#018x}",
                         ff::zone::decode<std::uint64_t>(image_fields.first(8))) : "unsupported_layout";
                 }
-                data.fields.push_back({table_slot, 8, "world_weather_depth_region",
+                data.fields.push_back({static_cast<std::uint32_t>(table_slot),
+                    8,
+                    "world_weather_depth_region",
                     std::format("index={}, center=[{},{},{}], extents=[{},{},{}], depth={}",
-                        offset / stride, value(0), value(4), value(8), value(12), value(16), value(20), binding)});
+                        offset / stride,
+                        value(wire.at("center")),
+                        value(wire.at("center") + 4),
+                        value(wire.at("center") + 8),
+                        value(wire.at("half_extent")),
+                        value(wire.at("half_extent") + 4),
+                        value(wire.at("half_extent") + 8),
+                        binding)});
             }
             return true;
         }
@@ -1924,12 +2180,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!native::read_world_weather_depth_tile_slots(graph, header, slots, failure, stop)) {
                 return false;
             }
-            data.fields.push_back({88, 8, "collision_weather_depth_tile_count", std::to_string(slots.size())});
+            const auto *collision = native::collision_map_layout(graph, header, failure);
+            if (!collision) {
+                return false;
+            }
+            const auto field_offset = static_cast<std::uint32_t>(collision->child("weather_depth_grid")->offset);
+            data.fields.push_back(
+                {field_offset, 8, "collision_weather_depth_tile_count", std::to_string(slots.size())});
             for (const auto &slot : slots) {
                 std::optional<ff::zone::View> tile;
                 std::string binding = "absent";
                 diagnostics::Failure tile_failure;
-                if (!graph.asset_field(slot.candidates, 0, 302, tile, tile_failure)) {
+                if (!graph.asset_field(slot.candidates, slot.tile_offset, slot.tile_kind, tile, tile_failure)) {
                     if (!asset::isolatable_content_error(tile_failure.code) &&
                         !tile_failure.code.starts_with("dependency_index_") &&
                         tile_failure.code != "ambiguous_dependency") {
@@ -1943,14 +2205,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     if (!graph.bytes(*tile, fields, failure)) {
                         return false;
                     }
-                    binding = fields.size() == 160
+                    const auto *profile = graph.model_layouts(*tile, failure);
+                    if (!profile) {
+                        return false;
+                    }
+                    const auto *layout = profile->features.root_for_extent(slot.tile_kind, fields.size());
+                    binding = layout
                         ? std::format("bound_key={:#018x}, nodes={}, damageables={}",
-                            ff::zone::decode<std::uint64_t>(fields.first(8)),
-                            ff::zone::decode<std::uint32_t>(fields.subspan(0x4c, 4)),
-                            ff::zone::decode<std::uint32_t>(fields.subspan(0x54, 4)))
+                              ff::zone::decode<std::uint64_t>(
+                                  fields.subspan(layout->wire.at("registered_asset_key"), 8)),
+                              ff::zone::decode<std::uint32_t>(fields.subspan(layout->wire.at("node_count"), 4)),
+                              ff::zone::decode<std::uint32_t>(fields.subspan(layout->wire.at("damage_count"), 4)))
                         : "unsupported_layout";
                 }
-                data.fields.push_back({88,
+                data.fields.push_back({field_offset,
                     8,
                     "collision_weather_depth_tile",
                     std::format("index={}, candidates={}, first={}", slot.index, slot.candidate_count, binding)});
@@ -1965,13 +2233,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             std::uint32_t reported_offset,
             std::uint16_t slot,
             std::uint16_t count,
-            std::size_t first_image_offset,
+            const native::FeatureRecord &layout,
+            bool coordinate_scales,
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            constexpr auto variant_extent = native::WorldWeatherSparseTable::variant_extent;
+            const auto variant_extent = layout.wire.size;
             std::optional<ff::zone::View> variants;
-            if (!native::read_sparse_weather_variants(graph, owner, array_offset, count, variants, failure)) {
+            if (!native::read_sparse_weather_variants(
+                    graph, owner, array_offset, count, variant_extent, variants, failure)) {
                 return false;
             }
             if (!variants) {
@@ -1987,9 +2257,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     return false;
                 }
                 const auto offset = variant * variant_extent;
-                if (first_image_offset == 24) {
+                if (coordinate_scales) {
                     const auto scale = [&](std::size_t axis) {
-                        return ff::zone::decode<float>(bytes.subspan(offset + axis * 4, 4));
+                        const auto at = layout.wire.at(native::sparse_weather_scale_fields[axis]);
+                        return ff::zone::decode<float>(bytes.subspan(offset + at, 4));
                     };
                     data.fields.push_back({reported_offset,
                         8,
@@ -2004,12 +2275,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             scale(4),
                             scale(5))});
                 }
-                for (std::size_t image_index = 0; image_index < 2; ++image_index) {
-                    const auto image_offset = offset + first_image_offset + 8 * image_index;
+                std::size_t image_index = 0;
+                for (const auto field : {"index_image", "lookup_image"}) {
+                    const auto &image_slot = *layout.child(field);
+                    const auto image_offset = offset + image_slot.offset;
                     std::optional<ff::zone::View> image;
                     diagnostics::Failure image_failure;
                     std::string binding = "absent";
-                    if (!graph.asset_field(*variants, image_offset, 14, image, image_failure)) {
+                    if (!graph.asset_field(*variants, image_offset, image_slot.kind, image, image_failure)) {
                         if (!asset::isolatable_content_error(image_failure.code) &&
                             !image_failure.code.starts_with("dependency_index_")) {
                             failure = std::move(image_failure);
@@ -2033,6 +2306,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         8,
                         "sparse_weather_variant_image",
                         std::format("slot={}, variant={}, image={}, binding={}", slot, variant, image_index, binding)});
+                    ++image_index;
                 }
             }
             return true;
@@ -2048,13 +2322,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!native::read_world_sparse_weather_table(graph, world, table, failure)) {
                 return false;
             }
-            const auto descriptor = table.descriptor;
-            const auto table_slot = descriptor + 8;
+            const auto table_slot = table.tiles_offset;
             data.fields.push_back(
-                {descriptor, 2, "world_sparse_weather_grid_selector", std::to_string(table.grid_selector)});
-            data.fields.push_back({descriptor + 4, 2, "world_sparse_weather_tile_count", std::to_string(table.count)});
+                {table.grid_offset, 2, "world_sparse_weather_grid_selector", std::to_string(table.grid_selector)});
             data.fields.push_back(
-                {descriptor + 16, 1, "world_sparse_weather_control_byte", std::to_string(table.control_byte)});
+                {table.count_offset, 2, "world_sparse_weather_tile_count", std::to_string(table.count)});
+            data.fields.push_back(
+                {table.control_offset, 1, "world_sparse_weather_control_byte", std::to_string(table.control_byte)});
             if (!table.tiles) {
                 return true;
             }
@@ -2062,27 +2336,29 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*table.tiles, tile_bytes, failure)) {
                 return false;
             }
-            const auto first_image_slot = world.size == 0xb370 ? 0u : 24u;
+            const auto &layout = *table.tile_layout;
+            const auto &variants = *layout.child("variants");
             for (std::size_t index = 0; index < table.count; ++index) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto offset = index * table.tile_extent;
-                const auto tile = tile_bytes.subspan(offset, table.tile_extent);
-                const auto slot = ff::zone::decode<std::uint16_t>(tile.first(2));
-                const auto count = ff::zone::decode<std::uint16_t>(tile.subspan(2, 2));
+                const auto offset = index * layout.wire.size;
+                const auto tile = tile_bytes.subspan(offset, layout.wire.size);
+                const auto slot = ff::zone::decode<std::uint16_t>(tile.subspan(layout.wire.at("base_tile_slot"), 2));
+                const auto count = ff::zone::decode<std::uint16_t>(tile.subspan(variants.count_offset, 2));
                 data.fields.push_back({table_slot,
                     8,
                     "world_sparse_weather_tile",
                     std::format("row={}, slot={}, variants={}", index, slot, count)});
                 if (!sparse_weather_variants(graph,
                         *table.tiles,
-                        offset + 8,
+                        offset + variants.offset,
                         table_slot,
                         slot,
                         count,
-                        first_image_slot,
+                        *table.variant_layout,
+                        table.has_scales,
                         data,
                         failure,
                         stop)) {
@@ -2098,19 +2374,29 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
-            ff::ByteSpan bytes;
-            if (!graph.bytes(tile, bytes, failure)) {
+            native::WeatherTileSource source;
+            if (!native::read_weather_tile_source(graph, tile, source, failure)) {
                 return false;
             }
-            if (bytes.size() != 48) {
-                failure = {"unsupported_layout", "FF25 WeatherTile root differs from its verified layout"};
-                return false;
-            }
-            const auto slot = ff::zone::decode<std::uint16_t>(bytes.subspan(8, 2));
-            const auto count = ff::zone::decode<std::uint16_t>(bytes.subspan(0x22, 2));
-            data.fields.push_back({8, 2, "weather_tile_registry_slot", std::to_string(slot)});
-            data.fields.push_back({0x22, 2, "weather_tile_variant_count", std::to_string(count)});
-            return sparse_weather_variants(graph, tile, 0x28, 0x28, slot, count, 24, data, failure, stop);
+            data.fields.push_back({static_cast<std::uint32_t>(source.registry_offset),
+                2,
+                "weather_tile_registry_slot",
+                std::to_string(source.registry_slot)});
+            data.fields.push_back({static_cast<std::uint32_t>(source.count_offset),
+                2,
+                "weather_tile_variant_count",
+                std::to_string(source.count)});
+            return sparse_weather_variants(graph,
+                tile,
+                source.variants_offset,
+                static_cast<std::uint32_t>(source.variants_offset),
+                source.registry_slot,
+                source.count,
+                *source.variant_layout,
+                true,
+                data,
+                failure,
+                stop);
         }
 
         /// @brief 报告 vtmdata 颜色索引组、空槽、驻留纹理和流键来源。
@@ -2119,17 +2405,33 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             asset::RecordData &data,
             diagnostics::Failure &failure,
             std::stop_token stop) {
+            const auto *layouts = graph.model_layouts(header, failure);
+            if (!layouts) {
+                return false;
+            }
+            if (!layouts->feature_failure.code.empty()) {
+                failure = layouts->feature_failure;
+                return false;
+            }
+            const auto &layout = *layouts->features.roots.at(119).fallback;
+            const auto &sets_field = *layout.child("sets");
+            const auto &sets_slot = layout.wire.fields.at("sets");
+            const auto slot_offset = static_cast<std::uint32_t>(sets_slot.offset);
+            const auto slot_width = static_cast<std::uint32_t>(sets_slot.width);
             ff::ByteSpan root;
             if (!graph.bytes(header, root, failure)) {
                 return false;
             }
-            if (root.size() != 72) {
-                failure = {"unsupported_layout", "FF25 vtmdata root differs from the verified 72-byte layout"};
+            if (root.size() != layout.wire.size) {
+                failure = {"unsupported_layout", "FF25 vtmdata root differs from the verified layout"};
                 return false;
             }
-            // MP 0855E1E0 / SP 087B0A50 以该计数判断是否装入颜色索引源。两侧均按 32 B 读取组。
-            const auto set_count = ff::zone::decode<std::uint32_t>(root.subspan(0x3c, 4));
-            data.fields.push_back({0x3c, 4, "vtm_color_index_set_count", std::to_string(set_count)});
+            const auto set_count =
+                ff::zone::decode<std::uint32_t>(root.subspan(sets_field.count_offset, sets_field.count_width));
+            data.fields.push_back({static_cast<std::uint32_t>(sets_field.count_offset),
+                static_cast<std::uint32_t>(sets_field.count_width),
+                "vtm_color_index_set_count",
+                std::to_string(set_count)});
             std::vector<native::WorldVirtualTextureSet> sets;
             if (!native::read_world_virtual_texture_sets(graph, header, sets, failure, stop)) {
                 return false;
@@ -2138,8 +2440,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             for (const auto &set : sets) {
                 pair_total += set.pair_count;
             }
-            data.fields.push_back({0x40,
-                8,
+            data.fields.push_back({slot_offset,
+                slot_width,
                 "vtm_color_index_set_table",
                 std::format("sets={}, descriptor_pairs={}", sets.size(), pair_total)});
             std::size_t resident = 0, streamed = 0, empty = 0;
@@ -2173,20 +2475,20 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
                 }
             }
-            data.fields.push_back({0x40,
-                8,
+            data.fields.push_back({slot_offset,
+                slot_width,
                 "vtm_page_sources",
                 std::format("resident={}, streamed={}, empty={}", resident, streamed, empty)});
             for (const auto &[extent, count] : stream_extents) {
-                data.fields.push_back({0x40,
-                    8,
+                data.fields.push_back({slot_offset,
+                    slot_width,
                     "vtm_stream_page_extent",
                     std::format("minimum_decoded_bytes={}, count={}", extent, count)});
             }
             for (const auto &[layout, count] : texture_counts) {
                 const auto &[width, height, format] = layout;
-                data.fields.push_back({0x40,
-                    8,
+                data.fields.push_back({slot_offset,
+                    slot_width,
                     "vtm_page_texture_layout",
                     std::format("width={}, height={}, dxgi={}, count={}", width, height, format, count)});
             }
@@ -2201,14 +2503,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             std::stop_token stop) {
             std::optional<ff::zone::View> world, rows;
             std::uint32_t count = 0;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
                 return true;
             }
-            native::WorldSourceLayout layout;
-            if (!native::world_source_layout(world->size, layout, failure) ||
+            native::WorldWeatherLayout weather;
+            if (!native::world_weather_layout(graph, *world, weather, failure) ||
                 !native::world_weather_rows(graph, *world, rows, count, failure) ||
                 !world_weather_depth_declarations(graph, *world, data, failure)) {
                 return false;
@@ -2221,8 +2523,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 data.diagnostics.push_back({sparse_failure.code, sparse_failure.message});
             }
-            data.fields.push_back(
-                {static_cast<std::uint32_t>(world->size - 0x2d8), 4, "world_weather_row_count", std::to_string(count)});
+            const auto &row_table = *weather.core->child("weather_rows");
+            const auto &row_layout = *row_table.element;
+            data.fields.push_back({static_cast<std::uint32_t>(weather.offset + row_table.count_offset),
+                static_cast<std::uint32_t>(row_table.count_width),
+                "world_weather_row_count",
+                std::to_string(count)});
             if (!rows) {
                 return true;
             }
@@ -2230,19 +2536,22 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*rows, bytes, failure)) {
                 return false;
             }
-            const auto row_bytes = static_cast<std::uint32_t>(rows->size / count);
+            const auto row_bytes = row_table.stride;
             for (std::uint32_t index = 0; index < count; ++index) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                if (!world_weather_volume_arrays(graph, *rows, bytes, index, row_bytes, data, failure)) {
+                if (!world_weather_volume_arrays(graph, row_layout, *rows, bytes, index, data, failure)) {
                     return false;
                 }
-                for (const auto &[offset, kind, role] : {std::tuple{8u, 257u, "world_weather_state"},
-                         std::tuple{16u, 256u, "world_weather_configuration"},
-                         std::tuple{row_bytes - 16, 140u, "world_weather_cloud"},
-                         std::tuple{row_bytes - 8, 140u, "world_weather_cloud_override"}}) {
+                for (const auto &[name, role] : {std::pair{"weather_state", "world_weather_state"},
+                         std::pair{"weather_volume", "world_weather_configuration"},
+                         std::pair{"cloud_0", "world_weather_cloud"},
+                         std::pair{"cloud_1", "world_weather_cloud_override"}}) {
+                    const auto &field = *row_layout.child(name);
+                    const auto offset = field.offset;
+                    const auto kind = field.kind;
                     const auto slot = std::size_t(index) * row_bytes + offset;
                     const auto token = ff::zone::decode<std::uint64_t>(bytes.subspan(slot, 8));
                     std::optional<ff::zone::View> bound;
@@ -2294,16 +2603,27 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                 }
                             }
                         }
-                        const bool legacy_surface = kind == 256 && (fields.size() == 176 || fields.size() == 184);
-                        const bool weather_surface = legacy_surface || (kind == 256 && fields.size() == 168);
-                        const bool enabled = weather_surface && fields[8] == 1;
+                        const native::FeatureRecord *weather_surface = nullptr;
+                        if (kind == 256) {
+                            const auto *profile = graph.model_layouts(*bound, failure);
+                            if (!profile) {
+                                return false;
+                            }
+                            weather_surface = profile->features.root_for_extent(kind, fields.size());
+                        }
+                        const bool legacy_surface = weather_surface && weather_surface->constants.at("legacy_surface");
+                        bool enabled = false;
                         if (weather_surface) {
+                            const auto author_slot =
+                                static_cast<std::uint32_t>(weather_surface->wire.at("author_enabled"));
+                            const auto authored = fields[author_slot];
+                            enabled = authored == weather_surface->constants.at("author_enabled_value");
                             state += enabled ? ", surface_enabled" : ", surface_disabled";
-                            data.fields.push_back({8,
+                            data.fields.push_back({author_slot,
                                 1,
                                 "world_weather_surface_author_enable",
-                                std::format("world_row={}, authored={}, enabled={}", index, fields[8], enabled)});
-                            const auto offset = legacy_surface ? 0x14u : 0x10u;
+                                std::format("world_row={}, authored={}, enabled={}", index, authored, enabled)});
+                            const auto offset = static_cast<std::uint32_t>(weather_surface->wire.at("base_wetness"));
                             const auto wetness = ff::zone::decode<float>(fields.subspan(offset, 4));
                             data.fields.push_back({offset,
                                 4,
@@ -2313,9 +2633,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         if (legacy_surface) {
                             // MP 08a328ba–08a328e2 / SP 0889e945–0889e96d：
                             // 原配置的两个空间层强度分别写入活动帧 +0x38c8 和 +0x38d0。
-                            for (const auto &[offset, role] : {
-                                     std::pair{0x38u, "world_weather_surface_classified_layer_amount"},
-                                     std::pair{0x4cu, "world_weather_surface_lower_layer_amount"}}) {
+                            for (const auto &[name, role] :
+                                {std::pair{"classified_layer_amount", "world_weather_surface_classified_layer_amount"},
+                                    std::pair{"lower_layer_amount", "world_weather_surface_lower_layer_amount"}}) {
+                                const auto offset = static_cast<std::uint32_t>(weather_surface->wire.at(name));
                                 const auto bits = ff::zone::decode<std::uint32_t>(fields.subspan(offset, 4));
                                 data.fields.push_back({offset,
                                     4,
@@ -2328,9 +2649,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             }
                             // MP 08a328c8 与 SP 0889e953 把 Weather +0x3c 写入活动帧。
                             // SP PS857991 让该值参与地形高度边缘的覆盖计算。
-                            const auto bits = ff::zone::decode<std::uint32_t>(fields.subspan(0x3c, 4));
+                            const auto height_slot =
+                                static_cast<std::uint32_t>(weather_surface->wire.at("height_mask_amount"));
+                            const auto bits = ff::zone::decode<std::uint32_t>(fields.subspan(height_slot, 4));
                             const auto strength = std::bit_cast<float>(bits);
-                            data.fields.push_back({0x3c,
+                            data.fields.push_back({height_slot,
                                 4,
                                 "world_weather_surface_height_strength",
                                 std::format("world_row={}, bits=0x{:08x}, authored={}, surface_enabled={}",
@@ -2340,35 +2663,45 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                     enabled)});
                             // MP 08a32908 / SP 0889e993 以 Weather +9 设置独立帧标记。
                             // 值 1 时，原帧构造读取 +0x1c..+0x34 的表面光学参数。
-                            const auto optical_mode = fields[9];
-                            data.fields.push_back({9,
+                            const auto mode_slot = static_cast<std::uint32_t>(weather_surface->wire.at("optical_mode"));
+                            const auto optical_mode = fields[mode_slot];
+                            data.fields.push_back({mode_slot,
                                 1,
                                 "world_weather_surface_optical_mode",
                                 std::format("world_row={}, authored={}, enabled={}",
                                     index,
                                     optical_mode,
                                     enabled && optical_mode == 1)});
-                            const auto optical = fields.subspan(0x1c, 28);
-                            const auto word = [optical](std::size_t lane) {
-                                return ff::zone::decode<std::uint32_t>(optical.subspan(lane * 4, 4));
+                            const auto &optics = *weather_surface->child("surface_optics");
+                            const auto optical = fields.subspan(optics.offset, optics.element->wire.size);
+                            const auto word = [&](std::string_view name) {
+                                return ff::zone::decode<std::uint32_t>(
+                                    optical.subspan(optics.element->wire.at(name), 4));
                             };
-                            data.fields.push_back({0x1c,
-                                28,
+                            data.fields.push_back({static_cast<std::uint32_t>(optics.offset),
+                                static_cast<std::uint32_t>(optics.element->wire.size),
                                 "world_weather_surface_optical_inputs",
                                 std::format("world_row={}, colour_bits=[0x{:08x},0x{:08x},0x{:08x}], "
                                             "transmittance_bits=[0x{:08x},0x{:08x},0x{:08x}], thickness_bits=0x{:08x}",
                                     index,
-                                    word(0),
-                                    word(1),
-                                    word(2),
-                                    word(3),
-                                    word(4),
-                                    word(5),
-                                    word(6))});
+                                    word("colour_r"),
+                                    word("colour_g"),
+                                    word("colour_b"),
+                                    word("transmittance_r"),
+                                    word("transmittance_g"),
+                                    word("transmittance_b"),
+                                    word("thickness"))});
                         }
-                        if (kind == 140 && fields.size() == 184) {
-                            const float strength = ff::zone::decode<float>(fields.subspan(0x9c, 4));
-                            state += std::format(", authored_strength={}", strength);
+                        if (kind == 140) {
+                            const auto *profile = graph.model_layouts(*bound, failure);
+                            if (!profile) {
+                                return false;
+                            }
+                            if (const auto *cloud = profile->features.root_for_extent(kind, fields.size())) {
+                                const auto strength =
+                                    ff::zone::decode<float>(fields.subspan(cloud->wire.at("strength"), 4));
+                                state += std::format(", authored_strength={}", strength);
+                            }
                         }
                     }
                     data.fields.push_back({static_cast<std::uint32_t>(slot),
@@ -2387,7 +2720,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             diagnostics::Failure &failure,
             std::stop_token stop) {
             std::optional<ff::zone::View> world;
-            if (!graph.resolve(header, 8, world, failure)) {
+            if (!native::resolve_world_body(graph, header, world, failure)) {
                 return false;
             }
             if (!world) {
@@ -2400,63 +2733,86 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!presets) {
                 return true;
             }
-            data.fields.push_back({presets->world_slot, 8, "world_environment_preset_source", "bound"});
             data.fields.push_back(
-                {presets->row_count_slot, 4, "world_environment_preset_row_count", std::to_string(presets->row_count)});
-            data.fields.push_back({presets->mode_count_slot,
+                {static_cast<std::uint32_t>(presets->world_slot), 8, "world_environment_preset_source", "bound"});
+            data.fields.push_back({static_cast<std::uint32_t>(presets->row_count_slot),
+                4,
+                "world_environment_preset_row_count",
+                std::to_string(presets->row_count)});
+            data.fields.push_back({static_cast<std::uint32_t>(presets->mode_count_slot),
                 4,
                 "world_environment_preset_mode_8_count",
                 std::to_string(presets->mode_count)});
-            data.fields.push_back(
-                {presets->flags_slot, 2, "world_environment_preset_flags", std::format("0x{:04x}", presets->flags)});
+            data.fields.push_back({static_cast<std::uint32_t>(presets->flags_slot),
+                2,
+                "world_environment_preset_flags",
+                std::format("0x{:04x}", presets->flags)});
             ff::ByteSpan owner;
             if (!graph.bytes(presets->owner, owner, failure)) {
                 return false;
             }
             // MP 085df2c0 与 SP 0845f070 按槽累加权重。保留末端回退、32 个可选模式及空间表计数。
-            constexpr auto mode_base = 8 * 0x68u;
-            for (std::uint32_t offset = mode_base; offset < mode_base + 0x50; offset += 2) {
+            const auto &preset_layout = *presets->layout;
+            const auto &routes = preset_layout.wire.fields.at("mode_8_routes");
+            const auto mode_base = routes.offset;
+            for (auto offset = mode_base; offset < mode_base + routes.width; offset += 2) {
                 const auto value = ff::zone::decode<std::uint16_t>(owner.subspan(offset, 2));
                 if (offset < mode_base + 0x10 || value) {
-                    data.fields.push_back({offset,
+                    data.fields.push_back({static_cast<std::uint32_t>(offset),
                         2,
                         "world_environment_preset_mode_8_route",
                         std::format("slot={}, stored_index={}", (offset - mode_base) / 2, value)});
                 }
             }
-            const auto delta = presets->flags_slot - 0x518;
-            for (const auto offset : {0x538u, 0x53au, 0x53cu, 0x53eu, 0x1f982u}) {
-                const auto raw_offset = offset + delta;
-                const auto count = ff::zone::decode<std::uint16_t>(owner.subspan(raw_offset, 2));
-                data.fields.push_back({raw_offset, 2, "world_environment_preset_region_count", std::to_string(count)});
+            const auto report_count = [&](std::string_view name) {
+                const auto &table = *preset_layout.child(name);
+                const auto count =
+                    ff::zone::decode<std::uint16_t>(owner.subspan(table.count_offset, table.count_width));
+                data.fields.push_back({static_cast<std::uint32_t>(table.count_offset),
+                    static_cast<std::uint32_t>(table.count_width),
+                    "world_environment_preset_region_count",
+                    std::to_string(count)});
+            };
+            for (const auto name : native::world_environment_regions) {
+                report_count(name);
             }
+            report_count("spatial_cells");
             native::WorldEnvironmentSpatialTables spatial;
             if (!native::read_world_environment_spatial_tables(graph, *presets, spatial, failure)) {
                 return false;
             }
-            const auto report_spatial_table = [&](std::uint32_t slot, std::string_view kind, std::size_t count) {
-                data.fields.push_back({slot + delta,
+            const auto report_spatial_table = [&](std::string_view field, std::string_view kind, std::size_t count) {
+                data.fields.push_back({static_cast<std::uint32_t>(preset_layout.child(field)->offset),
                     8,
                     "world_environment_preset_spatial_table",
                     std::format("kind={}, rows={}", kind, count)});
             };
-            report_spatial_table(0x1f988u, "cells", spatial.cells.size() / spatial.cell_bytes);
-            report_spatial_table(0x1f990u, "indices", spatial.indices.size() / spatial.index_bytes);
-            report_spatial_table(0x1f9a0u, "shapes", spatial.shapes.size() / spatial.shape_bytes);
-            report_spatial_table(0x1f9a8u, "auxiliaries", spatial.auxiliaries.size() / spatial.auxiliary_bytes);
+            report_spatial_table("spatial_cells", "cells", spatial.cells.size() / spatial.cell_bytes);
+            report_spatial_table("spatial_indices", "indices", spatial.indices.size() / spatial.index_bytes);
+            report_spatial_table("spatial_shapes", "shapes", spatial.shapes.size() / spatial.shape_bytes);
+            report_spatial_table(
+                "spatial_auxiliaries", "auxiliaries", spatial.auxiliaries.size() / spatial.auxiliary_bytes);
             if (!spatial.grid.empty()) {
-                data.fields.push_back({0x580u + delta,
+                data.fields.push_back({static_cast<std::uint32_t>(spatial.grid_offset),
                     static_cast<std::uint32_t>(spatial.grid.size()),
                     "world_environment_preset_spatial_grid",
-                    "extent=80x80x10, index_bytes=2"});
+                    std::format("extent={}x{}x{}, index_bytes={}",
+                        spatial.grid_extent[0],
+                        spatial.grid_extent[1],
+                        spatial.grid_extent[2],
+                        spatial.index_bytes)});
                 // MP 085e09ad–085e1087 / SP 084606dc–08460d97 使用原浮点边界和整数分格。
                 for (std::uint32_t axis = 0; axis < 3; ++axis) {
-                    const auto lane = axis * 4 + delta;
-                    const auto minimum = ff::zone::decode<float>(owner.subspan(0x550 + lane, 4));
-                    const auto maximum = ff::zone::decode<float>(owner.subspan(0x55c + lane, 4));
-                    const auto origin = ff::zone::decode<std::int32_t>(owner.subspan(0x568 + lane, 4));
-                    const auto step = ff::zone::decode<std::int32_t>(owner.subspan(0x574 + lane, 4));
-                    data.fields.push_back({0x550u + lane,
+                    const auto lane = axis * 4;
+                    const auto minimum =
+                        ff::zone::decode<float>(owner.subspan(preset_layout.wire.at("grid_minimum") + lane, 4));
+                    const auto maximum =
+                        ff::zone::decode<float>(owner.subspan(preset_layout.wire.at("grid_maximum") + lane, 4));
+                    const auto origin =
+                        ff::zone::decode<std::int32_t>(owner.subspan(preset_layout.wire.at("grid_origin") + lane, 4));
+                    const auto step =
+                        ff::zone::decode<std::int32_t>(owner.subspan(preset_layout.wire.at("grid_step") + lane, 4));
+                    data.fields.push_back({static_cast<std::uint32_t>(preset_layout.wire.at("grid_minimum") + lane),
                         4,
                         "world_environment_preset_spatial_grid_axis",
                         std::format("axis={}, min={}, max={}, integer_origin={}, integer_step={}",
@@ -2467,6 +2823,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             step)});
                 }
             }
+            const auto &shapes = *preset_layout.child("spatial_shapes");
+            const auto &shape_wire = shapes.element->wire;
             std::array<std::uint32_t, 5> shape_counts{};
             std::uint32_t shapes_with_auxiliaries = 0;
             for (std::size_t offset = 0; offset < spatial.shapes.size(); offset += spatial.shape_bytes) {
@@ -2474,12 +2832,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto kind = static_cast<std::uint32_t>(spatial.shapes[offset + 0xd4]);
+                const auto kind = static_cast<std::uint32_t>(spatial.shapes[offset + shape_wire.at("kind")]);
                 ++shape_counts[std::min(kind, 4u)];
-                shapes_with_auxiliaries += spatial.shapes[offset + 0xd8] != 0;
+                shapes_with_auxiliaries += spatial.shapes[offset + shape_wire.at("auxiliary_range")] != 0;
             }
             if (!spatial.shapes.empty()) {
-                data.fields.push_back({0x1f9a0u + delta,
+                data.fields.push_back({static_cast<std::uint32_t>(shapes.offset),
                     8,
                     "world_environment_preset_spatial_shapes",
                     std::format("type_0={}, type_1={}, type_2={}, type_3={}, other={}, with_auxiliaries={}",
@@ -2492,12 +2850,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             // MP 085df39f / SP 0845f14f 的原重映射在 80 字节区域行内按模式挑选索引。
             // 表的起点和行号保留原身份，原运行权重由相机、状态和优先级共同决定。
-            for (const auto &layout : native::world_environment_region_layouts) {
+            for (const auto name : native::world_environment_regions) {
+                const auto &layout = *preset_layout.child(name);
+                const auto &wire = layout.element->wire;
                 ff::ByteSpan regions;
                 if (!native::read_world_environment_regions(graph, *presets, layout, regions, failure)) {
                     return false;
                 }
-                constexpr auto stride = static_cast<std::uint32_t>(native::world_environment_region_bytes);
+                const auto stride = layout.stride;
                 const auto count = regions.size() / stride;
                 for (std::uint32_t row = 0; row < count; ++row) {
                     if (stop.stop_requested()) {
@@ -2505,14 +2865,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         return false;
                     }
                     const auto fields = regions.subspan(row * stride, stride);
-                    const auto flags = ff::zone::decode<std::uint64_t>(fields.first<8>());
-                    const auto strength = ff::zone::decode<float>(fields.subspan(0x28, 4));
-                    const auto selected = ff::zone::decode<std::uint16_t>(fields.subspan(0x40, 2));
-                    data.fields.push_back({row * stride + 0x40,
+                    const auto flags = ff::zone::decode<std::uint64_t>(fields.subspan(wire.at("flags"), 8));
+                    const auto strength = ff::zone::decode<float>(fields.subspan(wire.at("weight"), 4));
+                    const auto selected = ff::zone::decode<std::uint16_t>(fields.subspan(wire.at("preset_index"), 2));
+                    data.fields.push_back({static_cast<std::uint32_t>(row * stride + wire.at("preset_index")),
                         2,
                         "world_environment_preset_mode_8_region",
                         std::format("table=0x{:x}, row={}, stored_index={}, coefficient={}, flags=0x{:016x}",
-                            layout.table_slot + delta,
+                            layout.offset,
                             row,
                             selected,
                             strength,
@@ -2536,9 +2896,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     return false;
                 }
                 // 同一行 +0x18 由 MP 085ec1e0 与 SP 0846bcf0 按实际权重积累。
-                const auto offset = index * static_cast<std::uint32_t>(presets->row_bytes) + 0x18;
+                const auto offset = index * presets->row_bytes + presets->gain_layout->wire.at("cloud_gain");
                 const auto value = ff::zone::decode<float>(rows.subspan(offset, 4));
-                data.fields.push_back({offset,
+                data.fields.push_back({static_cast<std::uint32_t>(offset),
                     4,
                     "world_environment_preset_mode_8_lane_18",
                     std::format("row={}, value={}", index, value)});
@@ -2557,12 +2917,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         /** @brief 核对分区反射探针的原索引与描述行，报告描述行的静态筛除位。 */
         bool world_zone_reflection_probe_declarations(const ff::PackageGraph &graph,
             ff::zone::View zone,
-            std::uint32_t slot,
+            const native::FeatureField &probe_field,
             std::uint64_t token,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
             // MP 08620ed5 / SP 084a01a5 从分区读取此表。描述行的索引由原分区选择表提供。
-            constexpr std::uint32_t header_bytes = 40, descriptor_bytes = 0x60c;
+            const auto slot = static_cast<std::uint32_t>(probe_field.offset);
+            const auto &layout = *probe_field.element;
+            const auto &index_field = *layout.child("table_indices");
+            const auto &descriptor_field = *layout.child("table_entries");
+            const auto descriptor_bytes = descriptor_field.stride;
             std::optional<ff::zone::View> table;
             if (!graph.resolve(zone, slot, table, failure)) {
                 return false;
@@ -2571,18 +2935,18 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 data.fields.push_back({slot, 8, "zone_reflection_probe_descriptors", token ? "unresolved" : "absent"});
                 return true;
             }
-            if (table->size != header_bytes) {
+            if (table->size != layout.wire.size) {
                 failure = {"unsupported_layout", "FF25 partition reflection probe header has an unsupported size"};
                 return false;
             }
             ff::ByteSpan fields;
             std::optional<ff::zone::View> indices, descriptors;
-            if (!graph.bytes(*table, fields, failure) || !graph.resolve(*table, 0x10, indices, failure) ||
-                !graph.resolve(*table, 0x18, descriptors, failure)) {
+            if (!graph.bytes(*table, fields, failure) || !graph.resolve(*table, index_field.offset, indices, failure) ||
+                !graph.resolve(*table, descriptor_field.offset, descriptors, failure)) {
                 return false;
             }
-            const auto count = ff::zone::decode<std::uint16_t>(fields.first(2));
-            if ((indices && indices->size != std::uint64_t(count) * 2) ||
+            const auto count = ff::zone::decode<std::uint16_t>(fields.subspan(index_field.count_offset, 2));
+            if ((indices && indices->size != std::uint64_t(count) * index_field.stride) ||
                 (descriptors && descriptors->size != std::uint64_t(count) * descriptor_bytes)) {
                 failure = {
                     "invalid_content", "FF25 partition reflection probe arrays differ from their declared count"};
@@ -2593,23 +2957,25 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             std::size_t rejected = 0;
+            const auto rejected_mask = descriptor_field.element->constants.at("diagnostic_reject_mask");
             if (descriptors) {
                 ff::ByteSpan rows;
                 if (!graph.bytes(*descriptors, rows, failure)) {
                     return false;
                 }
                 // MP 08620ef1 / SP 084a01c1 在当前分区的描述行上检查 0x40。
+                const auto flags = descriptor_field.element->wire.at("flags");
                 for (std::size_t offset = 0; offset < rows.size(); offset += descriptor_bytes) {
-                    rejected += (rows[offset + 0x23] & 0x40) != 0;
+                    rejected += (rows[offset + flags] & rejected_mask) != 0;
                 }
             }
             data.fields.push_back({slot,
                 8,
                 "zone_reflection_probe_descriptors",
-                count ? std::format("present, declared_count={}, rejected_by_0x40={}", count, rejected)
+                count ? std::format("present, declared_count={}, rejected_by_0x{:x}={}", count, rejected_mask, rejected)
                       : "declared_empty"});
             native::WorldProbeOctahedronTable octahedra;
-            if (!native::read_world_probe_octahedron_table(graph, *table, octahedra, failure)) {
+            if (!native::read_world_probe_octahedron_table(graph, *table, layout, octahedra, failure)) {
                 return false;
             }
             std::size_t resident = 0, streamed = 0, disabled = 0, unresolved = 0;
@@ -2664,28 +3030,29 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             ff::zone::View zone,
             asset::RecordData &data,
             diagnostics::Failure &failure) {
-            constexpr std::size_t sp_size = 392, mp_size = 400;
+            const auto *layout = native::world_partition_layout(graph, zone, failure);
+            if (!layout) {
+                return false;
+            }
             ff::ByteSpan fields;
             if (!graph.bytes(zone, fields, failure)) {
                 return false;
             }
-            if (fields.size() != sp_size && fields.size() != mp_size) {
-                failure = {"unsupported_layout", "World zone environment has an unsupported source layout"};
-                return false;
-            }
-            const bool mp = fields.size() == mp_size;
-            const auto delta = mp ? 8u : 0u;
-            const auto index_offset = mp ? 24u : 20u;
+            const auto owner = layout->wire.fields.find("owner_world");
+            const auto index_offset = static_cast<std::uint32_t>(layout->wire.at("partition_index"));
             data.fields.push_back({index_offset,
                 4,
                 "world_partition_index",
                 std::to_string(ff::zone::decode<std::uint32_t>(fields.subspan(index_offset, 4)))});
-            if (mp) {
-                const auto world = ff::zone::decode<std::uint64_t>(fields.subspan(16, 8));
-                data.fields.push_back({16, 8, "world_partition_owner_key", std::format("0x{:016x}", world)});
+            if (owner != layout->wire.fields.end()) {
+                const auto offset = static_cast<std::uint32_t>(owner->second.offset);
+                const auto world = ff::zone::decode<std::uint64_t>(fields.subspan(offset, 8));
+                data.fields.push_back({offset, 8, "world_partition_owner_key", std::format("0x{:016x}", world)});
             }
             // MP 08638eff–08638f06、SP 084b83ed–084b83f4 暂存原分区光照网格头。
-            const auto grid_slot = 0x80u + delta;
+            const auto &table_links = *layout->child("table_80");
+            const auto grid_slot =
+                static_cast<std::uint32_t>(table_links.offset + table_links.element->child("buffer_table")->offset);
             const auto grid_token = ff::zone::decode<std::uint64_t>(fields.subspan(grid_slot, 8));
             std::string grid_status = grid_token ? "unresolved" : "absent";
             std::optional<ff::zone::View> grid;
@@ -2703,12 +3070,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 const auto header_ready = native::read_neural_grid_header(graph, *grid, header, grid_failure);
                 if (header_ready) {
                     if (const auto &point = header.authored_point) {
-                        data.fields.push_back({4,
+                        data.fields.push_back({static_cast<std::uint32_t>(header.layout->wire.at("authored_point")),
                             12,
                             "zone_neural_light_grid_authored_point",
                             std::format("{}, {}, {}", (*point)[0], (*point)[1], (*point)[2])});
                     } else {
-                        data.fields.push_back({0, 1, "zone_neural_light_grid_authored_point", "author_disabled"});
+                        data.fields.push_back({static_cast<std::uint32_t>(header.layout->wire.at("authored_gate")),
+                            1,
+                            "zone_neural_light_grid_authored_point",
+                            "author_disabled"});
                     }
                 }
                 if (!header_ready || !native::read_neural_grid_states(graph, *grid, header, states, grid_failure)) {
@@ -2720,9 +3090,10 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     data.diagnostics.push_back({grid_failure.code, grid_failure.message});
                 } else {
                     grid_status = std::format("present, declared_states={}", states.size());
+                    const auto stride = header.layout->child("buffers")->stride;
                     for (std::size_t index = 0; index < states.size(); ++index) {
                         const auto &state = states[index];
-                        const auto slot_offset = static_cast<std::uint32_t>(index * 8);
+                        const auto slot_offset = static_cast<std::uint32_t>(index * stride);
                         if (!state) {
                             data.fields.push_back({slot_offset, 8, "zone_neural_light_grid_state", "empty"});
                             continue;
@@ -2758,11 +3129,17 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
             }
             data.fields.push_back({grid_slot, 8, "zone_neural_light_grid", std::move(grid_status)});
-            for (const auto &[offset, extent, role, count_offset] :
-                {std::tuple{0x58u, 3872u, "zone_surface_lightmaps", 0u},
-                    std::tuple{0x98u, 128u, "zone_baked_lighting", 8u},
-                    std::tuple{0xa8u, 96u, "zone_static_decals", 0u}}) {
-                const auto slot = offset + delta;
+            const auto &atlas = *layout->child("descriptors");
+            const auto &baked = *table_links.element->child("payload");
+            const auto &decals = *layout->child("decals");
+            for (const auto &[base, field, role, count_offset] :
+                {std::tuple{std::size_t{0}, &atlas, "zone_surface_lightmaps", std::size_t{0}},
+                    std::tuple{table_links.offset, &baked, "zone_baked_lighting", baked.element->wire.at("row_count")},
+                    std::tuple{std::size_t{0},
+                        &decals,
+                        "zone_static_decals",
+                        decals.element->child("instances")->count_offset}}) {
+                const auto slot = static_cast<std::uint32_t>(base + field->offset);
                 std::optional<ff::zone::View> target;
                 diagnostics::Failure source_failure;
                 std::string value = "absent";
@@ -2775,7 +3152,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     data.diagnostics.push_back({source_failure.code,
                         localization::Text(std::format("World zone field 0x{:x}: ", slot)) + source_failure.message});
                 } else if (target) {
-                    if (target->size != extent) {
+                    const auto *target_layout =
+                        field == &atlas ? native::world_surface_atlas_layout(atlas, target->size) : field->element;
+                    if (!target_layout || target->size != target_layout->wire.size) {
                         value = "unsupported_layout";
                     } else {
                         ff::ByteSpan bytes;
@@ -2783,21 +3162,28 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                             return false;
                         }
                         std::uint32_t count = 0;
-                        if (offset == 0x58) {
-                            for (std::size_t layer = 0; layer < 32; ++layer) {
-                                const auto at = 32 + 120 * layer;
-                                if (bytes[at] == 0 && bytes[at + 40] == 0 && bytes[at + 80] == 0) {
+                        if (field == &atlas) {
+                            const auto &groups = *target_layout->child("descriptor_sets");
+                            const auto &images = *groups.element->child("descriptors");
+                            const auto format = images.element->wire.at("format");
+                            for (std::size_t layer = 0; layer < *groups.fixed_count; ++layer) {
+                                const auto at = groups.offset + groups.stride * layer;
+                                const auto first = at + images.offset + format;
+                                const auto weight = bytes[first];
+                                const auto lighting = bytes[first + images.stride];
+                                const auto direction = bytes[first + 2 * images.stride];
+                                if (weight == 0 && lighting == 0 && direction == 0) {
                                     continue;
                                 }
                                 ++count;
                                 data.fields.push_back({static_cast<std::uint32_t>(at),
-                                    120,
+                                    static_cast<std::uint32_t>(groups.stride),
                                     "zone_surface_lightmap_layer_formats",
                                     std::format("layer={}, weight={}, lighting={}, direction={}",
                                         layer,
-                                        bytes[at],
-                                        bytes[at + 40],
-                                        bytes[at + 80])});
+                                        weight,
+                                        lighting,
+                                        direction)});
                             }
                         } else {
                             count = ff::zone::decode<std::uint32_t>(bytes.subspan(count_offset, 4));
@@ -2807,14 +3193,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 data.fields.push_back({slot, 8, role, std::move(value)});
             }
-            const auto probe_slot = 0xa0u + delta;
-            const auto probe_token = ff::zone::decode<std::uint64_t>(fields.subspan(probe_slot, 8));
-            return world_zone_reflection_probe_declarations(graph, zone, probe_slot, probe_token, data, failure);
+            const auto &probes = *layout->child("probe_textures");
+            const auto probe_token = ff::zone::decode<std::uint64_t>(fields.subspan(probes.offset, 8));
+            return world_zone_reflection_probe_declarations(graph, zone, probes, probe_token, data, failure);
         }
     } // namespace
     bool bounded_record_data_type(std::uint32_t type) {
         const auto *registered = entry(type);
-        return registered && (registered->kind == 63 || localized_type(type) || preview_header(registered->kind));
+        return registered &&
+            (registered->kind == 14 || registered->kind == 63 || registered->kind == 186 || localized_type(type));
     }
 
     bool animation_definition_references(std::uint32_t type) {
@@ -2837,16 +3224,27 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::SourceRecord &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const catalog::IReferences *references) try {
+        const catalog::IReferences *references,
+        bool include_body) try {
         qcodex::asset_readers::ff25::catalog_detail::Occurrence target;
         if (!occurrence(ref, target, operation_failure)) {
             return false;
         }
         const auto *e = entry(target.type);
+        const auto configured = packages.model_configuration(installation);
+        const auto &layouts = *configured;
         if (e && !observed_record_type(e->hash)) {
-            if (const auto layout = preview_header(e->kind)) {
+            if (e->kind == 14 && !layouts.image_failure.code.empty()) {
+                operation_failure = layouts.image_failure;
+                return false;
+            }
+            if (e->kind == 186 && !layouts.sound_failure.code.empty()) {
+                operation_failure = layouts.sound_failure;
+                return false;
+            }
+            if (const auto layout = preview_header(e->kind, layouts)) {
                 return read_preview_header(
-                    installation, ref, packages, *e, *layout, operation_output, operation_failure, stop);
+                    installation, ref, packages, *e, *layout, operation_output, operation_failure, stop, include_body);
             }
         }
         if (!e ||
@@ -2856,38 +3254,48 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 qcodex::localization::message("message.record.this_type_has_no_original_record_preview_binding")};
             return false;
         }
-        const auto leaf = std::ranges::find(ff::zone::leaves, e->kind, &ff::zone::LeafLayout::kind);
         if (e->kind == 63 || localized_type(e->hash)) {
+            const auto &roots = layouts.scalar_roots;
+            const auto leaf = roots.find(e->kind);
+            if (e->kind == 63 && !layouts.rawfile_failure.code.empty()) {
+                operation_failure = layouts.rawfile_failure;
+                return false;
+            }
+            if (e->kind != 63 && !layouts.feature_failure.code.empty()) {
+                operation_failure = layouts.feature_failure;
+                return false;
+            }
             qcodex::asset_readers::ff25::catalog_detail::BoundedAsset bounded;
-            if (!bounded_asset(installation, ref, packages.inputs(), bounded, operation_failure, stop)) {
+            if (!bounded_asset(installation, ref, packages.inputs(), bounded, operation_failure, stop, include_body)) {
                 return false;
             }
             const auto bytes = bounded.bytes();
-            if (leaf != std::end(ff::zone::leaves) && bytes.size() != leaf->size &&
-                (!leaf->alternate_size || bytes.size() != leaf->alternate_size)) {
+            if (leaf != roots.end() && bytes.size() != leaf->second.size &&
+                (!leaf->second.alternate_size || bytes.size() != leaf->second.alternate_size)) {
                 operation_failure = diagnostics::Failure{"unsupported_layout",
                     qcodex::localization::message(
                         "message.record.serialized_extent_differs_from_the_verified_fixed_record_layout")};
                 return false;
             }
             if (e->kind == 63) {
-                if (bytes.size() < 32) {
+                const auto &layout = layouts.rawfile;
+                if (bytes.size() < layout.size) {
                     operation_failure = diagnostics::Failure{"record_size_mismatch",
-                        qcodex::localization::message("message.record.rawfile_header_is_shorter_than_32_bytes")};
+                        std::format("RawFile header is shorter than the declared {} bytes", layout.size)};
                     return false;
                 }
                 std::uint32_t read_1;
-                if (!ff::u32(bytes, 12, read_1, operation_failure)) {
+                if (!ff::u32(bytes, layout.at("packed_length"), read_1, operation_failure)) {
                     return false;
                 }
                 const auto packed = static_cast<std::int32_t>(read_1);
                 std::uint32_t read_2;
-                if (!ff::u32(bytes, 16, read_2, operation_failure)) {
+                if (!ff::u32(bytes, layout.at("plain_length"), read_2, operation_failure)) {
                     return false;
                 }
                 const auto plain = static_cast<std::int32_t>(read_2);
                 std::uint64_t pointer;
-                if (!ff::u64(bytes, 24, pointer, operation_failure)) {
+                if (!ff::u64(bytes, layout.at("buffer"), pointer, operation_failure)) {
                     return false;
                 }
                 if (packed < 0 || plain < 0) {
@@ -2895,13 +3303,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         qcodex::localization::message("message.record.rawfile_contains_a_negative_length")};
                     return false;
                 }
-                const auto count = static_cast<std::uint64_t>(packed ? packed : static_cast<std::uint64_t>(plain) + 1);
+                const auto count = static_cast<std::uint64_t>(
+                    packed ? packed : static_cast<std::uint64_t>(plain) + layouts.rawfile_plain_suffix);
                 if (pointer && (!(pointer & (1ull << 60)) || (pointer & (1ull << 63)))) {
                     operation_failure = diagnostics::Failure{"unsupported_reference_state",
                         qcodex::localization::message("message.record.rawfile_requires_a_shared_reference_pool")};
                     return false;
                 }
-                if (bytes.size() != (pointer ? 32 + count : 32)) {
+                if (bytes.size() != (pointer ? layout.size + count : layout.size)) {
                     operation_failure = diagnostics::Failure{"record_size_mismatch",
                         qcodex::localization::message("message.record.rawfile_extent_differs_from_its_header_lengths")};
                     return false;
@@ -2909,6 +3318,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             }
             asset::SourceRecord out;
             static_cast<asset::SourceReceipt &>(out) = bounded.receipt;
+            out.body = bounded.body;
             out.asset = ref;
             out.data_body_range =
                 asset::DataBodyRange{bounded.range.offset, bounded.range.offset + bounded.range.size, e->kind == 63};
@@ -2924,7 +3334,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto count = (std::min)(bytes.size(), std::size_t{8192});
             data.bytes.assign(bytes.begin(), bytes.begin() + count);
             data.truncated = count < bytes.size();
-            if (leaf != std::end(ff::zone::leaves)) {
+            if (leaf != roots.end()) {
                 if (e->size && e->size == bytes.size()) {
                     if (!record_fields(data, operation_failure)) {
                         return false;
@@ -2941,6 +3351,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     "message.record.bytes_are_bounded_by_verified_effective_ff_fp_metadata_shared_pointers_are_not")});
             if (!project_bounded_text(std::make_shared<const BoundedAsset>(std::move(bounded)),
                     installation,
+                    layouts,
                     e->kind == 63,
                     out,
                     operation_failure,
@@ -2966,7 +3377,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 data_record_captures_positions(target.type),
             .ordinal = static_cast<std::size_t>(target.ordinal),
             .isolate_failures = true,
-            .observe_fields = observed_record_type(target.type)};
+            .observe_fields = target.type == 0xddc67364 || observed_record_type(target.type)};
         std::optional<ff::PackageRequest> request;
         if ((data_record_resolves_references(target.type) || animation_definition_references(target.type) ||
                 e->kind == 259) &&
@@ -2995,8 +3406,17 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             const auto issue = *native.diagnostic;
             const auto read_stop = native.read_stop;
             graph.reset();
-            return read_verified_prefix(
-                installation, ref, packages, *e, issue, read_stop, operation_output, operation_failure, stop);
+            return read_verified_prefix(installation,
+                ref,
+                packages,
+                layouts,
+                *e,
+                issue,
+                read_stop,
+                operation_output,
+                operation_failure,
+                stop,
+                include_body);
         }
         if (native.type_hash != target.type || native.kind != e->kind ||
             (ref.native_key && (!native.name_key || ref.native_key != std::format("0x{:016x}", *native.name_key)))) {
@@ -3029,6 +3449,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             data.native_key = std::format("{:016x}", *native.name_key);
         }
         const auto header = *native.header;
+        if (include_body) {
+            const auto &session = *graph->zones().front().session;
+            std::optional<std::pair<std::size_t, std::size_t>> range;
+            diagnostics::Failure issue;
+            const auto root =
+                session.native_range(header, range, issue) && range ? std::optional{range->first} : std::nullopt;
+            out.body = session.wire_body().body_view(root);
+        }
         const auto size = header.size;
         // This view exposes verified record bytes and declared fields, not a
         // promise that every referenced asset is available. Preserve direct slot
@@ -3053,12 +3481,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 out.dependencies.clear();
                 out.data_failure = std::move(projection_failure);
             }
-            if (target.type == 0x622d3ebe && out.data) {
+            if (target.type == 0x622d3ebe && out.data && out.record.record_size) {
                 BoundedAsset serialized;
                 if (!bounded_asset(installation, ref, packages.inputs(), serialized, operation_failure, stop)) {
                     return false;
                 }
-                constexpr std::size_t animation_root_size = 144;
+                const auto animation_root_size = *out.record.record_size;
                 if (serialized.bytes().size() > animation_root_size) {
                     auto source = std::make_shared<const BoundedAsset>(std::move(serialized));
                     asset::DataValue::Object tail{
@@ -3086,6 +3514,17 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         if (request) {
             out.lease = graph->source_lease();
         }
+        const native::FeatureRecord *field_layout = nullptr;
+        std::uint32_t declared_size = e->size;
+        if (e->kind == 146) {
+            const auto &profile = *read_3->session->wire_body().model_layouts;
+            field_layout = profile.features.root_for_extent(e->kind, size);
+            if (!field_layout) {
+                operation_failure = {"record_size_mismatch", "FF25 light-state record differs from the source layout"};
+                return false;
+            }
+            declared_size = static_cast<std::uint32_t>(field_layout->wire.size);
+        }
         if (e->kind == 27) {
             diagnostics::Failure sound_failure;
             if (!project_sound_bank(*graph, header, out, sound_failure, stop)) {
@@ -3101,21 +3540,21 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
 
-        } else if (e->size) {
-            if (size < e->size) {
+        } else if (declared_size) {
+            if (size < declared_size) {
                 operation_failure = diagnostics::Failure{"record_size_mismatch",
                     qcodex::localization::message(
                         "message.record.materialized_body_is_shorter_than_its_proven_record_size")};
                 return false;
             }
-            if (size != e->size) {
+            if (size != declared_size) {
                 data.diagnostics.push_back({"record_size_mismatch",
                     qcodex::localization::message(
-                        "message.record.materialized_body_has_bytes_inspecting_proven_bytes", {size, e->size})});
+                        "message.record.materialized_body_has_bytes_inspecting_proven_bytes", {size, declared_size})});
             }
-            data.record_size = e->size;
+            data.record_size = declared_size;
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_4;
-            if (!graph->subview(header, 0, e->size, read_4, operation_failure)) {
+            if (!graph->subview(header, 0, declared_size, read_4, operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
@@ -3123,7 +3562,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             data.bytes.assign(bytes.begin(), bytes.end());
-            if (!record_fields(data, operation_failure)) {
+            if (!record_fields(data, operation_failure, field_layout)) {
                 return false;
             }
 
@@ -3195,17 +3634,29 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             diagnostics::Failure terrain_failure;
             native::WorldTerrainTextureBindings terrain;
             if (native::read_world_terrain_texture_bindings(*graph, header, terrain, terrain_failure, stop)) {
-                data.fields.push_back({8, 1, "terrain_avt_enabled", terrain.enabled ? "true" : "false"});
+                const auto &layout = *graph->model_layouts().features.root_for_extent(117, header.size);
+                const auto enabled_at = static_cast<std::uint32_t>(layout.wire.at("avt_enabled"));
+                data.fields.push_back({enabled_at, 1, "terrain_avt_enabled", terrain.enabled ? "true" : "false"});
                 if (terrain.enabled) {
-                    const auto extra = static_cast<std::uint32_t>(header.size - 1008);
+                    const auto &chunks = *layout.child("chunks");
+                    const auto &descriptors = *layout.child("descriptors");
+                    const auto &regions = *descriptors.element->child("buffers");
+                    const auto layers_at =
+                        static_cast<std::uint32_t>(chunks.offset + chunks.element->wire.at("avt_layer_count"));
+                    const auto decals_at =
+                        static_cast<std::uint32_t>(chunks.offset + chunks.element->child("materials")->count_offset);
+                    const auto projected_at = static_cast<std::uint32_t>(
+                        descriptors.offset + descriptors.element->child("groups")->count_offset);
+                    const auto regions_at = static_cast<std::uint32_t>(descriptors.offset + regions.count_offset);
+                    const auto images_at = static_cast<std::uint32_t>(layout.child("images")->offset);
                     const auto referenced = std::ranges::count(terrain.referenced_images, true);
                     data.fields.push_back(
-                        {0xf4 + extra, 4, "terrain_avt_layer_count", std::to_string(terrain.layers.size())});
-                    data.fields.push_back({0x12c + extra,
+                        {layers_at, 4, "terrain_avt_layer_count", std::to_string(terrain.layers.size())});
+                    data.fields.push_back({decals_at,
                         4,
                         "terrain_avt_procedural_decal_count",
                         std::to_string(terrain.procedural_decals.size())});
-                    data.fields.push_back({0x208 + extra,
+                    data.fields.push_back({projected_at,
                         4,
                         "terrain_avt_projected_decal_count",
                         std::to_string(terrain.projected_decals.size())});
@@ -3213,10 +3664,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     if (!graph->bytes(header, terrain_header, operation_failure)) {
                         return false;
                     }
-                    const auto region_count = ff::zone::decode<std::uint16_t>(terrain_header.subspan(0x20c + extra, 2));
+                    const auto region_count =
+                        ff::zone::decode<std::uint16_t>(terrain_header.subspan(regions_at, regions.count_width));
                     data.fields.push_back(
-                        {0x20c + extra, 2, "terrain_avt_projected_decal_region_count", std::to_string(region_count)});
-                    data.fields.push_back({0x300 + extra,
+                        {regions_at, 2, "terrain_avt_projected_decal_region_count", std::to_string(region_count)});
+                    data.fields.push_back({images_at,
                         8,
                         "terrain_avt_image_table",
                         std::format("slots={}, referenced={}", terrain.referenced_images.size(), referenced)});
@@ -3263,6 +3715,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
                 data.diagnostics.push_back({input_failure.code, input_failure.message});
             } else {
+                const auto *profile = graph->model_layouts(header, operation_failure);
+                if (!profile) {
+                    return false;
+                }
+                const auto &layout = *profile->features.root_for_extent(e->kind, header.size);
                 std::size_t opaque = 0;
                 float min_z = std::numeric_limits<float>::max(), max_z = std::numeric_limits<float>::lowest();
                 for (const auto &node : nodes) {
@@ -3273,13 +3730,15 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         max_z = std::max(max_z, node.height);
                     }
                 }
-                data.fields.push_back({0x4c,
+                data.fields.push_back({static_cast<std::uint32_t>(layout.wire.at("node_count")),
                     4,
                     "weather_depth_decoded_nodes",
                     std::format("total={}, populated_leaves={}", nodes.size(), opaque)});
                 if (opaque) {
-                    data.fields.push_back({8,
-                        8,
+                    const auto first = static_cast<std::uint32_t>(layout.wire.at("min_z"));
+                    const auto second = static_cast<std::uint32_t>(layout.wire.at("max_z"));
+                    data.fields.push_back({(std::min)(first, second),
+                        (std::max)(first, second) - (std::min)(first, second) + 4,
                         "weather_depth_decoded_height_range",
                         std::format("minimum_z={}, maximum_z={}", min_z, max_z)});
                 }

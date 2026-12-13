@@ -254,6 +254,9 @@ namespace qcodex::materials {
         /// @note 取得此 program 及其变体的完整只读 JSON 规范。
         bool declaration_source(
             const ProgramKey &, Source &operation_output, diagnostics::Failure &operation_failure) const;
+        /// @brief 读取所选程序变体声明的独立 HLSL 正文及文件位置。
+        bool program_source(
+            const ProgramKey &, Source &operation_output, diagnostics::Failure &operation_failure) const;
         bool select(std::string_view algorithm,
             std::string_view program,
             const Values &,

@@ -1,3 +1,4 @@
+#include "model_record.hpp"
 #include <qcodex/asset_readers/model/encoding.hpp>
 #include <qcodex/asset_readers/model/assembly.hpp>
 #include <qcodex/measurement/scope.hpp>
@@ -18,6 +19,12 @@ namespace qcodex::asset_readers::ff25::native {
     /// @brief 原生骨架的全部已读取区间，按 ff25.skeleton/1 保存 byte string。
     struct SkeletonSnapshot {
         fastfile::Bytes header, identifiers, parents, reference_pose, rotations, translations;
+    };
+
+    /// @brief 骨架头身份字段移位时显式保存配装所需的原始标记。
+    struct SkeletonSnapshotWithAlias {
+        SkeletonSnapshot source;
+        std::uint8_t identifier_alias_flags;
     };
     /// @brief 模型头、LOD 及材质句柄的原始区间，不依赖预览派生数据。
     struct ModelSnapshot {
@@ -94,12 +101,44 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = std::move(read_2);
             return true;
         }
+        /// @brief 读取已选子级的小表及四条内联拓扑流。基础及导出网格仍与原始索引一一对应。
+        bool read_subdivision(const PackageGraph &graph,
+            View surface_view,
+            ByteSpan surface,
+            ByteSpan geometry,
+            asset::SurfaceSubdivision &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto *profile = graph.model_layouts(surface_view, failure);
+            if (!profile) {
+                return false;
+            }
+            const auto &layouts = *profile;
+            const auto &subdivision = layouts.subdivision;
+            View child;
+            ByteSpan native_child;
+            if (!required(graph, surface_view, layouts.surface.at("subdivision"), subdivision.size, child, failure) ||
+                !exact(graph, child, subdivision.size, native_child, failure)) {
+                return false;
+            }
+            std::array<ByteSpan, 4> streams;
+            for (std::size_t index = 0; index < streams.size(); ++index) {
+                const auto &input = layouts.subdivision_inputs[index];
+                std::uint32_t count;
+                if (!u32(native_child, input.count_slot, count, failure) ||
+                    !array(graph, child, input.slot, input.bytes(count), 1, streams[index], failure)) {
+                    return false;
+                }
+            }
+            return decode_subdivision(surface, layouts, geometry, native_child, streams, output, failure, stop);
+        }
         bool name(const PackageGraph &g,
             View model,
             std::optional<std::string> &operation_output,
             diagnostics::Failure &operation_failure) {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> view;
-            if (!g.resolve(model, 8, view, operation_failure)) {
+            const auto *profile = g.model_layouts(model, operation_failure);
+            if (!profile || !g.resolve(model, profile->model.at("name"), view, operation_failure)) {
                 return false;
             }
             if (!view) {
@@ -135,22 +174,31 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<asset::SkeletonData> &operation_output,
             diagnostics::Failure &operation_failure) {
             QCODEX_MEASURE_SCOPE(Model::Skeleton);
+            const auto *model_layouts = g.model_layouts(model, operation_failure);
+            if (!model_layouts) {
+                return false;
+            }
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> view;
-            if (!g.resolve(model, 0x60, view, operation_failure)) {
+            if (!g.resolve(model, model_layouts->model.at("skeleton"), view, operation_failure)) {
                 return false;
             }
             if (!view) {
                 operation_output = std::optional<asset::SkeletonData>{};
                 return true;
             }
-            ByteSpan h;
-            if (!exact(g, *view, 152, h, operation_failure)) {
+            const auto *layouts = g.model_layouts(*view, operation_failure);
+            if (!layouts) {
                 return false;
             }
-            const auto ordinary = std::size_t(h[0]);
-            const auto roots = std::size_t(h[1]);
+            const auto &layout = layouts->skeletal;
+            ByteSpan h;
+            if (!exact(g, *view, layout.wire.size, h, operation_failure)) {
+                return false;
+            }
+            const auto ordinary = std::size_t(h[layout.wire.at("ordinary_bone_count")]);
+            const auto roots = std::size_t(h[layout.wire.at("root_count")]);
             std::uint16_t read_1;
-            if (!u16(h, 6, read_1, operation_failure)) {
+            if (!u16(h, layout.wire.at("extra_bone_count"), read_1, operation_failure)) {
                 return false;
             }
             const auto total = ordinary + read_1;
@@ -164,38 +212,44 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const auto children = total - roots;
-            ByteSpan parents;
-            if (!array(g, *view, 0x50, children, 2, parents, operation_failure)) {
-                return false;
-            }
-            ByteSpan rotations;
-            if (!array(g, *view, 0x58, children, 8, rotations, operation_failure)) {
-                return false;
-            }
-            ByteSpan translations;
-            if (!array(g, *view, 0x60, children, 12, translations, operation_failure)) {
-                return false;
-            }
-            ByteSpan reference;
-            if (!array(g, *view, 0x70, total, 32, reference, operation_failure)) {
-                return false;
-            }
-            ByteSpan identifiers;
-            if (!array(g, *view, 0x78, total, 8, identifiers, operation_failure)) {
+            const auto &parent_row = layout.child("parents");
+            const auto &rotation_row = layout.child("local_rotations");
+            const auto &translation_row = layout.child("local_translations");
+            const auto &matrix_row = layout.child("base_mat");
+            const auto &identifier_row = layout.child("bone_identifiers");
+            ByteSpan parents, rotations, translations, reference, identifiers;
+            if (!array(g, *view, parent_row.slot, children, parent_row.stride, parents, operation_failure) ||
+                !array(g, *view, rotation_row.slot, children, rotation_row.stride, rotations, operation_failure) ||
+                !array(g,
+                    *view,
+                    translation_row.slot,
+                    children,
+                    translation_row.stride,
+                    translations,
+                    operation_failure) ||
+                !array(g, *view, matrix_row.slot, total, matrix_row.stride, reference, operation_failure) ||
+                !array(g, *view, identifier_row.slot, total, identifier_row.stride, identifiers, operation_failure)) {
                 return false;
             }
             // 原模型消费从 XModel +0x24 读取比例，+0x58 的普通骨位图将对应项设为 1。
             std::optional<View> translation_scale_view;
-            if (!g.resolve(model, 0x58, translation_scale_view, operation_failure)) {
+            if (!g.resolve(model, model_layouts->model.at("block_58"), translation_scale_view, operation_failure)) {
                 return false;
             }
             ByteSpan translation_scale_bits;
             float model_translation_scale = 1.f;
             if (translation_scale_view) {
                 ByteSpan model_header;
-                if (!exact(g, *translation_scale_view, 32, translation_scale_bits, operation_failure) ||
-                    !exact(g, model, 216, model_header, operation_failure) ||
-                    !f32(model_header, 0x24, model_translation_scale, operation_failure)) {
+                if (!exact(g,
+                        *translation_scale_view,
+                        model_layouts->translation_scale_mask_bytes,
+                        translation_scale_bits,
+                        operation_failure) ||
+                    !exact(g, model, model_layouts->model.size, model_header, operation_failure) ||
+                    !f32(model_header,
+                        model_layouts->model.at("translation_scale"),
+                        model_translation_scale,
+                        operation_failure)) {
                     return false;
                 }
             }
@@ -206,7 +260,12 @@ namespace qcodex::asset_readers::ff25::native {
                 Bytes(rotations.begin(), rotations.end()),
                 Bytes(translations.begin(), translations.end())};
             Bytes wire;
-            if (const auto error = glz::write_cbor(snapshot, wire)) {
+            const auto alias_slot = layout.wire.at("identifier_alias_flags");
+            const auto version = h.size() == 152 && alias_slot == 8 ? 1u : 2u;
+            const auto error = version == 1
+                ? glz::write_cbor(snapshot, wire)
+                : glz::write_cbor(SkeletonSnapshotWithAlias{std::move(snapshot), h[alias_slot]}, wire);
+            if (error) {
                 operation_failure = diagnostics::Failure{"invalid_content", glz::format_error(error, wire)};
                 return false;
             }
@@ -214,19 +273,26 @@ namespace qcodex::asset_readers::ff25::native {
             result.ordinary_bone_count = static_cast<std::uint32_t>(ordinary);
             result.root_count = static_cast<std::uint32_t>(roots);
             result.bind_pose_verified = true;
-            result.payload = {"native", "ff25.skeleton", 1, std::move(wire)};
+            result.payload = {"native", "ff25.skeleton", version, std::move(wire)};
+            const std::array rotation_offsets{layout.base_matrix.at("rotation_0"),
+                layout.base_matrix.at("rotation_1"),
+                layout.base_matrix.at("rotation_2"),
+                layout.base_matrix.at("rotation_3")};
+            const std::array translation_offsets{layout.base_matrix.at("translation_0"),
+                layout.base_matrix.at("translation_1"),
+                layout.base_matrix.at("translation_2")};
             result.bones.reserve(total);
             for (std::size_t n = 0; n < total; ++n) {
                 asset::Bone bone;
                 std::uint64_t read_2;
-                if (!u64(identifiers, n * 8, read_2, operation_failure)) {
+                if (!u64(identifiers, n * identifier_row.stride, read_2, operation_failure)) {
                     return false;
                 }
                 bone.identifier = std::format("{:016x}", read_2);
                 if (n >= roots) {
                     const auto i = n - roots;
                     std::uint16_t read_3;
-                    if (!u16(parents, i * 2, read_3, operation_failure)) {
+                    if (!u16(parents, i * parent_row.stride, read_3, operation_failure)) {
                         return false;
                     }
                     const auto delta = std::size_t(read_3);
@@ -239,7 +305,10 @@ namespace qcodex::asset_readers::ff25::native {
                     std::array<std::int16_t, 4> encoded_rotation;
                     for (std::size_t component = 0; component < encoded_rotation.size(); ++component) {
                         std::uint16_t rotation_word;
-                        if (!u16(rotations, i * 8 + component * 2, rotation_word, operation_failure)) {
+                        if (!u16(rotations,
+                                i * rotation_row.stride + component * sizeof(rotation_word),
+                                rotation_word,
+                                operation_failure)) {
                             return false;
                         }
                         encoded_rotation[component] = std::bit_cast<std::int16_t>(rotation_word);
@@ -251,7 +320,10 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                     for (std::size_t c = 0; c < 3; ++c) {
                         float read_5;
-                        if (!f32(translations, i * 12 + c * 4, read_5, operation_failure)) {
+                        if (!f32(translations,
+                                i * translation_row.stride + c * sizeof(float),
+                                read_5,
+                                operation_failure)) {
                             return false;
                         }
                         bone.local.translation[c] = read_5;
@@ -273,14 +345,14 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 for (std::size_t c = 0; c < 4; ++c) {
                     float read_6;
-                    if (!f32(reference, n * 32 + c * 4, read_6, operation_failure)) {
+                    if (!f32(reference, n * matrix_row.stride + rotation_offsets[c], read_6, operation_failure)) {
                         return false;
                     }
                     bone.reference_world.rotation[c] = read_6;
                 }
                 for (std::size_t c = 0; c < 3; ++c) {
                     float read_7;
-                    if (!f32(reference, n * 32 + 16 + c * 4, read_7, operation_failure)) {
+                    if (!f32(reference, n * matrix_row.stride + translation_offsets[c], read_7, operation_failure)) {
                         return false;
                     }
                     bone.reference_world.translation[c] = read_7;
@@ -317,7 +389,9 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        if (ByteSpan validated_bytes; !exact(graph, model, 216, validated_bytes, operation_failure)) {
+        const auto *profile = graph.model_layouts(model, operation_failure);
+        if (ByteSpan validated_bytes;
+            !profile || !exact(graph, model, profile->model.size, validated_bytes, operation_failure)) {
             return false;
         }
         std::optional<asset::SkeletonData> result;
@@ -346,6 +420,11 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<asset::DeformationRestriction> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
+        const auto *profile = graph.model_layouts(model, operation_failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &layouts = *profile;
         using namespace geometry;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -353,15 +432,15 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         ByteSpan h;
-        if (!exact(graph, model, 216, h, operation_failure)) {
+        if (!exact(graph, model, layouts.model.size, h, operation_failure)) {
             return false;
         }
         std::uint16_t read_1;
-        if (!u16(h, 0x10, read_1, operation_failure)) {
+        if (!u16(h, layouts.model.count_at("materials"), read_1, operation_failure)) {
             return false;
         }
         const auto materials = std::size_t(read_1);
-        const auto lod_count = std::size_t(h[0x12]);
+        const auto lod_count = std::size_t(h[layouts.model.count_at("lods")]);
         if (!materials) {
             operation_output = std::optional<asset::DeformationRestriction>{};
             return true;
@@ -374,11 +453,12 @@ namespace qcodex::asset_readers::ff25::native {
         // The original animation binding reads default LOD 0. Inspect only its
         // physical surface headers; no vertex, weight buffer or material is read.
         View lod_array;
-        if (!required(graph, model, 0x90, lod_count * 72, lod_array, operation_failure)) {
+        if (!required(
+                graph, model, layouts.model.at("lods"), lod_count * layouts.lod.size, lod_array, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::zone::View read_2;
-        if (!graph.subview(lod_array, 0, 72, read_2, operation_failure)) {
+        if (!graph.subview(lod_array, 0, layouts.lod.size, read_2, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan row;
@@ -386,12 +466,12 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::uint16_t read_3;
-        if (!u16(row, 0x1c, read_3, operation_failure)) {
+        if (!u16(row, layouts.lod.at("surface_count"), read_3, operation_failure)) {
             return false;
         }
         const auto count = std::size_t(read_3);
         std::uint16_t read_4;
-        if (!u16(row, 0x1e, read_4, operation_failure)) {
+        if (!u16(row, layouts.lod.at("surface_start"), read_4, operation_failure)) {
             return false;
         }
         if (read_4 || count > materials) {
@@ -405,11 +485,12 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         }
         qcodex::asset_readers::ff25::native::fastfile::zone::View read_5;
-        if (!graph.subview(lod_array, 0, 72, read_5, operation_failure)) {
+        if (!graph.subview(lod_array, 0, layouts.lod.size, read_5, operation_failure)) {
             return false;
         }
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> surfs;
-        if (!graph.asset_field(std::move(read_5), 0, 7, surfs, operation_failure)) {
+        if (!graph.asset_field(
+                read_5, layouts.lod.at("surface_set"), layouts.lod_surface.kind, surfs, operation_failure)) {
             return false;
         }
         if (!surfs) {
@@ -417,12 +498,16 @@ namespace qcodex::asset_readers::ff25::native {
                 qcodex::localization::message("message.models.selected_model_has_no_materialized_surface_header")};
             return false;
         }
+        const auto *surface_profile = graph.model_layouts(*surfs, operation_failure);
+        if (!surface_profile) {
+            return false;
+        }
         ByteSpan read_6;
-        if (!exact(graph, *surfs, 72, read_6, operation_failure)) {
+        if (!exact(graph, *surfs, surface_profile->surface_set.size, read_6, operation_failure)) {
             return false;
         }
         std::uint16_t read_7;
-        if (!u16(std::move(read_6), 0x20, read_7, operation_failure)) {
+        if (!u16(read_6, surface_profile->surface_set.count_at("surfaces"), read_7, operation_failure)) {
             return false;
         }
         if (read_7 != count) {
@@ -431,7 +516,12 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         View surfaces;
-        if (!required(graph, *surfs, 8, count * 240, surfaces, operation_failure)) {
+        if (!required(graph,
+                *surfs,
+                surface_profile->surface_set.at("surfaces"),
+                count * surface_profile->surface.size,
+                surfaces,
+                operation_failure)) {
             return false;
         }
         for (std::size_t n = 0; n < count; ++n) {
@@ -441,7 +531,11 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             qcodex::asset_readers::ff25::native::fastfile::zone::View read_8;
-            if (!graph.subview(surfaces, n * 240, 240, read_8, operation_failure)) {
+            if (!graph.subview(surfaces,
+                    n * surface_profile->surface.size,
+                    surface_profile->surface.size,
+                    read_8,
+                    operation_failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_9;
@@ -449,7 +543,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<asset::DeformationRestriction> read_10;
-            if (!skin_deformation_restriction(std::move(read_9), read_10, operation_failure)) {
+            if (!skin_deformation_restriction(read_9, surface_profile->surface, read_10, operation_failure)) {
                 return false;
             }
             if (auto restriction = std::move(read_10)) {
@@ -464,19 +558,24 @@ namespace qcodex::asset_readers::ff25::native {
         fastfile::zone::View model,
         std::vector<float> &operation_output,
         diagnostics::Failure &operation_failure) {
-        using namespace geometry;
-        ByteSpan h;
-        if (!exact(graph, model, 216, h, operation_failure)) {
+        const auto *profile = graph.model_layouts(model, operation_failure);
+        if (!profile) {
             return false;
         }
-        const auto count = std::size_t(h[0x12]);
+        const auto &layouts = *profile;
+        using namespace geometry;
+        ByteSpan h;
+        if (!exact(graph, model, layouts.model.size, h, operation_failure)) {
+            return false;
+        }
+        const auto count = std::size_t(h[layouts.model.count_at("lods")]);
         if (!count || count > 7) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message("message.models.static_model_lod_count_exceeds_original_selector_range")};
             return false;
         }
         View read_1;
-        if (!required(graph, model, 0x90, count * 72, read_1, operation_failure)) {
+        if (!required(graph, model, layouts.model.at("lods"), count * layouts.lod.size, read_1, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan rows;
@@ -486,7 +585,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<float> out;
         for (std::size_t n = 0; n < count; ++n) {
             float distance;
-            if (!f32(rows, n * 72 + 0x18, distance, operation_failure)) {
+            if (!f32(rows, n * layouts.lod.size + layouts.lod.at("distance"), distance, operation_failure)) {
                 return false;
             }
             if (!std::isfinite(distance) || distance < 0) {
@@ -585,28 +684,46 @@ namespace qcodex::asset_readers::ff25::native {
         SurfaceStreams &buffers,
         SurfaceBuffer &output,
         diagnostics::Failure &failure) {
+        const auto *profile = graph.model_layouts(surface_view, failure);
+        if (!profile) {
+            return false;
+        }
         std::optional<View> shared_source;
-        if (!graph.resolve(surface_view, 0x80, shared_source, failure)) {
+        if (!graph.resolve(surface_view, profile->surface.at("geometry_buffer"), shared_source, failure)) {
             return false;
         }
         const bool own_shared = shared_source.has_value();
         if (!shared_source) {
+            const auto *set_profile = graph.model_layouts(surface_set, failure);
+            if (!set_profile) {
+                return false;
+            }
             View parent_shared;
-            if (!required(graph, surface_set, 0x10, 24, parent_shared, failure)) {
+            if (!required(graph,
+                    surface_set,
+                    set_profile->surface_set.at("geometry_buffer"),
+                    set_profile->shared_buffer.size,
+                    parent_shared,
+                    failure)) {
                 return false;
             }
             shared_source = parent_shared;
         }
+        const auto *shared_profile = graph.model_layouts(*shared_source, failure);
+        if (!shared_profile) {
+            return false;
+        }
+        const auto &shared = shared_profile->shared_buffer;
         ByteSpan shared_header;
-        if (!exact(graph, *shared_source, 24, shared_header, failure)) {
+        if (!exact(graph, *shared_source, shared.size, shared_header, failure)) {
             return false;
         }
         std::uint64_t stream_key;
-        if (!u64(shared_header, 8, stream_key, failure)) {
+        if (!u64(shared_header, shared.at("geometry_stream_key"), stream_key, failure)) {
             return false;
         }
         std::uint32_t declared_buffer_size;
-        if (!u32(shared_header, 16, declared_buffer_size, failure)) {
+        if (!u32(shared_header, shared.at("buffer_byte_count"), declared_buffer_size, failure)) {
             return false;
         }
         const auto buffer_size = std::size_t(declared_buffer_size);
@@ -616,14 +733,14 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::uint64_t resident_pointer;
-        if (!u64(shared_header, 0, resident_pointer, failure)) {
+        if (!u64(shared_header, shared.at("inline_data"), resident_pointer, failure)) {
             return false;
         }
         const bool resident = resident_pointer != 0;
         ByteSpan geometry_buffer;
         if (resident) {
             View resident_view;
-            if (!required(graph, *shared_source, 0, buffer_size, resident_view, failure)) {
+            if (!required(graph, *shared_source, shared.at("inline_data"), buffer_size, resident_view, failure)) {
                 return false;
             }
             qcodex::asset_readers::ff25::native::fastfile::ByteSpan resident_bytes;
@@ -651,11 +768,17 @@ namespace qcodex::asset_readers::ff25::native {
         asset::SourceGeometryPreview &preview,
         diagnostics::Failure &failure,
         std::stop_token stop) {
+        const auto *profile = graph.model_layouts(header, failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &layouts = *profile;
         ByteSpan root;
         std::uint64_t key;
         std::uint16_t count;
-        if (!exact(graph, header, 72, root, failure) || !u64(root, 0, key, failure) ||
-            !u16(root, 0x20, count, failure)) {
+        if (!exact(graph, header, layouts.surface_set.size, root, failure) ||
+            !u64(root, layouts.surface_set.at("registered_asset_key"), key, failure) ||
+            !u16(root, layouts.surface_set.count_at("surfaces"), count, failure)) {
             return false;
         }
         if (!count) {
@@ -663,12 +786,18 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         View array;
-        if (!required(graph, header, 8, std::size_t(count) * 240, array, failure)) {
+        if (!required(graph,
+                header,
+                layouts.surface_set.at("surfaces"),
+                std::size_t(count) * layouts.surface.size,
+                array,
+                failure)) {
             return false;
         }
         preview.scene.logical_key = std::format("{:016x}", key);
         preview.scene.source_units_per_meter = 1.f / .0254f;
         SurfaceStreams buffers;
+        const auto meshlet = index_layout(layouts).meshlet;
         for (std::uint32_t i = 0; i < count; ++i) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
@@ -679,10 +808,11 @@ namespace qcodex::asset_readers::ff25::native {
             ByteSpan surface;
             SurfaceBuffer buffer;
             asset::MeshData mesh;
-            if (graph.subview(array, std::size_t(i) * 240, 240, view, surface_failure) &&
+            if (graph.subview(
+                    array, std::size_t(i) * layouts.surface.size, layouts.surface.size, view, surface_failure) &&
                 graph.bytes(view, surface, surface_failure) &&
                 read_surface_buffer(graph, header, view, read_stream, buffers, buffer, surface_failure) &&
-                decode_surface(surface, buffer.bytes, i, 0, mesh, surface_failure, stop)) {
+                decode_surface(surface, layouts.surface, meshlet, buffer.bytes, i, 0, mesh, surface_failure, stop)) {
                 assembly::append_surface_preview(preview, i, std::move(mesh));
             } else if (asset::isolatable_content_error(surface_failure.code)) {
                 assembly::append_surface_preview(
@@ -711,22 +841,27 @@ namespace qcodex::asset_readers::ff25::native {
         bool allow_unresolved_materials,
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root) {
+        const auto *profile = graph.model_layouts(model_view, operation_failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &layouts = *profile;
         QCODEX_MEASURE_SCOPE(Model::Assemble);
         using namespace geometry;
         ByteSpan model_header;
-        if (!exact(graph, model_view, 216, model_header, operation_failure)) {
+        if (!exact(graph, model_view, layouts.model.size, model_header, operation_failure)) {
             return false;
         }
         std::uint64_t model_key;
-        if (!u64(model_header, 0, model_key, operation_failure)) {
+        if (!u64(model_header, layouts.model.at("registered_asset_key"), model_key, operation_failure)) {
             return false;
         }
         std::uint16_t declared_materials;
-        if (!u16(model_header, 0x10, declared_materials, operation_failure)) {
+        if (!u16(model_header, layouts.model.count_at("materials"), declared_materials, operation_failure)) {
             return false;
         }
         const auto material_count = std::size_t(declared_materials);
-        const auto lod_count = std::size_t(model_header[0x12]);
+        const auto lod_count = std::size_t(model_header[layouts.model.count_at("lods")]);
         if (selected >= lod_count) {
             operation_failure = diagnostics::Failure{
                 "invalid_lod", qcodex::localization::message("message.models.model_lod_index_exceeds_its_declaration")};
@@ -738,7 +873,12 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         View lod_array;
-        if (!required(graph, model_view, 0x90, lod_count * 72, lod_array, operation_failure)) {
+        if (!required(graph,
+                model_view,
+                layouts.model.at("lods"),
+                lod_count * layouts.lod.size,
+                lod_array,
+                operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan lods;
@@ -769,10 +909,10 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<assembly::LodDeclaration> declarations;
         declarations.reserve(lod_count);
         for (std::size_t lod_index = 0; lod_index < lod_count; ++lod_index) {
-            const auto lod_header = lods.subspan(lod_index * 72, 72);
+            const auto lod_header = lods.subspan(lod_index * layouts.lod.size, layouts.lod.size);
             std::uint16_t surface_count, surface_start;
-            if (!u16(lod_header, 0x1c, surface_count, operation_failure) ||
-                !u16(lod_header, 0x1e, surface_start, operation_failure)) {
+            if (!u16(lod_header, layouts.lod.at("surface_count"), surface_count, operation_failure) ||
+                !u16(lod_header, layouts.lod.at("surface_start"), surface_start, operation_failure)) {
                 return false;
             }
             declarations.push_back({surface_start, surface_count});
@@ -791,11 +931,16 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<View> surface_set;
             if (count && (!coverage || lod_index == selected)) {
                 qcodex::asset_readers::ff25::native::fastfile::zone::View lod_view;
-                if (!graph.subview(lod_array, lod_index * 72, 72, lod_view, operation_failure)) {
+                if (!graph.subview(
+                        lod_array, lod_index * layouts.lod.size, layouts.lod.size, lod_view, operation_failure)) {
                     return false;
                 }
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> resolved_surface_set;
-                if (!graph.asset_field(lod_view, 0, 7, resolved_surface_set, operation_failure)) {
+                if (!graph.asset_field(lod_view,
+                        layouts.lod.at("surface_set"),
+                        layouts.lod_surface.kind,
+                        resolved_surface_set,
+                        operation_failure)) {
                     return false;
                 }
                 surface_set = resolved_surface_set;
@@ -804,12 +949,23 @@ namespace qcodex::asset_readers::ff25::native {
                 lod.unavailable_reason = "missing_xmodelsurfs";
             }
             if (surface_set) {
+                const auto *surface_profile = graph.model_layouts(*surface_set, operation_failure);
+                if (!surface_profile) {
+                    return false;
+                }
                 ByteSpan surface_set_header;
-                if (!exact(graph, *surface_set, 72, surface_set_header, operation_failure)) {
+                if (!exact(graph,
+                        *surface_set,
+                        surface_profile->surface_set.size,
+                        surface_set_header,
+                        operation_failure)) {
                     return false;
                 }
                 std::uint16_t declared_surfaces;
-                if (!u16(surface_set_header, 0x20, declared_surfaces, operation_failure)) {
+                if (!u16(surface_set_header,
+                        surface_profile->surface_set.count_at("surfaces"),
+                        declared_surfaces,
+                        operation_failure)) {
                     return false;
                 }
                 if (declared_surfaces != count) {
@@ -827,11 +983,18 @@ namespace qcodex::asset_readers::ff25::native {
                     "message.models.selected_model_lod_is_unavailable", {*lod.unavailable_reason})};
             return false;
         }
+        const auto &material_field = layouts.model_payloads.at("materials");
+        const auto &material_slot = *layouts.material_slot;
         std::optional<View> material_array;
         if (diagnostics::Failure materials_failure; ![&]() -> bool {
             if (material_count) {
                 View material_view;
-                if (!required(graph, model_view, 0x88, material_count * 8, material_view, materials_failure)) {
+                if (!required(graph,
+                        model_view,
+                        layouts.model.at("materials"),
+                        material_count * material_field.stride,
+                        material_view,
+                        materials_failure)) {
                     return false;
                 }
                 material_array = std::move(material_view);
@@ -864,7 +1027,7 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     std::uint64_t value;
-                    if (!u64(handles, n * 8, value, operation_failure)) {
+                    if (!u64(handles, n * material_field.stride + material_slot.offset, value, operation_failure)) {
                         return false;
                     }
                     handle = value;
@@ -872,7 +1035,11 @@ namespace qcodex::asset_readers::ff25::native {
                 if (handle) {
                     if (diagnostics::Failure material_failure; ![&]() -> bool {
                         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> material_view;
-                        if (!graph.asset_field(*material_array, n * 8, 10, material_view, material_failure)) {
+                        if (!graph.asset_field(*material_array,
+                                n * material_field.stride + material_slot.offset,
+                                material_slot.kind,
+                                material_view,
+                                material_failure)) {
                             return false;
                         }
                         if (material_view) {
@@ -957,11 +1124,21 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         const auto surface_set = *surface_sets[selected];
+        const auto *surface_profile = graph.model_layouts(surface_set, operation_failure);
+        if (!surface_profile) {
+            return false;
+        }
         View surface_array;
-        if (!required(graph, surface_set, 8, std::size_t(lod.surface_count) * 240, surface_array, operation_failure)) {
+        if (!required(graph,
+                surface_set,
+                surface_profile->surface_set.at("surfaces"),
+                std::size_t(lod.surface_count) * surface_profile->surface.size,
+                surface_array,
+                operation_failure)) {
             return false;
         }
         SurfaceStreams buffers;
+        const auto evidence_layout = index_layout(*surface_profile);
         for (std::size_t surface_index = 0; surface_index < lod.surface_count; ++surface_index) {
             if ((stop).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
@@ -970,7 +1147,11 @@ namespace qcodex::asset_readers::ff25::native {
 
             if (diagnostics::Failure surface_failure; ![&]() -> bool {
                 qcodex::asset_readers::ff25::native::fastfile::zone::View surface_view;
-                if (!graph.subview(surface_array, surface_index * 240, 240, surface_view, surface_failure)) {
+                if (!graph.subview(surface_array,
+                        surface_index * surface_profile->surface.size,
+                        surface_profile->surface.size,
+                        surface_view,
+                        surface_failure)) {
                     return false;
                 }
                 qcodex::asset_readers::ff25::native::fastfile::ByteSpan surface;
@@ -986,16 +1167,18 @@ namespace qcodex::asset_readers::ff25::native {
                 diagnostics::Failure decode_failure;
                 const bool decoded_surface = [&]() -> bool {
                     std::uint16_t surface_flags;
-                    if (!u16(surface, 0, surface_flags, decode_failure)) {
+                    if (!u16(surface, surface_profile->surface.at("flags"), surface_flags, decode_failure)) {
                         return false;
                     }
                     std::uint32_t weight_bytes;
-                    if (!u32(surface, 0x34, weight_bytes, decode_failure)) {
+                    if (!u32(surface, surface_profile->surface.at("skin_byte_count"), weight_bytes, decode_failure)) {
                         return false;
                     }
                     if ((surface_flags == 0x1403 ||
                             (purpose == ModelAssemblyPurpose::model &&
-                                ((surface_flags & 2) && weight_bytes || (!(surface_flags & 2) && surface[0xc])))) &&
+                                ((surface_flags & 2) && weight_bytes ||
+                                    (!(surface_flags & 2) &&
+                                        surface[surface_profile->surface.count_at("rigid_groups")])))) &&
                         (!result.skeleton || !result.skeleton->bind_pose_verified)) {
                         decode_failure = diagnostics::Failure{"missing_dependency",
                             result.skeleton_diagnostic ? result.skeleton_diagnostic->message
@@ -1005,6 +1188,8 @@ namespace qcodex::asset_readers::ff25::native {
                     }
                     asset::MeshData mesh;
                     if (!decode_surface(surface,
+                            surface_profile->surface,
+                            evidence_layout.meshlet,
                             geometry_buffer,
                             static_cast<std::uint32_t>(surface_index),
                             lod.surface_start + static_cast<std::uint32_t>(surface_index),
@@ -1018,22 +1203,32 @@ namespace qcodex::asset_readers::ff25::native {
                     if (result.skeleton && result.skeleton->bind_pose_verified) {
                         std::optional<asset::SkinWeights> complex_weights;
                         if (!complex_skin(surface,
+                                surface_profile->surface,
+                                evidence_layout.meshlet.size,
                                 geometry_buffer,
-                                result.skeleton->bones.size(),
+                                *result.skeleton,
                                 auxiliary,
                                 deformation_factors,
                                 complex_weights,
-                                decode_failure)) {
+                                decode_failure,
+                                stop)) {
                             return false;
                         }
                         mesh.skin = std::move(complex_weights);
                         if (!mesh.skin) {
                             ByteSpan rigid_records;
-                            if (!array(graph, surface_view, 0x90, surface[0xc], 16, rigid_records, decode_failure)) {
+                            if (!array(graph,
+                                    surface_view,
+                                    surface_profile->surface.at("rigid_groups"),
+                                    surface[surface_profile->surface.count_at("rigid_groups")],
+                                    surface_profile->rigid_group.size,
+                                    rigid_records,
+                                    decode_failure)) {
                                 return false;
                             }
                             std::optional<asset::SkinWeights> rigid_weights;
                             if (!rigid_skin(surface,
+                                    evidence_layout,
                                     rigid_records,
                                     result.skeleton->bones.size(),
                                     rigid_weights,
@@ -1042,6 +1237,25 @@ namespace qcodex::asset_readers::ff25::native {
                             }
                             mesh.skin = std::move(rigid_weights);
                         }
+                        if (mesh.skin &&
+                            !attach_frame_rebuild(
+                                surface, surface_profile->surface, geometry_buffer, *mesh.skin, decode_failure, stop)) {
+                            return false;
+                        }
+                    }
+                    // 8582880 -> 880A870 -> 880AB10。实际可读 0x0012 样本的 LOD +0x40 bit 0
+                    // 和 surface +0x0d 都启用唯一的 120 B 子级。
+                    if (purpose == ModelAssemblyPurpose::model && mesh.skin &&
+                        surface_flags == surface_profile->subdivision_surface_flags &&
+                        surface[surface_profile->surface.count_at("subdivision")] == 1 &&
+                        (lods[selected * layouts.lod.size + layouts.lod.at("subdivision_flags")] &
+                            layouts.subdivision_lod_mask)) {
+                        asset::SurfaceSubdivision subdivision;
+                        if (!read_subdivision(
+                                graph, surface_view, surface, geometry_buffer, subdivision, decode_failure, stop)) {
+                            return false;
+                        }
+                        mesh.subdivision = std::move(subdivision);
                     }
                     const auto &source = graph.zones()[0].source;
                     const auto binary = [](ByteSpan bytes) {
@@ -1062,18 +1276,35 @@ namespace qcodex::asset_readers::ff25::native {
                     ByteSpan rigid_records;
                     if (purpose == ModelAssemblyPurpose::model) {
                         ByteSpan records;
-                        if (!array(graph, surface_view, 0x90, surface[0xc], 16, records, decode_failure)) {
+                        if (!array(graph,
+                                surface_view,
+                                surface_profile->surface.at("rigid_groups"),
+                                surface[surface_profile->surface.count_at("rigid_groups")],
+                                surface_profile->rigid_group.size,
+                                records,
+                                decode_failure)) {
                             return false;
                         }
                         rigid_records = records;
                     }
                     NativeVertexInputs native_vertices;
-                    if (!vertex_inputs(
-                            surface, geometry_buffer, mesh.positions.size(), native_vertices, decode_failure)) {
+                    if (!vertex_inputs(surface,
+                            surface_profile->surface,
+                            geometry_buffer,
+                            mesh.positions.size(),
+                            native_vertices,
+                            decode_failure)) {
                         return false;
                     }
                     SourceIndices native_indices;
-                    if (!source_indices(surface, geometry_buffer, mesh, origin, native_indices, decode_failure, stop)) {
+                    if (!source_indices(surface,
+                            evidence_layout,
+                            geometry_buffer,
+                            mesh,
+                            origin,
+                            native_indices,
+                            decode_failure,
+                            stop)) {
                         return false;
                     }
                     const MeshSnapshot snapshot{binary(surface),
@@ -1139,6 +1370,11 @@ namespace qcodex::asset_readers::ff25::native {
         asset::ModelGeometry &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
+        const auto *profile = graph.model_layouts(view, failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &layouts = *profile;
         using namespace geometry;
         if (stop.stop_requested()) {
             failure = diagnostics::cancellation_failure();
@@ -1146,22 +1382,24 @@ namespace qcodex::asset_readers::ff25::native {
         }
         ByteSpan header;
         std::uint16_t count;
-        if (!exact(graph, view, 216, header, failure) || !u16(header, 0x10, count, failure)) {
+        if (!exact(graph, view, layouts.model.size, header, failure) ||
+            !u16(header, layouts.model.count_at("materials"), count, failure)) {
             return false;
         }
-        const auto levels = std::size_t(header[0x12]);
+        const auto levels = std::size_t(header[layouts.model.count_at("lods")]);
         if (!levels || levels > 32) {
             failure = {"invalid_content", "Model LOD count is invalid"};
             return false;
         }
         ByteSpan lods;
-        if (!array(graph, view, 0x90, levels, 72, lods, failure)) {
+        if (!array(graph, view, layouts.model.at("lods"), levels, layouts.lod.size, lods, failure)) {
             return false;
         }
         std::vector<assembly::LodDeclaration> declarations;
         for (std::size_t n = 0; n < levels; ++n) {
             std::uint16_t surfaces, first;
-            if (!u16(lods, n * 72 + 0x1c, surfaces, failure) || !u16(lods, n * 72 + 0x1e, first, failure)) {
+            if (!u16(lods, n * layouts.lod.size + layouts.lod.at("surface_count"), surfaces, failure) ||
+                !u16(lods, n * layouts.lod.size + layouts.lod.at("surface_start"), first, failure)) {
                 return false;
             }
             declarations.push_back({first, surfaces});
@@ -1238,12 +1476,13 @@ namespace qcodex::asset_readers::ff25::native {
             // LOD, name and skeleton fields have separate source bindings. A
             // missing LOD table cannot invalidate an independently verified frame
             // used to place another component. No geometry or LOD is fabricated.
+            const auto *profile = graph.model_layouts(model, operation_failure);
             ByteSpan h;
-            if (!exact(graph, model, 216, h, operation_failure)) {
+            if (!profile || !exact(graph, model, profile->model.size, h, operation_failure)) {
                 return false;
             }
             std::uint64_t read_1;
-            if (!fastfile::u64(h, 0, read_1, operation_failure)) {
+            if (!fastfile::u64(h, profile->model.at("registered_asset_key"), read_1, operation_failure)) {
                 return false;
             }
             result.data.logical_key = std::format("{:016x}", read_1);

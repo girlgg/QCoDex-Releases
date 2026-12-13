@@ -457,7 +457,7 @@ namespace qcodex::names {
         result.status = std::move(status);
         return result;
     }
-    ImportReport DictionaryService::import_csv(const std::filesystem::path &directory,
+    ImportReport DictionaryService::import_directory(const std::filesystem::path &directory,
         std::string_view revision,
         std::stop_token stop,
         const ProgressSink &progress) const {
@@ -482,6 +482,7 @@ namespace qcodex::names {
             }
             std::vector<Input> inputs;
             std::vector<std::string> unknown;
+            std::map<std::string, std::filesystem::path> local_paths;
             std::error_code error;
             std::filesystem::directory_iterator at(root, error), end;
             if (error) {
@@ -498,25 +499,50 @@ namespace qcodex::names {
                     return false;
                 }
 
-                if (!at->is_regular_file(error) || !io::filename_equals(at->path().extension(), L".csv")) {
+                if (!at->is_regular_file(error)) {
                     continue;
                 }
+                const auto extension = at->path().extension();
+                const bool cdb = io::filename_equals(extension, L".cdb");
+                if (!cdb && !io::filename_equals(extension, L".csv")) {
+                    continue;
+                }
+                auto lookup_filename = at->path().filename();
+                if (cdb) {
+                    lookup_filename.replace_extension(L".csv");
+                }
                 std::string filename;
-                if (!io::encode_path(at->path().filename(), filename, prepare_failure)) {
+                if (!io::encode_path(lookup_filename, filename, prepare_failure)) {
                     return false;
                 }
                 const auto path = "csv/" + filename;
                 const auto spec = std::ranges::find(files, path, &DictionaryFile::path);
                 if (spec == files.end()) {
-                    unknown.push_back(path);
+                    unknown.push_back(cdb ? path.substr(0, path.size() - 3) + "cdb" : path);
                     continue;
                 }
-                io::ReadOnlyFile file;
-                if (!io::ReadOnlyFile::open(at->path(), file, prepare_failure)) {
+                if (cdb) {
+                    local_paths.try_emplace(path, at->path());
+                } else {
+                    local_paths.insert_or_assign(path, at->path());
+                }
+            }
+            if (error) {
+                prepare_failure = diagnostics::Failure{"name_dictionary_io", io::error_message(error)};
+                return false;
+            }
+            for (const auto &[path, local_path] : local_paths) {
+                if (stop.stop_requested()) {
+                    prepare_failure = diagnostics::cancellation_failure();
                     return false;
                 }
+                io::ReadOnlyFile file;
+                if (!io::ReadOnlyFile::open(local_path, file, prepare_failure)) {
+                    return false;
+                }
+                const bool cdb = io::filename_equals(local_path.extension(), L".cdb");
                 if (file.opened_observation().size > 256ull * 1024 * 1024) {
-                    prepare_failure = diagnostics::Failure{"name_dictionary_limit", "CSV exceeds 256 MiB"};
+                    prepare_failure = diagnostics::Failure{"name_dictionary_limit", "Dictionary file exceeds 256 MiB"};
                     return false;
                 }
                 std::string canonical;
@@ -524,23 +550,19 @@ namespace qcodex::names {
                     return false;
                 }
                 io::FieldWriter observed;
-                observed.text("local-csv/1");
+                observed.text(cdb ? "local-cdb/1" : "local-csv/1");
                 observed.text(canonical);
                 observed.text(*file.opened_observation().revision_key());
                 const auto file_revision = observed.token();
                 auto local_file = std::make_shared<const io::ReadOnlyFile>(std::move(file));
                 for (const auto &configured : files) {
                     if (configured.path == path) {
-                        inputs.push_back({configured, local_file->path(), file_revision, local_file});
+                        inputs.push_back({configured, local_file->path(), file_revision, local_file, cdb});
                     }
                 }
             }
-            if (error) {
-                prepare_failure = diagnostics::Failure{"name_dictionary_io", io::error_message(error)};
-                return false;
-            }
             if (inputs.empty()) {
-                prepare_failure = diagnostics::Failure{"name_dictionary_failed", "No configured CSV in this directory"};
+                prepare_failure = diagnostics::Failure{"name_dictionary_failed", "No configured CSV or CDB in this directory"};
                 return false;
             }
             settlement = merge(source, std::move(inputs), std::string(revision), std::move(unknown), stop, progress);
@@ -557,7 +579,8 @@ namespace qcodex::names {
         std::vector<std::string> unknown,
         std::stop_token stop,
         const ProgressSink &progress,
-        const PrepareInputs &prepare_inputs) const {
+        const PrepareInputs &prepare_inputs,
+        const SyncTarget *review) const {
         ImportReport report;
         diagnostics::Failure failure;
         const auto apply = [&]() -> bool {
@@ -601,9 +624,9 @@ namespace qcodex::names {
             if (prepare_inputs && !prepare_inputs(inputs, failure)) {
                 return false;
             }
-            std::map<std::filesystem::path, std::vector<const Input *>> groups;
+            std::map<std::pair<std::filesystem::path, std::string>, std::vector<const Input *>> groups;
             for (const auto &input : inputs) {
-                groups[input.path].push_back(&input);
+                groups[{input.path, input.archive_entry ? input.archive_entry->name : std::string{}}].push_back(&input);
             }
             if (progress) {
                 progress({"parse", {}, 0, groups.size()});
@@ -635,25 +658,18 @@ namespace qcodex::names {
                 return true;
             };
             std::uint64_t skipped = 0, completed = 0;
-            for (const auto &[path, bindings] : groups) {
+            for (const auto &[physical, bindings] : groups) {
                 if (progress) {
                     progress({"parse", bindings.front()->spec.path, completed, groups.size()});
                 }
                 const auto &local_file = bindings.front()->local_file;
                 io::ReadOnlyFile remote_file;
-                if (!local_file && !io::ReadOnlyFile::open(path, remote_file, failure)) {
+                if (!local_file && !io::ReadOnlyFile::open(physical.first, remote_file, failure)) {
                     return false;
                 }
-                detail::CsvResult parsed;
-                if (!detail::read_csv(local_file ? *local_file : remote_file,
-                        cpu,
-                        !local_file,
-                        parsed,
-                        failure,
-                        stop,
-                        [&](std::vector<std::string> row, diagnostics::Failure &failure) {
+                const auto accept_name = [&](std::string_view name, diagnostics::Failure &failure) {
                     bool valid = false;
-                    if (row.size() == 2 && !detail::valid_name(row[1], valid, failure)) {
+                    if (!detail::valid_name(name, valid, failure)) {
                         return false;
                     }
                     if (!valid) {
@@ -661,25 +677,55 @@ namespace qcodex::names {
                         return true;
                     }
                     for (const auto *binding : bindings) {
-                        const auto key = binding->spec.hash_name(row[1]);
+                        const auto key = binding->spec.hash_name(name);
                         if (key > INT64_MAX) {
                             failure = {"invalid_name_key", "Provider dictionary key exceeds 63 bits"};
                             return false;
                         }
                         const auto bytes =
-                            sizeof(database::DictionaryEntry) + binding->spec.domain.size() + row[1].size();
+                            sizeof(database::DictionaryEntry) + binding->spec.domain.size() + name.size();
                         if (!batch.empty() && batch_bytes + bytes > batch_budget / 2 && !flush(failure)) {
                             return false;
                         }
                         batch_bytes += bytes;
-                        batch.push_back({binding->spec.domain, key, row[1]});
+                        batch.push_back({binding->spec.domain, key, std::string(name)});
                         batch_memory.observe(batch_bytes + batch.capacity() * sizeof(database::DictionaryEntry), true);
                         if (batch.size() == batch_size && !flush(failure)) {
                             return false;
                         }
                     }
                     return true;
-                })) {
+                };
+                detail::CsvResult parsed;
+                const auto &file = local_file ? *local_file : remote_file;
+                if (const auto &entry = bindings.front()->archive_entry; entry) {
+                    memory::Lease workspace;
+                    std::vector<std::byte> data;
+                    if (!cpu->reserve(std::uint64_t{entry->compressed_size} + entry->size, workspace, failure) ||
+                        !compression::read_zip_entry(file, *entry, data, failure, stop)) {
+                        return false;
+                    }
+                    workspace.shrink(entry->size);
+                    if (!detail::read_cdb(data, cpu, failure, stop, accept_name)) {
+                        return false;
+                    }
+                } else if (bindings.front()->cdb) {
+                    if (!detail::read_cdb(file, cpu, failure, stop, accept_name)) {
+                        return false;
+                    }
+                } else if (!detail::read_csv(file,
+                               cpu,
+                               !local_file,
+                               parsed,
+                               failure,
+                               stop,
+                               [&](std::vector<std::string> row, diagnostics::Failure &failure) {
+                                   if (row.size() != 2) {
+                                       ++skipped;
+                                       return true;
+                                   }
+                                   return accept_name(row[1], failure);
+                               })) {
                     return false;
                 }
                 for (const auto *binding : bindings) {
@@ -696,7 +742,7 @@ namespace qcodex::names {
             if (progress) {
                 progress({"parse", {}, completed, groups.size()});
             }
-            for (const auto &[path, bindings] : groups) {
+            for (const auto &[physical, bindings] : groups) {
                 const auto &local = bindings.front()->local_file;
                 if (local && !local->verify(failure)) {
                     return false;
@@ -711,8 +757,13 @@ namespace qcodex::names {
                     report,
                     failure,
                     stop,
-                    progress)) {
+                    progress,
+                    !review)) {
                 return false;
+            }
+            if (!report.committed && review && report.discarded_choices) {
+                report.review = SyncReview{*review, report.discarded_choices};
+                return true;
             }
             if (report.content_changed) {
                 changes.Broadcast();

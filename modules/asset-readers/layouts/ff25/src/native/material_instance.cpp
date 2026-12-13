@@ -141,7 +141,8 @@ namespace qcodex::asset_readers::ff25::native {
                 return bool(false);
             }
             instance_pose::PlacementSnapshot native;
-            if (!instance_pose::read_placement(placement.payload, native, observed_failure)) {
+            instance_pose::PoseCoordinates coordinates;
+            if (!instance_pose::read_placement(placement.payload, native, observed_failure, &coordinates)) {
                 return false;
             }
             const auto description = fastfile::source_description();
@@ -158,7 +159,7 @@ namespace qcodex::asset_readers::ff25::native {
             const fastfile::ByteSpan pose(native.pose.bytes.data(), native.pose.bytes.size());
             std::optional<asset::SceneTransform> current;
             diagnostics::Failure current_failure;
-            if (!instance_pose::transform(pose, current, current_failure)) {
+            if (!instance_pose::transform(pose, coordinates, current, current_failure)) {
                 observed_failure = current_failure;
                 return bool(false);
             }
@@ -177,7 +178,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             std::array<asset::Vec4, 4> basis;
             diagnostics::Failure basis_failure;
-            if (!instance_pose::source_basis(pose, basis, basis_failure)) {
+            if (!instance_pose::source_basis(pose, coordinates, basis, basis_failure)) {
                 observed_failure = basis_failure;
                 return bool(false);
             }

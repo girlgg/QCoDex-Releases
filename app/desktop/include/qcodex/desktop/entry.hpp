@@ -1,5 +1,5 @@
-#include <qcodex/application/catalog_loading.hpp>
 #pragma once
+#include <qcodex/application/catalog_loading.hpp>
 #include <qcodex/application/material_services.hpp>
 #include <qcodex/application/diagnostics.hpp>
 
@@ -48,7 +48,7 @@ namespace qcodex::composition {
 
 namespace qcodex::desktop {
     /**
-     * @brief 在次级进程发送实例通知前尝试交接前台权限，不需要 Qt 应用。
+     * @brief 在次级进程发送实例通知前尝试交接前台权限。
      * @note 使用 ASFW_ANY 授权所有进程；Windows 可拒绝，不能保证目标窗口置前。
      */
     void allow_instance_foreground() noexcept;
@@ -61,6 +61,7 @@ namespace qcodex::desktop {
         std::filesystem::path script, output;
         int width = 1360, height = 860;
         double pixel_ratio = 1;
+        bool automation = false;
     };
 
     /**
@@ -110,23 +111,16 @@ namespace qcodex::desktop {
     };
 
     /**
-     * @brief 拥有 Qt / QML 桌面运行与关闭协商的会话；借用服务由启动端保持存活。
+     * @brief 拥有原生工作台与退出协商的会话；借用服务由启动端保持存活。
      */
     class Session final {
     public:
         /**
-         * @brief 创建 Qt / QML 会话并注入可拒绝的退出请求。
-         * @param[in,out] argc Qt 可能修改的参数数量。
-         * @param[in,out] argv Qt 可能修改的参数指针表，其底层存储须覆盖 Session 寿命。
+         * @brief 创建 SDL3 / Vulkan 会话并注入可拒绝的退出请求。
          * @return 创建失败时为空，诊断由 Failure 输出；成功并不代表窗口或 GPU 已完成验收。
-         * @note Qt 可能修改 argc/argv；底层存储必须覆盖 Session 寿命。
          */
-        static std::unique_ptr<Session> create(int &argc,
-            char **argv,
-            const Services &,
-            const SessionOptions &,
-            std::function<bool()> request_exit,
-            diagnostics::Failure &);
+        static std::unique_ptr<Session> create(
+            const Services &, const SessionOptions &, std::function<bool()> request_exit, diagnostics::Failure &);
         ~Session();
         Session(const Session &) = delete;
         Session &operator=(const Session &) = delete;

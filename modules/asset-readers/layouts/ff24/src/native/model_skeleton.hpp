@@ -61,7 +61,7 @@ namespace qcodex::asset_readers::ff24::native {
     struct ProceduralBoneRule {
         std::uint32_t ordinal = 0, target_identifier = 0;
         std::array<std::uint32_t, 6> input_identifiers{};
-        std::uint8_t source_flag5 = 0;
+        std::uint8_t source_flag5 = 0, source_selector = 0;
         ProceduralOperation operation;
         Bytes raw_row;
         std::vector<ProceduralResponsePoints> response_points;
@@ -73,6 +73,7 @@ namespace qcodex::asset_readers::ff24::native {
         std::vector<std::uint32_t> identifiers;
         std::vector<ProceduralBoneRule> rules;
     };
+    struct AuxiliaryBoneSnapshot;
     /** @brief 读取已解析的真实kind102原记录，核对目标范围及已证条件参数。
      * @param[out] operation_output 仅成功时替换；外部占位须由调用方先按完整原键解析。
      * @note 未知selector保留原行，不执行推测的回退、状态、角度或空间转换。
@@ -81,7 +82,8 @@ namespace qcodex::asset_readers::ff24::native {
         std::size_t,
         ProceduralBones &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::stop_token,
+        AuxiliaryBoneSnapshot *original_source = nullptr);
     /// @brief 一条103原body的六轴曲线依赖；key对应实际解析的106来源，不使用portable地址充当身份。
     struct DynamicCurveReference {
         std::uint32_t row = 0, axis = 0;
@@ -124,6 +126,9 @@ namespace qcodex::asset_readers::ff24::native {
         /// @brief 缺字段表示旧快照未读取这些来源，不等于已证空绑定或NULL字符串。
         std::optional<ClothSourceSnapshot> cloth_source;
     };
+    /// @brief 按冻结布局读取动态骨骼的根和快照数组；已绑定曲线由调用方解析。
+    bool read_dynamic_bone_source(
+        const serialization::Memory &, std::size_t header, AuxiliaryBoneSnapshot &output, diagnostics::Failure &);
     /** @brief 读取真实kind110固定头、blob、全部原数组、嵌套绑定与字符串，不创建运行时布料对象。
      * @param[out] output 仅成功时替换；cloth_source有值才证明嵌套来源完整。
      * @note 同时核验TAG0反射源图；仅读取文件数据，不创建运行时对象或选择状态。
@@ -134,6 +139,15 @@ namespace qcodex::asset_readers::ff24::native {
         diagnostics::Failure &,
         std::stop_token);
     /// @brief ff24.reference-skeleton/1 的原始字节记录；各字段均为 CBOR byte string。
+    /// @brief 参考绑定私有快照的盘面坐标，缺省值用于旧有持久记录。
+    struct ReferenceSkeletonCoordinates {
+        std::size_t header_size = 128, ordinary = 0, roots = 1, extra = 6, parent_slot = 72;
+        std::size_t matrix_stride = 32;
+        std::array<std::size_t, 4> rotation{0, 4, 8, 12};
+        std::array<std::size_t, 3> translation{16, 20, 24};
+        std::size_t factor = 28;
+        bool operator==(const ReferenceSkeletonCoordinates &) const = default;
+    };
     struct ReferenceSkeletonSnapshot {
         Bytes header, identifiers, parents, reference, rotations, translations;
         std::vector<AuxiliaryBoneSnapshot> auxiliary;
@@ -141,6 +155,7 @@ namespace qcodex::asset_readers::ff24::native {
             attachment_identifiers;
         /// @brief 实际读取的232B模型头及可选b0/e0原描述头。
         std::optional<Bytes> model_header, blend_shape_header, scalar_channel_header;
+        std::optional<ReferenceSkeletonCoordinates> source_layout;
     };
     /// @brief 解码完整私有 CBOR 项；成功后才发布拥有的原始字节，不解释绑定或游戏语义。
     bool decode_reference_skeleton(ByteSpan, ReferenceSkeletonSnapshot &, diagnostics::Failure &);

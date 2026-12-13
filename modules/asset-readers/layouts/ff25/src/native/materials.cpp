@@ -8,7 +8,7 @@
 #include "images.hpp"
 #include "image_resource.hpp"
 #include "material_packet.hpp"
-#include "material_layout.hpp"
+#include "model_record.hpp"
 #include "cod_material_system.hpp"
 #include "material_images.hpp"
 #include "material_vertex.hpp"
@@ -250,24 +250,27 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         bool gpu_layout(ByteSpan h,
-            MaterialLayout material_root,
+            const MaterialLayout &material_root,
+            const MaterialLayouts &layouts,
             ByteSpan textures,
             ByteSpan constants,
             bool type171,
             std::vector<asset::DataDiagnostic> &diagnostics,
             std::optional<material_evidence::GpuLayout> &operation_output,
             diagnostics::Failure &operation_failure) {
-            const auto t = std::uint64_t(textures.size() / 2);
-            const auto c = std::uint64_t(constants.size() / 2);
+            const auto stride_bytes = layouts.binding.size;
+            const auto resource = layouts.binding.at("resource");
+            const auto t = std::uint64_t(textures.size() / stride_bytes);
+            const auto c = std::uint64_t(constants.size() / stride_bytes);
             std::uint32_t read_1;
-            if (!u32(h, material_root.offset(0x5c), read_1, operation_failure)) {
+            if (!u32(h, material_root.at("layer_count"), read_1, operation_failure)) {
                 return false;
             }
             const auto layers = std::uint64_t(read_1);
-            const auto tl = std::uint64_t(h[material_root.offset(0x6a)]);
-            const auto cl = std::uint64_t(h[material_root.offset(0x6b)]);
-            if (t != h[material_root.offset(0x68)] || c != h[material_root.offset(0x69)] || layers * tl > t ||
-                layers * cl > c) {
+            const auto tl = std::uint64_t(h[material_root.at("layer_texture_count")]);
+            const auto cl = std::uint64_t(h[material_root.at("layer_constant_count")]);
+            if (t != h[material_root.count_at("table_28")] || c != h[material_root.count_at("table_38")] ||
+                layers * tl > t || layers * cl > c) {
                 diagnostics.push_back(diagnostic("gpu_layout_not_derivable",
                     qcodex::localization::message(
                         "message.materials.binding_count_and_layer_count_do_not_permit_construction_of_the_gpu_record")));
@@ -281,7 +284,7 @@ namespace qcodex::asset_readers::ff25::native {
             const auto first_layer = prefix_textures + 4 * pt;
             const auto stride = 16 * cl + 4 * tl;
             std::uint32_t gpu_bytes;
-            if (!u32(h, material_root.offset(0x60), gpu_bytes, operation_failure)) {
+            if (!u32(h, material_root.at("gpu_record_bytes"), gpu_bytes, operation_failure)) {
                 return false;
             }
             std::optional<bool> matches;
@@ -311,17 +314,19 @@ namespace qcodex::asset_readers::ff25::native {
                     ? 40 + 16 * n
                     : first_layer + (cl ? within / cl : 0) * stride + 16 * (within % (std::max)(cl, std::uint64_t{1}));
                 std::optional<std::string> lane;
-                if (n < pc && constants[n * 2] == 37) {
-                    lane = (h[material_root.offset(0x65)] & 2) && type171 ? "type171_pool_index_unavailable" : "0x1fff";
+                if (n < pc && constants[n * stride_bytes + resource] == 37) {
+                    lane = (h[material_root.at("gpu_flags")] & layouts.movie_pool_mask) && type171
+                        ? "type171_pool_index_unavailable"
+                        : "0x1fff";
                 }
-                offsets.push_back({"constant", n, constants[n * 2], offset, std::move(lane)});
+                offsets.push_back({"constant", n, constants[n * stride_bytes + resource], offset, std::move(lane)});
             }
             for (std::size_t n = 0; n < t; ++n) {
                 const auto within = n >= pt ? n - pt : 0;
                 const auto offset = n < pt ? prefix_textures + 4 * n
                                            : first_layer + (tl ? within / tl : 0) * stride + 16 * cl +
                         4 * (within % (std::max)(tl, std::uint64_t{1}));
-                offsets.push_back({"texture", n, textures[n * 2], offset, {}});
+                offsets.push_back({"texture", n, textures[n * stride_bytes + resource], offset, {}});
             }
             operation_output = material_evidence::GpuLayout{
                 total, layers, 40, prefix_textures, first_layer, stride, matches, std::move(offsets)};
@@ -409,8 +414,9 @@ namespace qcodex::asset_readers::ff25::native {
         if (!describe_image(input, description, operation_failure)) {
             return false;
         }
-        std::fill(input.header.begin() + 8, input.header.begin() + 16, 0);
-        std::fill(input.header.begin() + 48, input.header.begin() + 64, 0);
+        for (const auto slot : input.layout().source_slots) {
+            std::fill_n(input.header.begin() + slot, 8, 0);
+        }
         const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *read_1;
         if (!graph.origin(view, read_1, operation_failure)) {
             return false;
@@ -447,22 +453,22 @@ namespace qcodex::asset_readers::ff25::native {
         if (!copy(*view, view->size, header, failure)) {
             return false;
         }
-        std::uint64_t storage, key;
-        std::uint32_t size;
-        if (!u64(header, 0x20, storage, failure) || !u64(header, 0, key, failure) ||
-            !u32(header, 0x2c, size, failure)) {
+        const TechsetLayouts *layouts;
+        ShaderDescriptor descriptor;
+        if (!techset_layouts(graph, *view, layouts, failure) ||
+            !shader_descriptor(*layouts, header, descriptor, failure)) {
             return false;
         }
-        const bool resident = (storage & (1ull << 63)) != 0;
         if (shaders) {
             auto &sources = shader_sources[header];
             if (!std::ranges::contains(sources, *view)) {
                 sources.push_back(*view);
             }
         }
-        output = material_evidence::Shader{std::format("{:016x}", key),
-            storage && !resident ? std::optional{std::format("{:016x}", storage)} : std::nullopt,
-            size,
+        output = material_evidence::Shader{std::format("{:016x}", descriptor.key),
+            descriptor.storage && !descriptor.resident ? std::optional{std::format("{:016x}", descriptor.storage)}
+                                                       : std::nullopt,
+            descriptor.bytecode_bytes,
             stage,
             "not_requested",
             {},
@@ -472,27 +478,46 @@ namespace qcodex::asset_readers::ff25::native {
     }
     bool MaterialReader::technique(
         View view, std::uint32_t index, material_evidence::Technique &output, diagnostics::Failure &failure) {
+        const TechsetLayouts *layouts;
         Bytes header;
-        if (!copy(view, 0xa8, header, failure)) {
+        if (!techset_layouts(graph, view, layouts, failure) || !copy(view, layouts->technique.size, header, failure)) {
             return false;
         }
         material_evidence::Technique result{index, binary(header), {}, {}};
-        constexpr const char *stages[] = {"vs", "ps", "structural", "structural", "structural"};
-        for (std::size_t n = 0; n < 5; ++n) {
+        const auto &layout = layouts->technique;
+        const auto &variants = layouts->technique_arrays[1];
+        const material_evidence::TechniqueCoordinates coordinates{layout.at("raster_state"),
+            layout.at("blend_state_low"),
+            layout.at("blend_state_high"),
+            layout.at("color_attachment_count"),
+            layout.at("shader_stage_mode"),
+            layout.count_at("array_60"),
+            layout.at("array_60"),
+            variants.size,
+            {variants.at("depth_format"),
+                variants.at("sample_count"),
+                variants.at("color_format_0"),
+                variants.at("color_format_1"),
+                variants.at("color_format_2")}};
+        if (coordinates != material_evidence::TechniqueCoordinates{}) {
+            result.source_layout = coordinates;
+        }
+        for (std::size_t n = 0; n < std::size(technique_shader_stages); ++n) {
             std::optional<View> target;
-            if (!graph.resolve(view, 0x38 + n * 8, target, failure)) {
+            if (!graph.resolve(view, layout.at(technique_children[n]), target, failure)) {
                 return false;
             }
             std::optional<material_evidence::Shader> descriptor;
-            if (!shader(target, stages[n], descriptor, failure)) {
+            if (!shader(target, technique_shader_stages[n], descriptor, failure)) {
                 return false;
             }
             result.shaders.push_back(std::move(descriptor));
         }
-        for (const auto [offset, stride, count] :
-            {std::tuple<std::size_t, std::size_t, std::size_t>{8, 16, header[0xa0]},
-                std::tuple<std::size_t, std::size_t, std::size_t>{0x60, 8, header[0xa0]},
-                std::tuple<std::size_t, std::size_t, std::size_t>{0x80, 8, header[0x9e]}}) {
+        for (std::size_t n = 0; n < layouts->technique_arrays.size(); ++n) {
+            const auto field = technique_children[n + std::size(technique_shader_stages)];
+            const auto offset = layout.at(field);
+            const auto stride = layouts->technique_arrays[n].size;
+            const auto count = header[layout.count_at(field)];
             Bytes bytes;
             if (!array_bytes(view, offset, stride * count, bytes, failure)) {
                 return false;
@@ -512,12 +537,13 @@ namespace qcodex::asset_readers::ff25::native {
             output = found->second;
             return true;
         }
+        const TechsetLayouts *layouts;
         Bytes header;
-        if (!copy(*view, view->size, header, failure)) {
+        if (!techset_layouts(graph, *view, layouts, failure) || !copy(*view, view->size, header, failure)) {
             return false;
         }
         TechniqueSetLayout layout;
-        if (!technique_set_layout(header, layout, failure)) {
+        if (!technique_set_layout(*layouts, header, layout, failure)) {
             return false;
         }
         std::uint64_t key;
@@ -527,7 +553,8 @@ namespace qcodex::asset_readers::ff25::native {
         material_evidence::Techset result{std::format("{:016x}", key), binary(header), std::move(layout.masks), {}};
         if (layout.technique_count) {
             View refs;
-            if (!array_view(*view, layout.references_offset, layout.technique_count * 8, refs, failure)) {
+            if (!array_view(
+                    *view, layout.references_offset, layout.technique_count * layouts->reference.size, refs, failure)) {
                 return false;
             }
             for (std::size_t n = 0; n < layout.technique_count; ++n) {
@@ -536,7 +563,8 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 std::optional<View> target;
-                if (!graph.resolve(refs, n * 8, target, failure)) {
+                if (!graph.resolve(
+                        refs, n * layouts->reference.size + layouts->reference.at("record"), target, failure)) {
                     return false;
                 }
                 if (target) {
@@ -587,6 +615,23 @@ namespace qcodex::asset_readers::ff25::native {
         }
         return true;
     }
+    bool material_layouts(const fastfile::PackageGraph &graph,
+        fastfile::zone::View view,
+        const MaterialLayouts *&output,
+        diagnostics::Failure &failure) {
+        const fastfile::LoadedZone *owner;
+        if (!graph.origin(view, owner, failure)) {
+            return false;
+        }
+        const auto &layout = *owner->session->wire_body().model_layouts;
+        if (!layout.material_failure.code.empty()) {
+            failure = layout.material_failure;
+            return false;
+        }
+        output = &layout.material;
+        return true;
+    }
+
     bool MaterialReader::material(View view, std::uint32_t &operation_output, diagnostics::Failure &operation_failure) {
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -597,61 +642,81 @@ namespace qcodex::asset_readers::ff25::native {
             operation_output = found->second;
             return true;
         }
-        const auto *material_root = material_layout(view.size);
+        const fastfile::LoadedZone *material_origin;
+        if (!graph.origin(view, material_origin, operation_failure)) {
+            return false;
+        }
+        const auto &profile = *material_origin->session->wire_body().model_layouts;
+        if (!profile.material_failure.code.empty()) {
+            operation_failure = profile.material_failure;
+            return false;
+        }
+        const auto &layouts = profile.material;
+        const auto *material_root = layouts.for_size(view.size);
         if (!material_root) {
             operation_failure = {"unsupported_layout", "Unrecognized FF25 material header size"};
             return false;
         }
         fastfile::Bytes h;
-        if (!copy(view, material_root->root_size, h, operation_failure)) {
+        if (!copy(view, material_root->size, h, operation_failure)) {
             return false;
         }
         asset::MaterialData material;
         std::uint64_t read_1;
-        if (!u64(h, 0, read_1, operation_failure)) {
+        if (!u64(h, material_root->at("registered_asset_key"), read_1, operation_failure)) {
             return false;
         }
         material.logical_key = std::format("{:016x}", read_1);
         std::optional<View> image_refs;
-        const auto image_count = h[material_root->offset(0x6d)];
-        const auto texture_count = h[material_root->offset(0x68)];
-        const auto constant_count = h[material_root->offset(0x69)];
-        const auto value_count = h[material_root->offset(0x6e)];
+        const auto image_count = h[material_root->count_at("images")];
+        const auto texture_count = h[material_root->count_at("table_28")];
+        const auto constant_count = h[material_root->count_at("table_38")];
+        const auto value_count = h[material_root->count_at("values")];
         if (image_count) {
             View refs;
-            if (!array_view(view, material_root->offset(0x30), std::size_t(image_count) * 8, refs, operation_failure)) {
+            if (!array_view(view,
+                    material_root->at("images"),
+                    std::size_t(image_count) * layouts.image.size,
+                    refs,
+                    operation_failure)) {
                 return false;
             }
             image_refs = refs;
         }
         fastfile::Bytes textures;
-        if (!array_bytes(
-                view, material_root->offset(0x28), std::size_t(texture_count) * 2, textures, operation_failure)) {
+        if (!array_bytes(view,
+                material_root->at("table_28"),
+                std::size_t(texture_count) * layouts.binding.size,
+                textures,
+                operation_failure)) {
             return false;
         }
         fastfile::Bytes constants;
-        if (!array_bytes(
-                view, material_root->offset(0x38), std::size_t(constant_count) * 2, constants, operation_failure)) {
+        if (!array_bytes(view,
+                material_root->at("table_38"),
+                std::size_t(constant_count) * layouts.binding.size,
+                constants,
+                operation_failure)) {
             return false;
         }
         fastfile::Bytes values;
-        if (!array_bytes(view, material_root->offset(0x40), std::size_t(value_count) * 16, values, operation_failure)) {
+        if (!array_bytes(view,
+                material_root->at("values"),
+                std::size_t(value_count) * layouts.value.size,
+                values,
+                operation_failure)) {
             return false;
         }
         std::uint64_t read_2;
-        if (!u64(h, material_root->offset(0x18), read_2, operation_failure)) {
+        if (!u64(h, material_root->at("technique_discriminator"), read_2, operation_failure)) {
             return false;
         }
-        const auto dependency_kind = read_2 == 0x1000000 ? 125u : 13u;
+        const auto dependency_kind = read_2 == layouts.decal_discriminator ? 125u : 13u;
         std::optional<View> dependency_view;
         std::optional<material_evidence::Dependency> dependency;
         std::optional<std::string> techset_key;
         std::optional<material_evidence::Techset> snapshot;
         std::vector<material_evidence::DependencyIssue> dependency_issues;
-        const fastfile::LoadedZone *material_origin;
-        if (!graph.origin(view, material_origin, operation_failure)) {
-            return false;
-        }
         const auto &native_references = material_origin->session->storage().asset_references;
         const auto declared_dependency = [&](std::size_t field) -> std::optional<std::string> {
             const auto found = native_references.find({view.allocation, view.offset + field});
@@ -660,7 +725,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             return std::format("{:016x}", found->second.key);
         };
-        const auto technique_field = material_root->offset(0x20);
+        const auto technique_field = material_root->at("technique");
         if (dependency_kind == 13) {
             techset_key = declared_dependency(technique_field);
         }
@@ -671,10 +736,17 @@ namespace qcodex::asset_readers::ff25::native {
             }
             if (dependency_view) {
                 fastfile::Bytes read_3;
-                if (!copy(*dependency_view,
-                        dependency_kind == 125 ? 0x80 : dependency_view->size,
-                        read_3,
-                        dependency_failure)) {
+                if (dependency_kind == 125) {
+                    const auto *source_layout = graph.model_layouts(*dependency_view, dependency_failure);
+                    if (!source_layout) {
+                        return false;
+                    }
+                    if (!source_layout->features.root_for_extent(dependency_kind, dependency_view->size)) {
+                        dependency_failure = {"unsupported_layout", "FF25 decal dependency has no source layout"};
+                        return false;
+                    }
+                }
+                if (!copy(*dependency_view, dependency_view->size, read_3, dependency_failure)) {
                     return false;
                 }
                 material_evidence::Dependency read_4;
@@ -724,13 +796,13 @@ namespace qcodex::asset_readers::ff25::native {
             material.diagnostics.push_back(issue);
         }
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> state_view;
-        if (!graph.resolve(view, material_root->offset(0x48), state_view, operation_failure)) {
+        if (!graph.resolve(view, material_root->at("record_48"), state_view, operation_failure)) {
             return false;
         }
         Bytes state;
         if (state_view) {
             fastfile::Bytes value;
-            if (!copy(*state_view, 32, value, operation_failure)) {
+            if (!copy(*state_view, layouts.state.size, value, operation_failure)) {
                 return false;
             }
             state = std::move(value);
@@ -738,7 +810,7 @@ namespace qcodex::asset_readers::ff25::native {
         // 原始状态块随 gpu.state 保留；具体 pass 状态由准备链解码，存在本身不是问题。
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> type171_view;
         diagnostics::Failure type171_failure;
-        const auto movie_field = material_root->offset(0x50);
+        const auto movie_field = material_root->at("movie");
         if (!graph.asset_field(view, movie_field, 171, type171_view, type171_failure)) {
             if (!unavailable_dependency(type171_failure)) {
                 operation_failure = type171_failure;
@@ -763,6 +835,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             type171 = std::move(value);
         }
+        const auto binding_stride = layouts.binding.size;
+        const auto resource_field = layouts.binding.at("resource");
+        const auto slot_field = layouts.binding.at("slot");
+        const auto image_field = layouts.image.at("asset");
         std::vector<material_evidence::Slot> native_slots;
         for (std::size_t n = 0; n < image_count; ++n) {
             if ((stop).stop_requested()) {
@@ -776,7 +852,8 @@ namespace qcodex::asset_readers::ff25::native {
             if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
                 diagnostics::Failure target_failure;
-                if (!graph.asset_field(*image_refs, n * 8, 14, target, target_failure, true)) {
+                if (!graph.asset_field(
+                        *image_refs, n * layouts.image.size + image_field, 14, target, target_failure, true)) {
                     attempt_1_failure = target_failure;
                     return false;
                 }
@@ -803,9 +880,9 @@ namespace qcodex::asset_readers::ff25::native {
             }
 
             std::vector<std::uint32_t> resources;
-            for (std::size_t at = 0; at < textures.size(); at += 2) {
-                if (textures[at + 1] == n) {
-                    resources.push_back(textures[at]);
+            for (std::size_t at = 0; at < textures.size(); at += binding_stride) {
+                if (textures[at + slot_field] == n) {
+                    resources.push_back(textures[at + resource_field]);
                 }
             }
             native_slots.push_back({source_state,
@@ -819,8 +896,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<material_evidence::ConstantBinding> constant_bindings;
         std::vector<material_evidence::ConstantValue> constant_values;
         bool invalid_texture = false, invalid_constant = false;
-        for (std::size_t at = 0; at < textures.size(); at += 2) {
-            const auto slot = textures[at + 1];
+        for (std::size_t at = 0; at < textures.size(); at += binding_stride) {
+            const auto slot = textures[at + slot_field];
             std::optional<std::uint32_t> target;
             std::optional<asset::DataDiagnostic> reason;
             if (slot < material.texture_slots.size()) {
@@ -834,16 +911,19 @@ namespace qcodex::asset_readers::ff25::native {
                     qcodex::localization::message("message.materials.texture_binding_image_index_out_of_range"));
                 invalid_texture = true;
             }
-            texture_bindings.push_back({textures[at], slot, target, evidence_diagnostic(reason)});
+            texture_bindings.push_back({textures[at + resource_field], slot, target, evidence_diagnostic(reason)});
         }
-        for (std::size_t at = 0; at < values.size(); at += 16) {
-            constant_values.push_back({static_cast<std::uint32_t>(at / 16), binary(ByteSpan(values).subspan(at, 16))});
+        const auto &value_field = layouts.value.fields.find("value")->second;
+        for (std::size_t n = 0; n < value_count; ++n) {
+            const auto at = n * layouts.value.size + value_field.offset;
+            constant_values.push_back(
+                {static_cast<std::uint32_t>(n), binary(ByteSpan(values).subspan(at, value_field.width))});
         }
-        for (std::size_t at = 0; at < constants.size(); at += 2) {
-            const auto slot = constants[at + 1];
-            const bool valid = slot < values.size() / 16;
+        for (std::size_t at = 0; at < constants.size(); at += binding_stride) {
+            const auto slot = constants[at + slot_field];
+            const bool valid = slot < constant_values.size();
             invalid_constant = invalid_constant || !valid;
-            constant_bindings.push_back({constants[at],
+            constant_bindings.push_back({constants[at + resource_field],
                 slot,
                 valid ? std::optional<std::uint32_t>{slot} : std::nullopt,
                 valid ? std::nullopt
@@ -862,6 +942,7 @@ namespace qcodex::asset_readers::ff25::native {
         if (dependency_issues.empty() &&
             !gpu_layout(h,
                 *material_root,
+                layouts,
                 textures,
                 constants,
                 bool(type171_view),
@@ -871,25 +952,25 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::uint32_t read_5;
-        if (!u32(h, material_root->offset(0x58), read_5, operation_failure)) {
+        if (!u32(h, material_root->at("gpu_word_58"), read_5, operation_failure)) {
             return false;
         }
         std::uint32_t read_6;
-        if (!u32(h, material_root->offset(0x60), read_6, operation_failure)) {
+        if (!u32(h, material_root->at("gpu_record_bytes"), read_6, operation_failure)) {
             return false;
         }
         std::uint32_t read_7;
-        if (!u32(h, material_root->offset(0x5c), read_7, operation_failure)) {
+        if (!u32(h, material_root->at("layer_count"), read_7, operation_failure)) {
             return false;
         }
         const material_evidence::Gpu gpu{read_5,
             read_6,
             read_7,
-            h[material_root->offset(0x65)],
+            h[material_root->at("gpu_flags")],
             texture_count,
             constant_count,
-            h[material_root->offset(0x6a)],
-            h[material_root->offset(0x6b)],
+            h[material_root->at("layer_texture_count")],
+            h[material_root->at("layer_constant_count")],
             image_count,
             value_count,
             binary(state),
@@ -901,11 +982,7 @@ namespace qcodex::asset_readers::ff25::native {
         for (const auto &value : material.diagnostics) {
             diagnostics.push_back(evidence_diagnostic(value));
         }
-        const qcodex::asset_readers::ff25::native::fastfile::LoadedZone *read_8;
-        if (!graph.origin(view, read_8, operation_failure)) {
-            return false;
-        }
-        const auto &source = (*read_8).source;
+        const auto &source = material_origin->source;
         std::string read_9;
         if (!io::encode_path(source.path, read_9, operation_failure)) {
             return false;
@@ -935,7 +1012,8 @@ namespace qcodex::asset_readers::ff25::native {
         if (!material_evidence::retain(raw, material.payload, operation_failure)) {
             return false;
         }
-        if (export_materials && !record_export_material(material, raw, image_refs, operation_failure)) {
+        if (export_materials &&
+            !record_export_material(material, raw, image_refs, layouts.image.size, image_field, operation_failure)) {
             return false;
         }
         const auto index = static_cast<std::uint32_t>(this->result.materials.size());
@@ -957,7 +1035,11 @@ namespace qcodex::asset_readers::ff25::native {
         if (!material_evidence::read(result.materials.at(index).payload, raw, failure)) {
             return false;
         }
-        const auto *material_root = material_layout(view.size);
+        const MaterialLayouts *layouts;
+        if (!material_layouts(graph, view, layouts, failure)) {
+            return false;
+        }
+        const auto *material_root = layouts->for_size(view.size);
         if (!material_root) {
             failure = {"unsupported_layout", "Unrecognized FF25 material header size"};
             return false;
@@ -1017,7 +1099,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         if (!recognized) {
             const auto issue = std::ranges::find_if(raw.dependency_issues, [&](const auto &value) {
-                return value.kind == 13 && value.field == material_root->offset(0x20);
+                return value.kind == 13 && value.field == material_root->at("technique");
             });
             if (issue != raw.dependency_issues.end()) {
                 failure = {issue->diagnostic.code, issue->diagnostic.message};
@@ -1062,7 +1144,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::optional<View> images;
-            if (!graph.resolve(view, material_root->offset(0x30), images, failure)) {
+            if (!graph.resolve(view, material_root->at("images"), images, failure)) {
                 return false;
             }
             const auto read_image = [&](std::uint32_t resource, std::uint32_t offset, std::optional<View> &image) {
@@ -1075,11 +1157,16 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 const auto slot = raw.texture_bindings[binding->binding_index].image_slot;
-                if (!images || images->size / 8 <= slot) {
+                if (!images || images->size / layouts->image.size <= slot) {
                     failure = {"invalid_content", "FF25 sky material image slot exceeds its native array"};
                     return false;
                 }
-                if (!graph.asset_field(*images, std::size_t(slot) * 8, 14, image, failure, true)) {
+                if (!graph.asset_field(*images,
+                        std::size_t(slot) * layouts->image.size + layouts->image.at("asset"),
+                        14,
+                        image,
+                        failure,
+                        true)) {
                     return false;
                 }
                 if (!image) {
@@ -1135,8 +1222,18 @@ namespace qcodex::asset_readers::ff25::native {
                 "invalid_lod", localization::message("message.models.model_lod_index_exceeds_its_declaration")};
             return false;
         }
+        const auto *profile = graph.model_layouts(view, operation_failure);
+        if (!profile) {
+            return false;
+        }
+        const auto &rows = profile->model_payloads.at("materials");
+        const auto &slot_descriptor = *profile->material_slot;
         View refs;
-        if (!array_view(view, 0x88, model.material_keys.size() * 8, refs, operation_failure)) {
+        if (!array_view(view,
+                profile->model.at("materials"),
+                model.material_keys.size() * rows.stride,
+                refs,
+                operation_failure)) {
             return false;
         }
         const auto &selected = model.lods.at(model.selected_lod);
@@ -1156,7 +1253,11 @@ namespace qcodex::asset_readers::ff25::native {
                 if (diagnostics::Failure attempt_1_failure; ![&]() -> bool {
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
                     diagnostics::Failure target_failure;
-                    if (!graph.asset_field(refs, n * 8, 10, target, target_failure)) {
+                    if (!graph.asset_field(refs,
+                            n * rows.stride + slot_descriptor.offset,
+                            slot_descriptor.kind,
+                            target,
+                            target_failure)) {
                         attempt_1_failure = target_failure;
                         return false;
                     }

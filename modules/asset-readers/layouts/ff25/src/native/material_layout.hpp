@@ -1,30 +1,48 @@
 #pragma once
-#include <cstddef>
+
+#include <qcodex/asset_readers/iw_fastfile/record_layout.hpp>
 
 namespace qcodex::asset_readers::ff25::native {
-    /** @brief 原生材质根的字节布局；读取与字段呈现共用已核验的实际根长度。 */
-    struct MaterialLayout {
-        std::size_t root_size;
-        /// @brief technique 判别值及后续字段相对历史布局前移的实际字节数。
-        std::size_t field_shift;
+    namespace fastfile {
+        class PackageGraph;
+        namespace zone {
+            struct View;
+        }
+    }
 
-        /// @brief 从 120 字节布局映射已核验字段；紧凑根从 technique 判别值起前移 8 字节。
-        constexpr std::size_t offset(std::size_t legacy_offset) const {
-            return legacy_offset < 0x18 ? legacy_offset : legacy_offset - field_shift;
+    using MaterialLayout = iw_fastfile::RecordLayout;
+    inline constexpr std::string_view material_children[] = {
+        "technique", "table_28", "images", "table_38", "values", "record_48", "movie"};
+    enum class MaterialChild {
+        technique,
+        textures,
+        images,
+        constants,
+        values,
+        state,
+        movie
+    };
+
+    /// @brief 材质的两个物理头及其共用的已核验本地记录。
+    struct MaterialLayouts {
+        MaterialLayout root, compact, binding, image, value, state;
+        std::uint64_t decal_discriminator = 0;
+        std::uint32_t state_stream = 0;
+        std::uint8_t movie_pool_mask = 0;
+
+        /// @brief 使用原生读取核验的根长度选择布局，未知长度返回空。
+        const MaterialLayout *for_size(std::size_t size) const {
+            if (size == root.size) {
+                return &root;
+            }
+            if (size == compact.size) {
+                return &compact;
+            }
+            return nullptr;
         }
     };
 
-    inline constexpr MaterialLayout material_root120{0x78, 0};
-    inline constexpr MaterialLayout material_root112{0x70, 8};
-
-    /// @brief 由已通过原生读取核验的根长度取得布局；其他长度返回空。
-    constexpr const MaterialLayout *material_layout(std::size_t root_size) {
-        if (root_size == material_root112.root_size) {
-            return &material_root112;
-        }
-        if (root_size == material_root120.root_size) {
-            return &material_root120;
-        }
-        return nullptr;
-    }
-} // namespace qcodex::asset_readers::ff25::native
+    /// @brief 根据资产视图的实际来源借用布局，寿命由 PackageGraph 固定。
+    bool material_layouts(
+        const fastfile::PackageGraph &, fastfile::zone::View, const MaterialLayouts *&, diagnostics::Failure &);
+}

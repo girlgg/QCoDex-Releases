@@ -1,0 +1,419 @@
+schema_version = 1
+
+[struct.XAnimGraphScript4]
+size = 4
+read_order = ["script_00"]
+[struct.XAnimGraphScript4.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphScript8]
+size = 8
+read_order = ["script_00"]
+[struct.XAnimGraphScript8.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphScript12]
+size = 12
+read_order = ["script_00"]
+[struct.XAnimGraphScript12.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphScript24]
+size = 24
+read_order = ["script_00"]
+[struct.XAnimGraphScript24.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphPayload9]
+size = 9
+read_order = []
+[struct.XAnimGraphPayload9.fields]
+
+[struct.XAnimGraphPayload24]
+size = 24
+read_order = []
+[struct.XAnimGraphPayload24.fields]
+
+[struct.XAnimGraphPayload28]
+size = 28
+read_order = []
+[struct.XAnimGraphPayload28.fields]
+
+[struct.XAnimGraphPayload40]
+size = 40
+read_order = []
+[struct.XAnimGraphPayload40.fields]
+
+[struct.XAnimGraphRemapRow16]
+size = 16
+read_order = ["script_00"]
+[struct.XAnimGraphRemapRow16.fields]
+kind = { at = 0x8, width = 1, encoding = "u8 LE" }
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830, when = { field = "kind", values = [2] } }
+
+[struct.XAnimGraphRemaps]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphRemaps.fields]
+count_0e = { at = 0xe, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1e6a0, alignment = 1, gated = true, count = "count_0e", count_width = 1, element = "XAnimGraphRemapRow16", extent_after_reference = true }
+
+[struct.XAnimGraphRemapTables]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphRemapTables.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1e830, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "XAnimGraphRemaps", extent_after_reference = true }
+
+[struct.XAnimGraphWords16]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphWords16.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1eac0, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 4, extent_after_reference = true }
+
+[struct.XAnimGraphWordTables16]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphWordTables16.fields]
+count_08 = { at = 0x8, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1ecd0, alignment = 1, gated = true, count = "count_08", count_width = 2, element = "XAnimGraphWords16", extent_after_reference = true }
+
+[struct.XAnimGraphWords16Tail]
+size = 16
+read_order = ["rows_08"]
+[struct.XAnimGraphWords16Tail.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21eb0, alignment = 1, gated = true, count = "count_00", count_width = 4, stride = 4, extent_after_reference = true }
+
+[struct.XAnimGraphKeys16]
+size = 16
+read_order = ["rows_08"]
+[struct.XAnimGraphKeys16.fields]
+count_04 = { at = 0x4, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e93d20, alignment = 1, gated = true, count = "count_04", count_width = 4, stride = 8, extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+
+[struct.XAnimGraphScripts16]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphScripts16.fields]
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd65a0, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "XAnimGraphScript12", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+
+[struct.XAnimGraphStateTable24]
+size = 24
+read_order = ["rows_00", "rows_08"]
+[struct.XAnimGraphStateTable24.fields]
+count_10 = { at = 0x10, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd6730, alignment = 1, gated = true, count = "count_10", count_width = 2, stride = 32, extent_after_reference = true }
+count_12 = { at = 0x12, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd6730, alignment = 1, gated = true, count = "count_12", count_width = 2, element = "XAnimGraphScripts16", extent_after_reference = true }
+
+[struct.XAnimGraphScriptSlots24]
+size = 24
+read_order = ["rows_00", "rows_08"]
+[struct.XAnimGraphScriptSlots24.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd6c90, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 8, extent_after_reference = true }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd6c90, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "XAnimGraphScript4", extent_after_reference = true }
+
+[struct.XAnimGraphKeysTail16]
+size = 16
+read_order = ["rows_08"]
+[struct.XAnimGraphKeysTail16.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dc2e10, alignment = 1, gated = true, count = "count_00", count_width = 4, stride = 8, extent_after_reference = true }
+
+[struct.XAnimGraphLegacyTables]
+size = 136
+read_order = ["rows_08", "rows_18", "rows_28", "rows_30", "rows_38", "rows_40", "rows_48", "rows_50", "script_80", "asset_58"]
+[struct.XAnimGraphLegacyTables.fields]
+count_00 = { at = 0x0, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_00", count_width = 4, element = "XAnimGraphKeys16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_10", count_width = 4, element = "XAnimGraphKeys16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+count_20 = { at = 0x20, width = 4, encoding = "i32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_20", count_width = 4, element = "XAnimGraphKeys16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+count_60 = { at = 0x60, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_60", count_width = 4, stride = 4, extent_after_reference = true }
+count_64 = { at = 0x64, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_64", count_width = 4, stride = 4, extent_after_reference = true }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_68", count_width = 4, stride = 4, extent_after_reference = true }
+count_6c = { at = 0x6c, width = 4, encoding = "u32 LE" }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_6c", count_width = 4, stride = 4, extent_after_reference = true }
+count_84 = { at = 0x84, width = 2, encoding = "u16 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dd7240, alignment = 1, gated = true, count = "count_84", count_width = 2, stride = 4, extent_after_reference = true }
+script_80 = { at = 0x80, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 287, rva = 0x1e94030 }
+
+[struct.XAnimGraphLegacyReferences]
+size = 16
+read_order = ["ref_00", "ref_08"]
+[struct.XAnimGraphLegacyReferences.fields]
+ref_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphKeysTail16", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1dd70e0 }
+ref_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphLegacyTables", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1dd70e0 }
+
+[struct.XAnimGraphStateRow24]
+size = 24
+read_order = ["rows_00", "rows_08"]
+[struct.XAnimGraphStateRow24.fields]
+count_12 = { at = 0x12, width = 2, encoding = "u16 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddc5d0, alignment = 1, gated = true, count = "count_12", count_width = 2, element = "XAnimGraphWords16", extent_after_reference = true }
+count_10 = { at = 0x10, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddc6e0, alignment = 1, gated = true, count = "count_10", count_width = 2, stride = 2, extent_after_reference = true }
+
+[struct.XAnimGraphStateRows]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphStateRows.fields]
+count_08 = { at = 0x8, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddc2b0, alignment = 1, gated = true, count = "count_08", count_width = 1, element = "XAnimGraphStateRow24", extent_after_reference = true }
+
+[struct.XAnimGraphEventRow48]
+size = 48
+read_order = ["body_10", "rows_20"]
+[struct.XAnimGraphEventRow48.fields]
+body_10 = { at = 0x10, encoding = "embedded record", action = "embedded", record = "XAnimGraphRemapTables", rva = 0x1f21390 }
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21390, alignment = 1, gated = false, count = "count_2c", count_width = 2, stride = 24, extent_after_reference = true }
+
+[struct.XAnimGraphEventArrays32]
+size = 32
+read_order = ["rows_08", "rows_10"]
+[struct.XAnimGraphEventArrays32.fields]
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20a30, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 8, extent_after_reference = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20a30, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 24, extent_after_reference = true }
+
+[struct.XAnimGraphEventTables24]
+size = 24
+read_order = ["rows_00", "rows_08"]
+[struct.XAnimGraphEventTables24.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20bb0, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "XAnimGraphEventRow48", extent_after_reference = true }
+count_14 = { at = 0x14, width = 1, encoding = "u8 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20bb0, alignment = 1, gated = true, count = "count_14", count_width = 1, element = "XAnimGraphWordTables16", extent_after_reference = true }
+
+[struct.XAnimGraphEventScripts48]
+size = 48
+read_order = ["rows_08", "rows_10", "rows_20", "ref_28"]
+[struct.XAnimGraphEventScripts48.fields]
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20d60, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 8, extent_after_reference = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20d60, alignment = 1, gated = true, count = "count_18", count_width = 4, stride = 24, extent_after_reference = true }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f20d60, alignment = 1, gated = true, count = "count_18", count_width = 4, element = "XAnimGraphScript4", extent_after_reference = true }
+ref_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphScriptSlots24", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1f20d60 }
+
+[struct.XAnimGraphEventSettings88]
+size = 88
+read_order = ["rows_00", "rows_08", "rows_10", "rows_18", "rows_20", "script_50", "asset_28"]
+[struct.XAnimGraphEventSettings88.fields]
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9c4c0, alignment = 1, gated = true, count = "count_30", count_width = 4, stride = 4, extent_after_reference = true }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9c4c0, alignment = 1, gated = true, count = "count_34", count_width = 4, stride = 4, extent_after_reference = true }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9c4c0, alignment = 1, gated = true, count = "count_38", count_width = 4, stride = 4, extent_after_reference = true }
+count_3c = { at = 0x3c, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9c4c0, alignment = 1, gated = true, count = "count_3c", count_width = 4, stride = 4, extent_after_reference = true }
+count_54 = { at = 0x54, width = 2, encoding = "u16 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9c4c0, alignment = 1, gated = true, count = "count_54", count_width = 2, stride = 4, extent_after_reference = true }
+script_50 = { at = 0x50, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 287, rva = 0x1f06ae0 }
+
+[struct.XAnimGraphEventRows32]
+size = 32
+read_order = ["rows_00", "body_10"]
+[struct.XAnimGraphEventRows32.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddf000, alignment = 1, gated = false, count = "count_08", count_width = 4, element = "XAnimGraphEventRow48", extent_after_reference = true }
+body_10 = { at = 0x10, encoding = "embedded record", action = "embedded", record = "XAnimGraphStateRows", rva = 0x1ddc2b0 }
+
+[struct.XAnimGraphEventSettings96]
+size = 96
+read_order = ["rows_00", "rows_10", "rows_20", "rows_30", "asset_40", "body_48", "script_58"]
+[struct.XAnimGraphEventSettings96.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddf5c0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 4, extent_after_reference = true }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddf5c0, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4, extent_after_reference = true }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddf5c0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 4, extent_after_reference = true }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddf5c0, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 4, extent_after_reference = true }
+asset_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "asset", kind = 287, rva = 0x1d480a0 }
+body_48 = { at = 0x48, encoding = "embedded record", action = "embedded", record = "XAnimGraphRemaps", rva = 0x1ddcc50 }
+script_58 = { at = 0x58, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphEventRef16]
+size = 16
+read_order = ["payload"]
+[struct.XAnimGraphEventRef16.fields]
+kind = { at = 0x0, width = 4, encoding = "u32 LE" }
+payload = { at = 8, width = 8, encoding = "FastFile token", action = "wire_reference", rva = 0x1f202a0, selector = "kind", alternatives = [{ value = 0, rva = 0x1f202a0, record = "XAnimGraphPayload24" }, { value = 1, rva = 0x1f202a0, record = "XAnimGraphPayload28" }, { value = 2, rva = 0x1f202a0, record = "XAnimGraphPayload9" }, { value = 6, rva = 0x1f202a0, record = "XAnimGraphEventArrays32" }, { value = 7, rva = 0x1f202a0, record = "XAnimGraphEventArrays32" }, { value = 4, rva = 0x1f202a0, probe_slot_rva = 0x1f9b430, gated = false, record = "XAnimGraphScript12", choices = [{ wire = "xanim_event_expanded_mp", record = "XAnimGraphScript24" }] }, { value = 8, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, choices = [{ wire = "xanim_event_expanded_mp", record = "XAnimGraphEventRows32" }, { wire = "xanim_graph", record = "XAnimGraphEventTables24" }] }, { value = 9, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphEventTables24", select_after_binding = true, choices = [{ wire = "xanim_graph", record = "XAnimGraphEventArrays32" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphEventArrays32", root_kind = 267 }] }, { value = 10, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, choices = [{ wire = "xanim_event_expanded_mp", record = "XAnimGraphEventRows32" }, { wire = "xanim_graph", record = "XAnimGraphEventTables24" }] }, { value = 11, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphEventArrays32", select_after_binding = true, choices = [{ wire = "xanim_graph", record = "XAnimGraphEventScripts48" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphEventScripts48", root_kind = 267 }] }, { value = 12, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, choices = [{ wire = "xanim_graph", record = "XAnimGraphEventScripts48" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphEventScripts48", root_kind = 267 }] }, { value = 13, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphEventTables24", select_after_binding = true, choices = [{ wire = "xanim_graph", record = "XAnimGraphPayload40" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphPayload40", root_kind = 267 }] }, { value = 14, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphEventScripts48", choices = [{ wire = "xanim_graph" }, { wire = "xanim_event_expanded_mp", root_kind = 267 }] }, { value = 15, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphEventScripts48", choices = [{ wire = "xanim_graph" }, { wire = "xanim_event_expanded_mp", root_kind = 267 }] }, { value = 16, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphPayload40", select_after_binding = true, choices = [{ wire = "xanim_event_expanded_mp", record = "XAnimGraphEventSettings96" }, { wire = "xanim_graph", record = "XAnimGraphEventSettings88" }] }, { value = 17, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, choices = [{ wire = "xanim_graph", record = "XAnimGraphPayload40" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphPayload40", root_kind = 267 }] }, { value = 18, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, choices = [{ wire = "xanim_graph", record = "XAnimGraphScript4" }, { wire = "xanim_event_expanded_mp", record = "XAnimGraphScript4", root_kind = 267 }] }, { value = 19, rva = 0x1f9b430, probe_slot_rva = 0x1f9b430, record = "XAnimGraphPayload40", choices = [{ wire = "xanim_graph" }, { wire = "xanim_event_expanded_mp", root_kind = 267 }] }] }
+
+[struct.XAnimGraphTransitionEvents]
+size = 16
+wire_choice = { wire = "xanim_graph", alternate_wire = "xanim_transition_count28", record = "XAnimGraphTransitionEventsCurrent", when_any = [["rows_00"]], rva = 0x1f9aa30 }
+read_order = ["rows_00"]
+[struct.XAnimGraphTransitionEvents.fields]
+count_09 = { at = 0x9, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1f7d0, alignment = 1, gated = false, count = "count_09", count_width = 1, element = "XAnimGraphEventRef16", extent_after_reference = true }
+
+[struct.XAnimGraphTransitionEventsCurrent]
+size = 16
+read_order = ["rows_00"]
+[struct.XAnimGraphTransitionEventsCurrent.fields]
+count_08 = { at = 0x8, width = 1, encoding = "u8 LE" }
+rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1f7d0, alignment = 1, gated = false, count = "count_08", count_width = 1, element = "XAnimGraphEventRef16", extent_after_reference = true }
+
+[struct.XAnimGraphTransition]
+size = 48
+read_order = ["body_00", "asset_10", "asset_18", "body_20"]
+[struct.XAnimGraphTransition.fields]
+body_00 = { at = 0x0, encoding = "embedded record", action = "embedded", record = "XAnimGraphRemapTables", rva = 0x1f1f7d0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 269, rva = 0x1f1f940 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 268, rva = 0x1f1dd90 }
+body_20 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "XAnimGraphTransitionEvents", rva = 0x1f9aa30 }
+
+[struct.XAnimGraphStateGroup40]
+size = 40
+read_order = ["body_00", "rows_10", "rows_18", "script_24"]
+[struct.XAnimGraphStateGroup40.fields]
+body_00 = { at = 0x0, encoding = "embedded record", action = "embedded", record = "XAnimGraphRemapTables", rva = 0x1f1f560 }
+count_20 = { at = 0x20, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1f560, alignment = 1, gated = true, count = "count_20", count_width = 2, element = "XAnimGraphTransition", extent_after_reference = true }
+count_22 = { at = 0x22, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1f560, alignment = 1, gated = false, count = "count_22", count_width = 2, element = "XAnimGraphEventRef16", extent_after_reference = true }
+script_24 = { at = 0x24, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphStateSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.XAnimGraphStateSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 267, rva = 0x1f1f300 }
+
+[struct.XAnimGraphCurrentGroups]
+size = 16
+read_order = ["rows_08"]
+[struct.XAnimGraphCurrentGroups.fields]
+count_00 = { at = 0x0, width = 4, encoding = "i32 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f9dee0, alignment = 1, gated = true, count = "count_00", count_width = 4, element = "XAnimGraphKeys16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+
+[root."266"]
+record = "XAnimSet"
+alternatives = [{ wire = "xanim_graph", record = "XAnimSetCurrent" }]
+
+[struct.XAnimSet]
+size = 128
+child_stream = 15
+read_order = ["rows_08", "rows_10", "rows_18", "rows_20", "body_48", "asset_58", "ref_60", "asset_68", "ref_70", "script_78"]
+[struct.XAnimSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_28", count_width = 2, element = "XAnimGraphStateSlot", extent_after_reference = true }
+count_2a = { at = 0x2a, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = true, count = "count_2a", count_width = 2, element = "XAnimGraphTransition", extent_after_reference = true }
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_2c", count_width = 2, element = "XAnimGraphEventRef16", extent_after_reference = true }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_28", count_width = 2, element = "XAnimGraphScript8", extent_after_reference = true }
+body_48 = { at = 0x48, encoding = "embedded record", action = "embedded", record = "XAnimGraphLegacyReferences", rva = 0x1f1edd0 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 267, rva = 0x1f1f300 }
+ref_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphStateGroup40", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f1edd0 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 267, rva = 0x1f1f300 }
+ref_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphStateGroup40", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f1edd0 }
+script_78 = { at = 0x78, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimSetCurrent]
+size = 128
+child_stream = 15
+read_order = ["rows_08", "rows_10", "rows_18", "rows_20", "rows_28", "asset_58", "ref_60", "asset_68", "ref_70", "script_78"]
+[struct.XAnimSetCurrent.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_38 = { at = 0x38, width = 2, encoding = "u16 LE" }
+rows_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_38", count_width = 2, element = "XAnimGraphStateSlot", extent_after_reference = true }
+count_3a = { at = 0x3a, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = true, count = "count_3a", count_width = 2, element = "XAnimGraphTransition", extent_after_reference = true }
+count_3c = { at = 0x3c, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_3c", count_width = 2, element = "XAnimGraphEventRef16", extent_after_reference = true }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1edd0, alignment = 1, gated = false, count = "count_38", count_width = 2, element = "XAnimGraphScript8", extent_after_reference = true }
+count_30 = { at = 0x30, width = 2, encoding = "u16 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f99e40, alignment = 1, gated = false, count = "count_30", count_width = 2, element = "XAnimGraphCurrentGroups", extent_after_reference = true }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 267, rva = 0x1f1f300 }
+ref_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphStateGroup40", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f1edd0 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 267, rva = 0x1f1f300 }
+ref_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphStateGroup40", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f1edd0 }
+script_78 = { at = 0x78, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.XAnimGraphStateLegacyTail]
+size = 40
+wire_choice = { wire = "xanim_state_tail24", record = "XAnimGraphStateExpandedTail", when_any = [["ref_00"], ["ref_08"], ["ref_10"], ["rows_18"]], rva = 0x1de05b0 }
+read_order = ["ref_00", "ref_08", "ref_10", "rows_18"]
+[struct.XAnimGraphStateLegacyTail.fields]
+ref_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphStateTable24", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f21a20 }
+ref_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphScriptSlots24", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1f21a20 }
+ref_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphWords16Tail", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f21a20 }
+count_20 = { at = 0x20, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_20", count_width = 2, element = "XAnimGraphWordTables16", extent_after_reference = true }
+
+[struct.XAnimGraphStateExpandedTail]
+size = 40
+read_order = ["ref_00", "ref_08", "body_10"]
+[struct.XAnimGraphStateExpandedTail.fields]
+ref_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphScriptSlots24", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1ddfef0 }
+ref_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphWords16Tail", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1de0990 }
+body_10 = { at = 0x10, encoding = "embedded record", action = "embedded", record = "XAnimGraphStateRows", rva = 0x1ddc2b0 }
+
+[root."267"]
+record = "XAnimSetState"
+alternatives = [{ wire = "xanim_graph", record = "XAnimSetStateCurrent" }]
+
+[struct.XAnimSetState]
+size = 144
+child_stream = 15
+read_order = ["script_08", "script_0c", "rows_10", "rows_18", "rows_20", "body_28"]
+[struct.XAnimSetState.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_0c = { at = 0xc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_80 = { at = 0x80, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_80", count_width = 2, element = "XAnimGraphStateGroup40", extent_after_reference = true }
+count_82 = { at = 0x82, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_82", count_width = 2, element = "XAnimGraphTransition", extent_after_reference = true }
+count_84 = { at = 0x84, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_84", count_width = 4, element = "XAnimGraphEventRef16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+body_28 = { at = 0x28, encoding = "embedded record", action = "embedded", record = "XAnimGraphStateLegacyTail", rva = 0x1f21a20 }
+
+[struct.XAnimSetStateCurrent]
+size = 136
+child_stream = 15
+read_order = ["script_08", "script_0c", "rows_10", "rows_18", "rows_20", "ref_28", "ref_30", "rows_38"]
+[struct.XAnimSetStateCurrent.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+script_08 = { at = 0x8, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+script_0c = { at = 0xc, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+count_78 = { at = 0x78, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_78", count_width = 2, element = "XAnimGraphStateGroup40", extent_after_reference = true }
+count_7a = { at = 0x7a, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_7a", count_width = 2, element = "XAnimGraphTransition", extent_after_reference = true }
+count_7c = { at = 0x7c, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_7c", count_width = 4, element = "XAnimGraphEventRef16", extent_after_reference = true, signed_count = true, signed_count_message = "message.animation.negative_signed_xanim_array_count" }
+ref_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphScriptSlots24", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = false, rva = 0x1f21a20 }
+ref_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", element = "XAnimGraphWords16Tail", fixed_count = 1, alignment = 1, extent_before_reference = true, gated = true, rva = 0x1f21a20 }
+count_40 = { at = 0x40, width = 2, encoding = "u16 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f21a20, alignment = 1, gated = true, count = "count_40", count_width = 2, element = "XAnimGraphWordTables16", extent_after_reference = true }
+
+[root."268"]
+record = "XAnimSetAlias"
+
+[struct.XAnimSetAlias]
+size = 48
+child_stream = 15
+read_order = ["rows_10", "rows_18"]
+[struct.XAnimSetAlias.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1dff0, alignment = 1, gated = false, count = "count_2c", count_width = 2, stride = 24, extent_after_reference = true }
+count_2e = { at = 0x2e, width = 1, encoding = "u8 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1dff0, alignment = 1, gated = false, count = "count_2e", count_width = 1, element = "XAnimGraphEventRef16", extent_after_reference = true }

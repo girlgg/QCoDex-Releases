@@ -191,7 +191,8 @@ float4 engine_joint_rotation(float4x4 m) { return m[3]; }
 // Shared by raster, direction overlays and acceleration-structure deformation.
 // Right multiplication by the same unit source frame preserves quaternion dot
 // products: blend bone rotations first, then rotate the prepared source basis.
-void engine_skin_values(VertexInput input, out float3 position, out float3 normal, out float3 tangent) {
+void engine_skin_values_impl(VertexInput input, bool normalize_alternate,
+                             out float3 position, out float3 normal, out float3 tangent) {
     if (input.position.w < 0.0) {
         float4x4 skin = skin_matrix(input);
         position = mul(skin, float4(input.position.xyz, 1.0)).xyz;
@@ -227,12 +228,18 @@ void engine_skin_values(VertexInput input, out float3 position, out float3 norma
         + 2.0 * engine_quaternion_product(dual, float4(-real.xyz, real.w)).xyz;
     float4 rotation = real;
     if (input.position.w != 0.0) {
+        if (normalize_alternate) {
+            alternate = normalize(alternate);
+        }
         if (dot(alternate, real) < 0.0) alternate = -alternate;
         rotation = normalize(real + input.position.w * (alternate - real));
         position += input.position.w * (linear_position - position);
     }
     normal = normalize(engine_quaternion_rotate(rotation, input.normal));
     tangent = normalize(engine_quaternion_rotate(rotation, input.tangent.xyz));
+}
+void engine_skin_values(VertexInput input, out float3 position, out float3 normal, out float3 tangent) {
+    engine_skin_values_impl(input, false, position, normal, tangent);
 }
 VertexOutput engine_vertex_values(VertexInput input) {
     float3 position, skinned_normal, skinned_tangent;

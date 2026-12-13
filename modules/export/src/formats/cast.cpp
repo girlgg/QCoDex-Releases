@@ -217,7 +217,7 @@ namespace qcodex::exporting::detail {
         for (std::size_t level = 0; level < documents.size(); ++level) {
             const auto &document = documents[level];
             const auto &textures = all_textures[level];
-            if (!require_exportable_model(document, operation_failure)) {
+            if (!require_exportable_model(document, operation_failure, ModelSkinning::linear)) {
                 return false;
             }
 
@@ -439,6 +439,11 @@ namespace qcodex::exporting::detail {
                     }
                 }
                 if (mesh_data.skin) {
+                    // 官方 Blender CAST 插件将 sm=linear 映射到普通 Armature 蒙皮。
+                    // 原生混合参数仍保留在来源元数据；导出报告按曲面记录近似。
+                    if (!mesh.text("sm", "linear", operation_failure)) {
+                        return false;
+                    }
                     const auto &skin = *mesh_data.skin;
                     std::size_t maximum = 1;
                     for (const auto &weights : skin.weights) {
@@ -1019,8 +1024,19 @@ namespace qcodex::exporting::detail {
                 return false;
             }
 
-            if (!require_exportable_model(source, operation_failure)) {
+            if (!require_exportable_model(source, operation_failure, ModelSkinning::linear)) {
                 return false;
+            }
+            for (const auto &mesh : source.model.meshes) {
+                const auto restriction = mesh.skin ? skin_export_restriction(*mesh.skin) : std::nullopt;
+                if (restriction || mesh.subdivision) {
+                    const auto reason = mesh.subdivision
+                        ? localization::Text{"Native dual-quaternion skinning and post-skin surface subdivision"}
+                        : restriction->message;
+                    prepared.warnings.push_back(
+                        localization::message("message.model.cast_linear_skinning_approximation",
+                            {source.model.selected_lod, mesh.surface_index, mesh.positions.size(), reason}));
+                }
             }
 
             CastTexturePaths materials;
@@ -1099,7 +1115,8 @@ namespace qcodex::exporting::detail {
                 ModelExport &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
-            return prepare_model(data, request, options, operation_output, operation_failure, stop);
+            return prepare_model(
+                data, request, options, operation_output, operation_failure, stop, ModelSkinning::linear);
         },
             [](ModelExport &prepared,
                 const ModelConfiguration &options,

@@ -7,6 +7,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
     struct ScriptValue {
         std::uint8_t tag = 0;
         std::size_t payload = 0;
+        std::size_t tag_slot = 0;
     };
     /** @brief 按原生二分查找读取 32 字节 ScriptObject 的属性；缺属性成功返回空。 */
     bool script_property(const native::serialization::Memory &,
@@ -71,7 +72,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         asset::SourceRecord &,
         diagnostics::Failure &,
         std::stop_token,
-        const catalog::IReferences *);
+        const catalog::IReferences *,
+        bool include_body);
     /** @brief 从已持有来源读取 Character66 原始字节、脚本字段及条件声明，不求值运行分支。 */
     bool character_script_record(
         const LoadedSource &, const asset::AssetRef &, asset::SourceRecord &, diagnostics::Failure &, std::stop_token);

@@ -98,6 +98,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             failure = diagnostics::cancellation_failure();
             return false;
         }
+        const auto layouts = std::dynamic_pointer_cast<const RootLayouts>(game.format_layout);
+        if (!layouts) {
+            failure = {"missing_ff24_root_layout", "FF24 source has no bound root layout"};
+            return false;
+        }
+        if (!layouts->failure.code.empty()) {
+            failure = layouts->failure;
+            return false;
+        }
         std::filesystem::path path;
         if (!checked_path(game, selected, path, failure) || !decoder.verify(failure)) {
             return false;
@@ -118,6 +127,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             fields.text(encoded);
         }
         fields.text("ff24.prepared-input/1");
+        fields.text(layouts->revision);
         const std::string key(fields.bytes.begin(), fields.bytes.end());
         const auto scope = iw_fastfile::input_scope(game.dependency_root);
         const auto epoch = cache->generation(scope);
@@ -146,7 +156,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return false;
         }
         QCODEX_MEASURE_COUNT(Ff24::PhysicalInputsOpened, lease->patch ? 2 : 1);
-        native::Reader reader(lease->file, lease->patch, decoder, cache->budget(), stop, directory_input);
+        native::Reader reader(lease->file, lease->patch, decoder, cache->budget(), stop, directory_input, {}, layouts);
         native::Directory directory;
         if (!reader.initialize(failure) || !reader.directory(directory, failure) || !lease->verify(failure)) {
             return false;

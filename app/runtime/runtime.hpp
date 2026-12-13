@@ -1,5 +1,6 @@
 #include <qcodex/application/catalog_loading.hpp>
 #pragma once
+#include <qcodex/asset_readers/layout_packages.hpp>
 
 #include <qcodex/sources/reader_registry.hpp>
 #include <qcodex/database/database.hpp>
@@ -27,6 +28,7 @@ namespace qcodex::app {
         std::shared_ptr<memory::Budget> cpu_memory;
         std::unique_ptr<database::Database> database;
         settings::Repository settings;
+        asset_readers::FastFileLayouts fastfile_layouts;
         std::shared_ptr<cache::ICache> memory_cache;
         std::shared_ptr<names::DictionaryService> name_dictionary;
         sources::ReaderRegistry providers;

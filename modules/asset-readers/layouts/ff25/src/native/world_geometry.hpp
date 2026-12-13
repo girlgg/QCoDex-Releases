@@ -14,6 +14,7 @@ namespace qcodex::asset_readers::ff25::native {
     /** @brief 取得与当前 World 绘制选择一致的常驻共享顶点字节；输出借用 PackageGraph 的存储。 */
     bool read_world_shared_vertices(const fastfile::PackageGraph &,
         fastfile::zone::View surface_table,
+        const FeatureRecord &layout,
         std::uint32_t source_slot,
         fastfile::ByteSpan &,
         diagnostics::Failure &);

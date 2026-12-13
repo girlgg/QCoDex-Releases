@@ -22,7 +22,7 @@ QCoDex-Cmd.exe sources --resource <安装ID> --text <路径或对象键> --limit
 
 Frostbite 的 Enlighten 数据可通过 `preview-read --previewer builtin.preview.data` 和桌面原始资产页检查。拥有对象解析原始 `ResourceRef`，并用文件 GUID 与导出 GUID 核验法线图集。两个目标的原始资产身份可在字段详情查看。数据库列出放置查找表、查找值、主 UV 缩放偏移和工作区的原始计数及字节范围。`workspace_atlas_regions` 显示参与大图集更新的工作区、原始 texel 矩形和预计算块偏移。展开 `solver` 可查看已核验的 GESG 版本 37 的分组数、输入工作区数和实际写入的 texel 数。字段详情保留各自的源位置。
 
-FF25 的 `streaminginfo` 在同一 `record-data` 入口列出已核验的文件表。根 +0x80 下的 `declared_transient_file` 依赖按原生文件索引顺序输出。目录中的文件名与原始键先通过格式提供方核验。该记录描述源文件声明。实际打开的地图分区由 World 读取器按所引用的文件索引绑定。
+FF25 的 `streaminginfo` 在同一 `record-data` 入口列出已核验的文件表。`declared_transient_file` 依赖使用当前来源声明的目录槽，按原生文件索引顺序输出。目录中的文件名与原始键先通过格式提供方核验。该记录描述源文件声明。实际打开的地图分区由 World 读取器按所引用的文件索引绑定。
 
 FF25 MP 和 SP 的 `vtmdata` 在 `record-data` 中报告原颜色索引组数 `vtm_color_index_set_count`，以及解析并核验长度后的组数和描述符对总数 `vtm_color_index_set_table`。零组保留为空源。该记录可用于区分原包提供的颜色索引数据、空源及读取失败。
 

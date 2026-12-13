@@ -5,9 +5,12 @@
 #include "../native/animation_references.hpp"
 #include "../native/physics_asset.hpp"
 #include "../native/physics_library.hpp"
+#include "../native/serialization/structured_scripts.hpp"
+#include "../native/serialization/structured_layouts.hpp"
 #include <qcodex/catalog/contracts.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/asset_readers/iw_fastfile/native_data.hpp>
+#include <bit>
 #include <format>
 #include <algorithm>
 #include <map>
@@ -32,39 +35,93 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         output = text.empty() ? 0 : script_reference_key(text, UINT64_C(0x47f5817a5ef961ba));
         return true;
     }
+    namespace {
+        using ScriptLayouts = native::serialization::ScriptLayouts;
+
+        struct ScriptRows {
+            std::size_t count = 0;
+            std::optional<std::size_t> first;
+        };
+
+        bool script_rows(const native::serialization::Memory &memory,
+            std::size_t owner,
+            native::ByteSpan bytes,
+            const ScriptLayouts::Array &field,
+            ScriptRows &output,
+            diagnostics::Failure &failure) {
+            output.count = iw_fastfile::data_word(bytes.subspan(field.count_offset, field.count_width));
+            if (output.count > SIZE_MAX / field.stride) {
+                failure = {"invalid_content", "FF24 script array extent exceeds its source range"};
+                return false;
+            }
+            return memory.resolve(owner + field.offset, output.count * field.stride, output.first, failure);
+        }
+
+        bool script_properties(const native::serialization::Memory &memory,
+            std::size_t at,
+            ScriptRows &keys,
+            ScriptRows &values,
+            std::string_view diagnostic,
+            diagnostics::Failure &failure) {
+            const auto &layout = memory.script_layouts();
+            native::ByteSpan header;
+            if (!memory.bytes(at, layout.object.wire.size, header, failure) ||
+                !script_rows(memory, at, header, *layout.projection.property_keys, keys, failure) ||
+                !script_rows(memory, at, header, *layout.projection.property_values, values, failure)) {
+                return false;
+            }
+            if (keys.count != values.count || (keys.count && (!keys.first || !values.first))) {
+                failure = {"invalid_content", std::string(diagnostic)};
+                return false;
+            }
+            return true;
+        }
+
+        bool script_value_at(const native::serialization::Memory &memory,
+            std::size_t row,
+            const iw_fastfile::RecordLayout &layout,
+            ScriptValue &output,
+            diagnostics::Failure &failure) {
+            native::ByteSpan bytes;
+            if (!memory.bytes(row, layout.size, bytes, failure)) {
+                return false;
+            }
+            output = {bytes[layout.at("tag")], row + layout.at("payload"), row + layout.at("tag")};
+            return true;
+        }
+    }
+
     bool script_property(const native::serialization::Memory &memory,
         std::size_t object,
         std::uint64_t property,
         std::optional<ScriptValue> &output,
         diagnostics::Failure &failure) {
-        native::ByteSpan raw;
-        std::uint32_t count;
-        if (!memory.bytes(object, 32, raw, failure) || !native::u32(raw, 0, count, failure)) {
-            return false;
-        }
-        std::optional<std::size_t> keys, values;
-        if (!memory.resolve(object + 8, std::size_t(count) * 8, keys, failure) ||
-            !memory.resolve(object + 24, std::size_t(count) * 16, values, failure)) {
-            return false;
-        }
-        if (count && (!keys || !values)) {
-            failure = {"invalid_content", "FF24 ScriptObject has nonempty properties without key/value storage"};
+        const auto &layout = memory.script_layouts();
+        ScriptRows keys, values;
+        if (!script_properties(memory,
+                object,
+                keys,
+                values,
+                "FF24 ScriptObject has nonempty properties without key/value storage",
+                failure)) {
             return false;
         }
         std::optional<ScriptValue> result;
-        std::size_t first = 0, last = count;
+        const auto key_offset = layout.word.at("value");
+        std::size_t first = 0, last = keys.count;
         while (first < last) {
             const auto middle = (first + last) / 2;
+            native::ByteSpan raw;
             std::uint64_t key;
-            if (!memory.bytes(*keys + middle * 8, 8, raw, failure) || !native::u64(raw, 0, key, failure)) {
+            if (!memory.bytes(*keys.first + middle * layout.word.size, layout.word.size, raw, failure) ||
+                !native::u64(raw, key_offset, key, failure)) {
                 return false;
             }
             if (key == property) {
-                const auto value = *values + middle * 16;
-                if (!memory.bytes(value, 16, raw, failure)) {
+                if (!script_value_at(
+                        memory, *values.first + middle * layout.value.size, layout.value, result.emplace(), failure)) {
                     return false;
                 }
-                result = ScriptValue{raw[0], value + 8};
                 break;
             }
             if (key < property) {
@@ -76,15 +133,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         output = result;
         return true;
     }
+
     bool script_text(const native::serialization::Memory &memory,
         const ScriptValue &value,
         std::optional<std::string> &output,
         diagnostics::Failure &failure) {
+        const auto &layout = memory.script_layouts();
         std::optional<std::string> result;
-        if (value.tag == 5) {
+        if (value.tag == layout.projection.text_tag) {
             std::optional<std::size_t> descriptor, text;
-            if (!memory.resolve(value.payload, 16, descriptor, failure) ||
-                (descriptor && !memory.resolve(*descriptor, 1, text, failure))) {
+            if (!memory.resolve(value.payload, layout.string.size, descriptor, failure) ||
+                (descriptor && !memory.resolve(*descriptor + layout.string.at("text"), 1, text, failure))) {
                 return false;
             }
             if (text) {
@@ -103,39 +162,44 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         output = std::move(result);
         return true;
     }
+
     bool script_array(const native::serialization::Memory &memory,
         const ScriptValue &value,
         std::vector<ScriptValue> &output,
         diagnostics::Failure &failure) {
+        const auto &layout = memory.script_layouts();
         std::vector<ScriptValue> result;
-        if (value.tag == 8) {
-            std::optional<std::size_t> descriptor, rows;
-            if (!memory.resolve(value.payload, 24, descriptor, failure)) {
+        if (value.tag == layout.projection.list_tag) {
+            std::optional<std::size_t> descriptor;
+            if (!memory.resolve(value.payload, layout.lists.wire.size, descriptor, failure)) {
                 return false;
             }
             if (descriptor) {
-                native::ByteSpan raw;
-                std::uint32_t count;
-                if (!memory.bytes(*descriptor, 4, raw, failure) || !native::u32(raw, 0, count, failure) ||
-                    !memory.resolve(*descriptor + 8, std::size_t(count) * 16, rows, failure)) {
+                native::ByteSpan header;
+                ScriptRows rows;
+                if (!memory.bytes(*descriptor, layout.lists.wire.size, header, failure) ||
+                    !script_rows(memory, *descriptor, header, *layout.projection.list_values, rows, failure)) {
                     return false;
                 }
-                if (count && !rows) {
+                if (rows.count && !rows.first) {
                     failure = {"invalid_content", "FF24 ScriptArray has values without storage"};
                     return false;
                 }
-                for (std::size_t index = 0; index < count; ++index) {
-                    const auto row = *rows + index * 16;
-                    if (!memory.bytes(row, 16, raw, failure)) {
+                for (std::size_t index = 0; index < rows.count; ++index) {
+                    if (!script_value_at(memory,
+                            *rows.first + index * layout.value.size,
+                            layout.value,
+                            result.emplace_back(),
+                            failure)) {
                         return false;
                     }
-                    result.push_back({raw[0], row + 8});
                 }
             }
         }
         output = std::move(result);
         return true;
     }
+
     std::uint64_t script_reference_key(std::string_view text, std::uint64_t seed) {
         auto hash = seed;
         for (std::size_t index = 0; index < text.size();) {
@@ -160,14 +224,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         std::optional<std::uint64_t> &output,
         diagnostics::Failure &failure) {
         std::optional<std::uint64_t> result;
-        if (value.tag == 15) {
+        const auto &projection = memory.script_layouts().projection;
+        if (value.tag == projection.reference_tag) {
             native::ByteSpan raw;
             std::uint64_t key;
             if (!memory.bytes(value.payload, 8, raw, failure) || !native::u64(raw, 0, key, failure)) {
                 return false;
             }
             result = key;
-        } else if (value.tag == 5) {
+        } else if (value.tag == projection.text_tag) {
             std::optional<std::string> text;
             if (!script_text(memory, value, text, failure)) {
                 return false;
@@ -213,83 +278,87 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     index < memory.scriptstrings.size()});
                 return true;
             }
-            bool script_string_array(
-                std::size_t slot, std::size_t count, std::size_t stride, const std::string &field) {
-                std::optional<std::size_t> array;
-                if (!memory.resolve(slot, count * stride, array, failure)) {
-                    return false;
-                }
-                for (std::size_t index = 0; array && index < count; ++index) {
-                    if (!script_string(*array + index * stride, std::format("{}[{}]", field, index))) {
-                        return false;
-                    }
-                }
-                return true;
-            }
             /** @brief 03adcbf0/03add280/03add0c0 的实际 ScriptString 调用，不解释状态运行条件。 */
             bool class_tokens(std::size_t header) {
-                native::ByteSpan root;
-                if (!memory.bytes(header, 80, root, failure) || !script_string(header + 20, "AnimClass+0x14")) {
-                    return false;
-                }
-                const auto count_a = std::size_t(root[24]) | std::size_t(root[25]) << 8;
-                const auto count_b = std::size_t(root[26]) | std::size_t(root[27]) << 8;
-                for (const auto offset : {32u, 40u, 48u, 56u, 72u}) {
-                    if (!script_string_array(header + offset,
-                            offset < 56 ? count_a : count_b,
-                            4,
-                            std::format("AnimClass+0x{:x}", offset))) {
+                using native::serialization::StructuredField;
+                using native::serialization::StructuredRecord;
+                const auto label = [](std::string_view owner, std::size_t offset) {
+                    return std::format("{}+0x{:x}", owner, offset);
+                };
+                const auto array = [&](std::size_t owner,
+                                       const StructuredField &field,
+                                       std::size_t &count,
+                                       std::optional<std::size_t> &first) {
+                    native::ByteSpan bytes;
+                    if (!memory.bytes(owner + field.count_offset, field.count_width, bytes, failure)) {
                         return false;
                     }
-                }
-                std::optional<std::size_t> descriptor;
-                if (!memory.resolve(header + 8, 24, descriptor, failure)) {
-                    return false;
-                }
-                if (!descriptor) {
-                    return true;
-                }
-                native::ByteSpan raw;
-                if (!memory.bytes(*descriptor, 24, raw, failure) ||
-                    !script_string(*descriptor, "AnimClass+0x8.descriptor+0x0")) {
-                    return false;
-                }
-                const auto state_count = std::size_t(raw[4]) | std::size_t(raw[5]) << 8;
-                const auto alias_count = std::size_t(raw[6]) | std::size_t(raw[7]) << 8;
-                for (const auto [offset, count] :
-                    {std::pair{std::size_t{8}, state_count}, std::pair{std::size_t{16}, alias_count}}) {
-                    std::optional<std::size_t> rows;
-                    if (!memory.resolve(*descriptor + offset, count * 48, rows, failure)) {
+                    count = iw_fastfile::data_word(bytes);
+                    return memory.resolve(owner + field.offset, count * field.stride, first, failure);
+                };
+                const auto tokens_from = [&](std::size_t owner,
+                                             const StructuredField &field,
+                                             std::string_view prefix,
+                                             bool label_child = false) {
+                    std::optional<std::size_t> first;
+                    std::size_t count;
+                    if (!array(owner, field, count, first)) {
                         return false;
                     }
-                    for (std::size_t index = 0; rows && index < count; ++index) {
-                        const auto row = *rows + index * 48;
-                        const auto field = std::format("AnimClass+0x8.descriptor+0x{:x}[{}]", offset, index);
-                        if (!memory.bytes(row, 48, raw, failure) || !script_string(row, field + "+0x0") ||
-                            !script_string(row + 4, field + "+0x4")) {
+                    const auto element = field.element->layout.at("label");
+                    for (std::size_t index = 0; first && index < count; ++index) {
+                        const auto path = std::format("{}[{}]", label(prefix, field.offset), index);
+                        if (!script_string(
+                                *first + index * field.stride + element, label_child ? label(path, element) : path)) {
                             return false;
                         }
-                        if (offset == 8) {
-                            const auto entry_count = raw[17], condition_count = raw[18];
-                            if (!script_string_array(row + 24, entry_count, 8, field + "+0x18")) {
-                                return false;
-                            }
-                            std::optional<std::size_t> conditions;
-                            if (!memory.resolve(row + 40, std::size_t(condition_count) * 16, conditions, failure)) {
-                                return false;
-                            }
-                            for (std::size_t condition = 0; conditions && condition < condition_count; ++condition) {
-                                if (!script_string(*conditions + condition * 16,
-                                        std::format("{}+0x28[{}]+0x0", field, condition))) {
-                                    return false;
-                                }
-                            }
-                        } else {
-                            std::uint32_t entry_count;
-                            if (!native::u32(raw, 8, entry_count, failure) ||
-                                !script_string_array(row + 16, entry_count, 4, field + "+0x10")) {
-                                return false;
-                            }
+                    }
+                    return true;
+                };
+                const auto &root = *memory.root_layout(56).structured;
+                const auto class_label = root.layout.at("class_label");
+                if (!script_string(header + class_label, label("AnimClass", class_label))) {
+                    return false;
+                }
+                for (const auto name : {"tokens_a_0", "tokens_a_1", "tokens_a_2", "tokens_b_0", "tokens_b_1"}) {
+                    if (!tokens_from(header, *root.child(name), "AnimClass")) {
+                        return false;
+                    }
+                }
+                const auto &descriptor = *root.child("descriptor");
+                std::optional<std::size_t> descriptor_at;
+                if (!memory.resolve(header + descriptor.offset, descriptor.stride, descriptor_at, failure)) {
+                    return false;
+                }
+                if (!descriptor_at) {
+                    return true;
+                }
+                const auto prefix = label("AnimClass", descriptor.offset) + ".descriptor";
+                const auto descriptor_label = descriptor.element->layout.at("descriptor_label");
+                if (!script_string(*descriptor_at + descriptor_label, label(prefix, descriptor_label))) {
+                    return false;
+                }
+                for (const auto name : {"states", "aliases"}) {
+                    const auto &group = *descriptor.element->child(name);
+                    const StructuredRecord &element = *group.element;
+                    std::optional<std::size_t> first;
+                    std::size_t count;
+                    if (!array(*descriptor_at, group, count, first)) {
+                        return false;
+                    }
+                    const auto label_0 = element.layout.at("label_0");
+                    const auto label_1 = element.layout.at("label_1");
+                    for (std::size_t index = 0; first && index < count; ++index) {
+                        const auto row = *first + index * group.stride;
+                        const auto field = std::format("{}[{}]", label(prefix, group.offset), index);
+                        if (!script_string(row + label_0, label(field, label_0)) ||
+                            !script_string(row + label_1, label(field, label_1)) ||
+                            !tokens_from(row, *element.child("entries"), field)) {
+                            return false;
+                        }
+                        if (const auto *conditions = element.child("conditions");
+                            conditions && !tokens_from(row, *conditions, field, true)) {
+                            return false;
                         }
                     }
                 }
@@ -301,7 +370,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (kind == 100) {
                     // 03add4b0 在根 mode 分支前映射这些原 u32 SS 槽；不把源编号当运行时驻留 ID。
-                    for (const auto offset : {8u, 24u, 52u, 56u, 60u, 64u, 68u, 72u, 76u, 80u, 84u, 88u}) {
+                    const auto &layout = memory.root_layout(kind).structured->layout;
+                    for (const auto field : native::serialization::animset_script_string_fields) {
+                        const auto offset = layout.at(field);
                         if (!script_string(header + offset, std::format("Animset+0x{:x}", offset))) {
                             return false;
                         }
@@ -310,12 +381,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (kind == 65) {
                     // 03ada0f0 仅在根 +0x3c 调用原序 ScriptString 表映射；集合首字段不作字符串解释。
-                    return script_string(header + 60, "AIType+0x3c");
+                    const auto offset = memory.root_layout(kind).structured->layout.at("scriptstring_field_3c");
+                    return script_string(header + offset, std::format("AIType+0x{:x}", offset));
                 }
                 if (kind == 66) {
                     // 03ae0c30 对这八个原 u32 槽逐一调用 03bbd310 的原序表映射。
                     const auto first = tokens.size();
-                    for (const auto offset : {12u, 16u, 20u, 24u, 28u, 32u, 36u, 80u}) {
+                    const auto &layout = memory.root_layout(kind).structured->layout;
+                    for (const auto name : native::serialization::character_script_string_fields) {
+                        const auto offset = layout.at(name);
                         if (!script_string(header + offset, std::format("Character+0x{:x}", offset))) {
                             return false;
                         }
@@ -328,7 +402,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         UINT64_C(0xcb1b71997ebf2a1a),
                         UINT64_C(0x564f35e9942a9c10),
                         UINT64_C(0x55dc0c37ebfd143c)};
-                    for (std::size_t index = 0; index < 8; ++index) {
+                    for (std::size_t index = 0; index < std::size(properties); ++index) {
                         auto &token = tokens[first + index];
                         token.consumer_property = properties[index];
                         token.consumer_ordinal = index < 6 ? static_cast<std::uint32_t>(index / 2 + 1)
@@ -351,7 +425,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 if (kind == 116) {
                     // 03adfc60 的四个 SS 槽；来源表编号不混同 formatter 的运行时驻留 ID。
-                    for (const auto offset : {8u, 12u, 60u, 80u}) {
+                    const auto &layout = memory.root_layout(kind).structured->layout;
+                    for (const auto field : native::serialization::blend_space_script_string_fields) {
+                        const auto offset = layout.at(field);
                         if (!script_string(header + offset, std::format("BlendSpace2D+0x{:x}", offset))) {
                             return false;
                         }
@@ -366,7 +442,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 std::optional<std::size_t> target;
-                if (!memory.resolve_asset(slot, kind, types[kind].size, target, failure)) {
+                const auto &type = memory.root_layout(kind);
+                if (!memory.resolve_asset(slot, kind, type.size, target, failure)) {
                     failure.message = localization::Text(std::format(
                                           "FF24 configuration {} (kind {}, slot {}): ", field, kind, slot)) +
                         failure.message;
@@ -376,10 +453,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return true;
                 }
                 native::ByteSpan bytes, declaration;
-                std::uint64_t raw = types[kind].fixed_key.value_or(0);
-                if (!memory.bytes(slot, 8, declaration, failure) ||
-                    !memory.bytes(*target, types[kind].size, bytes, failure) ||
-                    (types[kind].key_offset && !native::u64(bytes, *types[kind].key_offset, raw, failure))) {
+                std::uint64_t raw = type.fixed_key.value_or(0);
+                if (!memory.bytes(slot, 8, declaration, failure) || !memory.bytes(*target, type.size, bytes, failure) ||
+                    (type.key_offset && !native::u64(bytes, *type.key_offset, raw, failure))) {
                     return false;
                 }
                 values.push_back({std::move(field),
@@ -417,7 +493,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             /** @brief 皮肤 ScriptObject 的明确模型声明；保留属性键和原值，不选择高细节或前端模式。 */
-            bool skin_models(std::size_t object) {
+            bool skin_models(std::size_t object, std::string_view field) {
+                const auto &wire = memory.script_layouts().value;
                 for (const auto property : {UINT64_C(0x4c960bfa5ecaa9e0), UINT64_C(0x26e4975a02dc131a)}) {
                     std::optional<ScriptValue> value;
                     std::optional<std::string> text;
@@ -431,14 +508,14 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     std::uint64_t key;
                     native::ByteSpan original;
                     if (!script_model_key(*text, key, failure) ||
-                        !memory.bytes(value->payload - 8, 16, original, failure)) {
+                        !memory.bytes(value->tag_slot - wire.at("tag"), wire.size, original, failure)) {
                         return false;
                     }
                     if (key) {
-                        values.push_back({std::format("OperatorSkin+0x30[property=0x{:016x}].value", property),
+                        values.push_back({std::format("{}[property=0x{:016x}].value", field, property),
                             9,
                             key,
-                            value->payload - 8,
+                            value->tag_slot,
                             std::format(
                                 "explicit model text={};native model key conversion 2721730/501c880;property label hash={};declaration only;runtime variant/frontend selection unverified",
                                 *text,
@@ -464,6 +541,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 std::size_t slot, std::size_t size, std::initializer_list<TypedField> fields, std::string_view owner) {
                 std::optional<std::size_t> header;
                 return memory.resolve(slot, size, header, failure) && (!header || this->fields(*header, fields, owner));
+            }
+            /** @brief 依已声明的字段与内嵌范围投影直接资产引用。 */
+            bool declared_assets(std::size_t header,
+                const native::serialization::StructuredRecord &record,
+                std::string_view owner,
+                std::size_t relative = 0) {
+                using native::serialization::StructuredAction;
+                for (const auto &field : record.fields) {
+                    const auto offset = relative + field.offset;
+                    if (field.action == StructuredAction::asset &&
+                        !add(header + field.offset, field.kind, std::format("{}+0x{:x}[0]", owner, offset))) {
+                        return false;
+                    }
+                    if (field.action == StructuredAction::inline_array &&
+                        !configured_inline_assets(header, field, std::format("{}+0x{:x}", owner, offset))) {
+                        return false;
+                    }
+                    if (field.action == StructuredAction::embedded &&
+                        !declared_assets(header + field.offset, *field.element, owner, offset)) {
+                        return false;
+                    }
+                }
+                return true;
             }
             /** @brief 只读取存在的原始行数组，数量宽度与步长由对应布局给定。 */
             bool rows(std::size_t header,
@@ -497,8 +597,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     count = value;
-                } else if (width == 1) {
-                    count = bytes.front();
+                } else if (width == 1 || width == 2) {
+                    count = iw_fastfile::data_word(bytes);
                 } else {
                     failure = {"invalid_content", "FF24 configuration count width is not a declared layout"};
                     return false;
@@ -530,17 +630,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             bool images(std::size_t slot, std::string_view owner) {
+                const auto &layout = memory.configuration_record("ImageArrayDescriptor");
+                const auto &images = *layout.child("images");
                 std::optional<std::size_t> descriptor;
-                return memory.resolve(slot, 16, descriptor, failure) &&
-                    (!descriptor || array(*descriptor, 0, 4, 8, 21, owner));
+                return memory.resolve(slot, layout.layout.size, descriptor, failure) &&
+                    (!descriptor || configured_array(*descriptor, images, owner));
             }
             bool material_rows(std::size_t slot, std::size_t count, std::string_view owner) {
+                const auto &layout = memory.configuration_record("WeaponMaterialRow");
                 std::optional<std::size_t> data;
-                if (!memory.resolve(slot, count * 192, data, failure)) {
+                if (!memory.resolve(slot, count * layout.layout.size, data, failure)) {
                     return false;
                 }
                 for (std::size_t row = 0; data && row < count; ++row) {
-                    if (!fields(*data + row * 192, {{136, 1, 91}, {144, 1, 142}}, std::format("{}[{}]", owner, row))) {
+                    if (!declared_assets(*data + row * layout.layout.size, layout, std::format("{}[{}]", owner, row))) {
                         return false;
                     }
                 }
@@ -555,24 +658,23 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = {"invalid_content", "FF24 script animation object exceeds the native nesting limit"};
                     return false;
                 }
-                native::ByteSpan bytes;
-                std::uint32_t count;
-                if (!memory.bytes(object, 32, bytes, failure) || !native::u32(bytes, 0, count, failure)) {
+                const auto &layout = memory.script_layouts();
+                ScriptRows keys, rows;
+                if (!script_properties(memory,
+                        object,
+                        keys,
+                        rows,
+                        "FF24 script animation object lacks declared key/value rows",
+                        failure)) {
                     return false;
                 }
-                std::optional<std::size_t> keys, rows;
-                if (!memory.resolve(object + 8, std::size_t(count) * 8, keys, failure) ||
-                    !memory.resolve(object + 24, std::size_t(count) * 16, rows, failure)) {
-                    return false;
-                }
-                if (count && (!keys || !rows)) {
-                    failure = {"invalid_content", "FF24 script animation object lacks declared key/value rows"};
-                    return false;
-                }
-                for (std::size_t index = 0; index < count; ++index) {
+                for (std::size_t index = 0; index < keys.count; ++index) {
+                    native::ByteSpan bytes;
                     std::uint64_t key;
-                    if (!memory.bytes(*keys + index * 8, 8, bytes, failure) || !native::u64(bytes, 0, key, failure) ||
-                        !script_animation_value(*rows + index * 16,
+                    if (!memory.bytes(*keys.first + index * layout.word.size, layout.word.size, bytes, failure) ||
+                        !native::u64(bytes, layout.word.at("value"), key, failure) ||
+                        !script_animation_value(*rows.first + index * layout.value.size,
+                            layout.value,
                             std::format("{}.property[{};key=0x{:016x}]", field, index, key),
                             depth)) {
                         return false;
@@ -580,42 +682,43 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 return true;
             }
+
             bool script_animation_array(std::size_t array, const std::string &field, std::size_t depth) {
-                native::ByteSpan bytes;
-                std::uint32_t first_count, second_count;
-                if (!memory.bytes(array, 24, bytes, failure) || !native::u32(bytes, 0, first_count, failure) ||
-                    !native::u32(bytes, 4, second_count, failure)) {
+                const auto &layout = memory.script_layouts();
+                native::ByteSpan header;
+                ScriptRows first, second;
+                if (!memory.bytes(array, layout.lists.wire.size, header, failure) ||
+                    !script_rows(memory, array, header, *layout.projection.list_values, first, failure) ||
+                    !script_rows(memory, array, header, *layout.projection.list_rows, second, failure)) {
                     return false;
                 }
-                std::optional<std::size_t> first, second;
-                if (!memory.resolve(array + 8, std::size_t(first_count) * 16, first, failure) ||
-                    !memory.resolve(array + 16, std::size_t(second_count) * 32, second, failure)) {
-                    return false;
-                }
-                if (first_count && !first || second_count && !second) {
+                if ((first.count && !first.first) || (second.count && !second.first)) {
                     failure = {"invalid_content", "FF24 script animation array lacks declared value rows"};
                     return false;
                 }
-                for (std::size_t index = 0; index < first_count; ++index) {
-                    if (!script_animation_value(
-                            *first + index * 16, std::format("{}.values[{}]", field, index), depth)) {
+                for (std::size_t index = 0; index < first.count; ++index) {
+                    if (!script_animation_value(*first.first + index * layout.value.size,
+                            layout.value,
+                            std::format("{}.values[{}]", field, index),
+                            depth)) {
                         return false;
                     }
                 }
-                for (std::size_t index = 0; index < second_count; ++index) {
-                    const auto row = *second + index * 32;
-                    std::uint32_t count;
-                    std::optional<std::size_t> children;
-                    if (!memory.bytes(row + 8, 4, bytes, failure) || !native::u32(bytes, 0, count, failure) ||
-                        !memory.resolve(row + 16, std::size_t(count) * 24, children, failure)) {
+                for (std::size_t index = 0; index < second.count; ++index) {
+                    const auto row = *second.first + index * layout.list.wire.size;
+                    native::ByteSpan bytes;
+                    ScriptRows children;
+                    if (!memory.bytes(row, layout.list.wire.size, bytes, failure) ||
+                        !script_rows(memory, row, bytes, *layout.projection.list_row_values, children, failure)) {
                         return false;
                     }
-                    if (count && !children) {
+                    if (children.count && !children.first) {
                         failure = {"invalid_content", "FF24 script animation secondary row lacks declared children"};
                         return false;
                     }
-                    for (std::size_t child = 0; child < count; ++child) {
-                        if (!script_animation_value(*children + child * 24 + 8,
+                    for (std::size_t child = 0; child < children.count; ++child) {
+                        if (!script_animation_value(*children.first + child * layout.list_value.size,
+                                layout.list_value,
                                 std::format("{}.rows[{}].children[{}]", field, index, child),
                                 depth)) {
                             return false;
@@ -624,7 +727,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 return true;
             }
-            bool script_animation_value(std::size_t row, const std::string &field, std::size_t depth) {
+
+            bool script_animation_value(
+                std::size_t row, const iw_fastfile::RecordLayout &wire, const std::string &field, std::size_t depth) {
                 if (stop.stop_requested()) {
                     failure = diagnostics::cancellation_failure();
                     return false;
@@ -633,28 +738,36 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     failure = {"invalid_content", "FF24 script animation value exceeds the native nesting limit"};
                     return false;
                 }
+                const auto &layout = memory.script_layouts();
                 native::ByteSpan bytes;
-                if (!memory.bytes(row, 16, bytes, failure)) {
+                if (!memory.bytes(row, wire.size, bytes, failure)) {
                     return false;
                 }
-                const auto tag = bytes[0];
-                std::optional<std::size_t> descriptor;
-                if (tag == 6 || tag == 7) {
-                    return memory.resolve(row + 8, 32, descriptor, failure) &&
-                        (!descriptor || script_animations(*descriptor, field, depth + 1));
-                }
-                if (tag == 8) {
-                    return memory.resolve(row + 8, 24, descriptor, failure) &&
-                        (!descriptor || script_animation_array(*descriptor, field, depth + 1));
-                }
-                if (tag != 9) {
+                const auto tag_offset = wire.at("tag");
+                const auto tag = bytes[tag_offset];
+                const auto *branch = layout.branch(tag);
+                if (!branch) {
                     return true;
                 }
-                const native::Bytes declaration(bytes.begin(), bytes.end());
+                const auto payload = row + wire.at("payload");
+                std::optional<std::size_t> descriptor;
+                if (branch->target == ScriptLayouts::Target::object) {
+                    return memory.resolve(payload, branch->wire->size, descriptor, failure) &&
+                        (!descriptor || script_animations(*descriptor, field, depth + 1));
+                }
+                if (branch->target == ScriptLayouts::Target::lists) {
+                    return memory.resolve(payload, branch->wire->size, descriptor, failure) &&
+                        (!descriptor || script_animation_array(*descriptor, field, depth + 1));
+                }
+                if (tag != layout.projection.animation_text_tag) {
+                    return true;
+                }
+                const native::Bytes declaration(bytes.begin() + tag_offset, bytes.end());
                 std::optional<std::size_t> record, text;
-                if (!memory.resolve(row + 8, 24, descriptor, failure) ||
-                    (descriptor && !memory.resolve(*descriptor, 16, record, failure)) ||
-                    (record && !memory.resolve(*record, 1, text, failure))) {
+                if (!memory.resolve(payload, branch->wire->size, descriptor, failure) ||
+                    (descriptor &&
+                        !memory.resolve(*descriptor + branch->reference.offset, layout.string.size, record, failure)) ||
+                    (record && !memory.resolve(*record + layout.string.at("text"), 1, text, failure))) {
                     return false;
                 }
                 if (!text) {
@@ -683,18 +796,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 values.push_back({field,
                     7,
                     key,
-                    row,
-                    "native-315aef0/3d2ff50/3d2f940/492f4a0;tag9 explicit @ prefix override=" + name +
-                        ";tree compilation declaration;runtime action not selected",
+                    row + tag_offset,
+                    std::format("native-315aef0/3d2ff50/3d2f940/492f4a0;tag{} explicit @ prefix override=", tag) +
+                        name + ";tree compilation declaration;runtime action not selected",
                     declaration});
                 return true;
             }
             bool customization_profile(std::size_t header) {
+                const auto &script = memory.script_layouts();
+                const auto data = script.root.at("data_descriptor");
+                const auto owner = std::format("ScriptBundle+0x{:x}", data);
                 for (const auto [property, seed] :
                     {std::pair{UINT64_C(0x0f86028eb2247509), UINT64_C(0x630c0fff6758a320)},
                         std::pair{UINT64_C(0xd6601fb901a83313), UINT64_C(0x273b574fbbe69e62)}}) {
                     std::optional<ScriptValue> value;
-                    if (!script_property(memory, header + 16, property, value, failure)) {
+                    if (!script_property(memory, header + data, property, value, failure)) {
                         return false;
                     }
                     if (!value) {
@@ -705,17 +821,17 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         return false;
                     }
                     if (target) {
-                        values.push_back({std::format("ScriptBundle+0x10[property=0x{:016x}].value", property),
+                        values.push_back({std::format("{}[property=0x{:016x}].value", owner, property),
                             115,
                             *target,
-                            value->payload - 8,
+                            value->tag_slot,
                             std::format(
                                 "native-3159d60;tag={};seed=0x{:016x};conditional customization profile reference",
                                 value->tag,
                                 seed),
                             {}});
                     }
-                    if (value->tag != 8) {
+                    if (value->tag != script.projection.list_tag) {
                         continue;
                     }
                     const auto row_property = property == UINT64_C(0x0f86028eb2247509) ? UINT64_C(0xb79831bfd2f012cd)
@@ -732,10 +848,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             return false;
                         }
                         std::optional<std::size_t> object;
-                        if (rows[index].tag != 6) {
+                        if (rows[index].tag != script.projection.object_entry_tag) {
                             continue;
                         }
-                        if (!memory.resolve(rows[index].payload, 32, object, failure)) {
+                        if (!memory.resolve(rows[index].payload, script.object.wire.size, object, failure)) {
                             return false;
                         }
                         std::optional<ScriptValue> row_value;
@@ -750,22 +866,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             return false;
                         }
                         if (text && !text->empty()) {
-                            values.push_back(
-                                {std::format("ScriptBundle+0x10[property=0x{:016x}].array[{}].property=0x{:016x}",
-                                     property,
-                                     index,
-                                     row_property),
-                                    115,
-                                    script_reference_key(*text, row_seed),
-                                    row_value->payload - 8,
-                                    std::format("native-77a71c0;original array order;seed=0x{:016x};declaration only",
-                                        row_seed),
-                                    {}});
+                            values.push_back({std::format("{}[property=0x{:016x}].array[{}].property=0x{:016x}",
+                                                  owner,
+                                                  property,
+                                                  index,
+                                                  row_property),
+                                115,
+                                script_reference_key(*text, row_seed),
+                                row_value->tag_slot,
+                                std::format(
+                                    "native-77a71c0;original array order;seed=0x{:016x};declaration only", row_seed),
+                                {}});
                         }
                     }
                 }
                 std::optional<ScriptValue> fallback;
-                if (!script_property(memory, header + 16, UINT64_C(0x7cec32e721dd472d), fallback, failure)) {
+                if (!script_property(memory, header + data, UINT64_C(0x7cec32e721dd472d), fallback, failure)) {
                     return false;
                 }
                 std::optional<std::string> fallback_text;
@@ -773,10 +889,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 if (fallback_text) {
-                    values.push_back({"ScriptBundle+0x10[property=0x7cec32e721dd472d].value",
+                    values.push_back({owner + "[property=0x7cec32e721dd472d].value",
                         115,
                         script_reference_key(*fallback_text, UINT64_C(0x5401bb5448ac823c)),
-                        fallback->payload - 8,
+                        fallback->tag_slot,
                         "native-5013210;fallback after no matching body record;not a selected skin match",
                         {}});
                 }
@@ -786,7 +902,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                          UINT64_C(0x650adf6751b17b69)}) {
                     std::optional<ScriptValue> model;
                     std::optional<std::string> model_text;
-                    if (!script_property(memory, header + 16, property, model, failure) ||
+                    if (!script_property(memory, header + data, property, model, failure) ||
                         (model && !script_text(memory, *model, model_text, failure))) {
                         return false;
                     }
@@ -797,10 +913,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     if (!script_model_key(*model_text, model_key, failure)) {
                         return false;
                     }
-                    values.push_back({std::format("ScriptBundle+0x10[property=0x{:016x}].value", property),
+                    values.push_back({std::format("{}[property=0x{:016x}].value", owner, property),
                         9,
                         model_key,
-                        model->payload - 8,
+                        model->tag_slot,
                         property == UINT64_C(0x52f76c4f557328d2) || property == UINT64_C(0x650adf6751b17b69)
                             ? "native-77a7770/77a8130;package default model declaration;runtime modelType not selected"
                             : "native-77a7770/77a8130;package primary model declaration;runtime modelType not selected",
@@ -809,129 +925,143 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return true;
             }
             bool attachment(std::size_t header) {
-                if (!array(header, 48, 4, 56, 164, "Attachment+0x38.blueprints") ||
-                    !fixed(header + 344, 3, 9, "Attachment+0x158.models") ||
-                    !array(header, 372, 4, 376, 9, "Attachment+0x178.models") ||
-                    !array(header, 372, 4, 384, 9, "Attachment+0x180.models") ||
-                    !fixed(header + 456, 20, 60, "Attachment+0x1c8.attachments") ||
-                    !fields(header,
-                        {{280, 1, 21}, {288, 2, 39}, {784, 1, 21}, {800, 2, 60}, {2424, 1, 21}, {2592, 1, 115}},
-                        "Attachment") ||
-                    !array(header, 332, 4, 688, 105, "Attachment+0x2b0.reticles") ||
-                    !array(header, 336, 4, 696, 105, "Attachment+0x2b8.reticles") ||
-                    !block(header + 736, 24, {{8, 1, 233}}, "Attachment+0x2e0.block") ||
-                    !block(header + 824, 16, {{0, 1, 73}}, "Attachment+0x338.block") ||
-                    !block(header + 888, 48, {{0, 4, 81}}, "Attachment+0x378.block") ||
-                    !block(header + 912, 64, {{16, 3, 11}}, "Attachment+0x390.block") ||
-                    !block(header + 1168, 160, {{0, 4, 11}, {32, 4, 21}, {112, 1, 60}}, "Attachment+0x490.block") ||
-                    !block(header + 1176, 16, {{0, 1, 60}}, "Attachment+0x498.block") ||
-                    !block(header + 1192,
-                        96,
-                        {{0, 4, 21}, {32, 2, 11}, {56, 2, 21}, {72, 2, 11}},
-                        "Attachment+0x4a8.block") ||
-                    !block(header + 1200, 32, {{0, 2, 90}, {16, 2, 144}}, "Attachment+0x4b0.block") ||
-                    !block(header + 1216,
-                        280,
-                        {{16, 1, 9},
-                            {32, 1, 60},
-                            {48, 1, 62},
-                            {72, 1, 200},
-                            {88, 4, 62},
-                            {128, 1, 200},
-                            {160, 4, 62},
-                            {200, 1, 62}},
-                        "Attachment+0x4c0.block") ||
-                    !block(header + 1224,
-                        200,
-                        {{32, 1, 62}, {160, 1, 90}, {176, 1, 142}, {192, 1, 142}},
-                        "Attachment+0x4c8.block") ||
-                    !block(header + 1360, 256, {{104, 1, 91}, {160, 1, 91}}, "Attachment+0x550.block") ||
-                    !block(header + 1368, 472, {{112, 2, 91}, {264, 2, 91}}, "Attachment+0x558.block") ||
-                    !material_rows(header + 1936, 30, "Attachment+0x790.rows")) {
+                using native::serialization::StructuredAction;
+                const auto &layout = *memory.root_layout(60).structured;
+                const auto reference_array = [&](std::string_view member, std::string_view label) {
+                    const auto &field = *layout.child(member);
+                    return configured_array(header, field, std::format("Attachment+0x{:x}.{}", field.offset, label));
+                };
+                const auto inline_references = [&](std::string_view member) {
+                    const auto &field = *layout.child(member);
+                    return configured_inline_assets(
+                        header, field, std::format("Attachment+0x{:x}.{}", field.offset, member));
+                };
+                if (!reference_array("blueprints", "blueprints") || !inline_references("models") ||
+                    !reference_array("world_models", "models") || !reference_array("view_models", "models") ||
+                    !inline_references("attachments")) {
                     return false;
                 }
-                std::optional<std::size_t> parameters;
-                if (!memory.resolve(header + 912, 64, parameters, failure) ||
-                    (parameters && !images(*parameters + 56, "Attachment+0x390.block+0x38.images"))) {
-                    return false;
-                }
-                for (std::size_t index = 0; index < 11; ++index) {
-                    const auto slot = header + 1424 + index * 8;
-                    if (!block(slot, 80, {{0, 2, 142}}, std::format("Attachment+0x{:x}.block", slot - header))) {
+                for (const auto name :
+                    {"field_118", "sounds", "field_310", "attachments_320", "field_978", "field_a20"}) {
+                    const auto &field = *layout.child(name);
+                    const auto label = std::format("Attachment+0x{:x}", field.offset);
+                    if (field.action == StructuredAction::asset) {
+                        if (!add(header + field.offset, field.kind, label + "[0]")) {
+                            return false;
+                        }
+                    } else if (!configured_inline_assets(header, field, label)) {
                         return false;
                     }
                 }
-                std::optional<std::size_t> groups;
-                if (!memory.resolve(header + 1944, 272, groups, failure)) {
+                if (!reference_array("reticles_a", "reticles") || !reference_array("reticles_b", "reticles")) {
                     return false;
                 }
-                for (std::size_t category = 0; groups && category < 17; ++category) {
-                    if (!array(*groups + category * 16,
-                            0,
-                            4,
-                            8,
-                            60,
-                            std::format("Attachment+0x798.block[{}]", category))) {
+                for (const auto name : {"field_2e0",
+                         "field_338",
+                         "field_378",
+                         "field_390",
+                         "field_490",
+                         "field_498",
+                         "field_4a8",
+                         "field_4b0",
+                         "field_4c0",
+                         "field_4c8",
+                         "field_550",
+                         "field_558"}) {
+                    const auto &field = *layout.child(name);
+                    std::optional<std::size_t> target;
+                    if (!memory.resolve(header + field.offset, field.element->layout.size, target, failure) ||
+                        (target &&
+                            !declared_assets(
+                                *target, *field.element, std::format("Attachment+0x{:x}.block", field.offset)))) {
+                        return false;
+                    }
+                }
+                const auto &rows = *layout.child("material_rows");
+                if (!material_rows(
+                        header + rows.offset, *rows.fixed_count, std::format("Attachment+0x{:x}.rows", rows.offset))) {
+                    return false;
+                }
+                const auto &parameters = *layout.child("field_390");
+                const auto &image = *parameters.element->child("images");
+                std::optional<std::size_t> descriptors;
+                if (!memory.resolve(
+                        header + parameters.offset, parameters.element->layout.size, descriptors, failure) ||
+                    (descriptors &&
+                        !images(*descriptors + image.offset,
+                            std::format("Attachment+0x{:x}.block+0x{:x}.images", parameters.offset, image.offset)))) {
+                    return false;
+                }
+                const auto &pairs = *layout.child("material_pairs");
+                const auto &pair = *pairs.element->child("pair");
+                for (std::size_t index = 0; index < *pairs.fixed_count; ++index) {
+                    const auto offset = pairs.offset + index * pairs.stride + pair.offset;
+                    std::optional<std::size_t> target;
+                    if (!memory.resolve(header + offset, pair.element->layout.size, target, failure) ||
+                        (target &&
+                            !declared_assets(*target, *pair.element, std::format("Attachment+0x{:x}.block", offset)))) {
+                        return false;
+                    }
+                }
+                const auto &groups = *layout.child("attachment_groups");
+                const auto &inline_groups = *groups.element->child("groups");
+                const auto &group_array = *inline_groups.element->child("attachments");
+                std::optional<std::size_t> grouping;
+                if (!memory.resolve(header + groups.offset, groups.element->layout.size, grouping, failure)) {
+                    return false;
+                }
+                for (std::size_t category = 0; grouping && category < *inline_groups.fixed_count; ++category) {
+                    if (!configured_array(*grouping + inline_groups.offset + category * inline_groups.stride,
+                            group_array,
+                            std::format("Attachment+0x{:x}.block[{}]", groups.offset, category))) {
                         return false;
                     }
                 }
                 return true;
             }
             bool suit(std::size_t header) {
-                if (!native::animation_references(memory, header, 86, values, failure, stop) ||
-                    !fields(header,
-                        {{32, 1, 88},
-                            {768, 1, 101},
-                            {776, 1, 100},
-                            {808, 2, 77},
-                            {1120, 1, 90},
-                            {1144, 1, 90},
-                            {1168, 4, 90},
-                            {1216, 1, 90},
-                            {1224, 4, 201},
-                            {1256, 12, 95},
-                            {1352, 7, 62},
-                            {1408, 7, 62},
-                            {1592, 1, 111},
-                            {1688, 4, 9},
-                            {1768, 1, 111},
-                            {1856, 1, 91},
-                            {1872, 1, 91},
-                            {1888, 1, 91},
-                            {1904, 1, 91},
-                            {1920, 1, 91},
-                            {1936, 1, 91},
-                            {1952, 1, 91},
-                            {1976, 1, 91},
-                            {1992, 1, 91},
-                            {2104, 1, 111},
-                            {2192, 1, 91},
-                            {2208, 1, 91},
-                            {2224, 1, 91},
-                            {2240, 1, 91},
-                            {2256, 1, 91},
-                            {2272, 1, 91},
-                            {2288, 1, 91},
-                            {2312, 1, 91},
-                            {2328, 1, 91},
-                            {2448, 2, 91},
-                            {2472, 2, 91},
-                            {2496, 5, 91},
-                            {2544, 1, 111},
-                            {2552, 4, 9},
-                            {2592, 7, 142},
-                            {2656, 5, 142}},
-                        "Suit")) {
+                using native::serialization::StructuredAction;
+                const auto &record = *memory.root_layout(86).structured;
+                if (!native::animation_references(memory, header, 86, values, failure, stop)) {
                     return false;
                 }
-                for (std::size_t index = 0; index < 8; ++index) {
-                    if (!add(header + 1472 + index * 16, 62, std::format("Suit+0x5c0[{}]", index))) {
+                for (const auto &field : record.fields) {
+                    if (field.name == "animation_packages" || field.name == "spaced_effects" ||
+                        field.name == "spaced_effect_final") {
+                        continue;
+                    }
+                    const auto label = std::format("Suit+0x{:x}", field.offset);
+                    if (field.action == StructuredAction::asset &&
+                        !add(header + field.offset, field.kind, label + "[0]")) {
+                        return false;
+                    }
+                    if (field.action == StructuredAction::inline_array &&
+                        !configured_inline_assets(header, field, label)) {
                         return false;
                     }
                 }
-                for (const auto first : {2776u, 2888u}) {
-                    if (!fields(header, {{first, 12, 200}, {first + 96, 1, 207}, {first + 104, 1, 203}}, "Suit")) {
-                        return false;
+                const auto &spaced = *record.child("spaced_effects");
+                const auto &last = *record.child("spaced_effect_final");
+                const auto label = std::format("Suit+0x{:x}", spaced.offset);
+                if (!configured_inline_assets(header, spaced, label) ||
+                    !add(header + last.offset, last.kind, std::format("{}[{}]", label, *spaced.fixed_count))) {
+                    return false;
+                }
+                for (const auto &group : record.fields) {
+                    if (group.action != StructuredAction::embedded) {
+                        continue;
+                    }
+                    for (const auto &field : group.element->fields) {
+                        const auto offset = group.offset + field.offset;
+                        const auto label = std::format("Suit+0x{:x}", offset);
+                        if (field.action == StructuredAction::asset &&
+                            !add(header + offset, field.kind, label + "[0]")) {
+                            return false;
+                        }
+                        if (field.action == StructuredAction::inline_array &&
+                            !configured_inline_assets(header + group.offset, field, label)) {
+                            return false;
+                        }
                     }
                 }
                 return true;
@@ -947,185 +1077,375 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 return rows(header, count_offset, width, pointer_offset, 8, data, count) &&
                     (!data || fixed(*data, count, kind, field));
             }
-            /** @brief 03ada0f0/03ae0df0 的角色集合所有权；原并行 u32 值不充当选择权重。 */
-            bool ai_type(std::size_t header) {
-                if (!fields(header,
-                        {{8, 1, 201}, {16, 1, 203}, {24, 1, 207}, {32, 1, 205}, {40, 1, 223}, {80, 1, 130}},
-                        "AIType") ||
-                    !script_animations(header + 160, "AIType+0xa0")) {
+
+            /** @brief 从冻结的单引用行声明投影原数组顺序及 typed 目标。 */
+            bool configured_array(
+                std::size_t header, const native::serialization::StructuredField &field, std::string_view label) {
+                std::optional<std::size_t> data;
+                std::size_t count;
+                if (field.fixed_count) {
+                    count = *field.fixed_count;
+                    if (!memory.resolve(header + field.offset, count * field.stride, data, failure)) {
+                        return false;
+                    }
+                } else if (!rows(header,
+                               field.count_offset,
+                               field.count_width,
+                               field.offset,
+                               field.stride,
+                               data,
+                               count)) {
                     return false;
                 }
+                const auto &slot = field.element->fields.front();
+                for (std::size_t index = 0; data && index < count; ++index) {
+                    if (!add(*data + index * field.stride + slot.offset,
+                            slot.kind,
+                            std::format("{}[{}]", label, index))) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            /** @brief 依声明的内嵌行顺序投影 typed 槽，并保留每个槽的原始索引。 */
+            bool configured_inline_assets(
+                std::size_t header, const native::serialization::StructuredField &field, std::string_view label) {
+                for (std::size_t index = 0; index < *field.fixed_count; ++index) {
+                    for (const auto &slot : field.element->fields) {
+                        if (slot.action != native::serialization::StructuredAction::asset) {
+                            continue;
+                        }
+                        auto path = std::format("{}[{}]", label, index);
+                        if (field.element->fields.size() > 1) {
+                            path += "." + slot.name;
+                        }
+                        if (!add(header + field.offset + index * field.stride + slot.offset,
+                                slot.kind,
+                                std::move(path))) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+
+            bool weapon_blueprint(std::size_t header) {
+                const auto &record = *memory.root_layout(163).structured;
+                const auto &model = *record.child("model");
+                if (!add(header + model.offset, model.kind, std::format("WeaponBlueprint+0x{:x}", model.offset))) {
+                    return false;
+                }
+                for (const auto name : {"attachments", "attachment_blueprints", "images"}) {
+                    const auto &array = *record.child(name);
+                    if (!configured_inline_assets(
+                            header, array, std::format("WeaponBlueprint+0x{:x}.{}", array.offset, name))) {
+                        return false;
+                    }
+                }
+                const auto &camo = *record.child("camo");
+                const auto script = record.layout.at("data_descriptor");
+                return add(header + camo.offset, camo.kind, std::format("WeaponBlueprint+0x{:x}.camo", camo.offset)) &&
+                    script_animations(header + script, std::format("WeaponBlueprint+0x{:x}", script));
+            }
+
+            bool attachment_blueprint(std::size_t header) {
+                using native::serialization::StructuredAction;
+                const auto &record = *memory.root_layout(164).structured;
+                const auto model_base = record.layout.at("world_model");
+                std::size_t model_index = 0;
+                for (const auto &field : record.fields) {
+                    if (field.name == "world_model" || field.name == "field_18" || field.name == "field_20" ||
+                        field.name == "view_model") {
+                        if (!add(header + field.offset,
+                                field.kind,
+                                std::format("AttachmentBlueprint+0x{:x}.models[{}]", model_base, model_index++))) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    const auto label = std::format("AttachmentBlueprint+0x{:x}", field.offset);
+                    if (field.action == StructuredAction::asset &&
+                        !add(header + field.offset, field.kind, label + "[0]")) {
+                        return false;
+                    }
+                    if (field.action == StructuredAction::inline_array &&
+                        !configured_inline_assets(header, field, label)) {
+                        return false;
+                    }
+                    if (field.action == StructuredAction::script_object &&
+                        !script_animations(header + field.offset, label)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            /** @brief 03ada0f0/03ae0df0 的角色集合所有权；原并行 u32 值不充当选择权重。 */
+            bool ai_type(std::size_t header) {
+                const auto &record = *memory.root_layout(65).structured;
+                for (const auto &field : record.fields) {
+                    if (field.action == native::serialization::StructuredAction::asset &&
+                        !add(header + field.offset, field.kind, std::format("AIType+0x{:x}[0]", field.offset))) {
+                        return false;
+                    }
+                }
+                const auto script = record.layout.at("data_descriptor");
+                if (!script_animations(header + script, std::format("AIType+0x{:x}", script))) {
+                    return false;
+                }
+                const auto &array = *record.child("groups");
+                const auto &embedded = *record.child("inline_group");
+                const auto &characters = *array.element->child("characters");
                 std::optional<std::size_t> groups;
                 std::size_t count;
-                if (!rows(header, 192, 4, 232, 32, groups, count)) {
+                if (!rows(header, array.count_offset, array.count_width, array.offset, array.stride, groups, count)) {
                     return false;
                 }
                 for (std::size_t index = 0; groups && index < count; ++index) {
-                    if (!array(*groups + index * 32,
-                            4,
-                            4,
-                            8,
-                            66,
-                            std::format("AIType+0xe8.groups[{}]+0x8.characters", index))) {
+                    if (!configured_array(*groups + index * array.stride,
+                            characters,
+                            std::format("AIType+0x{:x}.groups[{}]+0x{:x}.characters",
+                                array.offset,
+                                index,
+                                characters.offset))) {
                         return false;
                     }
                 }
-                return array(header + 200, 4, 4, 8, 66, "AIType+0xc8.group+0x8.characters");
+                return configured_array(header + embedded.offset,
+                    characters,
+                    std::format("AIType+0x{:x}.group+0x{:x}.characters", embedded.offset, characters.offset));
             }
             bool weapon(std::size_t header) {
-                if (!add(header + 40, 61, "Weapon+0x28") || !array(header, 976, 4, 984, 163, "Weapon+0x3d8") ||
-                    !fields(header, {{1264, 3, 11}, {1288, 3, 21}}, "Weapon") ||
-                    !images(header + 1392, "Weapon+0x570.images")) {
+                using native::serialization::StructuredAction;
+                const auto &root = *memory.root_layout(61).structured;
+                const auto label = [](std::string_view owner, std::size_t offset) {
+                    return std::format("{}+0x{:02x}", owner, offset);
+                };
+                const auto &alternative = *root.child("alternative_weapon");
+                const auto &variants = *root.child("variants");
+                const auto &blueprints = *variants.element->child("blueprints");
+                const auto &materials = *root.child("materials");
+                const auto &images_field = *root.child("images");
+                const auto &image_descriptor = *root.child("image_descriptor");
+                if (!add(header + alternative.offset, alternative.kind, label("Weapon", alternative.offset)) ||
+                    !configured_array(
+                        header + variants.offset, blueprints, label("Weapon", variants.offset + blueprints.offset)) ||
+                    !configured_inline_assets(header, materials, label("Weapon", materials.offset)) ||
+                    !configured_inline_assets(header, images_field, label("Weapon", images_field.offset)) ||
+                    !images(header + image_descriptor.offset, label("Weapon", image_descriptor.offset) + ".images")) {
                     return false;
                 }
-                for (std::size_t category = 0; category < 17; ++category) {
-                    if (!array(header + category * 16,
-                            88,
-                            4,
-                            96,
-                            60,
-                            std::format("Weapon+0x58[{}].candidates", category)) ||
-                        !array(header + category * 16,
-                            704,
-                            4,
-                            712,
-                            60,
-                            std::format("Weapon+0x2c0[{}].candidates", category))) {
+                const auto &candidate_groups = *root.child("candidate_groups");
+                const auto &equipment_groups = *root.child("equipment_groups");
+                const auto &material_groups = *root.child("material_groups");
+                const auto &candidate_table = *candidate_groups.element->child("attachments");
+                const auto &equipment_table = *equipment_groups.element->child("attachments");
+                const auto &material_table = *material_groups.element->child("rows");
+                for (std::size_t category = 0; category < *candidate_groups.fixed_count; ++category) {
+                    if (!configured_array(header + candidate_groups.offset + category * candidate_groups.stride,
+                            candidate_table,
+                            std::format("{}[{}].candidates", label("Weapon", candidate_groups.offset), category)) ||
+                        !configured_array(header + equipment_groups.offset + category * equipment_groups.stride,
+                            equipment_table,
+                            std::format("{}[{}].candidates", label("Weapon", equipment_groups.offset), category))) {
                         return false;
                     }
-                    if (!table(header + 360 + category * 16,
-                            0,
-                            4,
-                            8,
-                            32,
-                            {{0, 4, 142}},
-                            std::format("Weapon+0x168[{}]", category))) {
+                    const auto group = header + material_groups.offset + category * material_groups.stride;
+                    std::optional<std::size_t> data;
+                    std::size_t count;
+                    if (!rows(group,
+                            material_table.count_offset,
+                            material_table.count_width,
+                            material_table.offset,
+                            material_table.stride,
+                            data,
+                            count)) {
                         return false;
+                    }
+                    for (std::size_t row = 0; data && row < count; ++row) {
+                        if (!declared_assets(*data + row * material_table.stride,
+                                *material_table.element,
+                                std::format("{}[{}][{}]", label("Weapon", material_groups.offset), category, row))) {
+                            return false;
+                        }
                     }
                 }
+                const auto &definition_field = *root.child("definition");
                 std::optional<std::size_t> definition;
-                if (!memory.resolve(header + 32, 16472, definition, failure)) {
+                if (!memory.resolve(
+                        header + definition_field.offset, definition_field.element->layout.size, definition, failure)) {
                     return false;
                 }
                 if (!definition) {
                     return true;
                 }
-                if (!fixed(*definition + 8, 17, 9, "WeaponDef+0x08.models") ||
-                    !fixed(*definition + 152, 2, 9, "WeaponDef+0x98.models") ||
-                    !fixed(*definition + 184, 6, 92, "WeaponDef+0xb8.animation_packages") ||
-                    !fixed(*definition + 232, 4, 7, "WeaponDef+0xe8.animations") ||
-                    !fixed(*definition + 1424, 2, 9, "WeaponDef+0x590.models") ||
-                    !add(*definition + 2464, 60, "WeaponDef+0x9a0") || !add(*definition + 3136, 7, "WeaponDef+0xc40") ||
-                    !add(*definition + 6952, 9, "WeaponDef+0x1b28") ||
-                    !fixed(*definition + 11008, 5, 58, "WeaponDef+0x2b00.gestures") ||
-                    !add(*definition + 11312, 9, "WeaponDef+0x2c30") ||
-                    !fixed(*definition + 11560, 2, 58, "WeaponDef+0x2d28.gestures") ||
-                    !fixed(*definition + 11584, 2, 58, "WeaponDef+0x2d40.gestures") ||
-                    !fixed(*definition + 11616, 2, 58, "WeaponDef+0x2d60.gestures") ||
-                    !fixed(*definition + 11640, 2, 58, "WeaponDef+0x2d78.gestures") ||
-                    !add(*definition + 11784, 9, "WeaponDef+0x2e08") ||
-                    !add(*definition + 16448, 115, "WeaponDef+0x4040")) {
+                const auto &layout = *definition_field.element;
+                const auto single = [&](std::string_view name) {
+                    const auto &field = *layout.child(name);
+                    return add(*definition + field.offset, field.kind, label("WeaponDef", field.offset));
+                };
+                const auto inlined = [&](std::string_view name, std::string_view role) {
+                    const auto &field = *layout.child(name);
+                    return configured_inline_assets(
+                        *definition, field, std::format("{}.{}", label("WeaponDef", field.offset), role));
+                };
+                if (!inlined("base_models", "models") || !inlined("other_models", "models") ||
+                    !inlined("animation_packages", "animation_packages") || !inlined("animations", "animations") ||
+                    !inlined("models_590", "models") || !single("field_9a0") || !single("field_c40") ||
+                    !single("field_1b28") || !inlined("gestures", "gestures") || !single("field_2c30") ||
+                    !inlined("gestures_2d28", "gestures") || !inlined("gestures_2d40", "gestures") ||
+                    !inlined("gestures_2d60", "gestures") || !inlined("gestures_2d78", "gestures") ||
+                    !single("field_2e08") || !single("field_4040")) {
                     return false;
                 }
-                if (!fields(*definition,
-                        {{952, 1, 21},
-                            {1072, 1, 94},
-                            {1088, 1, 93},
-                            {1096, 1, 184},
-                            {1112, 3, 11},
-                            {1440, 4, 21},
-                            {1472, 2, 11},
-                            {1840, 4, 11},
-                            {1872, 4, 21},
-                            {2744, 1, 91},
-                            {2800, 1, 91},
-                            {3264, 2, 91},
-                            {3416, 2, 91},
-                            {6968, 5, 62},
-                            {7112, 6, 62},
-                            {7184, 1, 62},
-                            {10024, 2, 130},
-                            {10720, 2, 90},
-                            {10736, 2, 144},
-                            {10776, 2, 73},
-                            {10792, 4, 81},
-                            {10856, 1, 62},
-                            {10864, 1, 90},
-                            {11048, 1, 62},
-                            {11072, 1, 90},
-                            {11096, 1, 90},
-                            {11664, 1, 62},
-                            {11736, 1, 62},
-                            {11752, 1, 90},
-                            {11760, 2, 142},
-                            {11928, 1, 62},
-                            {12328, 1, 90},
-                            {13272, 1, 90},
-                            {16384, 1, 202}},
-                        "WeaponDef") ||
-                    !block(*definition + 888, 128, {{0, 16, 62}}, "WeaponDef+0x378.rows") ||
-                    !material_rows(*definition + 9992, 30, "WeaponDef+0x2708.rows") ||
-                    !table(*definition, 12088, 4, 12096, 32, {{16, 2, 93}}, "WeaponDef+0x2f40.overrides") ||
-                    !table(*definition, 12104, 4, 12112, 32, {{16, 2, 94}}, "WeaponDef+0x2f50.overrides")) {
-                    return false;
-                }
-                for (std::size_t index = 0; index < 12; ++index) {
-                    if (!fixed(*definition + 8616 + index * 80, 2, 142, std::format("WeaponDef+0x21a8[{}]", index))) {
+                for (const auto *reference : layout.direct_references) {
+                    const auto &field = *reference;
+                    if (field.action == StructuredAction::embedded) {
+                        if (!declared_assets(*definition + field.offset, *field.element, "WeaponDef", field.offset)) {
+                            return false;
+                        }
+                    } else if (field.action == StructuredAction::asset) {
+                        if (!add(*definition + field.offset, field.kind, label("WeaponDef", field.offset) + "[0]")) {
+                            return false;
+                        }
+                    } else if (!configured_inline_assets(*definition, field, label("WeaponDef", field.offset))) {
                         return false;
                     }
                 }
+                const auto &effect_rows = *layout.child("field_378");
+                const auto &effect_slot = effect_rows.element->fields.front();
+                const auto &material_rows_field = *layout.child("material_rows");
+                if (!configured_array(*definition,
+                        effect_rows,
+                        std::format("{}.rows+0x{:x}", label("WeaponDef", effect_rows.offset), effect_slot.offset)) ||
+                    !material_rows(*definition + material_rows_field.offset,
+                        *material_rows_field.fixed_count,
+                        label("WeaponDef", material_rows_field.offset) + ".rows")) {
+                    return false;
+                }
+                for (const auto name : {"sound_overrides", "effect_overrides"}) {
+                    const auto &field = *layout.child(name);
+                    std::optional<std::size_t> overrides;
+                    std::size_t count;
+                    if (!rows(*definition,
+                            field.count_offset,
+                            field.count_width,
+                            field.offset,
+                            field.stride,
+                            overrides,
+                            count)) {
+                        return false;
+                    }
+                    for (std::size_t row = 0; overrides && row < count; ++row) {
+                        if (!declared_assets(*overrides + row * field.stride,
+                                *field.element,
+                                std::format("{}.overrides[{}]", label("WeaponDef", field.offset), row))) {
+                            return false;
+                        }
+                    }
+                }
+                const auto &pairs = *layout.child("material_pairs");
+                const auto &pair_fields = *pairs.element->child("materials");
+                for (std::size_t index = 0; index < *pairs.fixed_count; ++index) {
+                    if (!configured_inline_assets(*definition + pairs.offset + index * pairs.stride,
+                            pair_fields,
+                            std::format("{}[{}]", label("WeaponDef", pairs.offset), index))) {
+                        return false;
+                    }
+                }
+                const auto &pointers = *layout.child("material_pointers");
+                const auto &material_pointer = *pointers.element->child("row");
                 std::optional<std::size_t> material_pointers;
                 std::size_t material_count;
-                if (!rows(*definition, 10000, 4, 10008, 8, material_pointers, material_count)) {
+                if (!rows(*definition,
+                        pointers.count_offset,
+                        pointers.count_width,
+                        pointers.offset,
+                        pointers.stride,
+                        material_pointers,
+                        material_count)) {
                     return false;
                 }
                 for (std::size_t index = 0; material_pointers && index < material_count; ++index) {
-                    if (!material_rows(*material_pointers + index * 8, 1, std::format("WeaponDef+0x2718[{}]", index))) {
+                    if (!material_rows(*material_pointers + index * pointers.stride + material_pointer.offset,
+                            *material_pointer.fixed_count,
+                            std::format("{}[{}]", label("WeaponDef", pointers.offset), index))) {
                         return false;
                     }
                 }
+                const auto &animation_overrides = *layout.child("animation_overrides");
+                const auto &packages = *animation_overrides.element->child("packages");
                 native::ByteSpan count_bytes;
                 std::uint32_t count;
-                std::optional<std::size_t> rows;
-                if (!memory.bytes(*definition + 11952, 4, count_bytes, failure) ||
+                std::optional<std::size_t> override_rows;
+                if (!memory.bytes(*definition + animation_overrides.count_offset,
+                        animation_overrides.count_width,
+                        count_bytes,
+                        failure) ||
                     !native::u32(count_bytes, 0, count, failure) ||
-                    !memory.resolve(*definition + 11960, std::size_t(count) * 48, rows, failure)) {
+                    !memory.resolve(*definition + animation_overrides.offset,
+                        std::size_t(count) * animation_overrides.stride,
+                        override_rows,
+                        failure)) {
                     return false;
                 }
                 if (count > 100000) {
                     failure = {"resource_limit", "FF24 weapon package override count exceeds 100000"};
                     return false;
                 }
-                if (count && !rows) {
+                if (count && !override_rows) {
                     failure = {"invalid_content", "FF24 weapon package override table is absent"};
                     return false;
                 }
                 for (std::size_t index = 0; index < count; ++index) {
-                    if (!fixed(*rows + index * 48 + 16,
-                            4,
-                            92,
-                            std::format("WeaponDef+0x2eb8.overrides[{}].packages", index))) {
+                    if (!configured_inline_assets(*override_rows + index * animation_overrides.stride,
+                            packages,
+                            std::format(
+                                "{}.overrides[{}].packages", label("WeaponDef", animation_overrides.offset), index))) {
                         return false;
                     }
                 }
-                for (std::size_t group = 0; group < 5; ++group) {
-                    if (!fixed(*definition + 11976 + group * 24,
-                            2,
-                            92,
-                            std::format("WeaponDef+0x2ec8[{}].packages", group))) {
+                const auto &groups = *layout.child("package_groups");
+                const auto &group = *groups.element->child("pair");
+                const auto &group_packages = *group.element->child("packages");
+                for (std::size_t index = 0; index < *groups.fixed_count; ++index) {
+                    if (!configured_inline_assets(*definition + groups.offset + index * groups.stride + group.offset,
+                            group_packages,
+                            std::format("{}[{}].packages", label("WeaponDef", groups.offset), index))) {
                         return false;
                     }
                 }
-                return true;
+                const auto &last_group = *layout.child("last_package_group");
+                return configured_inline_assets(*definition + last_group.offset,
+                    *last_group.element->child("packages"),
+                    std::format("{}[{}].packages", label("WeaponDef", groups.offset), *groups.fixed_count));
             }
             /** @brief 0670cf60 的实际 Member40 条件：bit1 才以 keyB 查 kind116，保留未执行门。 */
             bool animset_members(std::size_t header) {
+                const auto &layout = *memory.root_layout(100).structured;
+                const auto &state_table = *layout.child("states");
+                const auto &alias_table = *state_table.element->child("aliases");
+                const auto &member_table = *alias_table.element->child("members");
+                const auto &member_layout = *member_table.element;
+                const auto flags_offset = member_layout.layout.at("flags");
+                const auto first_key_offset = member_layout.layout.at("key_a");
+                const auto second_key_offset = member_layout.layout.at("key_b");
+                const auto mask = member_layout.constants.find("blend_space_mask")->second;
+                const auto target_kind =
+                    static_cast<std::uint32_t>(member_layout.constants.find("blend_space_kind")->second);
                 native::ByteSpan root;
                 std::uint32_t mode;
                 std::optional<std::size_t> states;
                 std::size_t state_count;
-                if (!memory.bytes(header, 104, root, failure) || !native::u32(root, 48, mode, failure) ||
-                    !rows(header, 40, 4, 32, 120, states, state_count)) {
+                if (!memory.bytes(header, layout.layout.size, root, failure) ||
+                    !native::u32(root, layout.root_selector->offset, mode, failure) ||
+                    !rows(header,
+                        state_table.count_offset,
+                        state_table.count_width,
+                        state_table.offset,
+                        state_table.stride,
+                        states,
+                        state_count)) {
                     return false;
                 }
                 for (std::size_t state = 0; states && state < state_count; ++state) {
@@ -1135,32 +1455,54 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     }
                     std::optional<std::size_t> aliases;
                     std::size_t alias_count;
-                    if (!rows(*states + state * 120, 16, 4, 8, 104, aliases, alias_count)) {
+                    if (!rows(*states + state * state_table.stride,
+                            alias_table.count_offset,
+                            alias_table.count_width,
+                            alias_table.offset,
+                            alias_table.stride,
+                            aliases,
+                            alias_count)) {
                         return false;
                     }
                     for (std::size_t alias = 0; aliases && alias < alias_count; ++alias) {
                         std::optional<std::size_t> members;
                         std::size_t member_count;
-                        if (!rows(*aliases + alias * 104, 16, 4, 8, 40, members, member_count)) {
+                        if (!rows(*aliases + alias * alias_table.stride,
+                                member_table.count_offset,
+                                member_table.count_width,
+                                member_table.offset,
+                                member_table.stride,
+                                members,
+                                member_count)) {
                             return false;
                         }
                         for (std::size_t member = 0; members && member < member_count; ++member) {
-                            const auto at = *members + member * 40;
+                            const auto at = *members + member * member_table.stride;
                             native::ByteSpan row;
-                            if (!memory.bytes(at, 40, row, failure)) {
+                            if (!memory.bytes(at, member_table.stride, row, failure)) {
                                 return false;
                             }
-                            if ((row[32] & 2) == 0) {
+                            const auto flags = row[flags_offset];
+                            if ((flags & mask) == 0) {
                                 continue;
                             }
                             std::uint64_t key_a;
-                            if (!native::u64(row, 0, key_a, failure) ||
-                                !raw_key(at + 8,
-                                    116,
-                                    std::format("header+32[{}]+8[{}]+8[{}].keyB+8", state, alias, member),
+                            if (!native::u64(row, first_key_offset, key_a, failure) ||
+                                !raw_key(at + second_key_offset,
+                                    target_kind,
+                                    std::format("header+{}[{}]+{}[{}]+{}[{}].keyB+{}",
+                                        state_table.offset,
+                                        state,
+                                        alias_table.offset,
+                                        alias,
+                                        member_table.offset,
+                                        member,
+                                        second_key_offset),
                                     std::format(
-                                        "native-670cf60:Member+32.bit1!=0;original_flags=0x{:02x};root_mode={};keyA=0x{:016x};original source declaration;runtime alias/source override and tree registration not evaluated",
-                                        row[32],
+                                        "native-670cf60:Member+{}.bit{}!=0;original_flags=0x{:02x};root_mode={};keyA=0x{:016x};original source declaration;runtime alias/source override and tree registration not evaluated",
+                                        flags_offset,
+                                        std::countr_zero(mask),
+                                        flags,
                                         mode,
                                         key_a))) {
                                 return false;
@@ -1185,46 +1527,53 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 case 100:
                     return native::animation_references(memory, header, kind, values, failure, stop) &&
                         animset_members(header);
-                case 115:
-                    return customization_profile(header) && script_animations(header + 16, "ScriptBundle+0x10");
+                case 115: {
+                    const auto offset = memory.script_layouts().root.at("data_descriptor");
+                    return customization_profile(header) &&
+                        script_animations(header + offset, std::format("ScriptBundle+0x{:x}", offset));
+                }
                 case 163:
-                    return add(header + 24, 9, "WeaponBlueprint+0x18") &&
-                        fixed(header + 40, 17, 60, "WeaponBlueprint+0x28.attachments") &&
-                        fixed(header + 176, 17, 164, "WeaponBlueprint+0xb0.attachment_blueprints") &&
-                        fixed(header + 312, 7, 21, "WeaponBlueprint+0x138.images") &&
-                        add(header + 448, 118, "WeaponBlueprint+0x1c0.camo") &&
-                        script_animations(header + 456, "WeaponBlueprint+0x1c8");
+                    return weapon_blueprint(header);
                 case 164:
-                    return fixed(header + 16, 4, 9, "AttachmentBlueprint+0x10.models") &&
-                        fields(header,
-                            {{48, 6, 21},
-                                {104, 1, 21},
-                                {120, 1, 73},
-                                {136, 1, 233},
-                                {152, 1, 93},
-                                {168, 1, 9},
-                                {184, 2, 105},
-                                {208, 4, 81},
-                                {312, 1, 115}},
-                            "AttachmentBlueprint") &&
-                        script_animations(header + 320, "AttachmentBlueprint+0x140");
-                case 220:
-                    return array(header, 24, 8, 32, 221, "OperatorList+0x20.operators");
-                case 221:
-                    return array(header, 8, 8, 16, 222, "Operator+0x10.skins") &&
-                        fixed(header + 40, 2, 21, "Operator+0x28.images") &&
-                        script_animations(header + 56, "Operator+0x38");
-                case 222:
-                    return raw_key(header + 16,
+                    return attachment_blueprint(header);
+                case 220: {
+                    const auto &operators = *memory.root_layout(kind).structured->child("field_20");
+                    return configured_array(
+                        header, operators, std::format("OperatorList+0x{:x}.operators", operators.offset));
+                }
+                case 221: {
+                    const auto &actor = *memory.root_layout(kind).structured;
+                    const auto &skins = *actor.child("skins");
+                    const auto &image_0 = *actor.child("image_0");
+                    const auto &image_1 = *actor.child("image_1");
+                    const auto script = actor.layout.at("data_descriptor");
+                    const auto image_label = std::format("Operator+0x{:x}.images", image_0.offset);
+                    return configured_array(header, skins, std::format("Operator+0x{:x}.skins", skins.offset)) &&
+                        add(header + image_0.offset, image_0.kind, image_label + "[0]") &&
+                        add(header + image_1.offset, image_1.kind, image_label + "[1]") &&
+                        script_animations(header + script, std::format("Operator+0x{:x}", script));
+                }
+                case 222: {
+                    const auto &skin = *memory.root_layout(kind).structured;
+                    const auto head = skin.layout.at("head_model_key");
+                    const auto body = skin.layout.at("body_model_key");
+                    const auto &image = *skin.child("image");
+                    const auto script = skin.layout.at("data_descriptor");
+                    const auto script_label = std::format("OperatorSkin+0x{:x}", script);
+                    return raw_key(header + head,
                                9,
-                               "OperatorSkin+0x10.head",
+                               std::format("OperatorSkin+0x{:x}.head", head),
                                "native stable head model key;not a pointer or local ownership;all frozen definitions retained") &&
-                        raw_key(header + 24,
+                        raw_key(header + body,
                             9,
-                            "OperatorSkin+0x18.body",
+                            std::format("OperatorSkin+0x{:x}.body", body),
                             "native stable body model key;not a pointer or local ownership;all frozen definitions retained") &&
-                        skin_models(header + 48) && add(header + 40, 21, "OperatorSkin+0x28.image") &&
-                        script_animations(header + 48, "OperatorSkin+0x30");
+                        skin_models(header + script, script_label) &&
+                        add(header + image.offset,
+                            image.kind,
+                            std::format("OperatorSkin+0x{:x}.image", image.offset)) &&
+                        script_animations(header + script, script_label);
+                }
                 default:
                     return native::animation_references(memory, header, kind, values, failure, stop);
                 }
@@ -1302,7 +1651,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         asset::SourceRecord &output,
         diagnostics::Failure &failure,
         std::stop_token stop,
-        const catalog::IReferences *references) {
+        const catalog::IReferences *references,
+        bool include_body) {
         Occurrence selected;
         if (!occurrence(ref, selected, failure)) {
             return false;
@@ -1328,11 +1678,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 selected.kind == 66 ? std::nullopt : std::optional{selected.ordinal})) {
             return false;
         }
+        const auto publish = [&](asset::SourceRecord result) {
+            if (include_body) {
+                std::size_t header;
+                diagnostics::Failure issue;
+                result.body = source->records.body_view(
+                    source->header(ref, header, issue) ? std::optional{header} : std::nullopt);
+            }
+            output = std::move(result);
+            return true;
+        };
+        asset::SourceRecord result;
         if (selected.kind == 66) {
-            return character_script_record(*source, ref, output, failure, stop);
+            return character_script_record(*source, ref, result, failure, stop) && publish(std::move(result));
         }
         if (selected.kind != 3 || !references) {
-            return data_record(*source, ref, selected, output, failure, stop, references);
+            return data_record(*source, ref, selected, result, failure, stop, references) && publish(std::move(result));
         }
         Dependencies dependencies(cpu_cache, game, references, decoder, stop);
         ResolvedRecord library;
@@ -1346,7 +1707,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             failure = std::move(reflection_failure);
             return false;
         }
-        asset::SourceRecord result;
         if (!data_record(*source, ref, selected, result, failure, stop, references, resolved ? &reflection : nullptr)) {
             return false;
         }
@@ -1364,8 +1724,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             result.lease = std::move(lease);
         }
-        output = std::move(result);
-        return true;
+        return publish(std::move(result));
     }
     bool character_script_record(const LoadedSource &source,
         const asset::AssetRef &ref,

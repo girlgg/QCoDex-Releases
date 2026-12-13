@@ -109,11 +109,12 @@ namespace qcodex::names {
             const Identity &,
             std::stop_token = {},
             std::string_view domain = "asset") const;
-        ImportReport import_csv(const std::filesystem::path &,
+        /// @brief 导入已配置的 CSV 或同名 Saluki CDB。两者同在时使用 CSV。
+        ImportReport import_directory(const std::filesystem::path &,
             std::string_view commit,
             std::stop_token = {},
             const ProgressSink &progress = {}) const;
-        ImportReport sync(std::stop_token = {}, const ProgressSink &progress = {}) const;
+        ImportReport sync(std::stop_token = {}, const ProgressSink &progress = {}, const SyncOptions & = {}) const;
 
     private:
         bool selected(database::ReadSession &, std::uint64_t &, Sources &, diagnostics::Failure &) const;
@@ -128,7 +129,8 @@ namespace qcodex::names {
             std::vector<std::string> unknown,
             std::stop_token,
             const ProgressSink &,
-            const PrepareInputs & = {}) const;
+            const PrepareInputs & = {},
+            const SyncTarget *review = nullptr) const;
         database::Database &database;
         std::filesystem::path root;
         std::vector<DictionaryFile> files;

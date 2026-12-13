@@ -1,6 +1,7 @@
 #include <qcodex/io/error.hpp>
 #include <qcodex/localization/message.hpp>
 #include "ff24.hpp"
+#include "../native/root_layouts.hpp"
 #include <qcodex/io/path.hpp>
 #include <qcodex/io/read_only_file.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -10,6 +11,19 @@ namespace qcodex::asset_readers::ff24::formats {
         constexpr auto revision = "fastfile24-source-1";
         class FormatAdapter final : public source::IFormatAdapter {
         public:
+            FormatAdapter(std::shared_ptr<const RootLayouts> layouts, SourceLayouts sources)
+                : layouts(std::move(layouts)), sources(std::move(sources)) {}
+
+            std::shared_ptr<const source::FormatLayout> layout_for(
+                const source::SourceContext &context) const override {
+                if (!sources.empty()) {
+                    if (const auto it = sources.find(io::path_scope(context.asset_root)); it != sources.end()) {
+                        return it->second;
+                    }
+                }
+                return layouts;
+            }
+
             source::FormatDescriptor descriptor() const override {
                 return format_descriptor();
             }
@@ -120,6 +134,10 @@ namespace qcodex::asset_readers::ff24::formats {
                 operation_output = std::move(result);
                 return true;
             }
+
+        private:
+            std::shared_ptr<const RootLayouts> layouts;
+            SourceLayouts sources;
         };
     } // namespace
     source::FormatDescriptor format_descriptor() {
@@ -136,8 +154,9 @@ namespace qcodex::asset_readers::ff24::formats {
             0,
             {{"native", "stream-package", "23"}}};
     }
-    std::unique_ptr<source::IFormatAdapter> format_adapter() {
-        return std::make_unique<FormatAdapter>();
+    std::unique_ptr<source::IFormatAdapter> format_adapter(
+        std::shared_ptr<const RootLayouts> layouts, SourceLayouts sources) {
+        return std::make_unique<FormatAdapter>(std::move(layouts), std::move(sources));
     }
     bool validate_source_context(const source::SourceContext &value, diagnostics::Failure &operation_failure) {
         if (value.identity != format_descriptor().identity || value.adapter_revision != revision ||

@@ -60,6 +60,7 @@ namespace qcodex::preview::capture_configuration {
         float near_clip_meters = .01f;
         float vertical_fov_degrees = 45.f;
         std::optional<float> source_units_per_meter;
+        std::optional<CaptureDismemberment> dismemberment;
         float exposure = 0;
         std::string material_view = "lit";
         std::string material_display = "native";
@@ -381,7 +382,9 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         "material_overrides",
         &T::material_overrides,
         "raw_outputs",
-        &T::raw_outputs);
+        &T::raw_outputs,
+        "dismemberment",
+        &T::dismemberment);
     static constexpr bool requires_key(std::string_view, bool) {
         return false;
     }
@@ -543,6 +546,7 @@ namespace qcodex::preview {
         CaptureSettings out;
         out.path_samples = doc.path_samples;
         out.path_max_depth = doc.path_max_depth;
+        out.dismemberment = std::move(doc.dismemberment);
         out.denoise = defaults;
         out.denoise.enabled = doc.denoise_enabled.value_or(defaults.enabled);
         if (!doc.denoiser) {
@@ -925,6 +929,8 @@ namespace qcodex::preview {
             options.lens.vertical_fov_degrees,
             "source_units_per_meter",
             options.source_units_per_meter,
+            "dismemberment",
+            options.dismemberment,
             "eye_direction",
             options.eye,
             "camera_up",

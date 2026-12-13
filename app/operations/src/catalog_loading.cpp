@@ -4,7 +4,67 @@
 #include <qcodex/measurement/scope.hpp>
 #include <chrono>
 #include <algorithm>
+#include <cmath>
+#include <numeric>
 namespace qcodex::application {
+    CatalogLoadDurations catalog_load_durations(const catalog::CatalogRefresh &report) {
+        const auto discovery = report.discover_ms + report.check_ms;
+        const auto sources = std::max(0.0, report.index_ms - report.query_indexes_ms);
+        // 两条名称流水线在目录提交后并行。只取一次剩余墙钟，不能相加线程用时。
+        const auto tail = std::max(0.0, report.total_ms - discovery - report.index_ms);
+        return {discovery, sources, report.query_indexes_ms, tail};
+    }
+
+    CatalogLoadEstimate::CatalogLoadEstimate(std::optional<CatalogLoadDurations> previous)
+        // 无历史时采用首次建库实测的阶段比例；批次内的进度不参与阶段间权重计算。
+        : estimates(previous.value_or(CatalogLoadDurations{4000, 150000, 55000, 160000})) {}
+
+    unsigned CatalogLoadEstimate::observe(const catalog::CatalogProgress &progress) {
+        const std::lock_guard lock(mutex);
+        const std::string_view phase = progress.phase;
+        const auto fraction = [](std::uint64_t done, std::uint64_t total) {
+            return total ? double(std::min(done, total)) / double(total) : 0.0;
+        };
+        const auto count = fraction(progress.completed, progress.total.value_or(0));
+        const auto &[discovery, sources, indexes, names] = estimates;
+        const auto total = std::max(1.0, discovery + sources + indexes + names);
+        double done = 0;
+        if (phase == "check" || phase == "check_removed") {
+            done = discovery * (phase == "check_removed" ? 1.0 : count);
+        } else if (phase == "index") {
+            done = discovery + sources * count;
+        } else if (phase.starts_with("index_") || phase == "search_texts" || phase == "query_indexes" ||
+            phase == "publish" || phase == "catalog_ready") {
+            // 各索引耗时不等。只在收到下一个真实阶段时计入上一项，重建搜索与提交单独留量。
+            const auto built = phase == "index_name"             ? 0.09
+                : phase == "index_native"                        ? 0.29
+                : phase == "index_locator"                       ? 0.55
+                : phase == "search_texts"                        ? 0.79
+                : phase == "query_indexes"                       ? 0.89
+                : phase == "index_commit"                        ? 0.95
+                : phase == "publish" || phase == "catalog_ready" ? 1.0
+                                                                 : 0.0;
+            done = discovery + sources + indexes * built;
+        } else if (phase.starts_with("names_") || phase.starts_with("display_names_") ||
+            phase.starts_with("business") || phase == "definitions") {
+            // 写入、核验与汇总的分母仅属于当前事务。全局只采纳按来源及按目标累计的计数。
+            if (phase == "names_read" || phase == "names_last") {
+                files = std::max(files, count);
+            } else if (phase == "names_status" || !phase.starts_with("names_")) {
+                files = 1;
+            }
+            if (progress.display_counts) {
+                const auto &counts = *progress.display_counts;
+                business = std::max(
+                    business, fraction(counts.assembly + counts.maps, counts.assembly_total + counts.map_total));
+            }
+            done = discovery + sources + indexes + names * std::lerp(files, business, 0.75);
+        }
+        // 保留最终列表发布的进度，活动阶段的计数满格也只表示该阶段已处理。
+        percent = std::max(percent, static_cast<unsigned>(std::min(98.0, 100.0 * done / total)));
+        return percent;
+    }
+
     CatalogLoading::CatalogLoading(
         jobs::Executor &executor, const catalog::Service &catalog, const composition::IndexService &definitions)
         : catalog(catalog), definitions(definitions), executor(executor),
@@ -50,7 +110,8 @@ namespace qcodex::application {
     catalog::CatalogRefresh CatalogLoading::refresh(catalog::RefreshRequest request,
         std::stop_token stop,
         const catalog::CatalogProgressSink &progress,
-        const std::function<bool()> &safe_point) const {
+        const std::function<bool()> &safe_point,
+        bool overlap_names) const {
         using Clock = std::chrono::steady_clock;
         const auto started = Clock::now();
         std::unique_lock loading(load_mutex, std::try_to_lock);
@@ -68,9 +129,16 @@ namespace qcodex::application {
         request.refresh_names = true;
         catalog::RefreshExecution execution;
         execution.safe_point = safe_point;
-        execution.progress = [progress](const catalog::CatalogProgress &value) {
+        // 两路读名称各有自己的分母。目录未结清时只附带业务计数，切换时立即重放最新进度。
+        std::mutex progress_mutex;
+        catalog::CatalogProgress directory, display;
+        bool directory_finished = false;
+        execution.progress = [&](const catalog::CatalogProgress &value) {
             if (progress && value.phase != "complete") {
-                progress(value);
+                const std::lock_guard lock(progress_mutex);
+                directory = value;
+                directory.display_counts = display.display_counts;
+                progress(directory);
             }
         };
         execution.prepare_sources = [this](const catalog::SourcePreparations &preparations,
@@ -78,10 +146,66 @@ namespace qcodex::application {
                                         std::stop_token cancel) {
             return prepare_sources(executor, preparations, failure, cancel);
         };
+        composition::IndexExecution business;
+        business.safe_point = safe_point;
+        business.prepare_sources = [this](const composition::SourcePreparations &preparations,
+                                       diagnostics::Failure &failure,
+                                       std::stop_token cancel) {
+            return prepare_sources(executor, preparations, failure, cancel);
+        };
+        business.progress = [&](const composition::RosterProgress &value) {
+            if (!progress) {
+                return;
+            }
+            const std::lock_guard lock(progress_mutex);
+            display = {value.phase, localization::render(value.message), value.completed, value.total};
+            display.display_counts = value.display_counts;
+            if (directory_finished) {
+                progress(display);
+            } else if (display.display_counts && !directory.phase.empty()) {
+                directory.display_counts = display.display_counts;
+                progress(directory);
+            }
+        };
+        // 只有全范围普通加载没有待合并的局部提交范围。未稳定的目录不能提前解析跨来源引用。
+        jobs::TaskScope name_jobs(executor, jobs::Lane::io);
+        jobs::Task<composition::IndexReport> concurrent_names;
+        double parallel_names_ms = 0;
+        if (overlap_names && !request.refresh_definitions && request.sources.scope == catalog::SourceScope::all) {
+            execution.directory_committed = [&](const source::SourceContext &source) {
+                concurrent_names = name_jobs.launch(
+                    "catalog.prepare-display-names", [&, source, work = business](jobs::TaskContext &task) mutable {
+                    const auto names_started = Clock::now();
+                    std::stop_source combined;
+                    const auto cancel = [&] {
+                        combined.request_stop();
+                    };
+                    std::stop_callback requested(stop, cancel);
+                    std::stop_callback shutdown(task.stop_token(), cancel);
+                    work.safe_point = [&] {
+                        return !combined.stop_requested();
+                    };
+                    auto indexed = definitions.index(source, {}, false, work, combined.get_token());
+                    parallel_names_ms = std::chrono::duration<double, std::milli>(Clock::now() - names_started).count();
+                    return indexed;
+                });
+            };
+        }
         auto report = catalog.refresh(request, execution, stop);
+        {
+            const std::lock_guard lock(progress_mutex);
+            directory_finished = true;
+            if (progress && concurrent_names.valid() && !report.cancelled && !stop.stop_requested()) {
+                if (display.phase.empty()) {
+                    progress({"display_names_targets", {}, 0, {}});
+                } else {
+                    progress(display);
+                }
+            }
+        }
         report.names_ready =
             report.names && !report.names->cancelled && !report.names->failed && !report.names->failure;
-        if (report.cancelled || stop.stop_requested()) {
+        if (!concurrent_names.valid() && (report.cancelled || stop.stop_requested())) {
             report.cancelled = true;
             if (!report.failure) {
                 report.failure = diagnostics::cancellation_failure();
@@ -89,7 +213,7 @@ namespace qcodex::application {
             report.total_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
             return report;
         }
-        if (safe_point && !safe_point()) {
+        if (!concurrent_names.valid() && safe_point && !safe_point()) {
             report.cancelled = true;
             report.failure = diagnostics::cancellation_failure();
             report.total_ms = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
@@ -125,22 +249,23 @@ namespace qcodex::application {
             named_sources.clear();
         }
         const auto business_started = Clock::now();
-        composition::IndexExecution business;
-        business.safe_point = safe_point;
-        business.prepare_sources = [this](const composition::SourcePreparations &preparations,
-                                       diagnostics::Failure &failure,
-                                       std::stop_token cancel) {
-            return prepare_sources(executor, preparations, failure, cancel);
-        };
-        business.progress = [progress](const composition::RosterProgress &value) {
-            if (progress) {
-                progress({value.phase, localization::render(value.message), value.completed, value.total});
+        composition::IndexReport result;
+        if (concurrent_names.valid()) {
+            auto completed = concurrent_names.get();
+            if (completed) {
+                result = std::move(completed).value();
+            } else {
+                result.failure = completed.error();
+                result.cancelled = result.failure->kind == diagnostics::FailureKind::cancelled;
+                result.names_ready = false;
             }
-        };
-        const auto result =
-            definitions.index(context, std::move(selected), request.refresh_definitions, business, stop);
+        } else {
+            result = definitions.index(context, std::move(selected), request.refresh_definitions, business, stop);
+        }
         report.name_plan = result.name_plan;
-        report.business_ms = std::chrono::duration<double, std::milli>(Clock::now() - business_started).count();
+        report.business_ms = concurrent_names.valid()
+            ? parallel_names_ms
+            : std::chrono::duration<double, std::milli>(Clock::now() - business_started).count();
         report.names_ready = report.names_ready && result.names_ready;
         report.business = {result.requested,
             result.processed,

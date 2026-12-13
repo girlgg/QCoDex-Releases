@@ -301,7 +301,7 @@ namespace qcodex::preview {
                 }
                 sample.valid = {std::uint32_t((flags & render::direction_normal) != 0),
                     std::uint32_t((flags & render::direction_tangent) != 0),
-                    0,
+                    static_cast<std::uint32_t>(index),
                     0};
                 values.push_back(sample);
             }

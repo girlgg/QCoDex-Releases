@@ -121,8 +121,9 @@ namespace qcodex::asset_readers::ff25 {
                 const assets::SourceService &sources,
                 std::filesystem::path,
                 std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ModelLayouts> layouts,
                 std::shared_ptr<DefinitionSource> preparation = {})
-                : catalog(catalog), sources(sources), packages(memory), memory(std::move(memory)),
+                : catalog(catalog), sources(sources), packages(memory, std::move(layouts)), memory(std::move(memory)),
                   preparation(std::move(preparation)) {}
             source::FormatIdentity identity() const {
                 return native::fastfile::source_description().identity;
@@ -502,8 +503,12 @@ namespace qcodex::asset_readers::ff25 {
                 const assets::SourceService &sources,
                 std::shared_ptr<cache::ICache> memory,
                 std::shared_ptr<DefinitionSource> preparation) {
-                auto owner = std::make_unique<WeaponRoster>(
-                    catalog, sources, std::filesystem::path{}, std::move(memory), preparation);
+                auto owner = std::make_unique<WeaponRoster>(catalog,
+                    sources,
+                    std::filesystem::path{},
+                    std::move(memory),
+                    preparation->packages.model_configuration(),
+                    preparation);
                 return std::make_unique<Definitions>(std::move(owner), preparation->game);
             }
 
@@ -1133,8 +1138,10 @@ namespace qcodex::asset_readers::ff25 {
     std::unique_ptr<composition::IWeapons> make_weapons(const catalog::Service &catalog,
         const assets::SourceService &sources,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<WeaponRoster>(catalog, sources, std::move(cache), std::move(memory));
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ModelLayouts> layouts) {
+        return std::make_unique<WeaponRoster>(
+            catalog, sources, std::move(cache), std::move(memory), std::move(layouts));
     }
     std::unique_ptr<WeaponDefinitions> make_definition_weapons(const catalog::Service &catalog,
         const assets::SourceService &sources,

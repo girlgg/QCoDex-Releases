@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/names/service.hpp>
 #include <qcodex/database/database.hpp>
+#include <qcodex/crypto/file_digest.hpp>
 #include <qcodex/http/http.hpp>
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/serialization/json.hpp>
@@ -16,6 +17,7 @@
 #include <thread>
 #include <charconv>
 #include <map>
+#include <set>
 #include <iomanip>
 #include <sstream>
 #include <qcodex/diagnostics/log.hpp>
@@ -39,6 +41,29 @@ namespace qcodex::names::detail::metadata {
     struct Tree {
         bool truncated = false;
         std::vector<Entry> tree;
+    };
+    struct ReleaseAsset {
+        std::string name, state;
+        std::optional<std::string> digest;
+        std::uint64_t id = 0, size = 0;
+        struct glaze {
+            using T = ReleaseAsset;
+            static constexpr auto value = glz::object("id", &T::id, "name", &T::name, "state", &T::state,
+                "size", &T::size, "digest", &T::digest);
+            static constexpr bool requires_key(std::string_view key, bool) {
+                return key != "digest";
+            }
+        };
+    };
+    struct Release {
+        std::string tag_name;
+        std::vector<ReleaseAsset> assets;
+    };
+    struct GitObject {
+        std::string type, sha;
+    };
+    struct GitReference {
+        GitObject object;
     };
 }
 template<> struct glz::meta<qcodex::names::detail::metadata::Repository> {
@@ -170,7 +195,8 @@ namespace qcodex::names {
         bool get_json(const std::string &url,
             T &operation_output,
             diagnostics::Failure &operation_failure,
-            std::stop_token cancel) {
+            std::stop_token cancel,
+            int *status = nullptr) {
             if (!admitted(url, operation_failure)) {
                 return false;
             }
@@ -181,6 +207,9 @@ namespace qcodex::names {
             request->SetResponseSizeLimit(8 * 1024 * 1024);
             http::ResponsePtr response;
             const bool bytes_input = request->ProcessRequestSync(response, bytes_failure, cancel);
+            if (status && response) {
+                *status = response->status_code;
+            }
             if (!bytes_input) {
                 operation_failure = bytes_failure;
                 if (!github_failure(url, response, operation_failure)) {
@@ -200,6 +229,159 @@ namespace qcodex::names {
                 return false;
             }
             operation_output = std::move(decoded_value);
+            return true;
+        }
+
+        std::string url_segment(std::string_view segment) {
+            std::string result;
+            for (const unsigned char byte : segment) {
+                if ((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                    (byte >= '0' && byte <= '9') || byte == '-' || byte == '_' || byte == '.' || byte == '~') {
+                    result.push_back(static_cast<char>(byte));
+                } else {
+                    result += std::format("%{:02X}", byte);
+                }
+            }
+            return result;
+        }
+
+        bool release_target(const std::string &repository,
+            SyncTarget &target,
+            std::uint64_t &size,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            constexpr auto unavailable = "name_release_unavailable";
+            const auto api = "https://api.github.com/repos/" + repository;
+            detail::metadata::Release release;
+            int status = 0;
+            if (!get_json(api + "/releases/latest", release, failure, stop, &status)) {
+                if (status == 404) {
+                    failure = {unavailable, "No published GitHub Release was found"};
+                }
+                return false;
+            }
+            const auto asset = std::ranges::find(release.assets, "hash_pkg.zip", &detail::metadata::ReleaseAsset::name);
+            if (asset == release.assets.end() || asset->state != "uploaded" || !asset->id || !asset->size ||
+                asset->size > 256ull * 1024 * 1024 || !asset->digest || !asset->digest->starts_with("sha256:") ||
+                asset->digest->size() != 71 || !std::ranges::all_of(std::string_view(*asset->digest).substr(7), [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                })) {
+                failure = {unavailable, "Release has no verifiable hash_pkg.zip"};
+                return false;
+            }
+            if (release.tag_name.empty() || release.tag_name.size() > 255 || release.tag_name.find(':') != std::string::npos) {
+                failure = {unavailable, "Release does not identify a usable Git tag"};
+                return false;
+            }
+            detail::metadata::GitReference reference;
+            if (!get_json(api + "/git/ref/tags/" + url_segment(release.tag_name), reference, failure, stop, &status)) {
+                if (status == 404) {
+                    failure = {unavailable, "Release tag was not found"};
+                }
+                return false;
+            }
+            for (unsigned depth = 0; depth < 8 && reference.object.type == "tag"; ++depth) {
+                if (!detail::is_sha(reference.object.sha)) {
+                    break;
+                }
+                const auto url = api + "/git/tags/" + reference.object.sha;
+                if (!get_json(url, reference, failure, stop)) {
+                    return false;
+                }
+            }
+            if (reference.object.type != "commit" || !detail::is_sha(reference.object.sha)) {
+                failure = {unavailable, "Release tag does not resolve to a Git commit"};
+                return false;
+            }
+            target.commit = std::move(reference.object.sha);
+            target.tag = std::move(release.tag_name);
+            target.digest = asset->digest->substr(7);
+            target.asset_id = asset->id;
+            size = asset->size;
+            return true;
+        }
+
+        bool download_release(const std::filesystem::path &cache,
+            const SyncTarget &target,
+            std::uint64_t size,
+            io::ReadOnlyFile &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop,
+            const ProgressSink &progress) {
+            const auto cached_path = cache / (target.digest + ".zip");
+            bool present = false;
+            if (!detail::exists(cached_path, present, failure)) {
+                return false;
+            }
+            if (present) {
+                io::ReadOnlyFile cached;
+                std::string digest;
+                if (!io::ReadOnlyFile::open(cached_path, cached, failure) ||
+                    !crypto::sha256_file(cached, digest, failure, stop)) {
+                    return false;
+                }
+                if (cached.opened_observation().size == size && digest == target.digest && cached.verify(failure)) {
+                    output = std::move(cached);
+                    return true;
+                }
+            }
+            const auto url = "https://github.com/" + target.current.source.repository + "/releases/download/" +
+                url_segment(target.tag) + "/hash_pkg.zip";
+            if (!admitted(url, failure)) {
+                return false;
+            }
+            auto resolve = http::HttpModule::Get().CreateRequest();
+            resolve->SetURL(url);
+            resolve->SetResponseSizeLimit(64 * 1024);
+            http::ResponsePtr redirect;
+            if (!resolve->ProcessRequestSync(redirect, failure, stop)) {
+                github_failure(url, redirect, failure);
+                return false;
+            }
+            const auto location = redirect->GetHeader("Location");
+            if (redirect->status_code == 404) {
+                failure = {"name_release_unavailable", "Release CDB archive is no longer available"};
+                return false;
+            }
+            if (redirect->status_code < 300 || redirect->status_code >= 400) {
+                if (!github_failure(url, redirect, failure)) {
+                    failure = {"name_release_unavailable", "Release did not provide a download redirect"};
+                }
+                return false;
+            }
+            if (!location.starts_with("https://release-assets.githubusercontent.com/") &&
+                !location.starts_with("https://objects.githubusercontent.com/")) {
+                failure = {"name_release_unavailable", "Release package download address is unavailable"};
+                return false;
+            }
+            auto request = http::HttpModule::Get().CreateRequest();
+            request->SetURL(location);
+            request->SetResponseSizeLimit(size);
+            request->SetResponseFile(cached_path);
+            request->SetResumeEnabled(true);
+            request->SetParallelTransferEnabled(true);
+            if (progress) {
+                request->OnRequestProgress().BindLambda([progress](http::RequestPtr, std::uint64_t done, std::uint64_t total) {
+                    progress({"download_release", "hash_pkg.zip", done, total});
+                });
+            }
+            http::ResponsePtr response;
+            if (!request->ProcessRequestSync(response, failure, stop) || github_failure(location, response, failure)) {
+                return false;
+            }
+            io::ReadOnlyFile archive;
+            if (!io::ReadOnlyFile::open(response->completed_file, archive, failure)) {
+                return false;
+            }
+            std::string digest;
+            if (!crypto::sha256_file(archive, digest, failure, stop) || !archive.verify(failure)) {
+                return false;
+            }
+            if (archive.opened_observation().size != size || digest != target.digest) {
+                failure = {"name_release_integrity", "Release ZIP size or SHA-256 differs from GitHub metadata"};
+                return false;
+            }
+            output = std::move(archive);
             return true;
         }
         bool download(const std::filesystem::path &cache,
@@ -380,7 +562,8 @@ namespace qcodex::names {
         operation_output = std::move(result);
         return true;
     }
-    ImportReport DictionaryService::sync(std::stop_token cancel, const ProgressSink &progress) const {
+    ImportReport DictionaryService::sync(
+        std::stop_token cancel, const ProgressSink &progress, const SyncOptions &options) const {
         ImportReport settlement;
         diagnostics::Failure prepare_failure;
         const auto prepare = [&]() -> bool {
@@ -391,8 +574,75 @@ namespace qcodex::names {
             if (progress) {
                 progress({"check", {}, 0, 0});
             }
+            SyncTarget target{{source.source, source.generation, source.id}};
+            const auto check_approval = [&]() {
+                if (options.approval && options.approval->target != target) {
+                    prepare_failure = {"name_source_changed", "The dictionary or sync target changed before confirmation"};
+                    return false;
+                }
+                return true;
+            };
+            const auto *review = options.review_choices && !options.approval ? &target : nullptr;
+            if (options.mode == SyncMode::release_cdb) {
+                std::uint64_t size = 0;
+                if (!detail::validate_source(source.source, prepare_failure) ||
+                    !release_target(source.source.repository, target, size, prepare_failure, cancel) || !check_approval()) {
+                    return false;
+                }
+                const auto cache = root / std::to_string(source.id) / L"downloads";
+                io::ReadOnlyFile archive;
+                if (!detail::prepare_directory(cache, prepare_failure) ||
+                    !download_release(cache, target, size, archive, prepare_failure, cancel, progress)) {
+                    return false;
+                }
+                std::vector<compression::ZipEntry> entries;
+                if (!compression::read_zip_directory(archive, entries, prepare_failure, cancel)) {
+                    return false;
+                }
+                auto file = std::make_shared<const io::ReadOnlyFile>(std::move(archive));
+                const auto blob = std::format("github-release-cdb/1:{}:{}:{}", target.tag, target.asset_id, target.digest);
+                std::vector<Input> inputs;
+                std::vector<std::string> unknown;
+                std::set<std::string> seen;
+                std::uint64_t total = 0;
+                for (const auto &entry : entries) {
+                    if (!entry.name.ends_with(".cdb") || entry.name.find_first_of("/\\") != std::string::npos) {
+                        continue;
+                    }
+                    const auto path = "csv/" + entry.name.substr(0, entry.name.size() - 3) + "csv";
+                    const auto first = inputs.size();
+                    for (const auto &spec : files) {
+                        if (spec.path == path) {
+                            inputs.push_back({spec, file->path(), blob, file, true, entry});
+                        }
+                    }
+                    if (inputs.size() == first) {
+                        unknown.push_back(entry.name);
+                        continue;
+                    }
+                    total += entry.size;
+                    if (!seen.insert(entry.name).second || entry.compressed_size > 256u * 1024 * 1024 ||
+                        entry.size > 256u * 1024 * 1024 || total > 2ull * 1024 * 1024 * 1024) {
+                        prepare_failure = {"invalid_name_release", "Release contains duplicate or oversized CDB files"};
+                        return false;
+                    }
+                }
+                if (inputs.empty()) {
+                    prepare_failure = {"name_release_unavailable", "Release has no configured CDB vocabulary"};
+                    return false;
+                }
+                settlement = merge(source, std::move(inputs), target.commit, std::move(unknown), cancel, progress, {}, review);
+                if (!settlement.failure && !settlement.review) {
+                    settlement.status.release_tag = target.tag;
+                }
+                return true;
+            }
             detail::RemoteTree remote;
             if (!detail::remote_tree(source.source, remote, prepare_failure, cancel)) {
+                return false;
+            }
+            target.commit = remote.commit;
+            if (!check_approval()) {
                 return false;
             }
             std::vector<Input> inputs;
@@ -441,7 +691,7 @@ namespace qcodex::names {
                 return true;
             };
             settlement =
-                merge(source, std::move(inputs), remote.commit, std::move(unknown), cancel, progress, prepare_inputs);
+                merge(source, std::move(inputs), remote.commit, std::move(unknown), cancel, progress, prepare_inputs, review);
             return true;
         };
         if (!prepare()) {

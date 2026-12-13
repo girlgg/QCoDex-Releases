@@ -22,8 +22,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail::storage {
         std::string owner_sha256, reader;
         std::uint32_t index = 0;
         qcodex::serialization::Binary header, streams, resident;
+        /// @brief 缺省表示沿用 ff24.material-image/1 的旧固定布局。
+        std::optional<native::ImageCoordinates> source_layout;
     };
 }
+template<> struct glz::meta<qcodex::asset_readers::ff24::catalog_detail::storage::ImageSnapshot> {
+    static constexpr bool requires_key(std::string_view, bool is_nullable) {
+        return !is_nullable;
+    }
+};
 namespace qcodex::asset_readers::ff24::catalog_detail {
     struct MaterialInspectionInputs {
         std::string_view status, scope = "material_instance", shader_compilation = "not_requested",
@@ -238,8 +245,13 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::uint32_t index,
             asset::ProviderPayload &output,
             diagnostics::Failure &failure) {
-            const storage::ImageSnapshot snapshot{
-                source.input_sha256, source.reader_revision, index, {input.header}, {input.streams}, {input.resident}};
+            const storage::ImageSnapshot snapshot{source.input_sha256,
+                source.reader_revision,
+                index,
+                {input.header},
+                {input.streams},
+                {input.resident},
+                input.source_layout};
             std::string bytes;
             if (const auto error = glz::write_cbor(snapshot, bytes)) {
                 failure = {"invalid_image_resource", glz::format_error(error, bytes)};
@@ -282,7 +294,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             native::ImageInput result{std::move(snapshot.header.bytes),
                 std::move(snapshot.streams.bytes),
-                std::move(snapshot.resident.bytes)};
+                std::move(snapshot.resident.bytes),
+                std::move(snapshot.source_layout)};
             asset::ImageData image_description;
             if (!native::describe_image(result, image_description, operation_failure)) {
                 return false;
@@ -475,21 +488,25 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (!reader.read(source->records, at, fields, operation_failure)) {
             return false;
         }
-        qcodex::asset_readers::ff24::native::ByteSpan header;
-        if (!source->records.bytes(at, 120, header, operation_failure)) {
+        const auto &material = source->records.material_layout();
+        native::ByteSpan header;
+        if (!source->records.bytes(at, material.root.size, header, operation_failure)) {
             return false;
         }
         asset::MaterialData description;
         std::uint64_t read_4;
-        if (!native::u64(header, 0, read_4, operation_failure)) {
+        if (!native::u64(header, material.root.at("registered_asset_key"), read_4, operation_failure)) {
             return false;
         }
         description.logical_key = std::format("{:016x}", read_4 & 0x7fffffffffffffff);
-        const auto count = header[27];
+        const auto count = header[material.root.count_at("images")];
         std::optional<std::size_t> table;
         if (count) {
             std::optional<std::size_t> value;
-            if (!source->records.resolve(at + 48, std::size_t(count) * 8, value, operation_failure)) {
+            if (!source->records.resolve(at + material.root.at("images"),
+                    std::size_t(count) * material.image.size,
+                    value,
+                    operation_failure)) {
                 return false;
             }
             table = value;
@@ -507,7 +524,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 std::optional<std::size_t> image;
                 if (table) {
                     std::optional<std::size_t> value;
-                    if (!source->records.resolve_asset(*table + slot * 8, 21, 64, value, image_failure)) {
+                    if (!source->records.resolve_asset(*table + slot * material.image.size + material.image.at("asset"),
+                            21,
+                            source->records.root_layout(21).size,
+                            value,
+                            image_failure)) {
                         return false;
                     }
                     image = value;
@@ -520,15 +541,16 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 auto image_source = source;
                 auto image_at = *image;
-                qcodex::asset_readers::ff24::native::ByteSpan read_5;
-                if (!source->records.bytes(image_at, 8, read_5, image_failure)) {
+                native::ByteSpan key_bytes;
+                if (!source->records.bytes(
+                        image_at + source->records.image_layout().coordinates.asset_key, 8, key_bytes, image_failure)) {
                     return false;
                 }
                 std::uint64_t image_key_word;
-                if (!native::u64(std::move(read_5), 0, image_key_word, image_failure)) {
+                if (!native::u64(key_bytes, 0, image_key_word, image_failure)) {
                     return false;
                 }
-                evidence.header.assign(read_5.begin(), read_5.end());
+                evidence.header.assign(key_bytes.begin(), key_bytes.end());
                 if (image_key_word >> 63) {
                     evidence.import_header = evidence.header;
                     qcodex::asset_readers::ff24::catalog_detail::ResolvedRecord external;
@@ -538,14 +560,18 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     image_source = external.source;
                     image_at = external.header;
                 }
-                qcodex::asset_readers::ff24::native::ByteSpan ih;
-                if (!image_source->records.bytes(image_at, 64, ih, image_failure)) {
+                const auto &layout = image_source->records.image_layout().coordinates;
+                native::ByteSpan image_header;
+                if (!image_source->records.bytes(image_at, layout.root_size, image_header, image_failure)) {
                     return false;
                 }
-                native::Bytes rows;
-                if (ih[46]) {
+                std::vector<native::MaterialByteArray> stream_rows;
+                const auto stream_count = image_header[layout.stream_count];
+                if (stream_count) {
+                    const auto row_bytes = std::size_t(stream_count) * layout.stream_stride;
                     std::optional<std::size_t> array;
-                    if (!image_source->records.resolve(image_at + 48, std::size_t(ih[46]) * 24, array, image_failure)) {
+                    if (!image_source->records.resolve(
+                            image_at + layout.source_slots[1], row_bytes, array, image_failure)) {
                         return false;
                     }
                     if (!array) {
@@ -554,18 +580,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                 "message.materials.iw_ff24_material_image_row_array_is_null")};
                         return false;
                     }
-                    qcodex::asset_readers::ff24::native::ByteSpan bytes;
-                    if (!image_source->records.bytes(*array, std::size_t(ih[46]) * 24, bytes, image_failure)) {
+                    native::ByteSpan bytes;
+                    if (!image_source->records.bytes(*array, row_bytes, bytes, image_failure)) {
                         return false;
                     }
-                    rows.assign(bytes.begin(), bytes.end());
+                    stream_rows.reserve(stream_count);
+                    for (std::size_t n = 0; n < stream_count; ++n) {
+                        const auto row = bytes.subspan(n * layout.stream_stride, layout.stream_stride);
+                        stream_rows.emplace_back(row.begin(), row.end());
+                    }
                 }
-                std::vector<native::MaterialByteArray> stream_rows;
-                for (std::size_t n = 0; n < ih[46]; ++n) {
-                    stream_rows.emplace_back(rows.begin() + n * 24, rows.begin() + (n + 1) * 24);
-                }
-                evidence.header.assign(ih.begin(), ih.end());
+                evidence.header.assign(image_header.begin(), image_header.end());
                 evidence.stream_rows = std::move(stream_rows);
+                if (layout != native::legacy_image_coordinates()) {
+                    evidence.source_layout = layout;
+                }
                 qcodex::asset_readers::ff24::native::ImageInput input;
                 if (!native::image_input(image_source->records, image_at, input, image_failure)) {
                     return false;
@@ -738,8 +767,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             if (!image_input(*existing, parent, index, retained, failure)) {
                 return false;
             }
-            if (retained.header != input.header || retained.streams != input.streams ||
-                retained.resident != input.resident) {
+            if (retained.layout() != input.layout() || retained.header != input.header ||
+                retained.streams != input.streams || retained.resident != input.resident) {
                 diagnostic = asset::DataDiagnostic{"ambiguous_dependency",
                     std::format("{} key collides with a different retained native image definition", label)};
                 return true;
@@ -887,7 +916,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             native::rules::State depth_state;
             std::uint32_t packet_bytes;
-            if (!native::u32(fields.header, 108u, packet_bytes, failure) || packet_bytes != 644u ||
+            if (!fields.descriptor_word(packet_bytes, failure) || packet_bytes != 644u ||
                 !native::rules::state(*depth, depth_state, issue) || !depth_state.depth_write ||
                 depth_state.color_mask != 1u) {
                 return {};

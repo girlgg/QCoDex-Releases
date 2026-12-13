@@ -2,6 +2,7 @@
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/asset_readers/provider.hpp>
+#include <qcodex/asset_readers/layout_packages.hpp>
 #include <qcodex/asset_readers/ff24/provider.hpp>
 #include <qcodex/asset_readers/ff25/provider.hpp>
 #include <qcodex/asset_readers/ff24/exports.hpp>
@@ -20,13 +21,13 @@ namespace qcodex::asset_readers {
                 ff25::create_container_format_adapter()->descriptor(),
                 frostbite::create_format_adapter()->descriptor()}};
     }
-    std::vector<std::unique_ptr<source::IFormatAdapter>> create_format_adapters() {
+    std::vector<std::unique_ptr<source::IFormatAdapter>> create_format_adapters(const FastFileLayouts &layouts) {
         QCODEX_MEASURE_SCOPE(AssetReaders::CreateFormatAdapters);
         std::vector<std::unique_ptr<source::IFormatAdapter>> out;
         out.push_back(frostbite::create_format_adapter());
-        out.push_back(ff24::create_format_adapter());
-        out.push_back(ff25::create_format_adapter());
-        out.push_back(ff25::create_container_format_adapter());
+        out.push_back(ff24::create_format_adapter(layouts.fastfile24, layouts.ff24_sources));
+        out.push_back(ff25::create_format_adapter(layouts.fastfile25, layouts.ff25_sources));
+        out.push_back(ff25::create_container_format_adapter(layouts.fastfile25, layouts.ff25_sources));
         return out;
     }
     std::vector<exporting::Binding> export_bindings() {

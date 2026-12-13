@@ -13,22 +13,21 @@ QCoDex 是面向 Windows x64 的游戏资源浏览、预览与导出工作台，
 - 选择自己的游戏安装。Windows 便携 ZIP 已包含部分资产来源所需的 Oodle 8 x64 运行库。
 - 升级前备份 `config/`、`data/` 和用户工程。涉及特定版本的升级步骤见该版本发布页。
 
-从 0.5.5 起，可通过便携版的「帮助 → 检查更新」获取后续更新。从 0.5.4 或更早版本升级时，请将完整 ZIP 解压到新的可写目录，再迁移已备份的数据。详见[便携部署与更新](docs/dependency-deployment.md#部署)。
+从 0.5.5 起，可通过便携版的「窗口 → 检查更新」获取后续更新。从 0.5.4 或更早版本升级时，请将完整 ZIP 解压到新的可写目录，再迁移已备份的数据。详见[便携部署与更新](docs/dependency-deployment.md#部署)。
 
 支持图像、模型、材质、动画和地图预览，以及受支持的模型、图像与音频导出。实际能力取决于来源格式和所需数据。Frostbite / BF6 预览的已接入范围与支持缺口见预览文档。[预览范围](docs/preview-documents.md) · [桌面操作](docs/ui-operations.md) · [导出命令](docs/export-cli.md)
 
 ## 从源码构建
 
-准备 MSVC x64、Windows SDK、PowerShell 7 和 Python 3.11 或更新版本。使用带依赖通告的 Vulkan Qt 6.12.0 kit，并准备 Qt Linguist 工具。安装 Autodesk FBX SDK 2020.3.7（VS 2022），再取得固定版本的 NVIDIA OptiX 和 CUDA 归档。[依赖准备](docs/dependency-deployment.md)
+准备支持 C++23 的 Visual Studio C++ 工具（VS 2022 17.13 或更新版本）、Windows SDK、CMake 3.28 或更新版本、Ninja、PowerShell 7 和 Python 3.11 或更新版本。固定依赖从仓库归档解包。详见[依赖准备](docs/dependency-deployment.md)。
 
-在仓库根目录执行，参数使用本机的对应路径。
+在仓库根目录执行：
 
 ```powershell
-pwsh -File scripts/build.ps1 -QtRoot <Qt-kit> -FbxSdkRoot <FBX-SDK> `
-    -OptixArchive <OptiX-tar.gz> -CudaArchive <CUDA-zip>
+pwsh -File scripts/build.ps1
 ```
 
-如使用独立安装的 Linguist，传入 `-LinguistRoot <工具目录>`。Release 构建在 `out/build/windows-release/bin/` 生成两个 EXE。Debug 构建使用 `-Configuration Debug`。
+Release 构建在 `out/build/windows-release/bin/` 生成两个 EXE。Debug 构建使用 `-Configuration Debug`。
 
 自行构建后若需读取 Oodle 压缩资源，将合法取得的 Oodle 8 x64 `oo2core_8_win64.dll` 放在两个 EXE 所在目录。
 

@@ -1,64 +1,73 @@
-"""Collect pure C++/program specification message IDs for lupdate; validate TS identity and arguments.
-
-This adapter never compiles QM files or selects plural forms: Qt Linguist owns both.
-"""
+"""Check external product language packs and their references."""
 import argparse
 import json
 from pathlib import Path
 import re
 import tomllib
-import xml.etree.ElementTree as ET
 
 
 def placeholders(text):
     return set(re.findall(r"%(?:L?[1-9][0-9]*|L?n)", text))
 
 
-def read(path):
+def unique_entries(pairs):
+    entries = {}
+    for key, value in pairs:
+        if key in entries:
+            raise ValueError(f"Duplicate key: {key}")
+        entries[key] = value
+    return entries
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_entries)
+    except ValueError as error:
+        raise ValueError(f"{path}: {error}") from error
+
+
+def read_pack(directory):
     messages = {}
-    for message in ET.parse(path).findall(".//message"):
-        key = message.attrib["id"]
-        if key in messages:
-            raise ValueError(f"Duplicate ID: {path}: {key}")
-        messages[key] = message
+    for path in sorted(directory.glob("*.json")):
+        if path.name == "language.json":
+            continue
+        for key, text in read_json(path).items():
+            if key in messages:
+                raise ValueError(f"{path}: duplicate message ID {key}")
+            if not isinstance(text, str):
+                raise ValueError(f"{path}: message must be a string: {key}")
+            if any(int(n) > 16 for n in re.findall(r"%L?([1-9][0-9]*)", text)):
+                raise ValueError(f"{path}: more than 16 message arguments: {key}")
+            messages[key] = text
     return messages
 
 
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--collect", type=Path)
+    parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    paths = sorted((args.root / "app/resources/i18n").glob("*.ts"))
-    english = read(args.root / "app/resources/i18n/qcodex_en.ts")
-    for path in paths:
-        for key, message in read(path).items():
-            translation = message.find("translation")
-            if translation is not None and translation.attrib.get("type") in ("vanished", "obsolete"):
-                continue
-            if key not in english:
-                raise ValueError(f"No English ID: {key}")
-            expected = placeholders(english[key].findtext("source", ""))
-            if any(int(n) > 16 for n in re.findall(r"%L?([1-9][0-9]*)", english[key].findtext("source", ""))):
-                raise ValueError(f"More than 16 message arguments: {key}")
-            translation = message.find("translation")
-            if translation is None or translation.attrib.get("type") == "unfinished":
-                if path.name == "qcodex_en.ts":
-                    raise ValueError(f"Unfinished English ID: {key}")
-                continue
-            forms = translation.findall("numerusform") or [translation]
-            for form in forms:
-                if placeholders(form.text or "") != expected:
-                    raise ValueError(f"Placeholder mismatch: {path.name}/{key}")
-            if message.attrib.get("numerus") != english[key].attrib.get("numerus"):
-                raise ValueError(f"Numerus mismatch: {path.name}/{key}")
-    if not args.collect:
+    directory = args.root / "app/resources/i18n/languages"
+    english = read_pack(directory / "en-US")
+    for manifest in sorted(directory.glob("*/language.json")):
+        metadata = read_json(manifest)
+        if not metadata["id"] or not metadata["name"] or not metadata["windowsLocales"]:
+            raise ValueError(f"Incomplete language metadata: {manifest}")
+        for key, text in read_pack(manifest.parent).items():
+            base = key.removesuffix(".other")
+            if key not in english and base not in english:
+                raise ValueError(f"{manifest.parent.name}: no English ID: {key}")
+            expected = placeholders(english[key] if key in english else english[base])
+            if placeholders(text) != expected:
+                raise ValueError(f"{manifest.parent.name}: placeholder mismatch: {key}")
+
+    if not args.check:
         return
     used = set()
-    calls = re.compile(r'(?:qsTrId|ui_message|localization::(?:message|translate)|L10n\.format)\s*\(\s*"([^"\n]+)"')
+    calls = re.compile(r'(?:localization::(?:message|translate))\s*\(\s*"([^"\n]+)"')
     for directory in ("app", "libraries", "modules"):
         for path in (args.root / directory).rglob("*"):
-            if path.suffix in (".cpp", ".hpp", ".qml") and "thirdparty" not in path.parts:
+            if path.suffix in (".cpp", ".hpp") and "thirdparty" not in path.parts:
                 used.update(calls.findall(path.read_text(encoding="utf-8-sig")))
     def references(value):
         if isinstance(value, dict):
@@ -67,7 +76,7 @@ def main():
                 used.add(key)
                 if key not in english:
                     raise ValueError(f"Unknown declaration ID: {key}")
-                if placeholders(english[key].findtext("source", "")) != {f"%{i+1}" for i in range(len(value.get("args", [])))}:
+                if placeholders(english[key]) != {f"%{i+1}" for i in range(len(value.get("args", [])))}:
                     raise ValueError(f"Declaration arguments mismatch: {key}")
             else:
                 for child in value.values():
@@ -84,19 +93,9 @@ def main():
     unknown = used - english.keys()
     if unknown:
         raise ValueError(f"Unknown message IDs: {sorted(unknown)}")
-    if any(not english[key].findtext("source", "") for key in used):
+    if any(not english[key] for key in used):
         raise ValueError("Empty UI text must be a literal, not a translation ID")
-    # Retain unused but valid product IDs during lupdate; TS remains the only text source.
-    lines = []
-    for key, message in english.items():
-        if not message.findtext("source", ""):
-            continue
-        source = json.dumps(message.findtext("source", ""), ensure_ascii=False)
-        macro = "QT_TRID_N_NOOP" if message.attrib.get("numerus") == "yes" else "QT_TRID_NOOP"
-        lines.extend([f"//% {source}", f"{macro}({json.dumps(key)});"])
-    args.collect.parent.mkdir(parents=True, exist_ok=True)
-    args.collect.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"Validated {len(used)} literal IDs; collected {len(lines) // 2} active TS entries for lupdate")
+    print(f"Validated {len(used)} literal IDs")
 
 
 if __name__ == "__main__":

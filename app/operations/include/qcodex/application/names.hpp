@@ -6,7 +6,7 @@ namespace qcodex::application {
      */
     enum class DictionaryOperation {
         status,
-        import_csv,
+        import_directory,
         sync,
         query,
         lookup,
@@ -30,6 +30,7 @@ namespace qcodex::application {
         std::vector<names::Key> keys;
         std::optional<std::string> choice;
         bool restore_default = false;
+        names::SyncOptions sync;
     };
 
     /**

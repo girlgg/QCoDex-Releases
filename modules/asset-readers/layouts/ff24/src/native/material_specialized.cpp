@@ -153,16 +153,18 @@ namespace qcodex::asset_readers::ff24::native::rules {
                                     bool condition_read_12 = static_cast<bool>(!depth.depth_write);
                                     if (!condition_read_12) {
                                         std::uint64_t read_9;
-                                        if (diagnostics::Failure read_9_failure;
-                                            !u64(color_header, 136, read_9, read_9_failure)) {
+                                        if (diagnostics::Failure read_9_failure; !u64(
+                                                color_header, technique.coordinates().raster, read_9, read_9_failure)) {
                                             operation_failure = read_9_failure;
                                             return false;
                                         }
                                         bool condition_read_11 = static_cast<bool>(read_9 != 0x801);
                                         if (!condition_read_11) {
                                             std::uint64_t read_10;
-                                            if (diagnostics::Failure read_10_failure;
-                                                !u64(depth_header, 136, read_10, read_10_failure)) {
+                                            if (diagnostics::Failure read_10_failure; !u64(depth_header,
+                                                    prepass->coordinates().raster,
+                                                    read_10,
+                                                    read_10_failure)) {
                                                 operation_failure = read_10_failure;
                                                 return false;
                                             }
@@ -197,7 +199,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             bool condition_read_21 = static_cast<bool>(native.table28.size() != 8);
             if (!condition_read_21) {
                 std::uint32_t read_20;
-                if (diagnostics::Failure read_20_failure; !u32(native.header, 108, read_20, read_20_failure)) {
+                if (diagnostics::Failure read_20_failure; !native.fields.descriptor_word(read_20, read_20_failure)) {
                     operation_failure = read_20_failure;
                     return false;
                 }
@@ -482,7 +484,8 @@ namespace qcodex::asset_readers::ff24::native::rules {
                     bool condition_read_5 = static_cast<bool>(surface.depth_write);
                     if (!condition_read_5) {
                         std::uint64_t read_4;
-                        if (diagnostics::Failure read_4_failure; !u64(th, 144, read_4, read_4_failure)) {
+                        if (diagnostics::Failure read_4_failure;
+                            !u64(th, technique.coordinates().blend, read_4, read_4_failure)) {
                             operation_failure = read_4_failure;
                             return false;
                         }
@@ -506,7 +509,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             bool condition_read_10 = static_cast<bool>(native.table28.size() != 37);
             if (!condition_read_10) {
                 std::uint32_t read_9;
-                if (diagnostics::Failure read_9_failure; !u32(native.header, 108, read_9, read_9_failure)) {
+                if (diagnostics::Failure read_9_failure; !native.fields.descriptor_word(read_9, read_9_failure)) {
                     operation_failure = read_9_failure;
                     return false;
                 }
@@ -859,7 +862,8 @@ namespace qcodex::asset_readers::ff24::native::rules {
                         bool condition_read_4 = static_cast<bool>(surface.depth_write);
                         if (!condition_read_4) {
                             std::uint64_t read_3;
-                            if (diagnostics::Failure read_3_failure; !u64(th, 144, read_3, read_3_failure)) {
+                            if (diagnostics::Failure read_3_failure;
+                                !u64(th, technique.coordinates().blend, read_3, read_3_failure)) {
                                 operation_failure = read_3_failure;
                                 return false;
                             }
@@ -885,7 +889,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             bool condition_read_10 = static_cast<bool>(native.table28.size() != 33);
             if (!condition_read_10) {
                 std::uint32_t read_9;
-                if (diagnostics::Failure read_9_failure; !u32(native.header, 108, read_9, read_9_failure)) {
+                if (diagnostics::Failure read_9_failure; !native.fields.descriptor_word(read_9, read_9_failure)) {
                     operation_failure = read_9_failure;
                     return false;
                 }
@@ -1059,7 +1063,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             bool condition_read_3 = static_cast<bool>(native.table28.size() != profile.textures);
             if (!condition_read_3) {
                 std::uint32_t read_2;
-                if (diagnostics::Failure read_2_failure; !u32(native.header, 108, read_2, read_2_failure)) {
+                if (diagnostics::Failure read_2_failure; !native.fields.descriptor_word(read_2, read_2_failure)) {
                     operation_failure = read_2_failure;
                     return false;
                 }

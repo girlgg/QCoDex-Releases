@@ -92,12 +92,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             operation_failure = {"invalid_record", "FF24 occurrence type or table offset is out of range"};
             return false;
         }
+        const auto &type = records.root_layout(selected.kind);
         std::optional<std::size_t> at;
-        if (!records.resolve_asset(records.table + selected.ordinal * 16 + 8,
-                selected.kind,
-                types[selected.kind].size,
-                at,
-                operation_failure)) {
+        if (!records.resolve_asset(
+                records.table + selected.ordinal * 16 + 8, selected.kind, type.size, at, operation_failure)) {
             return false;
         }
         if (!at) {
@@ -105,7 +103,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 qcodex::localization::message("message.records.iw_ff24_occurrence_has_a_null_record")};
             return false;
         }
-        const auto &type = types[selected.kind];
         auto key = type.fixed_key;
         if (type.key_offset) {
             qcodex::asset_readers::ff24::native::ByteSpan bytes;

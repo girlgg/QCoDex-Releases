@@ -52,6 +52,47 @@ namespace qcodex::catalog {
         std::vector<io::ReadOnlyFile> leases;
     };
     namespace detail {
+        /** @brief 默认解释和已保存的来源配置可以持久化；命令行临时覆盖仅进入请求缓存。 */
+        inline bool persist_display_names(const source::SourceContext &context) {
+            if (!context.text_encoding.empty() && !context.text_encoding_from_settings) {
+                return false;
+            }
+            for (const auto &member : context.members) {
+                if (!persist_display_names(member)) {
+                    return false;
+                }
+            }
+            for (const auto &ancestor : context.ancestor_sources) {
+                if (!persist_display_names(ancestor)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        /** @brief 名称解释的完整请求身份；聚合安装的成员配置也必须隔离缓存和默认持久证据。 */
+        inline std::string text_encoding_key(const source::SourceContext &context) {
+            io::FieldWriter fields;
+            fields.text(context.text_encoding);
+            bool explicit_encoding = !context.text_encoding.empty();
+            const auto append = [&](const auto &contexts) {
+                fields.number(contexts.size());
+                for (const auto &member : contexts) {
+                    const auto key = text_encoding_key(member);
+                    explicit_encoding |= !key.empty();
+                    const auto path = member.asset_root.generic_u8string();
+                    fields.text(std::string_view(reinterpret_cast<const char *>(path.data()), path.size()));
+                    fields.text(key);
+                }
+            };
+            append(context.members);
+            append(context.ancestor_sources);
+            return explicit_encoding ? fields.token() : std::string{};
+        }
+        /** @brief 持久名称成功标记绑定实际解释，切换配置后不得继续复用旧名称。 */
+        inline std::string display_reader_revision(const source::SourceContext &context, std::string_view reader) {
+            const auto encoding = text_encoding_key(context);
+            return encoding.empty() ? std::string(reader) : std::string(reader) + ":" + encoding;
+        }
         bool digest(std::initializer_list<std::string_view>,
             std::string &operation_output,
             diagnostics::Failure &operation_failure);

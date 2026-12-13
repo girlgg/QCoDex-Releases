@@ -128,7 +128,7 @@ namespace qcodex::database {
                 for (std::size_t start = 0; start < assets.size(); start += batch_size) {
                     auto batch = assets.subspan(start, std::min(batch_size, assets.size() - start));
                     std::string sql =
-                        "SELECT asset_id,language,name,origin,import_key FROM asset_names WHERE asset_id IN (";
+                        "SELECT asset_id,language,name,origin,import_key,(SELECT reader_revision FROM asset_name_indices i WHERE i.asset_id=asset_names.asset_id) FROM asset_names WHERE asset_id IN (";
                     for (std::size_t i = 0; i < batch.size(); ++i) {
                         sql += i ? ",?" : "?";
                     }
@@ -154,6 +154,7 @@ namespace qcodex::database {
                         }
                         targets.at(query.number(0))
                             ->names.push_back({query.text(1), query.text(2), query.text(3), query.text(4)});
+                        targets.at(query.number(0))->display_reader_revision = query.text(5);
                     }
                     std::string detail_sql =
                         "SELECT asset_id,language,text,lookup_key,source_path,source_revision,ordinal,error_code,error_message FROM display_name_details WHERE asset_id IN (";
@@ -243,7 +244,7 @@ namespace qcodex::database {
             // 避免相关聚合子查询为整份词库建立临时索引。
             const std::string dictionary_key =
                 " FROM effective_dictionary WHERE source_id=?1 AND key_domain=a.key_domain AND name_key=a.name_key)";
-            const std::string dictionary_name = "(SELECT " + std::string(resolved_name_expression) + dictionary_key;
+            const std::string dictionary_name = "(SELECT " + effective_name_expression() + dictionary_key;
             const std::string columns =
                 "a.id,u.file_id,a.ordinal,a.type_id,a.native_key,a.key_domain,a.name_key,a.locator,u.provider,u.family,u.format_version,u.adapter_revision,u.reader_revision,u.revision,u.format,u.source_key,u.object_revision,v.root_path,f.relative_path,t.display_name,c.provider,c.format,c.version,u.native_ordinal";
             constexpr auto join =
@@ -574,8 +575,7 @@ namespace qcodex::database {
                 return node.kind != SearchNode::Kind::term || node.text.size() >= 3;
             })) &&
                 !request.file && !request.files && !request.identity && !request.identities && !request.native_hash &&
-                !request.native_key &&
-                !request.key_domain && !request.name_key && !request.ordinals) {
+                !request.native_key && !request.key_domain && !request.name_key && !request.ordinals) {
                 std::uint64_t scoped_assets;
                 {
                     // 先结束估算语句。同一冻结连接再次查询时，后续需要重建 TEMP 候选表。
@@ -680,8 +680,7 @@ namespace qcodex::database {
             }
             AssetPage result;
             const bool fine = request.identity || request.identities || request.native_hash || request.native_key ||
-                              request.key_domain ||
-                request.name_key || request.ordinals || !expression.empty();
+                request.key_domain || request.name_key || request.ordinals || !expression.empty();
             const bool source_counts = !fine && !request.unit_key && request.type_ids.empty();
             // locator 批次已限定候选；从资产身份索引起步，避免连接顺序把每批变成全版本扫描。
             const auto key_join = request.identities
@@ -1102,6 +1101,90 @@ namespace qcodex::database {
         operation_output = std::move(database_value);
         return true;
     }
+    namespace {
+        /** @brief 仅处理无替换、无派生字段的文件名称。同一写事务内整批核验后插入，沿用原有搜索触发器。 */
+        bool insert_file_names(storage::Connection &db,
+            std::span<const NameUpdate> updates,
+            std::vector<Id> &changed,
+            std::set<Id> &files,
+            const NameWriteObserver &observe,
+            diagnostics::Failure &failure) {
+            QCODEX_MEASURE_SCOPE(Database::InsertFileNames);
+            constexpr std::size_t limit = 256;
+            storage::Query verify, insert;
+            std::size_t prepared = 0;
+            for (std::size_t offset = 0; offset < updates.size(); offset += limit) {
+                const auto batch = updates.subspan(offset, std::min(limit, updates.size() - offset));
+                if (observe) {
+                    observe(NameWriteStep::update, offset, updates.size());
+                }
+                if (prepared != batch.size()) {
+                    std::string check = "WITH expected(asset,locator) AS (VALUES ";
+                    std::string sql =
+                        "INSERT OR IGNORE INTO asset_names(asset_id,language,name,origin,import_key) VALUES ";
+                    for (std::size_t i = 0; i < batch.size(); ++i) {
+                        if (i) {
+                            check += ",";
+                            sql += ",";
+                        }
+                        check += "(?,?)";
+                        sql += "(?,'',?,?,'')";
+                    }
+                    check +=
+                        ") SELECT a.id,u.file_id FROM expected e CROSS JOIN assets a ON a.id=e.asset AND a.locator=e.locator CROSS JOIN index_units u ON u.id=a.unit_id";
+                    sql += " RETURNING asset_id";
+                    if (!verify.prepare(db, check, failure) || !insert.prepare(db, sql, failure)) {
+                        return false;
+                    }
+                    prepared = batch.size();
+                }
+                int at = 1;
+                int slot = 1;
+                for (const auto &update : batch) {
+                    const auto &name = update.names.front();
+                    if (!verify.bind(at++, update.asset, failure) ||
+                        !verify.blob_view(at++, update.expected_locator, failure) ||
+                        !insert.bind(slot++, update.asset, failure) || !insert.view(slot++, name.name, failure) ||
+                        !insert.view(slot++, name.origin, failure)) {
+                        return false;
+                    }
+                }
+                std::unordered_map<Id, Id> sources;
+                std::size_t matches = 0;
+                for (;;) {
+                    const auto row = verify.step(failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    ++matches;
+                    sources.emplace(verify.number(0), verify.number(1));
+                }
+                if (matches != batch.size()) {
+                    failure = {"source_changed", "Asset changed while preparing names"};
+                    return false;
+                }
+                for (;;) {
+                    const auto row = insert.step(failure);
+                    if (row == sqlite::Step::failed) {
+                        return false;
+                    }
+                    if (row == sqlite::Step::done) {
+                        break;
+                    }
+                    const auto id = insert.number(0);
+                    changed.push_back(id);
+                    files.insert(sources.at(id));
+                }
+                if (!verify.reset(failure) || !insert.reset(failure)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
     bool AssetRepository::publish_names(std::span<const NameUpdate> updates,
         bool &operation_output,
         diagnostics::Failure &operation_failure,
@@ -1110,8 +1193,12 @@ namespace qcodex::database {
         Id version,
         std::span<const NameReadiness> readiness,
         std::vector<Id> *changed_assets,
-        const DefinitionInputs *expected_inputs) const {
+        const DefinitionInputs *expected_inputs,
+        const NameWriteObserver &observe) const {
         QCODEX_MEASURE_SCOPE(Database::PublishNames);
+        if (observe) {
+            observe(NameWriteStep::waiting, 0, 0);
+        }
         storage::Write write;
         if (!write.begin(state, operation_failure, stop)) {
             return false;
@@ -1159,7 +1246,12 @@ namespace qcodex::database {
                 }
             }
         }
+        std::size_t verified = 0;
         for (const auto &file : expected_files) {
+            if (observe && verified % 64 == 0) {
+                observe(NameWriteStep::verify, verified, expected_files.size());
+            }
+            ++verified;
             if (!storage::check_file(write.db(), file, operation_failure)) {
                 return false;
             }
@@ -1217,7 +1309,25 @@ namespace qcodex::database {
         std::vector<Id> changed_ids;
         std::set<Id> changed_files;
         std::map<const std::vector<NameInput> *, std::set<std::pair<Id, std::string>>> shared_dependencies;
+        const bool file_only =
+            !readiness.empty() && !expected_inputs && std::ranges::all_of(updates, [](const NameUpdate &update) {
+            return update.names.size() == 1 && update.names.front().language.empty() &&
+                update.names.front().import_key.empty() && update.replace_languages.empty() &&
+                !update.reader_revision && !update.display_details && update.inputs.empty() && !update.shared_inputs;
+        });
+        if (file_only) {
+            if (!insert_file_names(write.db(), updates, changed_ids, changed_files, observe, operation_failure)) {
+                return false;
+            }
+            changed = !changed_ids.empty();
+            updates = {};
+        }
+        std::size_t written = 0;
         for (const auto &update : updates) {
+            if (observe && written % 128 == 0) {
+                observe(NameWriteStep::update, written, updates.size());
+            }
+            ++written;
             QCODEX_MEASURE_SCOPE(Database::UpdateAssetNames);
             if (!current.bind(1, update.asset, operation_failure)) {
                 return false;
@@ -1390,7 +1500,12 @@ namespace qcodex::database {
                 changed_files.insert(file);
             }
         }
+        std::size_t marked = 0;
         for (const auto &completed : readiness) {
+            if (observe && marked % 64 == 0) {
+                observe(NameWriteStep::readiness, marked, readiness.size());
+            }
+            ++marked;
             if (!source.bind(1, completed.file, operation_failure)) {
                 return false;
             }
@@ -1418,7 +1533,14 @@ namespace qcodex::database {
             }
         }
         const std::vector<Id> named_files(changed_files.begin(), changed_files.end());
-        if (!storage::summarize_names(write.db(), named_files, operation_failure) || !write.commit(operation_failure)) {
+        if (!storage::summarize_names(write.db(), named_files, operation_failure, observe)) {
+            return false;
+        }
+        if (observe) {
+            observe(NameWriteStep::commit, 0, 0);
+        }
+        QCODEX_MEASURE_SCOPE(Database::CommitNames);
+        if (!write.commit(operation_failure)) {
             return false;
         }
         QCODEX_MEASURE_COUNT(Database::NameTransactions, 1);

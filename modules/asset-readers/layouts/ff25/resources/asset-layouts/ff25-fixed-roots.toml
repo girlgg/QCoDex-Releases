@@ -1,0 +1,68 @@
+# FF25 complete scalar roots, indexed by stable provider kind.
+schema_version = 1
+
+[root]
+20 = { size = 8 } # soundglobalocclusion 0x1EC2CB0
+21 = { size = 1536 } # soundglobalsurfaceinfo 0x1EC3130
+48 = { size = 848 } # pbgcolor 0x1E33F60
+49 = { size = 86640 } # pbgeffects 0x1E34B00
+50 = { size = 264 } # atmosphericfog 0x1C921F0
+51 = { size = 152 } # volumetricfog 0x1C950F0
+79 = { size = 112 } # materialstandard 0x1CCEAB0
+86 = { size = 144 } # rumblegraph 0x1DCE540
+100 = { size = 248, alternate_size = 256, expanded_size = 264 } # coverselector 0x1E762E0
+103 = { size = 168 } # enemyselector 0x1E17730
+108 = { size = 96 } # locdmgtable 0x1E5D340
+138 = { size = 24 } # triggereffect 0x1DDFEC0
+183 = { size = 16 } # project 0x1E96D20
+195 = { size = 672 } # reactivestageset 0x1E453C0
+207 = { size = 1936 } # soundspeakermap 0x1EBA630
+227 = { size = 16 } # ambientsfxpackage 0x1DD5820
+230 = { size = 16 } # proceduralbonelodsettings 0x1E968A0
+233 = { size = 80 } # soundcone 0x1EBABE0
+251 = { size = 112 } # sndweaponreflectiondeltatweaks 0x1ECB500
+252 = { size = 32 } # sndadsr
+255 = { size = 128 } # charcollbounds 0x1DFAD20
+261 = { size = 96 } # sndreverb 0x1EC91C0
+276 = { size = 4104 } # weathersurfacetypemapping 0x1F0B7F0
+279 = { size = 48 } # bonetoggleparams 0x1DF2840
+280 = { size = 48 } # playerlookatprofile 0x1E94440
+301 = { size = 48 } # ikparameters 0x1E527D0
+306 = { size = 144 } # objectstoretitleidgroup 0x1E7A1B0
+307 = { size = 16 } # sndzoneweather 0x1ECBA00
+308 = { size = 56 } # weatherprecipitationsfxpackage 0x1EEFA80
+310 = { size = 72 } # footstepsurfacetable 0x1E203B0
+311 = { size = 120 } # weatherdistantsfxpackage 0x1F08DA0
+313 = { size = 80 } # iktarget 0x1E52C50
+319 = { size = 96 } # weatherwind 0x1F08790
+320 = { size = 16 } # bestplaycam 0x1DF0560
+327 = { size = 48 } # weathersoundthresholds 0x1F08A60
+328 = { size = 128, alternate_size = 136 } # sndocclusionsetting 0x1EBAEB0
+332 = { size = 16 } # objectstoreddlconfiggroup 0x1E78FA0
+333 = { size = 152, alternate_size = 160, expanded_size = 176 } # grappleweapontunables 0x1E4ACF0
+341 = { size = 56 } # bulletpenetrationset 0x1DF7860
+345 = { size = 16 } # sndvolmod 0x1ECAE90
+348 = { size = 304 } # whizbysfx 0x1F03840
+350 = { size = 136 } # bulletcracksfx 0x1DF6DD0
+356 = { size = 272 } # materialfloattable 0x1E6AF10
+363 = { size = 224, alternate_size = 232 } # foliagesfxtable 0x1E1CDB0
+367 = { size = 72 } # foliageimpactfxsettings 0x1E1C6F0
+374 = { size = 8 } # pathdatatools 0x1E36340
+375 = { size = 888 } # weatherlayermask 0x1DFBB80
+380 = { size = 16 } # glassmaterialsettings 0x1E49A30
+384 = { size = 40 } # gamemodefeatureflags 0x1E25950
+385 = { size = 24 } # gamemodescenario 0x1E26680
+387 = { size = 16 } # notifgroup 0x1E785D0
+392 = { size = 152, alternate_size = 632, expanded_size = 680 } # weathersettings 0x1E3FF90
+396 = { size = 5520 } # xlens 0x1F23230
+397 = { size = 32, alternate_size = 40 } # sndhdrsettings 0x1EC4920
+398 = { size = 24 } # sndhdrloudness 0x1EC4400
+405 = { size = 144 } # sndprojectsettings 0x1EC8D40
+408 = { size = 56 } # perlinnoise 0x1E563B0
+409 = { size = 168 } # playerspawnsettings 0x1E27B10
+410 = { size = 200 } # shock 0x1EB6A00
+411 = { size = 40 } # spikeprofilerconfig 0x1ED1E90
+414 = { size = 16 } # scoreboarddata 0x1F13CB0
+415 = { size = 88 } # vehiclefallbehavior 0x1F65A40
+416 = { size = 32 } # gamemodedictionary 0x1E919E0
+420 = { size = 352 } # edgefilter 0x1C72D40

@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 // XModelSurfs physical fields from the frozen type7.rs loader family.
 #include "zone.hpp"
+#include "../../model_record.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
     namespace {
@@ -47,53 +48,57 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             }
             return c.finish_reference(ref, operation_failure);
         }
-        bool shared(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint32_t read_1;
-            if (!c.field<std::uint32_t>(v, 8, read_1, operation_failure, 0x1e07020)) {
+        bool shared(Context &c, View v, diagnostics::Failure &failure) {
+            const auto &layouts = *c.input.model_layouts;
+            const auto &layout = layouts.shared_buffer;
+            std::uint32_t size, flags;
+            if (!c.field(v, layout.at("inline_byte_count"), size, failure, 0x1e07020) ||
+                !c.field(v, layout.at("flags"), flags, failure, 0x1e07020)) {
                 return false;
             }
-            std::uint32_t read_2;
-            if (!c.field<std::uint32_t>(v, 12, read_2, operation_failure, 0x1e07020)) {
-                return false;
-            }
-            const auto size = read_1, flags = read_2;
-            return block(c, v, 0, (flags & 0x80000000u) ? size : 0, true, true, {}, operation_failure, 0x1e07020);
+            return block(c,
+                v,
+                layout.at("inline_data"),
+                (flags & layouts.shared_buffer_inline_mask) ? size : 0,
+                true,
+                true,
+                {},
+                failure,
+                0x1e07020);
         }
-        bool weight(Context &c, View v, diagnostics::Failure &operation_failure) {
-            const std::pair<std::size_t, std::size_t> fields[] = {
-                {0x48, 0x20}, {0x50, 0x24}, {0x58, 0x38}, {0x60, 0x40}};
-            for (std::size_t n = 0; n < 4; ++n) {
-                if (!c.with_stream(14, [&](Context &ctx, diagnostics::Failure &operation_failure) -> bool {
+        bool weight(Context &c, View v, diagnostics::Failure &failure) {
+            const auto &layouts = *c.input.model_layouts;
+            for (const auto index : layouts.subdivision.read_order) {
+                const auto &input = layouts.subdivision_inputs[index];
+                const auto reader = layouts.subdivision_reader;
+                if (!c.with_stream(layouts.subdivision_stream, [&](Context &ctx, diagnostics::Failure &issue) {
                     std::uint32_t count;
-                    if (!ctx.field<std::uint32_t>(v, fields[n].second, count, operation_failure, 0x1f293b0)) {
+                    if (!ctx.field(v, input.count_slot, count, issue, reader)) {
                         return false;
                     }
-                    // The second native count doubles in u32 before widening; the others
-                    // discard their low two bits rather than rounding the size upward.
-                    const std::size_t bytes = n == 1 ? static_cast<std::size_t>(count * 2u) * 4 : count & 0xfffffffcu;
-                    return block(ctx, v, fields[n].first, bytes, false, false, {}, operation_failure, 0x1f293b0);
-                }, operation_failure)) {
+                    return block(ctx, v, input.slot, input.bytes(count), false, false, {}, issue, reader);
+                }, failure)) {
                     return false;
                 }
             }
-
             return true;
         }
         bool weights(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (v.size % 120) {
+            const auto stride = c.input.model_layouts->subdivision.size;
+            if (v.size % stride) {
                 operation_failure = c.failure(0x1f296d0,
-                    0x98,
+                    c.input.model_layouts->surface.at("subdivision"),
                     "invalid_input",
                     qcodex::localization::message("message.surfaces.weight_array_stride_differs"));
                 return false;
             }
-            for (std::size_t at = 0; at < v.size; at += 120) {
+            for (std::size_t at = 0; at < v.size; at += stride) {
                 if (!c.check(operation_failure)) {
                     return false;
                 }
 
                 qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!c.subview(v, at, 120, read_1, operation_failure, 0x1f296d0)) {
+                if (!c.subview(v, at, stride, read_1, operation_failure, 0x1f296d0)) {
                     return false;
                 }
                 if (!weight(c, read_1, operation_failure)) {
@@ -103,66 +108,70 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
             return true;
         }
-        bool surface(Context &c, View v, diagnostics::Failure &operation_failure) {
-            for (const auto at : {0x80, 0x88, 0x90, 0x98, 0xd8}) {
-                std::uint64_t read_1;
-                if (!c.field<std::uint64_t>(v, at, read_1, operation_failure, 0x1f296d0)) {
+        bool surface(Context &c, View v, diagnostics::Failure &failure) {
+            const auto &layouts = *c.input.model_layouts;
+            const auto &layout = layouts.surface;
+            constexpr std::string_view fields[] = {
+                "geometry_buffer", "instance_buffer", "rigid_groups", "subdivision", "rigid_auxiliary"};
+            for (const auto step : layout.read_order) {
+                std::uint64_t token;
+                if (!c.field(v, layout.at(fields[step]), token, failure, 0x1f296d0)) {
                     return false;
                 }
-                static_cast<void>(read_1);
             }
-            std::uint8_t read_2;
-            if (!c.field<std::uint8_t>(v, 12, read_2, operation_failure, 0x1f296d0)) {
+            std::uint8_t rigid, subdivision;
+            if (!c.field(v, layout.count_at("rigid_groups"), rigid, failure, 0x1f296d0) ||
+                !c.field(v, layout.count_at("subdivision"), subdivision, failure, 0x1f296d0)) {
                 return false;
             }
-            std::uint8_t read_3;
-            if (!c.field<std::uint8_t>(v, 13, read_3, operation_failure, 0x1f296d0)) {
-                return false;
+            for (const auto step : layout.read_order) {
+                const auto slot = layout.at(fields[step]);
+                const auto kind = static_cast<SurfaceChild>(step);
+                std::size_t bytes;
+                bool gated = true;
+                Child nested;
+                switch (kind) {
+                case SurfaceChild::geometry_buffer:
+                case SurfaceChild::instance_buffer:
+                    bytes = layouts.shared_buffer.size;
+                    nested = shared;
+                    break;
+                case SurfaceChild::rigid_groups:
+                    bytes = std::size_t(rigid) * layouts.rigid_group.size;
+                    break;
+                case SurfaceChild::subdivision:
+                    bytes = std::size_t(subdivision) * layouts.subdivision.size;
+                    gated = false;
+                    nested = weights;
+                    break;
+                case SurfaceChild::rigid_auxiliary:
+                    bytes = std::size_t(rigid) * layouts.rigid_auxiliary.size;
+                    break;
+                default:
+                    return false;
+                }
+                if (!block(c, v, slot, bytes, gated, gated, nested, failure, 0x1f296d0)) {
+                    return false;
+                }
             }
-            const auto rigid = read_2, count = read_3;
-            if (!block(c, v, 0x80, 24, true, true, shared, operation_failure, 0x1f296d0)) {
-                return false;
-            }
-
-            if (!block(c, v, 0x88, 24, true, true, shared, operation_failure, 0x1f296d0)) {
-                return false;
-            }
-
-            if (!block(
-                    c, v, 0x90, static_cast<std::size_t>(rigid) * 16, true, true, {}, operation_failure, 0x1f296d0)) {
-                return false;
-            }
-
-            if (!block(c,
-                    v,
-                    0x98,
-                    static_cast<std::size_t>(count) * 120,
-                    false,
-                    false,
-                    weights,
-                    operation_failure,
-                    0x1f296d0)) {
-                return false;
-            }
-
-            return block(
-                c, v, 0xd8, static_cast<std::size_t>(rigid) * 12, true, true, {}, operation_failure, 0x1f296d0);
+            return true;
         }
         bool surfaces(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (v.size % 240) {
+            const auto stride = c.input.model_layouts->surface.size;
+            if (v.size % stride) {
                 operation_failure = c.failure(0x1f28ab0,
                     8,
                     "invalid_input",
                     qcodex::localization::message("message.surfaces.surface_array_stride_differs"));
                 return false;
             }
-            for (std::size_t at = 0; at < v.size; at += 240) {
+            for (std::size_t at = 0; at < v.size; at += stride) {
                 if (!c.check(operation_failure)) {
                     return false;
                 }
 
                 qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!c.subview(v, at, 240, read_1, operation_failure, 0x1f28ab0)) {
+                if (!c.subview(v, at, stride, read_1, operation_failure, 0x1f28ab0)) {
                     return false;
                 }
                 if (!surface(c, read_1, operation_failure)) {
@@ -173,40 +182,52 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             return true;
         }
     } // namespace
-    bool walk_surfaces(Context &ctx, diagnostics::Failure &operation_failure) {
-        std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!ctx.read(72, read_1, operation_failure)) {
+    bool walk_surfaces(Context &ctx, diagnostics::Failure &failure) {
+        const auto &layouts = *ctx.input.model_layouts;
+        if (!layouts.failure.code.empty()) {
+            failure = layouts.failure;
             return false;
         }
-        const auto [header, recurse] = read_1;
+        const auto &layout = layouts.surface_set;
+        std::pair<View, bool> read;
+        if (!ctx.read(layout.size, read, failure)) {
+            return false;
+        }
+        const auto [header, recurse] = read;
         if (!recurse) {
             return true;
         }
-        return ctx.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
-            for (const auto at : {8, 16, 24}) {
-                std::uint64_t read_1;
-                if (!c.field<std::uint64_t>(header, at, read_1, operation_failure, 0x1f28ab0)) {
+        return ctx.with_stream(layout.child_stream, [&](Context &c, diagnostics::Failure &issue) {
+            constexpr std::string_view fields[] = {"surfaces", "geometry_buffer", "instance_buffer"};
+            for (const auto step : layout.read_order) {
+                std::uint64_t token;
+                if (!c.field(header, layout.at(fields[step]), token, issue, 0x1f28ab0)) {
                     return false;
                 }
-                static_cast<void>(read_1);
             }
             std::uint16_t count;
-            if (!c.field<std::uint16_t>(header, 32, count, operation_failure, 0x1f28ab0)) {
-                return false;
-            }
             std::size_t bytes;
-            if (!c.checked_size(count, 240, bytes, operation_failure, 0x1f28ab0, 32)) {
+            const auto count_slot = layout.count_at("surfaces");
+            if (!c.field(header, count_slot, count, issue, 0x1f28ab0) ||
+                !c.checked_size(count, layouts.surface.size, bytes, issue, 0x1f28ab0, count_slot)) {
                 return false;
             }
-            if (!block(c, header, 8, bytes, false, false, surfaces, operation_failure, 0x1f28ab0)) {
-                return false;
+            for (const auto step : layout.read_order) {
+                const auto slot = layout.at(fields[step]);
+                const bool array = static_cast<SurfaceSetChild>(step) == SurfaceSetChild::surfaces;
+                if (!block(c,
+                        header,
+                        slot,
+                        array ? bytes : layouts.shared_buffer.size,
+                        !array,
+                        !array,
+                        array ? Child(surfaces) : Child(shared),
+                        issue,
+                        0x1f28ab0)) {
+                    return false;
+                }
             }
-
-            if (!block(c, header, 16, 24, true, true, shared, operation_failure, 0x1f28ab0)) {
-                return false;
-            }
-
-            return block(c, header, 24, 24, true, true, shared, operation_failure, 0x1f28ab0);
-        }, operation_failure);
+            return true;
+        }, failure);
     }
 } // namespace qcodex::asset_readers::ff25::native::fastfile::zone

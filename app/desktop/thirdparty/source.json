@@ -1,0 +1,19 @@
+{
+  "format": "qcodex-desktop-inputs-v1",
+  "imgui": {
+    "version": "1.93.1-docking",
+    "source": "https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.93.1-docking",
+    "archive": "imgui-1.93.1-docking.tar.gz",
+    "archive_sha256": "055a0b9023905e7ad9c0852706a7b19ca4cc8a34e56f4b25732edb9d8efda961",
+    "directory": "imgui-1.93.1-docking",
+    "license": "LICENSE.txt"
+  },
+  "sdl": {
+    "version": "3.4.22",
+    "source": "https://codeload.github.com/libsdl-org/SDL/tar.gz/refs/tags/release-3.4.22",
+    "archive": "SDL-release-3.4.22.tar.gz",
+    "archive_sha256": "57f2e10625fcc9190e3393d1c28dc9162e86c72414c50fff679d3e3c3519c349",
+    "directory": "SDL-release-3.4.22",
+    "license": "LICENSE.txt"
+  }
+}

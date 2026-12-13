@@ -1,433 +1,340 @@
 #include <qcodex/localization/message.hpp>
-// Type76 physical descriptors and pose metadata from variants.rs.
+#include "../../model_record.hpp"
 #include "auxiliary.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile::zone {
-    bool streaming_directory_layout(
-        std::size_t size, StreamingDirectoryLayout &operation_output, diagnostics::Failure &operation_failure) {
-        if (size == 224) {
-            operation_output = StreamingDirectoryLayout{0x88, 0xc0, 0x98, 0xc4, false};
-            return true;
-        }
-        if (size == 200) {
-            operation_output = StreamingDirectoryLayout{0x70, 0xa8, 0x80, 0xac, true};
-            return true;
-        }
-        operation_failure = diagnostics::Failure{
-            "unsupported_layout", localization::message("message.streaming.metadata_layout_is_not_supported")};
-        return false;
-    }
     namespace {
-        bool counted(Context &c,
-            View v,
-            std::size_t slot,
-            std::size_t count_at,
-            std::size_t stride,
-            bool gate,
-            std::uint32_t rva,
-            diagnostics::Failure &operation_failure,
-            const Child &body = {}) {
-            std::uint32_t read_1;
-            if (!c.field<std::uint32_t>(v, count_at, read_1, operation_failure, rva)) {
-                return false;
-            }
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validation;
-            return array(c, v, slot, read_1, stride, gate, rva, validation, operation_failure, body);
-        }
         bool normalized_type(Context &c,
-            View v,
-            std::size_t at,
-            std::uint32_t &operation_output,
-            diagnostics::Failure &operation_failure) {
-            std::uint32_t read_1;
-            if (!c.field<std::uint32_t>(v, at, read_1, operation_failure, 0x23181f0)) {
+            View view,
+            const iw_fastfile::RecordLayout::Field &field,
+            std::uint32_t &kind,
+            diagnostics::Failure &failure) {
+            constexpr std::uint32_t rva = 0x23181f0;
+            std::uint32_t hash;
+            if (!c.field(view, field.offset, hash, failure, rva)) {
                 return false;
             }
-            const auto kind = type_kind(read_1);
-            if (!kind) {
-                operation_failure = c.failure(0x23181f0,
-                    at,
+            const auto value = type_kind(hash);
+            if (!value) {
+                failure = c.failure(rva,
+                    field.offset,
                     "semantic_unknown",
-                    qcodex::localization::message(
-                        "message.streaming.dynamic_field_type_hash_is_absent_from_frozen_registry"));
+                    localization::message("message.streaming.dynamic_field_type_hash_is_absent_from_frozen_registry"));
                 return false;
             }
-            operation_output = *kind;
+            kind = *value;
             return true;
         }
-        bool string_kind(std::uint32_t kind) {
-            return kind == 8 || kind == 56 || kind == 57 || kind == 114;
-        }
-        bool dynamic_string(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint32_t read_1;
-            if (!normalized_type(c, v, 8, read_1, operation_failure)) {
-                return false;
-            }
 
-            if (string_kind(read_1)) {
-                if (!string_field(c, v, 0, 0x1e20fe0, operation_failure)) {
+        /// @brief 仅在原生资产类型有字符串语义时消耗字符串，索引模式保留未识别的标量值。
+        bool mapped_name(Context &c, View row, const FeatureRecord &layout, diagnostics::Failure &failure) {
+            const auto &type = layout.wire.fields.at("type");
+            const auto &text = *layout.child("name_or_key");
+            std::uint32_t kind;
+            c.observe_layout(row, layout.wire.words);
+            if (type.width == 2) {
+                std::uint16_t index;
+                if (!c.field(row, type.offset, index, failure, text.rva)) {
                     return false;
                 }
-            }
-
-            return true;
-        }
-        bool indexed_string(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint16_t read_1;
-            if (!c.field<std::uint16_t>(v, 12, read_1, operation_failure, 0x1f5b330)) {
+                kind = index;
+            } else if (!normalized_type(c, row, type, kind, failure)) {
                 return false;
             }
-            if (string_kind(read_1)) {
-                if (!string_field(c, v, 0, 0x1f5b330, operation_failure)) {
-                    return false;
-                }
-            }
-
-            return true;
+            const auto &when = *text.condition;
+            const auto selected = std::ranges::find(when.values, kind & when.mask) != when.values.end();
+            return selected == when.invert || string_field(c, row, text.offset, text.rva, failure);
         }
-        /** @brief 无关资源行只消费其原物理布局；命名键不带正文，内联/字符串键仍须有序读取。 */
-        bool descriptor_asset(
-            Context &c, View row, std::uint32_t kind, std::uint32_t rva, diagnostics::Failure &failure) {
+
+        /** @brief 名称闭包只读取有盘面负载的资源。其余命名键在完整图读取时重新绑定。 */
+        bool descriptor_asset(Context &c,
+            View row,
+            const FeatureRecord &layout,
+            std::size_t offset,
+            std::uint32_t rva,
+            std::uint32_t kind,
+            diagnostics::Failure &failure) {
+            c.observe_layout(row, layout.wire.words);
             if (!c.source_request_fields) {
-                return c.asset_pointer(row, 0, kind, rva, failure);
+                return c.asset_pointer(row, offset, kind, rva, failure);
             }
             std::uint64_t key;
-            if (!c.field(row, 0, key, failure, rva)) {
+            if (!c.field(row, offset, key, failure, rva)) {
                 return false;
             }
             const auto masked = key & name_mask;
             if (masked == name_mask || masked == 0x3fffffffffffffff) {
-                failure = c.failure(
-                    rva, 0, "dependency_unresolved", "Source request metadata follows an inline streaming resource");
+                failure = c.failure(rva,
+                    offset,
+                    "dependency_unresolved",
+                    "Source request metadata follows an inline streaming resource");
                 return false;
             }
-            // asset_pointer 的普通数值键只查登记/复制默认图像，不消费输入或写字符串/共享池。
-            // 这些资源不属于文件名投影；不建立其 binding，也不授予任何图像或 canonical 资格。
             return true;
         }
-        bool typed_assets(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint32_t kind;
-            if (!normalized_type(c, v, 12, kind, operation_failure)) {
-                return false;
-            }
 
-            return counted(c,
-                v,
-                0,
-                8,
-                8,
-                true,
-                0x1f23900,
-                operation_failure,
-                [kind](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return descriptor_asset(c, row, kind, 0x1f23ad0, operation_failure);
-            });
+        bool typed_assets(Context &c, View view, const FeatureRecord &layout, diagnostics::Failure &failure) {
+            c.observe_layout(view, layout.wire.words);
+            std::uint32_t kind;
+            if (!normalized_type(c, view, layout.wire.fields.at("type"), kind, failure)) {
+                return false;
+            }
+            const auto &array = *layout.child("assets");
+            const auto &slot = *array.element;
+            return read_feature_array(c, view, array, [&](Context &body, View row, diagnostics::Failure &issue) {
+                return descriptor_asset(body,
+                    row,
+                    slot,
+                    slot.wire.at("asset"),
+                    static_cast<std::uint32_t>(slot.constants.at("reader_rva")),
+                    kind,
+                    issue);
+            }, failure);
         }
-        bool descriptor(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint32_t read_1;
-            if (!c.field<std::uint32_t>(v, 24, read_1, operation_failure, 0x1dd5490)) {
-                return false;
+
+        bool descriptor(Context &c, View view, const FeatureRecord &layout, diagnostics::Failure &failure) {
+            c.observe_layout(view, layout.wire.words);
+            for (std::size_t step = 0; step < layout.fields.size(); ++step) {
+                const auto &field = layout.fields[step];
+                if (field.name == "assets") {
+                    const auto &slot = field.element->fields.front();
+                    if (!read_feature_array(c, view, field, [&](Context &body, View row, diagnostics::Failure &issue) {
+                        return descriptor_asset(body, row, *field.element, slot.offset, slot.rva, slot.kind, issue);
+                    }, failure)) {
+                        return false;
+                    }
+                } else if (field.name == "typed_assets") {
+                    if (!read_feature_array(c, view, field, [&](Context &body, View row, diagnostics::Failure &issue) {
+                        return typed_assets(body, row, *field.element, issue);
+                    }, failure)) {
+                        return false;
+                    }
+                } else if (!read_feature_step(c, view, layout, step, failure)) {
+                    return false;
+                }
             }
-            std::uint32_t read_2;
-            if (!c.field<std::uint32_t>(v, 36, read_2, operation_failure, 0x1dd5490)) {
-                return false;
-            }
-            const auto a = read_1, b = read_2;
-            // Native ECX/EAX operations wrap before counts widen to host size.
-            const std::uint32_t total = a + b, words = ((a << 4) + 31u) >> 5;
-            if (std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validated_view; !array(c,
-                    v,
-                    0,
-                    total,
-                    8,
-                    true,
-                    0x1dd5490,
-                    validated_view,
-                    operation_failure,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return descriptor_asset(c, row, 14, 0x1dd5490, operation_failure);
-            })) {
-                return false;
-            }
-            if (std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validated_view;
-                !array(c, v, 8, words, 4, true, 0x1dd5490, validated_view, operation_failure)) {
-                return false;
-            }
-            return counted(c, v, 16, 28, 16, true, 0x1dd5490, operation_failure, typed_assets);
+            return true;
         }
+
+        /// @brief 已物化的长度表与帧槽按原索引成对读取，只有内联帧消费物理字节。
         bool frame(Context &c,
             View row,
+            const FeatureRecord &layout,
             std::optional<View> lengths,
+            std::size_t length_stride,
             std::size_t index,
-            diagnostics::Failure &operation_failure) {
-            std::uint64_t key;
-            if (!c.field<std::uint64_t>(row, 0, key, operation_failure, 0x1edacd0)) {
+            diagnostics::Failure &failure) {
+            constexpr std::uint32_t length_rva = 0x24d7120;
+            const auto &data = *layout.child("data");
+            c.observe_layout(row, layout.wire.words);
+            std::uint64_t token;
+            if (!c.field(row, data.offset, token, failure, data.rva)) {
                 return false;
             }
-            if (!key) {
+            if (!token) {
                 return true;
             }
-            if (!c.reference_slot(row, 0, 0x1edacd0, key, operation_failure)) {
+            Reference reference;
+            if (!c.reference_slot(row, data.offset, data.rva, token, failure) ||
+                !c.begin_reference(token, data.alignment, data.gated, reference, failure)) {
                 return false;
             }
-
-            qcodex::asset_readers::ff25::native::fastfile::zone::Reference ref;
-            if (!c.begin_reference(key, 1, true, ref, operation_failure)) {
-                return false;
-            }
-            if (!ref.inline_data) {
+            if (!reference.inline_data) {
                 return true;
             }
             if (!lengths) {
-                operation_failure = c.failure(0x24d7120,
-                    index * 2,
+                failure = c.failure(length_rva,
+                    index * length_stride,
                     "input_missing",
-                    qcodex::localization::message(
-                        "message.streaming.frame_length_is_absent_from_materialized_u16_array"));
+                    localization::message("message.streaming.frame_length_is_absent_from_materialized_u16_array"));
                 return false;
             }
             std::uint16_t count;
-            if (!c.field<std::uint16_t>(*lengths, index * 2, count, operation_failure, 0x24d7120)) {
+            std::size_t size;
+            std::pair<View, bool> allocation;
+            View bound;
+            if (!c.field(*lengths, index * length_stride, count, failure, length_rva) ||
+                !c.checked_size(count, data.stride, size, failure, data.rva, data.offset) ||
+                !c.read(size, allocation, failure) || !c.bind_reference(reference, allocation.first, bound, failure)) {
                 return false;
             }
-            std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-            if (!c.read(static_cast<std::size_t>(count) * 2, read_1, operation_failure)) {
-                return false;
-            }
-            const auto [data, _] = read_1;
-            if (qcodex::asset_readers::ff25::native::fastfile::zone::View validated_view;
-                !c.bind_reference(ref, data, validated_view, operation_failure)) {
-                return false;
-            }
-            return c.finish_reference(ref, operation_failure);
+            c.observe_field(row,
+                data.offset,
+                {.kind = ObservedField::Kind::array,
+                    .width = sizeof(token),
+                    .count = count,
+                    .stride = data.stride,
+                    .reader = data.rva});
+            return c.finish_reference(reference, failure);
         }
-        bool pose_pair(Context &c, View pair, View pose, diagnostics::Failure &operation_failure) {
-            std::uint32_t n;
-            if (!c.field<std::uint32_t>(pose, 0x4c, n, operation_failure, 0x1eda080)) {
-                return false;
-            }
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> lengths;
-            if (!array(c, pair, 0, n, 2, true, 0x1eda080, lengths, operation_failure)) {
-                return false;
-            }
-            std::size_t index = 0;
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> validation;
-            return array(c,
-                pair,
-                8,
-                n,
-                8,
-                true,
-                0x1eda080,
-                validation,
-                operation_failure,
-                [&](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return frame(c, row, lengths, index++, operation_failure);
-            });
-        }
-        bool pose(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (!counted(c, v, 0x30, 0x48, 4, false, 0x1ee3cf0, operation_failure)) {
-                return false;
-            }
 
-            for (std::size_t n = 0; n < 3; ++n) {
-                qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!c.subview(v, n * 16, 16, read_1, operation_failure, 0x1ee3cf0)) {
-                    return false;
-                }
-                if (!pose_pair(c, read_1, v, operation_failure)) {
-                    return false;
-                }
-            }
-            if (!counted(c, v, 0x38, 0x4c, 2, false, 0x1ee3cf0, operation_failure)) {
+        bool pose_pair(Context &c, View view, const FeatureRecord &layout, View pose, diagnostics::Failure &failure) {
+            const auto &lengths = *layout.child("lengths");
+            const auto &count_term = lengths.count_terms.front();
+            std::uint32_t count;
+            if (!c.field(pose, count_term.offset, count, failure, lengths.rva)) {
                 return false;
             }
-
-            return counted(c, v, 0x40, 0x4c, 2, false, 0x1ee3cf0, operation_failure);
-        }
-        bool string_table(Context &c, View v, diagnostics::Failure &operation_failure) {
-            if (!counted(c,
-                    v,
-                    8,
-                    0,
-                    8,
-                    false,
-                    0x1ee4200,
-                    operation_failure,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return string_field(c, row, 0, 0x1e07a10, operation_failure);
-            })) {
-                return false;
-            }
-
-            return counted(c, v, 16, 0, 4, false, 0x1ee4200, operation_failure);
-        }
-        bool reference_row(Context &c, View row, diagnostics::Failure &operation_failure) {
-            std::uint8_t read_1;
-            if (!c.field<std::uint8_t>(row, 0x4d, read_1, operation_failure, 0x1ee4360)) {
-                return false;
-            }
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> operation_checked_value;
-            return array(c, row, 0, read_1, 8, false, 0x1ee4360, operation_checked_value, operation_failure);
-        }
-        bool extra(Context &c, View v, diagnostics::Failure &operation_failure) {
-            std::uint16_t n;
-            if (!c.field<std::uint16_t>(v, 20, n, operation_failure, 0x1e01ca0)) {
-                return false;
-            }
-            if (!counted(c, v, 0, 16, 1, true, 0x1e01ca0, operation_failure)) {
-                return false;
-            }
-
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> operation_checked_value;
-            return array(c, v, 8, n, 4, true, 0x1e01ca0, operation_checked_value, operation_failure);
-        }
-        bool metadata(Context &c, View v, diagnostics::Failure &operation_failure, bool remainder) {
-            qcodex::asset_readers::ff25::native::fastfile::zone::StreamingDirectoryLayout directory;
-            if (!streaming_directory_layout(v.size, directory, operation_failure)) {
-                return false;
-            }
-            const std::size_t shift = v.size == 200 ? 24 : 0;
-            if (!shift) {
-                qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!c.subview(v, 0, 24, read_1, operation_failure, 0x1eda840)) {
-                    return false;
-                }
-                if (!string_table(c, read_1, operation_failure)) {
-                    return false;
+            c.observe_layout(view, layout.wire.words);
+            std::optional<View> lengths_view;
+            for (const auto &field : layout.fields) {
+                if (field.name == "lengths") {
+                    if (!array(c,
+                            view,
+                            field.offset,
+                            count,
+                            field.stride,
+                            field.gated,
+                            field.rva,
+                            lengths_view,
+                            failure,
+                            {},
+                            field.alignment)) {
+                        return false;
+                    }
+                } else {
+                    std::size_t index = 0;
+                    std::optional<View> bound;
+                    if (!array(c,
+                            view,
+                            field.offset,
+                            count,
+                            field.stride,
+                            field.gated,
+                            field.rva,
+                            bound,
+                            failure,
+                            [&](Context &body, View row, diagnostics::Failure &issue) {
+                        return frame(body, row, *field.element, lengths_view, lengths.stride, index++, issue);
+                    },
+                            field.alignment)) {
+                        return false;
+                    }
                 }
             }
-            qcodex::asset_readers::ff25::native::fastfile::zone::View read_2;
-            if (!c.subview(v, shift ? 0 : 24, 80, read_2, operation_failure, 0x1eda840)) {
-                return false;
-            }
-            if (!pose(c, read_2, operation_failure)) {
-                return false;
-            }
-
-            if (!counted(c, v, 0x80 - shift, 0xbc - shift, 16, false, 0x1eda840, operation_failure, dynamic_string)) {
-                return false;
-            }
-
-            if (!counted(c,
-                    v,
-                    directory.file_rows,
-                    directory.file_count,
-                    40,
-                    false,
-                    0x1eda840,
-                    operation_failure,
-                    [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return string_field(c, row, 0, 0x1ee4040, operation_failure);
-            })) {
-                return false;
-            }
-
-            if (!counted(c,
-                    v,
-                    directory.asset_rows,
-                    directory.asset_count,
-                    16,
-                    false,
-                    0x1eda840,
-                    operation_failure,
-                    directory.indexed_types ? Child{indexed_string} : Child{dynamic_string})) {
-                return false;
-            }
-
-            // 当前 SP 1E7DFA0 的 200B 目录在 +78/+BC 交 1DAB960：32B rows 的 +10 为字符串。
-            // 22F5072 的登记消费者独立使用相同布局；224B 目录仍保留其原有 56B/+0 布局。
-            const bool compact = v.size == 200;
-            if (!counted(c,
-                    v,
-                    0x90 - shift,
-                    0xd4 - shift,
-                    compact ? 32 : 56,
-                    false,
-                    compact ? 0x1dab960 : 0x1eda840,
-                    operation_failure,
-                    [compact](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return string_field(c, row, compact ? 16 : 0, compact ? 0x1dab960 : 0x1e133b0, operation_failure);
-            })) {
-                return false;
-            }
-
-            if (!remainder) {
-                return true;
-            }
-            if (!counted(c, v, 0xa0 - shift, 0xc8 - shift, 80, false, 0x1eda840, operation_failure, reference_row)) {
-                return false;
-            }
-
-            if (!counted(c, v, 0xa8 - shift, 0xd8 - shift, 80, false, 0x1eda840, operation_failure, reference_row)) {
-                return false;
-            }
-
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> operation_checked_value;
-            return array(
-                c, v, 0xb0 - shift, 1, 24, false, 0x1eda840, operation_checked_value, operation_failure, extra);
-        }
-        bool string_entries(Context &c, View v, diagnostics::Failure &operation_failure) {
-            return counted(c,
-                v,
-                8,
-                4,
-                16,
-                false,
-                0x1e67210,
-                operation_failure,
-                [](Context &c, View row, diagnostics::Failure &operation_failure) -> bool {
-                return string_field(c, row, 8, 0x1e67110, operation_failure);
-            });
-        }
-    } // namespace
-    bool walk_streaming_info(Context &ctx, diagnostics::Failure &operation_failure) {
-        std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
-        if (!ctx.read(144, read_1, operation_failure)) {
-            return false;
-        }
-        const auto [header, recurse] = read_1;
-        if (!recurse) {
             return true;
         }
-        return ctx.with_stream(15, [&](Context &c, diagnostics::Failure &operation_failure) -> bool {
-            std::uint64_t directory, synthetic;
-            if (!c.field(header, 128, directory, operation_failure, 0x1eda620) ||
-                !c.field(header, 136, synthetic, operation_failure, 0x1eda620)) {
-                return false;
-            }
-            if (c.source_request_fields && !directory && !synthetic) {
-                return true;
-            }
-            for (const auto at : {8, 0x30, 0x58}) {
-                qcodex::asset_readers::ff25::native::fastfile::zone::View read_1;
-                if (!c.subview(header, at, 40, read_1, operation_failure, 0x1eda620)) {
-                    return false;
-                }
-                if (!descriptor(c, read_1, operation_failure)) {
-                    return false;
-                }
-            }
-            if (!auxiliary::variant_body(c,
-                    header,
-                    0x80,
-                    224,
-                    200,
-                    WireLayout::streaming_metadata,
-                    0x1f51360,
-                    [synthetic](Context &c, View v, diagnostics::Failure &failure) {
-                return metadata(c, v, failure, !c.source_request_fields || synthetic != 0);
-            },
-                    operation_failure)) {
-                return false;
-            }
 
-            if (c.source_request_fields && !synthetic) {
+        bool embedded(Context &c, View parent, const FeatureField &field, View &body, diagnostics::Failure &failure) {
+            if (!c.subview(parent, field.offset, field.element->wire.size, body, failure, field.rva)) {
+                return false;
+            }
+            c.observe_embedded(parent, body, field.name);
+            return true;
+        }
+
+        bool pose(Context &c, View view, const FeatureRecord &layout, diagnostics::Failure &failure) {
+            for (std::size_t step = 0; step < layout.fields.size(); ++step) {
+                const auto &field = layout.fields[step];
+                if (field.action == FeatureAction::embedded) {
+                    View pair;
+                    if (!embedded(c, view, field, pair, failure) ||
+                        !pose_pair(c, pair, *field.element, view, failure)) {
+                        return false;
+                    }
+                } else if (!read_feature_step(c, view, layout, step, failure)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool metadata(
+            Context &c, View view, const FeatureRecord &layout, bool remainder, diagnostics::Failure &failure) {
+            c.observe_layout(view, layout.wire.words);
+            for (std::size_t step = 0; step < layout.fields.size(); ++step) {
+                const auto &field = layout.fields[step];
+                if (field.name == "pose") {
+                    View body;
+                    if (!embedded(c, view, field, body, failure) || !pose(c, body, *field.element, failure)) {
+                        return false;
+                    }
+                } else if (field.name == "string_fields" || field.name == "asset_rows") {
+                    if (!read_feature_array(c, view, field, [&](Context &body, View row, diagnostics::Failure &issue) {
+                        return mapped_name(body, row, *field.element, issue);
+                    }, failure)) {
+                        return false;
+                    }
+                } else if (!read_feature_step(c, view, layout, step, failure)) {
+                    return false;
+                }
+                if (!remainder && field.name == "extra_names") {
+                    break;
+                }
+            }
+            return true;
+        }
+    }
+
+    bool walk_streaming_info(Context &c, diagnostics::Failure &failure) {
+        const auto &profile = *c.input.model_layouts;
+        if (!profile.feature_failure.code.empty()) {
+            failure = profile.feature_failure;
+            return false;
+        }
+        const auto &layout = *profile.features.roots.at(76).fallback;
+        const auto &directory = *layout.child("directory");
+        const auto &synthetic = *layout.child("synthetic");
+        std::pair<View, bool> root;
+        if (!c.read(layout.wire.size, root, failure)) {
+            return false;
+        }
+        const auto [header, recurse] = root;
+        return !recurse || c.with_stream(layout.wire.child_stream, [&](Context &body, diagnostics::Failure &issue) {
+            constexpr std::uint32_t header_rva = 0x1eda620;
+            body.observe_layout(header, layout.wire.words);
+            std::uint64_t directory_token, synthetic_token;
+            if (!body.field(header, directory.offset, directory_token, issue, header_rva) ||
+                !body.field(header, synthetic.offset, synthetic_token, issue, header_rva)) {
+                return false;
+            }
+            const bool names_only = body.source_request_fields;
+            if (names_only && !directory_token && !synthetic_token) {
                 return true;
             }
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> operation_checked_value;
-            return array(
-                c, header, 0x88, 1, 16, false, 0x1eda620, operation_checked_value, operation_failure, string_entries);
-        }, operation_failure);
+            for (std::size_t step = 0; step < layout.fields.size(); ++step) {
+                const auto &field = layout.fields[step];
+                if (field.action == FeatureAction::embedded) {
+                    View record;
+                    if (!embedded(body, header, field, record, issue) ||
+                        !descriptor(body, record, *field.element, issue)) {
+                        return false;
+                    }
+                } else if (&field == &directory) {
+                    const auto &variant = *field.wire_element;
+                    if (!auxiliary::variant_body(body,
+                            header,
+                            field.offset,
+                            field.stride,
+                            variant.record->wire.size,
+                            variant.wire,
+                            field.rva,
+                            [&](Context &reader, View value, diagnostics::Failure &diagnostic) {
+                        const auto *selected = streaming_directory_layout(field, value.size, diagnostic);
+                        return selected &&
+                            metadata(reader, value, *selected, !names_only || synthetic_token, diagnostic);
+                    },
+                            issue)) {
+                        return false;
+                    }
+                } else if ((&field != &synthetic || !names_only || synthetic_token) &&
+                    !read_feature_step(body, header, layout, step, issue)) {
+                    return false;
+                }
+            }
+            return true;
+        }, failure);
+    }
+
+    const FeatureRecord *streaming_directory_layout(
+        const FeatureField &field, std::size_t size, diagnostics::Failure &failure) {
+        if (size == field.stride) {
+            return field.element;
+        }
+        if (size == field.wire_element->record->wire.size) {
+            return field.wire_element->record;
+        }
+        failure = {"unsupported_layout", localization::message("message.streaming.metadata_layout_is_not_supported")};
+        return nullptr;
     }
 } // namespace qcodex::asset_readers::ff25::native::fastfile::zone

@@ -83,7 +83,8 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             const auto &channel = snapshot.native_vertex_inputs.packed_colors;
             const auto &provenance = channel.provenance;
-            if (provenance && provenance->rule == "ff25-f0-native-vertex-v1" && provenance->header_offset == 0x5c &&
+            if (provenance && provenance->rule == "ff25-f0-native-vertex-v1" &&
+                provenance->header_offset == geometry::index_layout(snapshot.native_indices).color_offset &&
                 provenance->declared_vertices == mesh.positions.size()) {
                 if ((channel.state == "absent" && !(provenance->surface_flags & 5)) ||
                     (channel.state == "decoded" && (provenance->surface_flags & 1) && channel.values &&
@@ -106,14 +107,16 @@ namespace qcodex::asset_readers::ff25::native {
                     "message.material-vertex.native_color_source_header_is_uninspected_or_unresolved"));
                 return false;
             }
+            const auto &layout = geometry::index_layout(*source);
             const fastfile::ByteSpan header = source->surface_header.bytes;
-            if (header.size() != 240) {
+            if (header.size() < layout.surface_size) {
                 failure = unknown(
                     localization::message("message.material-vertex.native_color_source_header_length_differs"));
                 return false;
             }
             std::uint16_t vertices;
-            if (diagnostics::Failure read_failure; !geometry::u16(header, 2, vertices, read_failure)) {
+            if (diagnostics::Failure read_failure;
+                !geometry::u16(header, layout.vertex_count, vertices, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -134,15 +137,17 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const fastfile::ByteSpan row = origin.shared_row.bytes;
-            if (row.size() != 24 || origin.lod_surface_index != source->surface_index) {
+            if (row.size() != layout.shared_size || origin.lod_surface_index != source->surface_index) {
                 failure = unknown(
                     localization::message("message.material-vertex.native_color_source_identity_or_buffer_differs"));
                 return false;
             }
             std::uint32_t buffer;
             std::uint64_t resident, key;
-            if (diagnostics::Failure read_failure; !geometry::u32(row, 16, buffer, read_failure) ||
-                !geometry::u64(row, 0, resident, read_failure) || !geometry::u64(row, 8, key, read_failure)) {
+            if (diagnostics::Failure read_failure;
+                !geometry::u32(row, layout.buffer_byte_count, buffer, read_failure) ||
+                !geometry::u64(row, layout.resident_slot, resident, read_failure) ||
+                !geometry::u64(row, layout.stream_key, key, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -158,7 +163,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::uint32_t start;
-            if (diagnostics::Failure read_failure; !geometry::u32(header, 0x5c, start, read_failure)) {
+            if (diagnostics::Failure read_failure; !geometry::u32(header, layout.color_offset, start, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -173,7 +178,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto &provenance = *channel->provenance;
             std::uint16_t flags;
-            if (diagnostics::Failure read_failure; !geometry::u16(header, 0, flags, read_failure)) {
+            if (diagnostics::Failure read_failure; !geometry::u16(header, layout.flags, flags, read_failure)) {
                 failure = read_failure;
                 return false;
             }
@@ -992,7 +997,7 @@ namespace qcodex::asset_readers::ff25::native {
     } // namespace
     bool read_material_geometry_source(
         const asset::ProviderPayload &payload, MaterialGeometrySource &output, diagnostics::Failure &failure) {
-        if (payload.format == "ff25.spline_mesh" && payload.version == 2u) {
+        if (payload.format == "ff25.spline_mesh" && (payload.version == 2u || payload.version == 3u)) {
             spline_source::Snapshot snapshot;
             if (!spline_source::read(payload, snapshot, failure)) {
                 return false;
@@ -1155,7 +1160,8 @@ namespace qcodex::asset_readers::ff25::native {
             }
             // 重新从原 packed 数据和实际 recipe 生成参考帧；不从现有 unit N/T 逆算，也不把 nested source_mesh 当输出。
             auto replay = original;
-            if (!spline_geometry(spline->source, replay, source_failure, {}, true)) {
+            if (!spline_geometry(
+                    spline->source, replay, source_failure, {}, true, spline->recipe ? &*spline->recipe : nullptr)) {
                 operation_failure = source_failure;
                 return false;
             }
@@ -1437,6 +1443,8 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             if (ordinary_source_model && mesh.skin) {
+                const auto &indices = std::get<geometry::ParsedIndices>(snapshot.native_indices);
+                const auto &layout = geometry::index_layout(indices);
                 std::optional<asset::SkinWeights> original;
                 diagnostics::Failure context_failure;
                 std::uint16_t joint = 0;
@@ -1444,10 +1452,11 @@ namespace qcodex::asset_readers::ff25::native {
                     (source_model_unit_pre && authored_unit_pre_coverage);
                 // PS6E91 的普通局部参考保留完整表面的原单关节绑定。装配和绘制校验实际骨架，
                 // 顶点阶段按该索引变换位置及法线基；此处重读原记录并核对发布的逐顶点绑定。
-                if (snapshot.rigid_records.bytes.size() != 16u || mesh.skin->reference_pose_only ||
+                if (snapshot.rigid_records.bytes.size() != layout.rigid.size || mesh.skin->reference_pose_only ||
                     (source_rigid_joint &&
-                        !geometry::u16(snapshot.rigid_records.bytes, 0u, joint, context_failure)) ||
+                        !geometry::u16(snapshot.rigid_records.bytes, layout.rigid.joint, joint, context_failure)) ||
                     !geometry::rigid_skin(snapshot.header.bytes,
+                        layout,
                         snapshot.rigid_records.bytes,
                         static_cast<std::size_t>(joint) + 1u,
                         original,

@@ -22,23 +22,36 @@ namespace qcodex::asset_readers::ff25::roster_names {
             std::shared_ptr<const Language> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
-            catalog_detail::LocalizationCache *task_cache) {
+            catalog_detail::LocalizationCache *task_cache,
+            LookupCache *lookups) {
             qcodex::asset_readers::ff25::catalog_detail::Occurrence locator;
             if (!catalog_detail::occurrence(ref, locator, operation_failure)) {
                 return false;
             }
             std::shared_ptr<const qcodex::asset_readers::ff25::catalog_detail::LocalizationTable> result;
-            if (!catalog_detail::localization_table(installation,
-                    ref.source_path,
-                    packages,
-                    cache,
-                    result,
-                    operation_failure,
-                    stop,
-                    locator.region,
-                    {},
-                    {},
-                    task_cache)) {
+            const LookupCache::SourceKey key{ref.source_id, ref.object_key, ref.source_revision, ref.reader_revision};
+            if (lookups) {
+                const auto found = lookups->tables.find(key);
+                if (found != lookups->tables.end()) {
+                    result = found->second.lock();
+                }
+            }
+            if (result) {
+                if (!result->source.lease->verify(operation_failure)) {
+                    return false;
+                }
+                QCODEX_MEASURE_COUNT(Ff25::ReusedRosterTable, 1);
+            } else if (!catalog_detail::localization_table(installation,
+                           ref.source_path,
+                           packages,
+                           cache,
+                           result,
+                           operation_failure,
+                           stop,
+                           locator.region,
+                           {},
+                           {},
+                           task_cache)) {
                 return false;
             }
             if (result->source.input_sha256 != ref.source_revision ||
@@ -55,6 +68,9 @@ namespace qcodex::asset_readers::ff25::roster_names {
                 operation_failure = diagnostics::Failure{"source_changed",
                     qcodex::localization::message("message.roster-names.localization_record_identity_changed")};
                 return false;
+            }
+            if (lookups) {
+                lookups->tables.insert_or_assign(key, result);
             }
             operation_output = std::move(result);
             return true;
@@ -77,6 +93,8 @@ namespace qcodex::asset_readers::ff25::roster_names {
         LookupCache *lookups) {
         QCODEX_MEASURE_SCOPE(Ff25::ReadRosterLabels);
         Tables out;
+        LookupCache local;
+        auto &queries = lookups ? lookups->matches : local.matches;
         std::set<std::uint64_t> unique(keys.begin(), keys.end());
         std::set<std::string> receipts;
         for (const auto key : unique) {
@@ -90,6 +108,7 @@ namespace qcodex::asset_readers::ff25::roster_names {
             }
             catalog::CatalogQuery query;
             query.type_ids = {"native:25:2f640f0a", "native:25:ad8ae19d"};
+            query.references_only = true;
             query.source_directory = root.source_path.parent_path();
             query.name_key = catalog::NameKeyFilter{"asset", std::format("{:016x}", key & 0x7fffffffffffffff), 63};
             query.limit = 500;
@@ -99,10 +118,9 @@ namespace qcodex::asset_readers::ff25::roster_names {
                 query.name_key->key,
                 query.name_key->bit_width,
                 {}};
-            const auto lookup_key = std::pair{query.source_directory, key};
-            std::vector<catalog::CatalogEntry> matches;
-            const auto cached = lookups ? lookups->find(lookup_key) : LookupCache::iterator{};
-            if (lookups && cached != lookups->end()) {
+            const auto lookup_key = std::pair{query.source_directory, key & 0x7fffffffffffffffULL};
+            auto &matches = lookup.matches;
+            if (const auto cached = queries.find(lookup_key); cached != queries.end()) {
                 matches = cached->second;
             } else {
                 do {
@@ -111,21 +129,19 @@ namespace qcodex::asset_readers::ff25::roster_names {
                         return false;
                     }
                     for (auto &entry : page.entries) {
-                        matches.push_back(std::move(entry));
+                        matches.push_back(std::move(entry.ref));
                     }
                     query.cursor = page.next_cursor;
                 } while (query.cursor);
-                if (lookups) {
-                    lookups->emplace(lookup_key, matches);
-                }
+                queries.emplace(lookup_key, matches);
             }
-            for (const auto &entry : matches) {
-                lookup.matches.push_back(entry.ref);
-                if (entry.ref.source_path.parent_path() != root.source_path.parent_path()) {
+            for (const auto &ref : matches) {
+                if (ref.source_path.parent_path() != root.source_path.parent_path()) {
                     continue;
                 }
                 std::shared_ptr<const Language> values;
-                if (!language(installation, entry.ref, packages, cache, values, operation_failure, stop, task_cache)) {
+                if (!language(
+                        installation, ref, packages, cache, values, operation_failure, stop, task_cache, lookups)) {
                     return false;
                 }
                 std::optional<asset::DataDiagnostic> row_error;
@@ -133,8 +149,7 @@ namespace qcodex::asset_readers::ff25::roster_names {
                 if (!row) {
                     continue;
                 }
-                if (receipts.insert(entry.ref.source_id + entry.ref.object_key.value_or("") + entry.ref.source_revision)
-                        .second) {
+                if (receipts.insert(ref.source_id + ref.object_key.value_or("") + ref.source_revision).second) {
                     out.sources.push_back(values->source);
                 }
                 auto &names = out.entries[key];

@@ -445,6 +445,9 @@ namespace qcodex::exporting {
                 ++result.unsupported;
                 return true;
             }
+            if (found->input_contract == "qcodex.model" && result.model_output_samples.size() < 12) {
+                result.model_output_samples.push_back({value.ref, value.name});
+            }
             const auto [at, inserted] = groups.emplace(found->id, result.groups.size());
             if (inserted) {
                 Group group;
@@ -466,6 +469,11 @@ namespace qcodex::exporting {
             return false;
         }
 
+        if (result.unsupported || std::ranges::any_of(result.groups, [](const auto &group) {
+            return group.binding.input_contract != "qcodex.model";
+        })) {
+            result.model_output_samples.clear();
+        }
         operation_output = std::move(result);
         return true;
     }

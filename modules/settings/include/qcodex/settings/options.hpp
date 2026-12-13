@@ -16,7 +16,8 @@ namespace qcodex::settings {
      * @brief 桌面持久窗口尺寸和面板 / 主题偏好。
      */
     struct DesktopOptions {
-        int width = 1360, height = 860;
+        /// @brief 用户调整后的普通窗口尺寸，单位为 100% 缩放下的逻辑像素；双零表示使用自适应默认尺寸。
+        int width = 0, height = 0;
         bool show_providers = true, show_details = true, dark = false;
         /// @brief 上次成功激活的登记 ID；实际游戏根仍归来源数据库。
         std::string last_source_id;
@@ -71,6 +72,18 @@ namespace qcodex::settings {
         int focused = 0;
         bool operator==(const DockOptions &) const = default;
     };
+    /** @brief 一个命名工作区的停靠快照和可恢复面板身份；不携带用户文档。 */
+    struct WorkspaceLayout {
+        std::string docking;
+        std::vector<std::string> open_panels;
+        bool operator==(const WorkspaceLayout &) const = default;
+    };
+    /** @brief 版本化布局配置；desktop 按保存的身份解释停靠快照。 */
+    struct WorkspaceOptions {
+        std::string active;
+        std::map<std::string, WorkspaceLayout, std::less<>> layouts;
+        bool operator==(const WorkspaceOptions &) const = default;
+    };
     /**
      * @brief 桌面灯光面板偏好，独立于照明内容与视口运行状态。
      */
@@ -99,5 +112,6 @@ namespace qcodex::settings {
         ShaderOptions,
         render::DenoiseOptions,
         DockOptions,
+        WorkspaceOptions,
         LightingSection>;
 }

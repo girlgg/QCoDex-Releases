@@ -3,14 +3,21 @@
 #include "../native/fastfile/package.hpp"
 #include <qcodex/composition/characters.hpp>
 #include <map>
+#include <tuple>
 #include <qcodex/catalog/contracts.hpp>
 
 namespace qcodex::asset_readers::ff25::catalog_detail {
     class LocalizationCache;
+    struct LocalizationTable;
 }
 namespace qcodex::asset_readers::ff25::roster_names {
     /** @brief 一次名称读取中同一固定 IReferences 的查询结果；不得跨读取或名称视图复用。 */
-    using LookupCache = std::map<std::pair<std::filesystem::path, std::uint64_t>, std::vector<catalog::CatalogEntry>>;
+    struct LookupCache {
+        using SourceKey = std::tuple<std::string, std::optional<std::string>, std::string, std::string>;
+        std::map<std::pair<std::filesystem::path, std::uint64_t>, std::vector<asset::AssetRef>> matches;
+        /// @brief 同次读取中借用已核验的语言表，不延长缓存额度或文件租约。
+        std::map<SourceKey, std::weak_ptr<const catalog_detail::LocalizationTable>> tables;
+    };
     struct Tables {
         std::map<std::uint64_t, asset::DisplayNames> entries;
         std::vector<asset::SourceReceipt> sources;

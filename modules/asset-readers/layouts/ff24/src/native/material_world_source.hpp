@@ -28,6 +28,19 @@ namespace qcodex::asset_readers::ff24::native {
         Bytes pose;
         std::optional<WorldPoseSource> file_reference;
     };
+
+    /** @brief 放置快照实际采用的字段坐标。缺省值仅用于解码旧版快照及选择旧写入版本。 */
+    struct WorldPlacementLayout {
+        std::size_t collection_size = 16, first_instance = 0, instance_count = 4, model_index = 8;
+        std::size_t pose_size = 24, position = 0, quaternion = 12, scale = 20;
+        std::uint32_t position_divisor = 4096;
+        bool operator==(const WorldPlacementLayout &) const = default;
+    };
+    /// @brief ff24.placement/2 随原始字节保存同源的放置与集合布局。
+    struct WorldPlacementSnapshotV2 {
+        WorldPlacementSnapshot original;
+        WorldPlacementLayout layout;
+    };
     inline constexpr std::string_view world_file_pose_reference_policy = "ff24.qcodex.world-file-pose-reference/1";
 
     /** @brief 一个文件原生模型表/LOD/表面的并行 metadata 与完整 Source31 行。 */
@@ -86,5 +99,19 @@ namespace qcodex::asset_readers::ff24::native {
         std::optional<Bytes> ugb68_normal1;
         /// @brief 原 UGB +72 的层2法线变换；仅实际三层 World 请求保存同 zone 的完整 N*4 字节，旧快照缺席不补值。
         std::optional<Bytes> ugb72_normal2;
+    };
+
+    /// @brief 材质复核读取原表面的顶点数和实际 Draw 行。缺省值只描述 ff24.world_mesh/1。
+    struct WorldMeshLayout {
+        std::size_t surface_size = 40, draw_size = 128, surface_vertices = 24;
+        std::size_t stream_source = 20, layer_count = 28, draw_vertices = 32;
+        std::size_t colour = 52, normal1 = 68, normal2 = 72;
+        std::uint32_t file_stream_source = 65535;
+        bool operator==(const WorldMeshLayout &) const = default;
+    };
+    /// @brief 保存改变过的源行布局及既有 World 参考数据。
+    struct WorldMeshSnapshotV2 {
+        WorldMeshSnapshot original;
+        WorldMeshLayout layout;
     };
 }

@@ -1,0 +1,37 @@
+# The first set selector chooses the expected TAG0 root.
+schema_version = 1
+payload_alignment = 16
+selector_order = ["body_quality", "material", "motion_properties", "reflection_type"]
+
+[struct.PhysicsLibrary]
+size = 24
+child_stream = 15
+read_order = ["payload"]
+[struct.PhysicsLibrary.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+material = { at = 8, width = 1, encoding = "u8" }
+body_quality = { at = 9, width = 1, encoding = "u8" }
+motion_properties = { at = 10, width = 1, encoding = "u8" }
+reflection_type = { at = 11, width = 1, encoding = "u8" }
+payload_bytes = { at = 12, width = 4, encoding = "u32 LE" }
+payload = { at = 16, width = 8, encoding = "TAG0 token", hexadecimal = true, count = "payload_bytes" }
+
+[branch.body_quality]
+root = "HavokPhysicsBodyQualityList"
+values = "bodyQualitys"
+names = "bodyQualityNames"
+crc32s = "bodyQualityNameCRC32s"
+entry_type = "hknpBodyQuality"
+
+[branch.material]
+root = "HavokPhysicsMaterialList"
+values = "materials"
+crc32s = "materialsNameCRC32s"
+entry_type = "hknpMaterial"
+
+[branch.motion_properties]
+root = "HavokPhysicsMotionPropertiesList"
+values = "motionProperties"
+names = "motionPropertiesNames"
+crc32s = "motionPropertiesNameCRC32s"
+entry_type = "hknpMotionProperties"

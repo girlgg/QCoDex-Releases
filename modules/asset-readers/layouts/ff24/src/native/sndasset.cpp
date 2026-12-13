@@ -6,50 +6,55 @@
 namespace qcodex::asset_readers::ff24::native::sndasset {
     using iw_fastfile::data_word;
 
-    bool raw_opus(std::span<const std::uint8_t, root_size> root, RawOpus &output, diagnostics::Failure &failure) {
-        const auto word = [&](std::size_t at, std::size_t size) {
-            return data_word(root.subspan(at, size));
+    bool raw_opus(ByteSpan root, const Layout &layout, RawOpus &output, diagnostics::Failure &failure) {
+        if (root.size() != layout.root.size) {
+            failure = {"invalid_content", "FF24 sound root does not match the selected layout"};
+            return false;
+        }
+        const auto word = [&](std::string_view name, std::size_t size) {
+            return data_word(root.subspan(layout.root.at(name), size));
         };
-        if (word(0, 8) >> 63) {
+        if (word("registered_asset_key", 8) >> 63) {
             failure = {"reference_only", "This FF24 sound record declares a reference to another definition"};
             return false;
         }
-        const auto selector = root[codec];
-        if (selector != 5) {
-            if (selector == 2) {
+        const auto selector = root[layout.root.at("codec_selector")];
+        if (selector != layout.opus_selector) {
+            if (selector == layout.procedural_selector) {
                 failure = {"procedural_sound", "This sound asset contains an ADM3 procedural model"};
-            } else if (selector == 4) {
+            } else if (selector == layout.reverb_selector) {
                 failure = {"reverb_source", "This sound asset contains a reverb source"};
-            } else if (selector == 6 && !word(resident_key, 8) && !word(external_key, 8) && !word(frame_count, 4)) {
+            } else if (selector == layout.empty_selector && !word("resident_key_or_inline_descriptor", 8) &&
+                !word("external_stream_key", 8) && !word("sample_frames", 4)) {
                 failure = {"no_stream_reference", "This sound asset is the empty default record"};
             } else {
                 failure = {"unsupported_audio_codec", "The FF24 sound codec is outside the verified Raw Opus path"};
             }
             return false;
         }
-        if (word(backing_slot, 8)) {
+        if (word("resident_backing", 8)) {
             failure = {
                 "unsupported_audio_backing", "The FF24 inline resident backing form is not verified for playback"};
             return false;
         }
-        const auto local = word(resident_key, 8), external = word(external_key, 8);
+        const auto local = word("resident_key_or_inline_descriptor", 8), external = word("external_stream_key", 8);
         if (bool(local) == bool(external)) {
             failure = {local ? "ambiguous_stream" : "no_stream_reference",
                 local ? "The FF24 sound record declares both resident and external keys"
                       : "The FF24 sound record has no stream reference"};
             return false;
         }
-        if (local && word(pcm_prefix_size, 4)) {
+        if (local && word("resident_pcm_prefix_bytes", 4)) {
             failure = {"unsupported_pcm_prefix",
                 "No FF24 Raw Opus record with a nonempty resident PCM prefix has been verified"};
             return false;
         }
         RawOpus result{local ? local : external,
-            static_cast<std::uint32_t>(word(seek_size, 4)),
-            static_cast<std::uint32_t>(word(encoded_size, 4)),
-            static_cast<std::uint32_t>(word(frame_count, 4)),
-            static_cast<std::uint32_t>(word(sample_rate, 4)),
-            root[channels],
+            static_cast<std::uint32_t>(word("seek_table_bytes", 4)),
+            static_cast<std::uint32_t>(word("encoded_audio_bytes", 4)),
+            static_cast<std::uint32_t>(word("sample_frames", 4)),
+            static_cast<std::uint32_t>(word("sample_rate_hz", 4)),
+            root[layout.root.at("channel_count")],
             local != 0};
         // 已验 Raw Opus 包为 48 kHz、每包 960 帧，第一整包用于启动解码状态。
         const auto packets = (std::uint64_t(result.frames) + 959) / 960 + 1;
@@ -68,15 +73,17 @@ namespace qcodex::asset_readers::ff24::native::sndasset {
     }
 
     bool decode(const RawOpus &header,
+        const Layout &layout,
         ByteSpan storage,
         ByteSpan preload,
         asset::AudioDecoded &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
         const std::size_t body_size = std::uint64_t(header.seek_bytes) + header.encoded_bytes;
-        const std::size_t start = header.resident ? 32 : 0;
+        const auto &wrapper = layout.resident_wrapper;
+        const std::size_t start = header.resident ? wrapper.size : 0;
         if (storage.size() < start || storage.size() - start < body_size ||
-            storage.size() - start - body_size > max_stream_padding ||
+            storage.size() - start - body_size > layout.max_stream_padding ||
             std::ranges::any_of(storage.subspan(start + body_size), [](auto value) {
             return value != 0;
         })) {
@@ -84,8 +91,9 @@ namespace qcodex::asset_readers::ff24::native::sndasset {
             return false;
         }
         if (header.resident &&
-            (data_word(storage.first(8)) || data_word(storage.subspan(8, 8)) != UINT64_MAX - 3 ||
-                data_word(storage.subspan(16, 4)) != body_size)) {
+            (data_word(storage.subspan(wrapper.at("reserved_zero"), 8)) ||
+                data_word(storage.subspan(wrapper.at("payload_token"), 8)) != layout.resident_token ||
+                data_word(storage.subspan(wrapper.at("payload_length"), 4)) != body_size)) {
             failure = {
                 "invalid_audio_wrapper", "FF24 resident Raw Opus wrapper differs from the verified 32-byte form"};
             return false;

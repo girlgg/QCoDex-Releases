@@ -79,6 +79,11 @@ namespace qcodex::asset_readers::ff25::native {
             bool model_slots,
             asset::ReferenceDiscovery &operation_output,
             diagnostics::Failure &operation_failure) const;
+        /// @brief 使用本次物化的图像位置绑定可导航的目录引用，保留独立于图像像素的来源身份。
+        bool bind_image_references(
+            const std::function<bool(fastfile::zone::View, std::optional<asset::AssetRef> &, diagnostics::Failure &)> &,
+            std::vector<asset::AssetRef> &,
+            diagnostics::Failure &);
         bool inspection(std::uint32_t material, std::string &operation_output, MaterialError &operation_failure);
         bool acquire_images(const StreamReader &extract,
             MaterialError &operation_failure,
@@ -115,6 +120,8 @@ namespace qcodex::asset_readers::ff25::native {
         bool record_export_material(const asset::MaterialData &,
             const material_evidence::MaterialSnapshot &,
             std::optional<View> image_refs,
+            std::size_t image_stride,
+            std::size_t image_field,
             diagnostics::Failure &) const;
         bool array_view(
             View, std::size_t, std::size_t, View &operation_output, diagnostics::Failure &operation_failure) const;

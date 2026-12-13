@@ -10,7 +10,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         const ff::SourceInputLoader &loader,
         BoundedAsset &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        bool include_body) {
         Occurrence target;
         if (!occurrence(ref, target, operation_failure)) {
             return false;
@@ -71,11 +72,25 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             operation_failure = diagnostics::cancellation_failure();
             return false;
         }
+        if (include_body) {
+            ff::WireInput wire;
+            if (result.full) {
+                wire = ff::WireInput(result.full->payload.body);
+                wire.owner = result.full;
+            } else {
+                wire = ff::WireInput(ranged->input.payload.body);
+                wire.extent = static_cast<std::size_t>(ranged->body_size);
+                wire.owner = ranged;
+                wire.source_blocks = ranged->blocks;
+            }
+            result.body = wire.body_view(row.offset);
+        }
         operation_output = std::move(result);
         return true;
     }
     bool bounded_localize(ff::ByteSpan bytes,
         const ff::AssetRange &range,
+        const iw_fastfile::RecordLayout &layout,
         std::uint64_t ordinal,
         asset::LocalizedEntry &operation_output,
         diagnostics::Failure &operation_failure,
@@ -91,22 +106,23 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         out.ordinal = ordinal;
         out.registered_key = range.key;
         if (diagnostics::Failure decoded_failure; ![&]() -> bool {
-            if (bytes.size() < 16) {
+            if (bytes.size() < layout.size) {
                 decoded_failure = diagnostics::Failure{"record_size_mismatch",
-                    qcodex::localization::message("message.bounded.localization_header_is_shorter_than_16_bytes")};
+                    qcodex::localization::message("message.bounded.localization_header_is_shorter_than_its_layout",
+                        {std::to_string(layout.size)})};
                 return false;
             }
             std::uint64_t read_1;
-            if (!ff::u64(bytes, 0, read_1, decoded_failure)) {
+            if (!ff::u64(bytes, layout.at("registered_asset_key"), read_1, decoded_failure)) {
                 return false;
             }
             out.key = read_1;
             std::uint64_t pointer;
-            if (!ff::u64(bytes, 8, pointer, decoded_failure)) {
+            if (!ff::u64(bytes, layout.at("value"), pointer, decoded_failure)) {
                 return false;
             }
             if (!pointer) {
-                if (bytes.size() != 16) {
+                if (bytes.size() != layout.size) {
                     decoded_failure = diagnostics::Failure{"record_size_mismatch",
                         qcodex::localization::message(
                             "message.bounded.null_localization_pointer_has_trailing_serialized_bytes")};
@@ -120,7 +136,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         "message.bounded.localization_value_requires_a_shared_reference_pool")};
                 return false;
             }
-            const auto wire = bytes.subspan(16);
+            const auto wire = bytes.subspan(layout.size);
             if (wire.empty() || wire.back() != 0) {
                 decoded_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message(

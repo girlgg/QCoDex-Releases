@@ -273,6 +273,7 @@ namespace qcodex::composition {
         std::vector<std::vector<catalog::CatalogEntry>> batches;
         /// @brief 规划视图内具备名称能力的唯一资产身份；工作阶段不扩大该集合。
         std::set<std::string> name_targets;
+        asset::DisplayNameCounts counts;
         std::shared_ptr<catalog::DisplayNamePlan> names = std::make_shared<catalog::DisplayNamePlan>();
         std::string catalog_revision;
         database::DefinitionInputs read_inputs;
@@ -375,8 +376,8 @@ namespace qcodex::composition {
                     !catalog.display_names_available(*member, assembly ? "assembly" : "map", supported, failure)) {
                     return false;
                 }
-                if (supported) {
-                    plan.name_targets.insert(ref.asset_id);
+                if (supported && plan.name_targets.insert(ref.asset_id).second) {
+                    ++(assembly ? plan.counts.assembly_total : plan.counts.map_total);
                 }
                 const auto [batch, inserted] =
                     source_batches.try_emplace(std::pair(ref.source_id, ref.object_key), batches.size());
@@ -401,6 +402,9 @@ namespace qcodex::composition {
         std::vector<database::ReferencePublication> graphs;
         IndexReport report;
         std::size_t next_name_batch = 0, next_root = 0;
+        /// @brief 本来源已报告的组装和地图读取数。相同目标因名称视图更新而重试时不重复计数。
+        std::array<std::uint64_t, 2> reported_names{};
+        std::uint64_t settled_maps = 0;
         std::uint64_t prepared_count = 0;
         bool opened = false, graphs_published = false;
     };
@@ -519,6 +523,9 @@ namespace qcodex::composition {
                             catalog::DisplayNameOutcome{
                                 asset::DataDiagnostic{failure.code, failure.message}, false, source_batch});
                     }
+                }
+                if (prepared.next_name_batch == 1) {
+                    prepared.settled_maps += names.read + names.reused + names.failed;
                 }
                 report.names_read += names.read;
                 report.names_reused += names.reused;
@@ -725,6 +732,9 @@ namespace qcodex::composition {
         IndexReport total;
         diagnostics::Failure failure;
         QCODEX_MEASURE_SCOPE(Composition::NamePipeline);
+        if (!include_definitions && execution.progress) {
+            execution.progress({"display_names_targets", {}, 0, std::nullopt});
+        }
         if (!plan(context, selection, include_definitions, inputs, failure, stop)) {
             total.failure = failure;
             total.cancelled = failure.kind == diagnostics::FailureKind::cancelled;
@@ -752,15 +762,17 @@ namespace qcodex::composition {
         const auto requested = include_definitions ? definitions_requested : total.names_requested;
         std::mutex progress_mutex;
         std::uint64_t settled = 0;
-        const auto detail_progress = [&](const RosterProgress &value) {
-            const std::lock_guard lock(progress_mutex);
-            if (execution.progress) {
-                execution.progress(
-                    {phase, value.phase + " · " + localization::render(value.message), settled, requested});
+        auto counts = include_definitions ? std::nullopt : std::optional{inputs.counts};
+        // 只在持有 progress_mutex 时更新全局快照，按来源和名称域分别累计实际增量。
+        const auto advance_names = [&](PreparedSource &source, std::size_t domain, std::uint64_t read) {
+            auto &previous = source.reported_names[domain];
+            if (read > previous) {
+                (domain == 0 ? counts->assembly : counts->maps) += read - previous;
+                previous = read;
             }
         };
         if (execution.progress) {
-            execution.progress({phase, {}, 0, requested});
+            execution.progress({phase, {}, 0, requested, counts});
         }
         const auto merge = [&](const IndexReport &report) {
             total.requested += report.requested;
@@ -809,6 +821,18 @@ namespace qcodex::composition {
             auto issue = std::make_shared<diagnostics::Failure>();
             work.bytes = cost;
             work.prepare = [&, source, batch, issue](std::stop_token cancel) {
+                const auto detail_progress = [&](const RosterProgress &value) {
+                    if (!execution.progress) {
+                        return;
+                    }
+                    const std::lock_guard lock(progress_mutex);
+                    if (counts && source->next_name_batch < source->name_batches.size()) {
+                        advance_names(*source, source->next_name_batch, value.completed);
+                        settled = counts->assembly + counts->maps;
+                    }
+                    execution.progress(
+                        {phase, value.phase + " · " + localization::render(value.message), settled, requested, counts});
+                };
                 if (!prepare_source(context,
                         inputs,
                         inputs.batches[batch],
@@ -851,10 +875,17 @@ namespace qcodex::composition {
                 // 名称批次独立结算，定义失败或取消不抹去已取得的名称结果。
                 inputs.names->outcomes.merge(source->outcomes);
                 const std::lock_guard lock(progress_mutex);
-                settled = include_definitions ? total.processed + total.reused
-                                              : total.names_read + total.names_reused + total.names_failed;
                 if (execution.progress) {
-                    execution.progress({phase, {}, settled, requested});
+                    if (counts) {
+                        const auto &report = source->report;
+                        const auto done = report.names_read + report.names_reused + report.names_failed;
+                        advance_names(*source, 0, done - source->settled_maps);
+                        advance_names(*source, 1, source->settled_maps);
+                        settled = counts->assembly + counts->maps;
+                    } else {
+                        settled = total.processed + total.reused;
+                    }
+                    execution.progress({phase, {}, settled, requested, counts});
                 }
             };
             return PreparationNext::ready;

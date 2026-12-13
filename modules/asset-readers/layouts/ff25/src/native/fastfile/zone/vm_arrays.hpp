@@ -12,7 +12,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::vm {
         bool gate,
         std::uint32_t rva,
         diagnostics::Failure &operation_failure,
-        const Child &child = {}) {
+        const Child &child = {},
+        bool observe = false) {
         std::uint64_t key;
         if (!c.field<std::uint64_t>(v, at, key, operation_failure, rva)) {
             return false;
@@ -37,6 +38,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone::vm {
         }
         if (gate && !ref.inline_data) {
             return true;
+        }
+        if (observe) {
+            c.observe_field(
+                v, at, {.kind = ObservedField::Kind::array, .width = 8, .count = n, .stride = stride, .reader = rva});
         }
         std::pair<qcodex::asset_readers::ff25::native::fastfile::zone::View, bool> read_1;
         if (!c.read(n * stride, read_1, operation_failure)) {

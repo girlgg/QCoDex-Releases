@@ -6,6 +6,7 @@
 
 namespace qcodex::asset_readers::ff25::native::fastfile {
     bool localization_record(const zone::Session &,
+        const ModelLayouts &,
         std::size_t ordinal,
         asset::LocalizedEntry &operation_output,
         diagnostics::Failure &operation_failure,

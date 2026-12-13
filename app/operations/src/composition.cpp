@@ -314,9 +314,8 @@ namespace qcodex::application {
                     operation_failure = {"invalid_export", "The model exporter has no model configuration"};
                     return false;
                 }
-                // 拼装输出使用图中的参考放置，受限网格以已核验的参考几何写出。
                 auto model = *defaults;
-                model.allow_reference_pose = true;
+                model.allow_reference_pose = group.binding.default_exporter != "builtin.model.cast";
                 export_request.selections.push_back(
                     {group.binding.id, group.binding.default_exporter, std::move(model)});
             }

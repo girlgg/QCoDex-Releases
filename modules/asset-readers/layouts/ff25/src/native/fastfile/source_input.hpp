@@ -103,6 +103,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<EmbeddedRegion> region = {},
             bool *reused = nullptr,
             std::shared_ptr<const RangedSource> prepared = {}) const;
+        /** @brief 普通文件全量建库时复用同一份目录和物理租约，仅模型名称需要正文前缀。 */
+        bool index_input(const source::SourceContext &,
+            const std::filesystem::path &,
+            std::shared_ptr<const RangedSource> &,
+            diagnostics::Failure &,
+            std::stop_token,
+            const asset::SourceProgressSink &) const;
         bool open(const source::SourceContext &,
             const std::filesystem::path &,
             SourceInput &operation_output,
@@ -122,6 +129,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
 
     private:
         struct PhysicalSource;
+        bool prepare_range(std::shared_ptr<RangedSource> &, diagnostics::Failure &, std::stop_token) const;
         /// @brief 列表借用外部成本窗口；范围及完整输入拥有自己的存储成本记录。
         enum class LoadMode {
             directory,

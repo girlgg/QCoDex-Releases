@@ -373,6 +373,7 @@ namespace qcodex::render {
         view.map_sky_irradiance_parameters = std::move(plan.map_sky_irradiance_parameters);
         view.exposure_buffer = std::move(plan.exposure_buffer);
         view.joints_buffer = std::move(plan.joints_buffer);
+        view.skin_frame_control = std::move(plan.skin_frame_control);
         view.skeleton_joints_buffer = std::move(plan.skeleton_joints_buffer);
         view.skeleton_bones_buffer = std::move(plan.skeleton_bones_buffer);
         view.draw_uniforms = std::move(plan.draw_uniforms);
@@ -551,10 +552,21 @@ namespace qcodex::render {
         auto states = snapshot.states;
         const auto mode = snapshot.mode;
         const auto &lighting = snapshot.lighting;
-        const auto display_flags = snapshot.display_flags;
+        const auto display_flags = snapshot.collision_only
+            ? display_collision
+            : snapshot.display_flags | (snapshot.selected_bone ? display_skeleton : 0u);
         const auto *pose = snapshot.pose;
         const auto *rotation = snapshot.rotation;
-        if (pose && !pose->hidden_bones.empty()) {
+        if (snapshot.collision_only) {
+            view.pose_states.clear();
+            for (const auto &mesh : scene->meshes) {
+                const auto key = mesh.placement.state_key;
+                if (key >= view.pose_states.size()) {
+                    view.pose_states.resize(std::size_t(key) + 1, {false, false});
+                }
+            }
+            states = view.pose_states;
+        } else if (pose && !pose->hidden_bones.empty()) {
             view.pose_states.assign(states.begin(), states.end());
             for (const auto &mesh : scene->meshes) {
                 if (!mesh.visibility_bone || !std::ranges::binary_search(pose->hidden_bones, *mesh.visibility_bone)) {
@@ -681,17 +693,36 @@ namespace qcodex::render {
                 operation_failure)) {
             return false;
         }
-
-        const auto &skeleton = pose ? pose->skeleton : scene->skeleton;
-        if (!view.skeleton_joints_buffer.empty()) {
+        if (!view.skin_frame_control.empty()) {
+            const std::uint32_t animated = pose ? 1 : 0;
             if (!execution.write_buffer(
-                    view.skeleton_joints_buffer, std::as_bytes(std::span(skeleton.joints)), operation_failure)) {
+                    view.skin_frame_control, std::as_bytes(std::span(&animated, 1)), operation_failure)) {
                 return false;
             }
         }
-        if (!view.skeleton_bones_buffer.empty()) {
-            if (!execution.write_buffer(
-                    view.skeleton_bones_buffer, std::as_bytes(std::span(skeleton.bones)), operation_failure)) {
+
+        const auto &skeleton = pose ? pose->skeleton : scene->skeleton;
+        if (display_flags & display_skeleton) {
+            // 每个关节一个实例，非根关节各有一个父子段，包括零长段。只改当前帧副本。
+            const auto roots = skeleton.joints.size() - skeleton.bones.size();
+            const float opacity =
+                snapshot.display_flags & display_skeleton ? std::clamp(snapshot.bone_opacity, 0.F, 1.F) : 0.F;
+            std::vector<SceneInstance> instances;
+            const auto upload =
+                [&](const std::string &buffer, const std::vector<SceneInstance> &source, std::size_t first) {
+                if (buffer.empty()) {
+                    return true;
+                }
+                instances.assign(source.begin(), source.end());
+                for (std::size_t i = 0; i < instances.size(); ++i) {
+                    // 骨骼着色器用法线列的空闲 w 分量传递不透明度与选中标志。
+                    instances[i].normal_columns[1][3] = opacity;
+                    instances[i].normal_columns[2][3] = snapshot.selected_bone == first + i ? 1.F : 0.F;
+                }
+                return execution.write_buffer(buffer, std::as_bytes(std::span(instances)), operation_failure);
+            };
+            if (!upload(view.skeleton_joints_buffer, skeleton.joints, 0) ||
+                !upload(view.skeleton_bones_buffer, skeleton.bones, roots)) {
                 return false;
             }
         }
@@ -878,8 +909,7 @@ namespace qcodex::render {
                 return false;
             }
         }
-        if (!view.sorted_view || *view.sorted_view != visibility_view_value ||
-            !std::ranges::equal(view.sorted_states, states)) {
+        if (view.sorted_visibility_revision != view.visibility.revision()) {
             QCODEX_MEASURE_SCOPE(Render::SortDraws);
             std::iota(view.order.begin(), view.order.end(), 0u);
             for (const auto &range : this->view.sort_ranges) {
@@ -913,8 +943,7 @@ namespace qcodex::render {
                     view.order[positions[i]] = sorted[i].pass;
                 }
             }
-            view.sorted_view = visibility_view_value;
-            view.sorted_states.assign(states.begin(), states.end());
+            view.sorted_visibility_revision = view.visibility.revision();
         }
         for (const auto &[id, key, projected_weather] : view.draw_uniforms) {
             render::SceneDrawUniform draw;

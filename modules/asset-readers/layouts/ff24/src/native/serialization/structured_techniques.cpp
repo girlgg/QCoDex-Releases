@@ -1,5 +1,7 @@
 #include "structured_techniques.hpp"
 #include "source_state.hpp"
+#include "../shader_layouts.hpp"
+#include <algorithm>
 #include <bit>
 
 namespace qcodex::asset_readers::ff24::native::serialization {
@@ -15,148 +17,231 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             return source.read_array(slot, count, element_bytes, alignment_mask, presence, payload, failure);
         }
 
-        /** @brief 四种88B私有shader使用相同字段：+8为CString，+40为16B数据引用。
-         * @note 对应03af73a0/03af5f10/03af5c90/03af5fd0；沿用调用者的原生字段上下文。
-         */
+        /// @brief 四种私有 shader 沿用调用点的逻辑流和字段上下文。
         bool technique_shader(SourceState &source, std::uint64_t shader, diagnostics::Failure &failure) {
-            if (!source.read_string(shader + 8, failure) || !source.read_data_reference(shader + 40, failure)) {
-                return false;
-            }
-            source.describe_field(shader + 8, "name");
-            source.describe_field(shader + 40, "bytecode", "u32(+0x30) when bit 31 of u32(+0x34) is set");
-            source.describe_field(shader + 48, "bytecode_length");
-            source.describe_field(shader + 52, "bytecode_flags");
-            return true;
-        }
-
-        /** @brief 03af68d0：168B私有记录按原始顺序读取presence数组与四个独立shader槽。 */
-        bool technique(SourceState &source, std::uint64_t record, diagnostics::Failure &failure) {
-            std::uint64_t row_count, column_count;
-            if (!source.value(record + 117, 1, row_count, failure) ||
-                !source.value(record + 15, 1, column_count, failure) ||
-                !array(source, record + 24, row_count * column_count, 16, 7, true, failure) ||
-                !array(source, record + 64, 1, 10, 0, false, failure)) {
-                return false;
-            }
-            source.describe_field(record + 15, "pipeline_variant_columns");
-            source.describe_field(record + 24, "pipeline_entries", "u8(+0x0f) × u8(+0x75)");
-            source.describe_field(record + 117, "pipeline_variant_rows");
-            for (const auto offset : {72u, 80u, 88u, 96u}) {
-                if (!source.read_fields(
-                        record + offset, 1, 88, 7, false, [&](std::uint64_t shader, diagnostics::Failure &failure) {
-                    return technique_shader(source, shader, failure);
-                }, failure)) {
+            const auto &layouts = source.shader_layouts();
+            const auto &layout = layouts.shader;
+            const auto data = layout.at("bytecode");
+            const auto flags = layout.at("bytecode_flags");
+            const auto length = layout.count_at("bytecode");
+            for (const auto step : layout.read_order) {
+                const auto field = shader_descriptor_children[step];
+                if (field == "name") {
+                    if (!source.read_string(shader + layout.at(field), failure)) {
+                        return false;
+                    }
+                } else if (!source.read_data_reference(shader + data,
+                               shader + flags,
+                               shader + length,
+                               layouts.resident_mask,
+                               layouts.resident_alignment,
+                               failure)) {
                     return false;
                 }
             }
-            std::uint64_t trailing_count;
-            if (!array(source, record + 120, row_count, 5, 0, true, failure) ||
-                !source.value(record + 109, 1, trailing_count, failure) ||
-                !array(source, record + 152, trailing_count, 8, 1, true, failure)) {
-                return false;
-            }
-            source.describe_field(record + 120, "field_78", "u8(+0x75)");
-            source.describe_field(record + 152, "field_98", "u8(+0x6d)");
+            source.describe_field(shader + layout.at("name"), "name");
+            source.describe_field(
+                shader + data, "bytecode", "bytecode_length when bytecode_flags selects resident data");
+            source.describe_field(shader + length, "bytecode_length");
+            source.describe_field(shader + flags, "bytecode_flags");
             return true;
         }
 
-        /** @brief 03ae3170/03ae2fa0：80B变体内+16为64B代码描述，+24指向u32(+32)字节。
-         * @note 旧适配中的28f8750/28f8770仅为无副作用挂钩，不读取字段或改写来源槽。
-         */
-        bool compute_variant(SourceState &source, std::uint64_t variant, diagnostics::Failure &failure) {
-            std::uint64_t byte_count;
-            return source.read_string(variant + 8, failure) && source.value(variant + 32, 4, byte_count, failure) &&
-                array(source, variant + 24, byte_count, 1, 3, false, failure);
+        /// @brief 03af68d0：按声明顺序处理 presence 数组及各私有着色器槽。
+        bool technique(SourceState &source, std::uint64_t record, diagnostics::Failure &failure) {
+            const auto &layouts = source.shader_layouts();
+            const auto &layout = layouts.technique;
+            for (const auto step : layout.read_order) {
+                const auto field = technique_children[step];
+                const auto at = record + layout.at(field);
+                const auto it = std::ranges::find(technique_arrays, field);
+                if (it == std::end(technique_arrays)) {
+                    if (!source.read_fields(at,
+                            1,
+                            layouts.shader.size,
+                            layouts.shader_alignment - 1,
+                            false,
+                            [&](std::uint64_t shader, diagnostics::Failure &issue) {
+                        return technique_shader(source, shader, issue);
+                    },
+                            failure)) {
+                        return false;
+                    }
+                    continue;
+                }
+                const auto index = static_cast<std::size_t>(it - std::begin(technique_arrays));
+                const bool presence = field != "pipeline_defaults";
+                std::uint64_t count = 1;
+                if (presence && !source.value(record + layout.count_at(field), 1, count, failure)) {
+                    return false;
+                }
+                if (field == "pipeline_entries") {
+                    std::uint64_t columns;
+                    if (!source.value(record + layout.at("pipeline_variant_columns"), 1, columns, failure)) {
+                        return false;
+                    }
+                    count *= columns;
+                }
+                if (!array(source,
+                        at,
+                        count,
+                        layouts.technique_rows[index].size,
+                        layouts.technique_row_alignments[index] - 1,
+                        presence,
+                        failure)) {
+                    return false;
+                }
+                if (field == "pipeline_entries") {
+                    source.describe_field(at, field, "pipeline_variant_columns × row count");
+                } else if (field == "variant_rows") {
+                    source.describe_field(at, "field_78", "variant row count");
+                } else if (field == "arguments") {
+                    source.describe_field(at, "field_98", "argument count");
+                }
+            }
+            source.describe_field(record + layout.at("pipeline_variant_columns"), "pipeline_variant_columns");
+            source.describe_field(record + layout.count_at("pipeline_entries"), "pipeline_variant_rows");
+            return true;
         }
 
-        bool compute_variant_pointer(SourceState &source, std::uint64_t slot, diagnostics::Failure &failure) {
-            return source.read_fields(slot, 1, 80, 7, false, [&](std::uint64_t variant, diagnostics::Failure &failure) {
-                return compute_variant(source, variant, failure);
-            }, failure);
+        bool shader_payload(SourceState &source,
+            std::uint64_t record,
+            const iw_fastfile::RecordLayout &layout,
+            diagnostics::Failure &failure) {
+            std::uint64_t size;
+            return source.value(record + layout.count_at("payload"), 4, size, failure) &&
+                array(source,
+                    record + layout.at("payload"),
+                    size,
+                    1,
+                    source.shader_layouts().payload_alignment - 1,
+                    false,
+                    failure);
         }
 
-        /** @brief 03af27c0：72B私有记录的+8为CString，+24为u32(+32)个原始字节。 */
-        bool library_record(SourceState &source, std::uint64_t record, diagnostics::Failure &failure) {
-            std::uint64_t byte_count;
-            return source.read_string(record + 8, failure) && source.value(record + 32, 4, byte_count, failure) &&
-                array(source, record + 24, byte_count, 1, 3, false, failure);
+        /// @brief 03ae3170/03ae2fa0 与 03af27c0 的子体读法相同，尺寸和字段归各自布局。
+        bool shader_record(SourceState &source,
+            std::uint64_t slot,
+            const iw_fastfile::RecordLayout &layout,
+            diagnostics::Failure &failure) {
+            return source.read_fields(slot,
+                1,
+                layout.size,
+                source.shader_layouts().record_alignment - 1,
+                false,
+                [&](std::uint64_t record, diagnostics::Failure &issue) {
+                for (const auto index : layout.read_order) {
+                    const auto name = shader_record_children[index];
+                    const bool ok = name == "name" ? source.read_string(record + layout.at(name), issue)
+                                                   : shader_payload(source, record, layout, issue);
+                    if (!ok) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+                failure);
+        }
+
+        bool shader_root(SourceState &source,
+            std::uint64_t header,
+            const iw_fastfile::RecordLayout &root,
+            const iw_fastfile::RecordLayout &record,
+            std::span<const std::string_view> children,
+            std::string_view table,
+            diagnostics::Failure &failure) {
+            const auto &layouts = source.shader_layouts();
+            const auto &slot = layouts.record_slot;
+            for (const auto index : root.read_order) {
+                const auto field = children[index];
+                const auto at = header + root.at(field);
+                if (field == "name") {
+                    if (!source.read_string(at, failure)) {
+                        return false;
+                    }
+                } else if (field == "payload") {
+                    if (!shader_payload(source, header, root, failure)) {
+                        return false;
+                    }
+                } else if (field == table) {
+                    std::uint64_t count;
+                    if (!source.value(header + root.count_at(table), 4, count, failure) ||
+                        !source.read_fields(at,
+                            count,
+                            slot.size,
+                            layouts.pointer_table_alignment - 1,
+                            false,
+                            [&](std::uint64_t rows, diagnostics::Failure &issue) {
+                        for (std::size_t i = 0; i < count; ++i) {
+                            if (!shader_record(source, rows + i * slot.size + slot.at("record"), record, issue)) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    },
+                            failure)) {
+                        return false;
+                    }
+                } else if (!shader_record(source, at, record, failure)) {
+                    return false;
+                }
+            }
+            return true;
         }
     }
 
     bool read_technique_set(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
+        const auto &layouts = source.shader_layouts();
+        const auto &layout = layouts.techset;
+        const auto &slot = layouts.technique_slot;
+        const auto first = layout.at("mask_0_63");
+        const auto second = layout.at("mask_64_127");
+        const auto table = layout.at("techniques");
         std::uint64_t first_mask, second_mask;
-        if (!source.value(header + 24, 8, first_mask, failure) || !source.value(header + 32, 8, second_mask, failure)) {
+        if (!source.value(header + first, 8, first_mask, failure) ||
+            !source.value(header + second, 8, second_mask, failure)) {
             return false;
         }
         const auto count = static_cast<std::size_t>(std::popcount(first_mask) + std::popcount(second_mask));
-        const auto loaded = source.read_fields(
-            header + 40, count, 8, 7, false, [&](std::uint64_t pointers, diagnostics::Failure &failure) {
+        if (!source.read_fields(header + table,
+                count,
+                slot.size,
+                layouts.pointer_table_alignment - 1,
+                false,
+                [&](std::uint64_t pointers, diagnostics::Failure &issue) {
             for (std::size_t index = 0; index < count; ++index) {
-                if (!source.read_fields(pointers + index * 8,
+                if (!source.read_fields(pointers + index * slot.size + slot.at("record"),
                         1,
-                        168,
-                        7,
+                        layouts.technique.size,
+                        layouts.technique_alignment - 1,
                         false,
-                        [&](std::uint64_t record, diagnostics::Failure &failure) {
-                    return technique(source, record, failure);
+                        [&](std::uint64_t record, diagnostics::Failure &child_issue) {
+                    return technique(source, record, child_issue);
                 },
-                        failure)) {
+                        issue)) {
                     return false;
                 }
             }
             return true;
-        }, failure);
-        if (loaded) {
-            source.describe_field(header + 24, "mask_0_63");
-            source.describe_field(header + 32, "mask_64_127");
-            source.describe_field(header + 40, "techniques", "popcount(u64(+0x18)) + popcount(u64(+0x20))");
+        },
+                failure)) {
+            return false;
         }
-        return loaded;
+        source.describe_field(header + first, "mask_0_63");
+        source.describe_field(header + second, "mask_64_127");
+        source.describe_field(header + table, "techniques", "popcount(mask_0_63) + popcount(mask_64_127)");
+        return true;
     }
 
     bool read_compute_shader(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        if (!source.read_string(header + 8, failure) || !compute_variant_pointer(source, header + 16, failure) ||
-            !compute_variant_pointer(source, header + 24, failure)) {
-            return false;
-        }
-        std::uint64_t count;
-        if (!source.value(header + 32, 4, count, failure)) {
-            return false;
-        }
-        return source.read_fields(
-            header + 40, count, 8, 7, false, [&](std::uint64_t pointers, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < count; ++index) {
-                if (!compute_variant_pointer(source, pointers + index * 8, failure)) {
-                    return false;
-                }
-            }
-            return true;
-        }, failure);
+        const auto &layouts = source.shader_layouts();
+        return shader_root(
+            source, header, layouts.compute, layouts.compute_record, compute_shader_children, "variants", failure);
     }
 
     bool read_library_shader(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        std::uint64_t byte_count, record_count;
-        if (!source.read_string(header + 8, failure) || !source.value(header + 32, 4, byte_count, failure) ||
-            !array(source, header + 24, byte_count, 1, 3, false, failure) ||
-            !source.value(header + 64, 4, record_count, failure)) {
-            return false;
-        }
-        return source.read_fields(
-            header + 72, record_count, 8, 7, false, [&](std::uint64_t pointers, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < record_count; ++index) {
-                if (!source.read_fields(pointers + index * 8,
-                        1,
-                        72,
-                        7,
-                        false,
-                        [&](std::uint64_t record, diagnostics::Failure &failure) {
-                    return library_record(source, record, failure);
-                },
-                        failure)) {
-                    return false;
-                }
-            }
-            return true;
-        }, failure);
+        const auto &layouts = source.shader_layouts();
+        return shader_root(
+            source, header, layouts.library, layouts.library_record, library_shader_children, "records", failure);
     }
 }

@@ -367,7 +367,9 @@ GROUP BY f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,
     bool ReadSession::source(Id file, IndexBinding &output, diagnostics::Failure &failure) const {
         storage::Query query;
         if (!query.prepare(*impl->lease.db,
-                "SELECT provider,family,format_version,adapter_revision,reader_revision,revision,format,source_key,object_revision FROM index_units WHERE file_id=? AND source_key=''",
+                "SELECT provider,family,format_version,adapter_revision,reader_revision,revision,format,source_key,object_revision,"
+                "COALESCE((SELECT layout_revision FROM source_summaries WHERE file_id=?1),'') "
+                "FROM index_units WHERE file_id=?1 AND source_key=''",
                 failure) ||
             !query.bind(1, file, failure)) {
             return false;
@@ -388,7 +390,8 @@ GROUP BY f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,
             query.text(5),
             query.text(6),
             query.text(7).empty() ? std::nullopt : std::optional(query.text(7)),
-            query.optional(8)};
+            query.optional(8),
+            query.text(9)};
         return true;
     }
     bool ReadSession::file_count(Id version, std::uint64_t &output, diagnostics::Failure &failure) const {
@@ -446,6 +449,116 @@ GROUP BY f.relative_path,u.provider,u.family,u.format_version,u.reader_revision,
             return false;
         }
         output = query.number(0);
+        return true;
+    }
+    bool ReadSession::name_objects(Id file,
+        std::optional<std::uint64_t> after,
+        std::vector<NameObject> &output,
+        diagnostics::Failure &failure) const {
+        QCODEX_MEASURE_SCOPE(Database::NameObjectPage);
+        storage::Query query;
+        if (!query.prepare(*impl->lease.db,
+                R"sql(
+WITH page AS MATERIALIZED (
+ SELECT file_id,object_key,format,ordinal,offset,size,remote_only,ordinal_base
+ FROM source_objects WHERE file_id=?1 AND ordinal>COALESCE(?2,-1) AND ordinal_base IS NOT NULL
+ ORDER BY ordinal LIMIT 1024
+)
+SELECT p.object_key,p.format,p.ordinal,p.offset,p.size,p.remote_only,p.ordinal_base,u.object_revision,c.type_id,c.assets
+FROM page p LEFT JOIN index_units u ON u.file_id=p.file_id AND u.source_key=p.object_key
+LEFT JOIN unit_type_counts c ON c.unit_id=u.id ORDER BY p.ordinal,c.type_id
+)sql",
+                failure) ||
+            !query.bind(1, file, failure) || !query.bind(2, after, failure)) {
+            return false;
+        }
+        std::vector<NameObject> page;
+        for (;;) {
+            const auto row = query.step(failure);
+            if (row == sqlite::Step::failed) {
+                return false;
+            }
+            if (row == sqlite::Step::done) {
+                break;
+            }
+            if (query.null(7)) {
+                failure = {"invalid_object_binding", "Embedded directory object has no content revision"};
+                return false;
+            }
+            if (page.empty() || page.back().object.ordinal != query.number(2)) {
+                auto &object = page.emplace_back().object;
+                object.file = file;
+                object.key = query.text(0);
+                object.format = query.text(1);
+                object.ordinal = query.number(2);
+                object.offset = query.number(3);
+                object.size = query.number(4);
+                object.remote_only = query.number(5) != 0;
+                object.ordinal_base = query.number(6);
+                object.content_revision = query.text(7);
+            }
+            if (!query.null(8)) {
+                page.back().types.push_back(query.text(8));
+                page.back().object.declared_slots += query.number(9);
+            }
+        }
+        output = std::move(page);
+        return true;
+    }
+    bool ReadSession::name_identities(Id file,
+        std::span<const NameTargetKey> keys,
+        std::vector<NameIdentity> &output,
+        diagnostics::Failure &failure) const {
+        QCODEX_MEASURE_SCOPE(Database::NameIdentities);
+        if (keys.empty() || keys.size() > 512) {
+            failure = {"invalid_query", "Name verification requires 1 to 512 targets"};
+            return false;
+        }
+        std::string sql = "WITH wanted(pos,unit,ordinal) AS (VALUES ";
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            if (i) {
+                sql += ",";
+            }
+            sql += "(" + std::to_string(i) + ",?,?)";
+        }
+        sql += R"sql()
+SELECT w.pos,a.id,a.type_id,a.native_key,a.locator FROM wanted w
+CROSS JOIN index_units u ON u.file_id=? AND u.source_key=w.unit
+CROSS JOIN assets a ON a.unit_id=u.id AND a.ordinal=w.ordinal ORDER BY w.pos
+)sql";
+        storage::Query query;
+        if (!query.prepare(*impl->lease.db, sql, failure)) {
+            return false;
+        }
+        int at = 1;
+        for (const auto &key : keys) {
+            if (!query.bind(at++, key.unit, failure) || !query.bind(at++, key.ordinal, failure)) {
+                return false;
+            }
+        }
+        if (!query.bind(at, file, failure)) {
+            return false;
+        }
+        std::vector<NameIdentity> result;
+        result.reserve(keys.size());
+        for (;;) {
+            const auto row = query.step(failure);
+            if (row == sqlite::Step::failed) {
+                return false;
+            }
+            if (row == sqlite::Step::done) {
+                break;
+            }
+            if (query.number(0) != result.size()) {
+                break;
+            }
+            result.push_back({query.number(1), query.text(2), query.optional(3), query.bytes(4)});
+        }
+        if (result.size() != keys.size()) {
+            failure = {"invalid_name_evidence", "Name evidence does not identify its current asset and input"};
+            return false;
+        }
+        output = std::move(result);
         return true;
     }
     bool ReadSession::unit_types(Id file,

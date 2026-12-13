@@ -6,7 +6,7 @@
  *       scriptstring_parameters.hpp与scriptstring_chains.hpp保留分支、取得方式和更新定位。
  * @note Chain使用固定系数数组，原编译前发生器仍未知；运行时直接索引C++参数，不计算资源哈希。
  *       更新须同步来源码域、marker/selector、长度/NUL及相应参数，不能只替换seed或系数。
- *       研究导航为research/ff-algorithms/rules.md；该目录不参与构建或运行。
+ *       研究导航见 research/cross-version/serialization-and-strings/README.md；该目录不参与构建或运行。
  */
 #include <qcodex/localization/message.hpp>
 #include "scriptstrings.hpp"

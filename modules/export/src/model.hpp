@@ -2,6 +2,7 @@
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/export/contracts.hpp>
 #include <qcodex/export/exporter.hpp>
+#include "geometry.hpp"
 #include "transaction.hpp"
 namespace qcodex::catalog {
     class Service;
@@ -19,7 +20,8 @@ namespace qcodex::exporting::detail {
         const ModelConfiguration &,
         ModelExport &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token);
+        std::stop_token,
+        ModelSkinning = ModelSkinning::supported);
     using ModelImages = std::vector<std::vector<std::optional<std::string>>>;
     bool prepare_model_images(ModelExport &,
         const ModelConfiguration &,

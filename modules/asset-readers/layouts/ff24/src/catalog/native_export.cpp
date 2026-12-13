@@ -3,6 +3,7 @@
 // Loader addresses identify storage; portable links use block IDs and physical byte offsets.
 #include "native_export.hpp"
 #include "native_export_records.hpp"
+#include "../native/serialization/rawfile.hpp"
 #include "records.hpp"
 #include "types.hpp"
 #include "content_lease.hpp"
@@ -292,7 +293,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (!serialization::read_native(reader, directory, selected.ordinal, snapshot, operation_failure, stop)) {
             return false;
         }
-        const auto &type = types[selected.kind];
+        const auto &type = reader.root_layout(selected.kind);
         auto key = type.fixed_key;
         if (type.key_offset) {
             std::uint64_t value;
@@ -423,57 +424,42 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         const auto &header = snapshot.header;
         switch (selected.kind) {
+        case 69:
+        case 70:
         case 76: {
-            std::uint32_t read_10;
-            if (!u32(header, 8, read_10, operation_failure)) {
-                return false;
-            }
-            if (!buffer(snapshot, body, 0x10, read_10, "script.luac", out.files, operation_failure)) {
-                return false;
-            }
-
-            break;
-        }
-        case 69: {
-        }
-        case 70: {
-            std::uint32_t read_12;
-            if (!u32(header, 8, read_12, operation_failure)) {
-                return false;
-            }
+            const auto &layout = *type.payload;
+            const auto count =
+                iw_fastfile::data_word(ByteSpan(header).subspan(layout.count_offset, layout.count_width));
+            const auto filename = selected.kind == 69 ? "script.gsc"
+                : selected.kind == 70                 ? "script.gscgdb"
+                                                      : "script.luac";
             if (!buffer(snapshot,
                     body,
-                    0x10,
-                    read_12,
-                    selected.kind == 69 ? "script.gsc" : "script.gscgdb",
+                    layout.slot,
+                    CountedPayload::element_count(count, layout.extra_count) * layout.stride,
+                    filename,
                     out.files,
                     operation_failure)) {
                 return false;
             }
-
             break;
         }
         case 68: {
-            std::uint32_t compressed;
-            if (!u32(header, 0xc, compressed, operation_failure)) {
-                return false;
-            }
-            std::uint32_t plain;
-            if (!u32(header, 0x10, plain, operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_16;
-            if (!u32(header, 8, read_16, operation_failure)) {
+            const auto &layout = reader.rawfile_layout();
+            std::uint32_t compressed, plain, storage_type;
+            if (!u32(header, layout.record.at("compressed_payload_length"), compressed, operation_failure) ||
+                !u32(header, layout.record.at("plain_payload_length"), plain, operation_failure) ||
+                !u32(header, layout.record.at("storage_type_hash"), storage_type, operation_failure)) {
                 return false;
             }
             if (!buffer(snapshot,
                     body,
-                    0x18,
-                    compressed ? std::size_t(compressed) : std::size_t(plain) + 1,
-                    rawfile_path(read_16),
+                    layout.record.at("payload_slot"),
+                    compressed ? std::size_t(compressed) : std::size_t(plain) + layout.plain_suffix,
+                    rawfile_path(storage_type),
                     out.files,
                     operation_failure,
-                    RawfileStorage{std::format("{:08x}", read_16), compressed, plain, !compressed})) {
+                    RawfileStorage{std::format("{:08x}", storage_type), compressed, plain, !compressed})) {
                 return false;
             }
 
@@ -558,7 +544,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 resident = bytes;
             }
             ShaderRead read;
-            if (!programs.read_source(shader.header, resident, read, operation_failure)) {
+            if (!programs.read_source(reader.shader_layouts(), shader.header, resident, read, operation_failure)) {
                 return false;
             }
             if (!read.program) {
@@ -575,10 +561,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             auto &program = *read.program;
             auto bytes = std::make_shared<const Bytes>(std::move(program.bytes.bytes));
-            std::uint32_t size;
-            if (!u32(shader.header, 32, size, operation_failure)) {
-                return false;
-            }
+            const auto size = program.dxbc_size;
+            const auto dxbc_at = reader.shader_layouts().wrapper.size;
             std::filesystem::path read_32;
             if (!io::decode_path(shader.label + ".bin", read_32, operation_failure)) {
                 return false;
@@ -602,9 +586,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     std::move(read_35),
                     "shader_container",
                     bytes,
-                    24,
+                    dxbc_at,
                     size,
-                    SubrangeMetadata{"original_subrange", shader.label + ".bin", 24},
+                    SubrangeMetadata{"original_subrange", shader.label + ".bin", dxbc_at},
                     operation_failure)) {
                 return false;
             }

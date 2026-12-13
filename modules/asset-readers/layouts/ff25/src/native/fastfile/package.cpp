@@ -1,3 +1,4 @@
+#include "../model_record.hpp"
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 #include "package.hpp"
@@ -195,6 +196,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 512;
             bytes += storage.script_strings.capacity() * sizeof(zone::View) + storage.map_script_fields.size() * 128;
             bytes += storage.observed_fields.size() * (sizeof(zone::ObservedField) + sizeof(zone::BindingKey) + 48);
+            bytes += storage.observed_layouts.size() * (sizeof(zone::ObservedLayouts::value_type) + 48);
             if (storage.native) {
                 bytes += storage.native->spans.capacity() * sizeof(zone::NativeSpan);
             }
@@ -742,9 +744,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 std::size_t slot, target;
             };
             constexpr std::size_t maximum_surfaces = 10u;
-            constexpr std::size_t surface_bytes = 240u;
+            const auto *left_profile = left_graph.model_layouts(left, failure);
+            if (!left_profile) {
+                return false;
+            }
+            const auto *right_profile = right_graph.model_layouts(right, failure);
+            if (!right_profile) {
+                return false;
+            }
+            const auto &layouts = *left_profile;
+            const auto &set = layouts.surface_set;
+            const auto &surface_layout = layouts.surface;
+            const auto &shared = layouts.shared_buffer;
+            const auto surface_bytes = surface_layout.size;
             constexpr std::size_t resident_node = 4u + maximum_surfaces * 2u;
-            constexpr Edge root_edges[]{{8, 1}, {16, 2}, {24, 3}};
+            Edge root_edges[]{{set.at("surfaces"), 1}, {set.at("geometry_buffer"), 2}, {set.at("instance_buffer"), 3}};
             std::array<std::optional<zone::View>, resident_node + 1u> left_nodes{left}, right_nodes{right};
             const auto reject = [&]() {
                 failure = {"ambiguous_dependency",
@@ -815,17 +829,21 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 }
                 return std::ranges::equal(left_fields.subspan(start), right_fields.subspan(start)) || reject();
             };
-            if (left.size != 72u) {
+            if (left.size != set.size || layouts.revision != right_profile->revision) {
                 return reject();
             }
             if (!left_graph.bytes(left, left_fields, failure)) {
                 return false;
             }
-            const bool primary_only = zone::decode<std::uint64_t>(left_fields.subspan(24, 8)) == 0u;
-            if (!compare_node(0u, 72u, std::span(root_edges).first(primary_only ? 2u : 3u))) {
+            const bool primary_only =
+                zone::decode<std::uint64_t>(left_fields.subspan(set.at("instance_buffer"), 8)) == 0u;
+            const auto root_bindings = std::span(root_edges).first(primary_only ? 2u : 3u);
+            std::ranges::sort(root_bindings, {}, &Edge::slot);
+            if (!compare_node(0u, set.size, root_bindings)) {
                 return false;
             }
-            const std::size_t surface_count = zone::decode<std::uint16_t>(left_fields.subspan(32, 2));
+            const std::size_t surface_count =
+                zone::decode<std::uint16_t>(left_fields.subspan(set.count_at("surfaces"), 2));
             const bool may_share_surface_record = primary_only && (surface_count == 3u || surface_count == 4u);
             // 原双外流四表面的四组 16/12 字节子记录各自独立，两个 24 字节描述贯穿全部表面。
             const bool verified_dual_stream_layout =
@@ -841,8 +859,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     return reject();
                 }
                 std::optional<zone::View> first, second;
-                if (!left_graph.resolve(surfaces, 216u, first, failure) ||
-                    !left_graph.resolve(surfaces, surface_bytes + 216u, second, failure)) {
+                if (!left_graph.resolve(surfaces, surface_layout.at("rigid_auxiliary"), first, failure) ||
+                    !left_graph.resolve(
+                        surfaces, surface_bytes + surface_layout.at("rigid_auxiliary"), second, failure)) {
                     return false;
                 }
                 // 四表面单主流还存在各自独立的 12 字节记录，后续仍逐端核验全部边和字节。
@@ -853,51 +872,56 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             for (std::size_t surface = 0; surface < surface_count; ++surface) {
                 const auto offset = surface * surface_bytes;
                 // 各表面共用根的主描述与可选的第二描述，另有 16 和 12 字节子记录。
-                surface_edges[edge_count++] = {offset + 128u, 2u};
+                surface_edges[edge_count++] = {offset + surface_layout.at("geometry_buffer"), 2u};
                 if (!primary_only) {
-                    surface_edges[edge_count++] = {offset + 136u, 3u};
+                    surface_edges[edge_count++] = {offset + surface_layout.at("instance_buffer"), 3u};
                 }
-                surface_edges[edge_count++] = {offset + 144u, 4u + surface * 2u};
+                surface_edges[edge_count++] = {offset + surface_layout.at("rigid_groups"), 4u + surface * 2u};
                 // 共享形态的前两个表面指向同一 12 字节记录，两份原表都必须具有该别名关系。
                 const auto record = shared_surface_record && surface == 1u ? 5u : 5u + surface * 2u;
-                surface_edges[edge_count++] = {offset + 216u, record};
+                surface_edges[edge_count++] = {offset + surface_layout.at("rigid_auxiliary"), record};
             }
-            if (!compare_node(1u, surface_count * surface_bytes, std::span(surface_edges).first(edge_count))) {
+            const auto surface_bindings = std::span(surface_edges).first(edge_count);
+            std::ranges::sort(surface_bindings, {}, &Edge::slot);
+            if (!compare_node(1u, surface_count * surface_bytes, surface_bindings)) {
                 return false;
             }
             if (primary_only) {
                 // 单主描述路径的每个表面都必须明确缺少第二描述。
                 for (std::size_t surface = 0; surface < surface_count; ++surface) {
-                    if (zone::decode<std::uint64_t>(left_fields.subspan(surface * surface_bytes + 136u, 8)) != 0u) {
+                    if (zone::decode<std::uint64_t>(left_fields.subspan(
+                            surface * surface_bytes + surface_layout.at("instance_buffer"), 8)) != 0u) {
                         return reject();
                     }
                 }
-                if (left_nodes[2]->size != 24u) {
+                if (left_nodes[2]->size != shared.size) {
                     return reject();
                 }
                 if (!left_graph.bytes(*left_nodes[2], left_fields, failure)) {
                     return false;
                 }
-                if (zone::decode<std::uint64_t>(left_fields.first(8)) != 0u) {
+                if (zone::decode<std::uint64_t>(left_fields.subspan(shared.at("inline_data"), 8)) != 0u) {
                     constexpr std::size_t resident_size = 864u;
-                    constexpr Edge resident_edge[]{{0, resident_node}};
+                    const Edge resident_edge[]{{shared.at("inline_data"), resident_node}};
                     if (surface_count != 1u ||
-                        zone::decode<std::uint32_t>(left_fields.subspan(16, 4)) != resident_size) {
+                        zone::decode<std::uint32_t>(left_fields.subspan(shared.at("buffer_byte_count"), 4)) !=
+                            resident_size) {
                         return reject();
                     }
-                    if (!compare_node(2u, 24u, resident_edge) || !compare_node(resident_node, resident_size, {})) {
+                    if (!compare_node(2u, shared.size, resident_edge) ||
+                        !compare_node(resident_node, resident_size, {})) {
                         return false;
                     }
-                } else if (!compare_node(2u, 24u, {})) {
+                } else if (!compare_node(2u, shared.size, {})) {
                     return false;
                 }
-            } else if (!compare_node(2u, 24u, {}) || !compare_node(3u, 24u, {})) {
+            } else if (!compare_node(2u, shared.size, {}) || !compare_node(3u, shared.size, {})) {
                 return false;
             }
             for (std::size_t surface = 0; surface < surface_count; ++surface) {
                 const bool compare_record = !shared_surface_record || surface != 1u;
-                if (!compare_node(4u + surface * 2u, 16u, {}) ||
-                    (compare_record && !compare_node(5u + surface * 2u, 12u, {}))) {
+                if (!compare_node(4u + surface * 2u, layouts.rigid_group.size, {}) ||
+                    (compare_record && !compare_node(5u + surface * 2u, layouts.rigid_auxiliary.size, {}))) {
                     return false;
                 }
             }
@@ -917,13 +941,38 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!left_graph.bytes(left, left_fields, failure) || !right_graph.bytes(right, right_fields, failure)) {
                 return false;
             }
-            if (left_fields.size() != 24 || !std::ranges::equal(left_fields, right_fields) || left_fields[8] != 1 ||
-                zone::decode<std::uint32_t>(left_fields.subspan(12, 4)) != 32) {
+            const auto *left_profile = left_graph.model_layouts(left, failure);
+            if (!left_profile) {
+                return false;
+            }
+            const auto *right_profile = right_graph.model_layouts(right, failure);
+            if (!right_profile) {
+                return false;
+            }
+            const auto *left_layout = left_profile->features.root_for_extent(44, left_fields.size());
+            const auto *right_layout = right_profile->features.root_for_extent(44, right_fields.size());
+            if (!left_layout || !right_layout || !std::ranges::equal(left_fields, right_fields)) {
                 return reject();
             }
+            const auto encoding = [](ByteSpan fields, const FeatureRecord &layout) {
+                return fields[layout.wire.at("color_encoding")];
+            };
+            const auto resolution = [](ByteSpan fields, const FeatureRecord &layout) {
+                return zone::decode<std::uint32_t>(fields.subspan(layout.wire.at("resolution"), 4));
+            };
+            const auto width = resolution(left_fields, *left_layout);
+            const auto &packing = left_layout->constants;
+            if (packing != right_layout->constants ||
+                encoding(left_fields, *left_layout) != packing.at("pq_encoding") ||
+                encoding(right_fields, *right_layout) != packing.at("pq_encoding") ||
+                width != packing.at("pq_resolution") || width != resolution(right_fields, *right_layout)) {
+                return reject();
+            }
+            const auto &left_slot = *left_layout->child("image");
+            const auto &right_slot = *right_layout->child("image");
             std::optional<zone::View> left_texture, right_texture;
-            if (!left_graph.asset_field(left, 16, zone::image_kind, left_texture, failure) ||
-                !right_graph.asset_field(right, 16, zone::image_kind, right_texture, failure)) {
+            if (!left_graph.asset_field(left, left_slot.offset, left_slot.kind, left_texture, failure) ||
+                !right_graph.asset_field(right, right_slot.offset, right_slot.kind, right_texture, failure)) {
                 return false;
             }
             if (!left_texture || !right_texture) {
@@ -934,7 +983,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 !image_input(right_graph, *right_texture, right_image, failure, cancel)) {
                 return false;
             }
-            constexpr std::size_t volume_bytes = 32 * 32 * 32 * 8;
+            const auto volume_bytes = std::size_t(width) * width * width * packing.at("pq_voxel_bytes");
             if (left_image.header != right_image.header || !left_image.streams.empty() ||
                 !right_image.streams.empty() || left_image.resident.size() != volume_bytes ||
                 left_image.resident != right_image.resident) {
@@ -944,9 +993,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!describe_image(left_image, description, failure)) {
                 return false;
             }
-            if (description.dimension != asset::ImageDimension::d3 || description.dxgi_format != 11 ||
-                description.srgb || description.width != 32 || description.height != 32 || description.depth != 32 ||
-                description.array_layers != 1 || description.mip_count != 1) {
+            if (description.dimension != asset::ImageDimension::d3 ||
+                description.dxgi_format != packing.at("pq_dxgi") || description.srgb || description.width != width ||
+                description.height != width || description.depth != width || description.array_layers != 1 ||
+                description.mip_count != 1) {
                 return reject();
             }
             return true;
@@ -1409,8 +1459,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             if (!request) {
                 return {};
             }
-            return [request = std::move(request), origin = std::move(origin), &dependencies](
-                       std::uint32_t kind, std::uint64_t key, ByteSpan &output, diagnostics::Failure &failure) -> bool {
+            return [request = std::move(request), origin = std::move(origin), &dependencies](std::uint32_t kind,
+                       std::uint64_t key,
+                       zone::AssetHeader &output,
+                       diagnostics::Failure &failure) -> bool {
                 dependencies.consulted = true;
                 std::shared_ptr<const PackageGraph> dependency;
                 std::optional<zone::View> target;
@@ -1423,7 +1475,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     output = {};
                     return true;
                 }
-                if (!dependency->bytes(*target, output, failure)) {
+                if (!dependency->bytes(*target, output.bytes, failure) ||
+                    !(output.layouts = dependency->model_layouts(*target, failure))) {
                     return false;
                 }
                 dependencies.resolved.push_back(
@@ -1480,12 +1533,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         state->loader.retire(std::move(state->image_sources));
         state.reset();
     }
-    PackageLoader::PackageLoader(std::shared_ptr<cache::ICache> cache, std::filesystem::path request_cache)
-        : source_inputs(cache), cache(std::move(cache)), request_cache(std::move(request_cache)) {
+    PackageLoader::PackageLoader(std::shared_ptr<cache::ICache> cache,
+        std::shared_ptr<const ModelLayouts> layouts,
+        std::filesystem::path request_cache)
+        : source_inputs(cache), model_layouts(std::move(layouts)), cache(std::move(cache)),
+          request_cache(std::move(request_cache)) {
         if (!this->cache) {
             diagnostics::fatal("Package cache is required");
         }
         preparations = std::make_shared<NativePreparations>(this->cache->budget());
+    }
+    std::shared_ptr<const ModelLayouts> PackageLoader::model_configuration(
+        const source::SourceContext &installation) const {
+        if (auto selected = std::dynamic_pointer_cast<const ModelLayouts>(installation.format_layout)) {
+            return selected;
+        }
+        return model_layouts;
     }
     /** @brief 用准备退役的不同会话及 BODY 实际成本估计后台释放期间的重叠占用。
      * @note 共享活跃读取仍可持有这些拥有者；估计只选择释放时机，不确认可回收字节数。
@@ -1842,6 +1905,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         operation_output = &*owner;
         return true;
     }
+    const ModelLayouts *PackageGraph::model_layouts(zone::View view, diagnostics::Failure &failure) const {
+        const LoadedZone *owner;
+        return origin(view, owner, failure) ? owner->session->wire_body().model_layouts.get() : nullptr;
+    }
     bool PackageGraph::bytes(zone::View v, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const {
         for (const auto &state : native_chain(v)) {
             if (!state.session->storage_verified(v)) {
@@ -2143,10 +2210,30 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         const auto masked = raw & zone::name_mask;
         const bool require_unique = !material_dependency(kind, material_image);
         if (ref && ref->unresolved) {
-            // 字面量材质引用保留原生类型与键，冻结目录可以独立核验真正的注册头。
+            // 字面量引用保留原生类型与键，冻结目录可以独立核验真正的注册头。
             // 内嵌、名称及原生地址查找仍需要原加载状态。
             const bool literal = !ref->name && ref->key == raw && masked && masked != zone::name_mask &&
                 masked != 0x3fffffffffffffffull;
+            // MP 26884249 的 Scriptable、MaterialAnimation 和 WeatherLayerMask 包装均以类型和
+            // 低 63 位键调用 0x22235d0。未命中时可能先取得默认头。离线读取仅解析最终的真实
+            // 定义，不把默认头视为成功，也不改变加载时的注册顺序或推定运行时发生了原位替换。
+            if (literal && (kind == 73 || kind == 221 || kind == 375) &&
+                owner.session == native_zones.front().session) {
+                std::optional<zone::View> definition;
+                if (!assets_by_name(kind, masked, definition, operation_failure)) {
+                    return false;
+                }
+                if (definition) {
+                    const LoadedZone *source;
+                    if (!origin(*definition, source, operation_failure)) {
+                        return false;
+                    }
+                    if (!source->session->storage().default_clones.contains(*definition)) {
+                        operation_output = definition;
+                        return true;
+                    }
+                }
+            }
             if (literal && !require_unique) {
                 for (const auto &loaded : chain) {
                     std::optional<zone::View> target;
@@ -2273,7 +2360,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         if (!defaults.load(installation, verified_defaults, operation_failure, stop)) {
             return false;
         }
-        const auto artifact = source_request_artifact_path(request_cache, ranged->input, stop);
+        const auto layouts = model_configuration(installation);
+        const auto artifact = source_request_artifact_path(request_cache.empty() || layouts->revision.empty()
+                ? std::filesystem::path{}
+                : request_cache / layouts->revision,
+            ranged->input,
+            stop);
         const auto cpu = cache->budget();
         SourceRequestFields cached;
         if (!artifact.empty() && read_source_request_artifact(artifact, ranged->input, cached.records, stop)) {
@@ -2344,6 +2436,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         SourceRequestFields result;
         result.source = input->receipt;
         bool independent;
+        wire.model_layouts = layouts;
         if (!zone::Session::read_source_request_fields(wire,
                 directory,
                 *input->prepared_directory,
@@ -2464,43 +2557,42 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         return true;
     }
     bool PackageLoader::open_names(const source::SourceContext &installation,
-        const std::filesystem::path &selected,
-        const std::string &input_identity,
-        std::optional<EmbeddedRegion> region,
+        const std::shared_ptr<const RangedSource> &ranged,
         ModelNames &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) const {
+        QCODEX_MEASURE_SCOPE(Ff25::OpenModelNames);
         // Names consume this body/patch and known format defaults. They do not
         // resolve other packages or stream objects through the preview graph.
         qcodex::asset_readers::ff25::native::fastfile::zone::VerifiedDefaults defaults;
         if (!this->defaults.load(installation, defaults, operation_failure, stop)) {
             return false;
         }
-        std::shared_ptr<const RangedSource> ranged;
-        bool reused = false;
-        if (!source_inputs.range_source(
-                installation, selected, input_identity, ranged, operation_failure, stop, {}, region, &reused)) {
-            return false;
-        }
+        bool reused = true;
         std::shared_ptr<const SourceInput> full;
         const SourceInput *input = &ranged->input;
-        auto directory = ranged->input.directory;
-        auto native_directory = ranged->input.prepared_directory;
         WireInput wire;
         if (ranged->available) {
             if (!ranged_wire(ranged, wire, operation_failure)) {
                 return false;
             }
         } else {
-            if (!source_inputs.read(
-                    installation, selected, full, operation_failure, stop, {}, region, &reused, ranged)) {
+            if (!source_inputs.read(installation,
+                    input->receipt.path,
+                    full,
+                    operation_failure,
+                    stop,
+                    {},
+                    input->embedded,
+                    &reused,
+                    ranged)) {
                 return false;
             }
             input = full.get();
             wire = WireInput(input->payload.body);
-            directory = input->directory;
-            native_directory = input->prepared_directory;
         }
+        const auto &directory = input->directory;
+        const auto &native_directory = input->prepared_directory;
         auto timings = reused ? asset::SourceIndexTimings{} : input->timings;
         const auto since = std::chrono::steady_clock::now();
         const auto cpu = cache->budget();
@@ -2526,6 +2618,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             workspace.observe(estimate, true);
             return true;
         };
+        wire.model_layouts = model_configuration(installation);
         if (!zone::Session::read_model_names(wire,
                 directory,
                 native_directory,
@@ -2628,6 +2721,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         StructureDependencies structure_dependencies;
         std::shared_ptr<const qcodex::asset_readers::ff25::native::fastfile::zone::Session> session;
         std::string origin;
+        wire.model_layouts = model_configuration(installation);
         if (!io::encode_path(path, origin, operation_failure) ||
             !zone::Session::parse(std::move(wire),
                 directory,
@@ -2774,7 +2868,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 reuse->inputs.emplace(std::move(input_key), inputs);
             }
         }
-        auto key = std::format("ff25.package/3:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+        const auto layouts = model_configuration(installation);
+        auto key = std::format("ff25.package/3:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+            layouts->revision,
             inputs->key(),
             static_cast<unsigned>(requested.mode),
             requested.type_hash,
@@ -2830,6 +2926,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             io::FieldWriter identity;
             identity.text("ff25.native-preparation/4");
+            identity.text(layouts->revision);
             if (!append_reader_context(identity, installation, operation_failure)) {
                 return false;
             }
@@ -2943,7 +3040,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 if (!inputs->zone_key(installation, source_inputs, source, read_1, operation_failure, cancel)) {
                     return false;
                 }
-                reuse_key = std::format("{}:{}:{}:{}:{}:{}:{}:{}",
+                reuse_key = std::format("{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                    layouts->revision,
                     read_1,
                     static_cast<unsigned>(scope.mode),
                     scope.type_hash,
@@ -3068,6 +3166,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     std::shared_ptr<const zone::Session> session;
                     std::string origin;
                     const auto prepared_directory = previous.empty() ? ranged->input.prepared_directory : nullptr;
+                    wire.model_layouts = layouts;
                     if (!io::encode_path(source, origin, operation_failure) ||
                         !zone::Session::parse(std::move(wire),
                             ranged->input.directory,
@@ -3148,6 +3247,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             WireInput full_wire(payload.body);
             full_wire.owner = retained;
+            full_wire.model_layouts = layouts;
             if (!zone::Session::parse(std::move(full_wire),
                     retained->directory,
                     session,

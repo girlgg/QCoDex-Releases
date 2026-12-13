@@ -2,20 +2,42 @@
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/composition/index.hpp>
 #include <qcodex/jobs/executor.hpp>
+#include <array>
+#include <chrono>
 #include <mutex>
 #include <set>
 namespace qcodex::application {
+    /** @brief 发现核对、来源入库、查询索引及名称并行段的实际墙钟时间（毫秒）。 */
+    using CatalogLoadDurations = std::array<double, 4>;
+
+    CatalogLoadDurations catalog_load_durations(const catalog::CatalogRefresh &);
+
+    /** @brief 根据真实阶段计数和耗时估算一次加载的总进度。最终列表刷新由桌面收尾。 */
+    class CatalogLoadEstimate final {
+    public:
+        explicit CatalogLoadEstimate(std::optional<CatalogLoadDurations> previous);
+        unsigned observe(const catalog::CatalogProgress &);
+
+    private:
+        const CatalogLoadDurations estimates;
+        std::mutex mutex;
+        double files = 0, business = 0;
+        unsigned percent = 0;
+    };
+
     /** @brief 普通完整加载操作；调用者决定直接运行或在后台执行，文件处理策略由应用拥有。 */
     class CatalogLoading final {
     public:
         CatalogLoading(jobs::Executor &, const catalog::Service &, const composition::IndexService &);
         /** @brief 结清目录、名称及请求的定义索引，取消保留实际提交的成果。
+         * @param[in] overlap_names 允许桌面全量刷新在资产行稳定后并行补齐显示名称。此时使用 stop 取消后台读取。
          * @param[in] safe_point 新来源准入与阶段边界调用；false 表示停止继续准入。
          */
         catalog::CatalogRefresh refresh(catalog::RefreshRequest,
             std::stop_token = {},
             const catalog::CatalogProgressSink &progress = {},
-            const std::function<bool()> &safe_point = {}) const;
+            const std::function<bool()> &safe_point = {},
+            bool overlap_names = false) const;
 
     private:
         const catalog::Service &catalog;

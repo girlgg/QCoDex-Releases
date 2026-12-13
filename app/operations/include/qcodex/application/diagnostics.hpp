@@ -31,6 +31,8 @@ namespace qcodex::application {
         std::string_view frame_json,
         std::string &,
         diagnostics::Failure &);
+    /// @brief 校验待安装的 FastFile 布局包并返回发布用摘要。
+    bool check_fastfile_layout_package(const std::filesystem::path &, std::string &, diagnostics::Failure &);
     bool capture_status(const DiagnosticServices &, std::string &, diagnostics::Failure &);
     bool start_measurement(
         const DiagnosticServices &, const MeasurementRequest &, std::string &, diagnostics::Failure &);

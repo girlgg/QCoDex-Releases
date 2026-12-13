@@ -1,0 +1,137 @@
+# 本地化、网络常量、键值表及其原生查询布局。
+schema_version = 1
+
+[root."55"]
+record = "LocalizeEntry"
+
+[struct.LocalizeEntry]
+size = 16
+child_stream = 15
+read_order = ["value"]
+[struct.LocalizeEntry.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE", hexadecimal = true }
+value = { at = 0x8, width = 8, encoding = "localized CString token", action = "cstring", rva = 0x1e5df10, hexadecimal = true }
+
+[root."239"]
+record = "LocalizeAssetEntryDev"
+
+[struct.LocalizeAssetEntryDev]
+size = 16
+child_stream = 15
+read_order = ["value"]
+[struct.LocalizeAssetEntryDev.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE", hexadecimal = true }
+value = { at = 0x8, width = 8, encoding = "localized CString token", action = "cstring", rva = 0x1e5dac0, hexadecimal = true }
+
+[struct.NetConstStringWord]
+size = 8
+read_order = []
+[struct.NetConstStringWord.fields]
+word = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[root."70"]
+record = "NetConstStrings"
+
+[struct.NetConstStrings]
+size = 40
+child_stream = 15
+read_order = ["rows"]
+[struct.NetConstStrings.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+kind = { at = 0xd, width = 1, encoding = "u8 LE" }
+count_14 = { at = 0x14, width = 4, encoding = "u32 LE" }
+rows = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e77900, alignment = 1, gated = false, count = "count_14", count_width = 4, element = "NetConstStringWord", eager_count = true, extent_before_reference = true, when = { field = "kind", values = [0, 1] }, alternative_element = { record = "StreamingTextSlot", when = { field = "kind", values = [0] } } }
+
+[struct.KeyValuePair]
+size = 16
+read_order = ["text_00"]
+[struct.KeyValuePair.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e59ca0 }
+
+[root."116"]
+record = "KeyValuePairs"
+
+[struct.KeyValuePairs]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.KeyValuePairs.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "i32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5a000, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "KeyValuePair", signed_count = true, extent_before_reference = true, signed_count_message = "message.particles.negative_signed_field_array_count" }
+
+[root."115"]
+record = "XModelDetailCollision"
+
+[struct.XModelDetailCollision]
+size = 32
+child_stream = 15
+read_order = ["bytes", "words"]
+[struct.XModelDetailCollision.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+bytes = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f26860, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 1, eager_count = true }
+count_0c = { at = 0xc, width = 4, encoding = "u32 LE" }
+words = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f26860, alignment = 1, gated = true, count = "count_0c", count_width = 4, stride = 8, eager_count = true }
+
+[root."124"]
+record = "WeaponAccuracy"
+
+[struct.WeaponAccuracy]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.WeaponAccuracy.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 2, encoding = "u16 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ef8f00, alignment = 1, gated = false, count = "count_10", count_width = 2, stride = 8, eager_count = true }
+
+[root."145"]
+record = "CalloutMarkerPing"
+
+[struct.CalloutMarkerPing]
+size = 192
+child_stream = 15
+read_order = ["asset_00", "asset_08", "text_38", "text_40", "text_48"]
+[struct.CalloutMarkerPing.fields]
+registered_asset_key = { at = 0x18, width = 8, encoding = "u64 LE" }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+text_38 = { at = 0x38, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
+text_40 = { at = 0x40, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
+text_48 = { at = 0x48, width = 8, encoding = "CString token", action = "cstring", rva = 0x1df82b0 }
+
+[root."208"]
+record = "SndReverbPreset"
+
+[struct.SndReverbPreset]
+size = 184
+child_stream = 15
+read_order = ["asset_10"]
+[struct.SndReverbPreset.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 186, rva = 0x1ebbd40 }
+
+[root."236"]
+record = "SndFutz"
+
+[struct.SndFutz]
+size = 232
+child_stream = 15
+read_order = ["asset_20"]
+[struct.SndFutz.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 207, rva = 0x1eba630 }
+
+[root."305"]
+record = "VisionSet"
+
+[struct.VisionSet]
+size = 24
+constants = { maximum_scene_text_bytes = 0x19000 }
+child_stream = 15
+read_order = ["bytes"]
+[struct.VisionSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+length = { at = 0x8, width = 4, encoding = "u32 LE" }
+bytes = { at = 16, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ef3b30, gated = false, stride = 1, extent_before_reference = true, count_terms = ["length"], count_bias = 1, count_requires_slot = true, count_product_width = 4, wrap_count_product = true }

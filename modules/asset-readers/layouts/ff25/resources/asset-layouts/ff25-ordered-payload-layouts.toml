@@ -1,0 +1,314 @@
+# 字体、手势、对话、脚本和其余有序载荷。
+schema_version = 1
+
+[root."164"]
+record = "Font"
+
+[struct.Font]
+size = 128
+child_stream = 15
+read_order = ["index", "bytes_50", "bytes_48"]
+[struct.Font.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_38 = { at = 0x38, width = 4, encoding = "i32 LE" }
+index = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1da80, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 2, signed_count = true }
+count_60 = { at = 0x60, width = 4, encoding = "i32 LE" }
+bytes_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1da80, alignment = 1, gated = true, count = "count_60", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
+count_78 = { at = 0x78, width = 4, encoding = "i32 LE" }
+bytes_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1da80, alignment = 1, gated = true, count = "count_78", count_width = 4, stride = 1, signed_count = true, signed_count_add = 1 }
+
+[root."80"]
+record = "Ttf"
+
+[struct.Ttf]
+size = 32
+child_stream = 15
+read_order = ["bytes"]
+[struct.Ttf.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+bytes = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1edfaa0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 1, signed_count = true, deferred_count = true, sign_extend_count = true, signed_count_add = 1 }
+
+[struct.GestureIndexGroups]
+size = 24
+read_order = ["first", "second"]
+[struct.GestureIndexGroups.fields]
+count_14 = { at = 0x14, width = 2, encoding = "u16 LE" }
+first = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1e9b0, alignment = 1, gated = false, count = "count_14", count_width = 2, stride = 8, eager_count = true }
+count_16 = { at = 0x16, width = 2, encoding = "u16 LE" }
+second = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e1e9b0, alignment = 1, gated = false, count = "count_16", count_width = 2, stride = 8, eager_count = true }
+
+[struct.GestureStrings]
+size = 32
+read_order = ["text_00", "text_08", "text_10", "text_18"]
+[struct.GestureStrings.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ef35b0 }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ef35b0 }
+text_10 = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ef35b0 }
+text_18 = { at = 0x18, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ef35b0 }
+
+[struct.Gesture]
+size = 512
+child_stream = 15
+read_order = ["animation_table", "indices", "extra_animations", "asset_150", "asset_158", "asset_160", "strings_0", "strings_1", "strings_2", "strings_3", "modifiers"]
+[struct.Gesture.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+animation_table = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 44, element = "AnimationAssetSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+indices = { at = 0xd0, encoding = "embedded record", action = "embedded", record = "GestureIndexGroups", rva = 0x1e29940 }
+extra_animations = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", fixed_count = 3, element = "AnimationAssetSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+strings_0 = { at = 0x178, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_1 = { at = 0x198, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_2 = { at = 0x1b8, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_3 = { at = 0x1d8, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+modifiers = { at = 0x1f8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 3, element = "AnimationPackageModifierSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+
+[struct.GestureExpanded]
+size = 520
+child_stream = 15
+read_order = ["animation_table", "indices", "extra_animations", "asset_158", "asset_160", "asset_168", "strings_0", "strings_1", "strings_2", "strings_3", "modifiers"]
+[struct.GestureExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+animation_table = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 44, element = "AnimationAssetSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+indices = { at = 0xd8, encoding = "embedded record", action = "embedded", record = "GestureIndexGroups", rva = 0x1e29940 }
+extra_animations = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", fixed_count = 3, element = "AnimationAssetSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 6, rva = 0x1df0a90 }
+strings_0 = { at = 0x180, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_1 = { at = 0x1a0, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_2 = { at = 0x1c0, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+strings_3 = { at = 0x1e0, encoding = "embedded record", action = "embedded", record = "GestureStrings", rva = 0x1e29940 }
+modifiers = { at = 0x200, width = 8, encoding = "FastFile token", action = "array", fixed_count = 3, element = "AnimationPackageModifierSlot", alignment = 1, gated = true, rva = 0x1e29940 }
+
+[root."54"]
+record = "Gesture"
+alternatives = [{ wire = "gesture_root520", record = "GestureExpanded" }]
+
+[struct.LuaImageSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.LuaImageSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+
+[struct.LuaImages]
+size = 16
+read_order = ["references"]
+[struct.LuaImages.fields]
+count_00 = { at = 0x0, width = 4, encoding = "u32 LE" }
+references = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ddbe40, alignment = 1, gated = true, count = "count_00", count_width = 4, element = "LuaImageSlot" }
+
+[struct.LuaUnionArray8]
+size = 16
+read_order = ["values"]
+[struct.LuaUnionArray8.fields]
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+values = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5e310, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 8, signed_count = true }
+
+[struct.LuaUnionArray4]
+size = 16
+read_order = ["values"]
+[struct.LuaUnionArray4.fields]
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+values = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5e410, alignment = 1, gated = true, count = "count_08", count_width = 4, stride = 4, signed_count = true }
+
+[struct.LuaUnionString]
+size = 8
+read_order = ["text_00"]
+[struct.LuaUnionString.fields]
+text_00 = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1dc1c30 }
+
+[struct.LuaUnionLocalizeSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.LuaUnionLocalizeSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 55, rva = 0x1e5dcb0 }
+
+[struct.LuaUnionRowA]
+size = 32
+read_order = ["payload"]
+[struct.LuaUnionRowA.fields]
+kind = { at = 0x11, width = 1, encoding = "u8 LE" }
+payload = { at = 0, width = 16, encoding = "embedded record", action = "variant", rva = 0x1e5e1c0, selector = "kind", alternatives = [{ value = 2, record = "LuaUnionArray8" }, { value = 3, record = "LuaUnionString" }, { value = 4, record = "LuaUnionArray4" }, { value = 5, record = "LuaImageSlot" }, { value = 6, record = "LuaUnionLocalizeSlot" }] }
+
+[struct.LuaUnionRowB]
+size = 32
+read_order = ["payload"]
+[struct.LuaUnionRowB.fields]
+kind = { at = 0x11, width = 1, encoding = "u8 LE" }
+payload = { at = 0, width = 16, encoding = "embedded record", action = "variant", rva = 0x1e5f640, selector = "kind", alternatives = [{ value = 2, record = "LuaUnionArray8" }, { value = 3, record = "LuaUnionString" }, { value = 4, record = "LuaUnionArray4" }, { value = 5, record = "LuaImageSlot" }, { value = 6, record = "LuaUnionLocalizeSlot" }] }
+
+[struct.LuaFileSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.LuaFileSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 71, rva = 0x1e5ef80 }
+
+[root."71"]
+record = "LuaFile"
+
+[struct.LuaFile]
+size = 96
+child_stream = 15
+read_order = ["words", "images", "files", "bytes", "rows_a", "rows_b"]
+[struct.LuaFile.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+words = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = false, count = "count_08", count_width = 8, stride = 8 }
+images = { at = 0x20, encoding = "embedded record", action = "embedded", record = "LuaImages", rva = 0x1e5f1e0 }
+count_38 = { at = 0x38, width = 2, encoding = "u16 LE" }
+files = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_38", count_width = 2, element = "LuaFileSlot" }
+count_3c = { at = 0x3c, width = 4, encoding = "i32 LE" }
+bytes = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = false, count = "count_3c", count_width = 4, stride = 1, signed_count = true }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+rows_a = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_48", count_width = 4, element = "LuaUnionRowA" }
+count_4c = { at = 0x4c, width = 4, encoding = "u32 LE" }
+rows_b = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_4c", count_width = 4, element = "LuaUnionRowB" }
+
+[struct.LuaDebugFileSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.LuaDebugFileSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 72, rva = 0x1e5ef80 }
+
+[root."72"]
+record = "LuaDebugFile"
+
+[struct.LuaDebugFile]
+size = 96
+child_stream = 15
+read_order = ["words", "images", "files", "bytes", "rows_a", "rows_b"]
+[struct.LuaDebugFile.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+words = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = false, count = "count_08", count_width = 8, stride = 8, count_mask = 0x1fffffffffffffff }
+images = { at = 0x20, encoding = "embedded record", action = "embedded", record = "LuaImages", rva = 0x1e5f1e0 }
+count_38 = { at = 0x38, width = 2, encoding = "u16 LE" }
+files = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_38", count_width = 2, element = "LuaDebugFileSlot" }
+count_3c = { at = 0x3c, width = 4, encoding = "i32 LE" }
+bytes = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = false, count = "count_3c", count_width = 4, stride = 1, signed_count = true }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+rows_a = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_48", count_width = 4, element = "LuaUnionRowA" }
+count_4c = { at = 0x4c, width = 4, encoding = "u32 LE" }
+rows_b = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e5f1e0, alignment = 1, gated = true, count = "count_4c", count_width = 4, element = "LuaUnionRowB" }
+
+[root."131"]
+record = "EdgeList"
+
+[struct.EdgeList]
+size = 136
+child_stream = 15
+read_order = ["rows_8", "rows_10", "rows_18", "rows_20", "rows_28", "rows_30", "rows_38"]
+[struct.EdgeList.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_6c = { at = 0x6c, width = 4, encoding = "u32 LE" }
+rows_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_6c", count_width = 4, stride = 32, eager_count = true, extent_before_reference = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_6c", count_width = 4, stride = 12, eager_count = true, extent_before_reference = true }
+count_70 = { at = 0x70, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_70", count_width = 4, stride = 368, eager_count = true, extent_before_reference = true }
+count_74 = { at = 0x74, width = 4, encoding = "u32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_74", count_width = 4, stride = 128, eager_count = true, extent_before_reference = true }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_78", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+count_7c = { at = 0x7c, width = 4, encoding = "u32 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_7c", count_width = 4, stride = 4, eager_count = true, extent_before_reference = true }
+count_80 = { at = 0x80, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e61190, alignment = 1, gated = false, count = "count_80", count_width = 4, stride = 12, eager_count = true, extent_before_reference = true }
+
+[struct.ConversationRow32]
+size = 32
+read_order = ["asset_00", "words"]
+[struct.ConversationRow32.fields]
+kind = { at = 0x1d, width = 1, encoding = "u8 LE" }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 181, rva = 0x1e75a70, when = { field = "kind", values = [1] } }
+count_1e = { at = 0x1e, width = 1, encoding = "u8 LE" }
+words = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e75d70, alignment = 1, gated = false, count = "count_1e", count_width = 1, stride = 4 }
+
+[struct.ConversationRow48]
+size = 48
+read_order = ["asset_00", "words"]
+[struct.ConversationRow48.fields]
+kind = { at = 0x28, width = 1, encoding = "u8 LE" }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 181, rva = 0x1e75a70, when = { field = "kind", values = [1] } }
+count_29 = { at = 0x29, width = 1, encoding = "u8 LE" }
+words = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e75d70, alignment = 1, gated = false, count = "count_29", count_width = 1, stride = 4 }
+
+[root."214"]
+record = "Conversation"
+
+[struct.Conversation]
+size = 56
+child_stream = 15
+read_order = ["rows", "words"]
+[struct.Conversation.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_20 = { at = 0x20, width = 1, encoding = "u8 LE" }
+rows = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e75540, alignment = 1, gated = false, count = "count_20", count_width = 1, element = "ConversationRow32", deferred_count = true, wire_element = { wire = "conversation_rows", record = "ConversationRow48", probe_zero_count = true } }
+count_22 = { at = 0x22, width = 1, encoding = "u8 LE" }
+words = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e0aa00, alignment = 1, gated = false, count = "count_22", count_width = 1, stride = 4 }
+
+[struct.ImpactTypeToFxSlot]
+size = 8
+read_order = ["asset_00"]
+[struct.ImpactTypeToFxSlot.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1ddd540 }
+
+[root."223"]
+record = "ImpactTypeToImpactFxTable"
+
+[struct.ImpactTypeToImpactFxTable]
+size = 184
+child_stream = 15
+read_order = ["rows_8", "rows_10", "rows_18", "rows_20"]
+[struct.ImpactTypeToImpactFxTable.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_2c = { at = 0x2c, width = 4, encoding = "i32 LE" }
+rows_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e553b0, alignment = 1, gated = false, count = "count_2c", count_width = 4, element = "StreamingTextSlot", signed_count = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e553b0, alignment = 1, gated = false, count = "count_2c", count_width = 4, stride = 4, signed_count = true }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e553b0, alignment = 1, gated = false, count = "count_2c", count_width = 4, element = "ImpactTypeToFxSlot", signed_count = true }
+count_28 = { at = 0x28, width = 4, encoding = "i32 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e553b0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 1, signed_count = true, stream = 11 }
+
+[struct.SndAcousticsBufferSet]
+size = 40
+read_order = ["buffers", "rows", "indices"]
+[struct.SndAcousticsBufferSet.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+buffers = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e07190, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "StreamBufferDescriptor" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e07190, alignment = 1, gated = false, count = "count_10", count_width = 4, stride = 28 }
+index_pair_count = { at = 0x14, width = 4, encoding = "u32 LE" }
+indices = { at = 24, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e07190, alignment = 1, gated = false, stride = 4, deferred_count = true, count_requires_slot = true, count_terms = ["index_pair_count", 2], count_product_width = 4, wrap_count_product = true }
+
+[struct.SndAcousticsRow]
+size = 144
+read_order = ["buffers", "extra", "rows_40", "rows_50", "rows_58"]
+[struct.SndAcousticsRow.fields]
+buffers = { at = 0x8, encoding = "embedded record", action = "embedded", record = "SndAcousticsBufferSet", rva = 0x1eb8fa0 }
+extra = { at = 0x30, encoding = "embedded record", action = "embedded", record = "StreamBufferDescriptor", rva = 0x1eb8fa0 }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+rows_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb8fa0, alignment = 1, gated = false, count = "count_48", count_width = 4, stride = 1 }
+count_4c = { at = 0x4c, width = 4, encoding = "i32 LE" }
+rows_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb8fa0, alignment = 1, gated = false, count = "count_4c", count_width = 4, stride = 16, signed_count = true }
+count_60 = { at = 0x60, width = 4, encoding = "u32 LE" }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb8fa0, alignment = 1, gated = false, count = "count_60", count_width = 4, stride = 16 }
+
+[root."274"]
+record = "SndAcoustics"
+
+[struct.SndAcoustics]
+size = 264
+child_stream = 15
+read_order = ["rows", "asset_10", "payload_68", "payload_78", "payload_28", "payload_38", "payload_48", "payload_58"]
+[struct.SndAcoustics.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1eb9480, alignment = 1, gated = false, count = "count_88", count_width = 4, element = "SndAcousticsRow" }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 274, rva = 0x1eb9480 }
+payload_68 = { at = 0x68, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }
+payload_78 = { at = 0x78, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }
+payload_28 = { at = 0x28, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }
+payload_38 = { at = 0x38, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }
+payload_48 = { at = 0x48, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }
+payload_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1eb9480 }

@@ -15,8 +15,10 @@ add_library(qcodex_asset_readers_ff25 STATIC src/provider.cpp
     src/native/images.cpp src/native/image_resource.cpp
     src/native/geometry.cpp
     src/native/geometry_channels.cpp
+    src/native/geometry_subdivision.cpp
     src/native/geometry_source.cpp
-    src/native/models.cpp src/native/physics_asset.cpp src/native/physics_library.cpp
+    src/native/models.cpp src/native/model_record.cpp src/native/physics_asset.cpp src/native/physics_asset_layouts.cpp
+    src/native/physics_library.cpp src/native/feature_layouts.cpp
     src/native/model_export.cpp
     src/native/xanim.cpp src/native/xanim_channels.cpp src/native/xanim_events.cpp
     src/native/audio.cpp
@@ -78,43 +80,10 @@ target_sources(qcodex_asset_readers_ff25 PRIVATE
     src/native/fastfile/zone/streaming.cpp
     src/native/fastfile/zone/surfaces.cpp
     src/native/fastfile/zone/models.cpp
-    src/native/fastfile/zone/bones.cpp
-    src/native/fastfile/zone/effects.cpp
-    src/native/fastfile/zone/vector_field.cpp
-    src/native/fastfile/zone/animation.cpp
-    src/native/fastfile/zone/animation_fields.cpp
-    src/native/fastfile/zone/registry_structures.cpp
-    src/native/fastfile/zone/material_inputs.cpp
-    src/native/fastfile/zone/provider_tail.cpp
     src/native/fastfile/zone/feature_settings.cpp
-    src/native/fastfile/zone/simple_inputs.cpp
-    src/native/fastfile/zone/character_inputs.cpp
-    src/native/fastfile/zone/vehicle_inputs.cpp
-    src/native/fastfile/zone/world_prerequisites.cpp
-    src/native/fastfile/zone/final_prefix.cpp
-    src/native/fastfile/zone/mayhem.cpp
-    src/native/fastfile/zone/ai_inputs.cpp
-    src/native/fastfile/zone/legacy_inputs.cpp
-    src/native/fastfile/zone/vm_world.cpp
-    src/native/fastfile/zone/environment_inputs.cpp
-    src/native/fastfile/zone/map_inputs.cpp
-    src/native/fastfile/zone/variant_inputs.cpp
     src/native/fastfile/zone/world_inputs.cpp
-    src/native/fastfile/zone/world_water.cpp
-    src/native/fastfile/zone/terrain.cpp
-    src/native/fastfile/zone/glass.cpp
-    src/native/fastfile/zone/misc_inputs.cpp
-    src/native/fastfile/zone/auxiliary.cpp
     src/native/fastfile/zone/auxiliary_core.cpp
-    src/native/fastfile/zone/weapons_core.cpp
-    src/native/fastfile/zone/weapons_helpers.cpp
-    src/native/fastfile/zone/weapons_bodies.cpp
-    src/native/fastfile/zone/weapons_inline_metadata.cpp
-    src/native/fastfile/zone/weapons_compact_attachment.cpp
-    src/native/fastfile/zone/weapons_compact_union.cpp
-    src/native/fastfile/zone/weapons_union.cpp
-    src/native/fastfile/zone/particles.cpp
-    src/native/fastfile/zone/scriptables.cpp
+    src/native/fastfile/zone/physics.cpp
     src/native/fastfile/zone/registry.cpp
     src/native/fastfile/zone/defaults.cpp
     src/native/fastfile/zone/session.cpp)

@@ -6,13 +6,14 @@
 
 namespace qcodex::asset_readers::ff25::native::xanim {
     bool walk(Reader s,
+        const AnimationPayloadLayout &layout,
         const Header &h,
         std::size_t streams,
         Diagnostics &d,
         Walk &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        auto base = s.offset(4);
+        auto base = s.offset(layout.header.at("channels"));
         if (!base) {
             diag(d,
                 "channel_region_absent",
@@ -44,7 +45,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                     const auto k = s.get<std::uint16_t>(off);
                     off += 2;
                     e.k = k;
-                    if (streams <= 1 || k < 3) {
+                    if (streams <= 1 || k < layout.multistream_key_minimum) {
                         e.ns.push_back(static_cast<std::uint16_t>(k + 1));
                     } else {
                         for (std::size_t i = 0; i < streams; ++i) {
@@ -58,31 +59,33 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                             "channel_accounting",
                             std::format("{}[{}] Σn_s={} != k+1={}", class_names[c], n, sum, std::uint32_t(k) + 1));
                     }
-                    if (h.nf > 255) {
-                        if (k < 64) {
+                    if (h.nf > layout.compact_frame_maximum) {
+                        if (k < layout.inline_key_limit) {
                             e.frames = off;
                             off += (std::size_t(k) + 1) * 2;
                         } else if (streams == 1) {
-                            const auto words = ((std::size_t(k) - 1) >> 8) + 2;
+                            const auto words = (std::size_t(k) - 1) / layout.directory_page_frames + 2;
                             e.directory = {{off, words}};
                             off += words * 2;
                         }
                     }
                 } else if (c == 3) {
-                    e.xy = a::AnimI2{s.get<std::int16_t>(off), s.get<std::int16_t>(off + 2)};
-                    off += 4;
+                    const auto values = off + layout.rotation_pair.at("values");
+                    e.xy = a::AnimI2{s.get<std::int16_t>(values), s.get<std::int16_t>(values + 2)};
+                    off += layout.rotation_pair.size;
                 } else if (c == 4) {
-                    e.quaternion = a::AnimI4{s.get<std::int16_t>(off),
-                        s.get<std::int16_t>(off + 2),
-                        s.get<std::int16_t>(off + 4),
-                        s.get<std::int16_t>(off + 6)};
-                    off += 8;
+                    const auto values = off + layout.rotation_quaternion.at("values");
+                    e.quaternion = a::AnimI4{s.get<std::int16_t>(values),
+                        s.get<std::int16_t>(values + 2),
+                        s.get<std::int16_t>(values + 4),
+                        s.get<std::int16_t>(values + 6)};
+                    off += layout.rotation_quaternion.size;
                 }
                 out.channels.push_back(std::move(e));
             }
         }
-        out.end = (off + 3) & ~std::size_t(3);
-        if (const auto slot = s.offset(8, true); slot && *slot != out.end) {
+        out.end = (off + layout.channel_alignment - 1) & ~(layout.channel_alignment - 1);
+        if (const auto slot = s.offset(layout.header.at("translation_ranges"), true); slot && *slot != out.end) {
             diag(d,
                 "channel_region_end",
                 qcodex::localization::message("message.xanim-channels.channel_region_aligned_end_slot_0x08",
@@ -92,17 +95,18 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         return true;
     }
     bool frames(Reader s,
+        const AnimationPayloadLayout &layout,
         const Header &h,
         const Walk &walk,
         Diagnostics &d,
         Frames &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        auto narrow = s.offset(0);
+        auto narrow = s.offset(layout.header.at("narrow_frames"));
         auto u8 = narrow;
-        auto wide = s.offset(0x38, true);
+        auto wide = s.offset(layout.header.at("wide_frames"), true);
         if (!wide) {
-            wide = s.offset(0x3c, true);
+            wide = s.offset(layout.header.at("wide_frames_alternative"), true);
         }
         Frames result;
         for (const auto &e : walk.channels) {
@@ -115,7 +119,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             std::optional<std::size_t> at;
             std::size_t width = 2;
             if (keyed(e.cls)) {
-                if (h.nf <= 255) {
+                if (h.nf <= layout.compact_frame_maximum) {
                     at = u8;
                     width = 1;
                     if (!at) {
@@ -124,7 +128,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                             qcodex::localization::message(
                                 "message.xanim-channels.narrow_domain_frame_table_region_slot_0x00_missing"));
                     }
-                } else if (*e.k < 64) {
+                } else if (*e.k < layout.inline_key_limit) {
                     at = e.frames;
                 } else {
                     at = wide;
@@ -153,9 +157,9 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                         *at += count * width;
                         lists.push_back(std::move(list));
                     }
-                    if (h.nf <= 255) {
+                    if (h.nf <= layout.compact_frame_maximum) {
                         u8 = at;
-                    } else if (*e.k >= 64) {
+                    } else if (*e.k >= layout.inline_key_limit) {
                         wide = at;
                     }
                 }
@@ -163,8 +167,8 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             result.push_back(std::move(lists));
         }
         if (narrow && u8) {
-            const auto end = (*u8 + 1) & ~std::size_t(1);
-            if (const auto slot = s.offset(4); slot && *slot != end) {
+            const auto end = (*u8 + layout.frame_table_alignment - 1) & ~(layout.frame_table_alignment - 1);
+            if (const auto slot = s.offset(layout.header.at("channels")); slot && *slot != end) {
                 diag(d,
                     "u8_frame_list_region",
                     qcodex::localization::message("message.xanim-channels.u8_frame_table_aligned_end_slot_0x04",
@@ -180,6 +184,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         return true;
     }
     bool pools(Reader s,
+        const AnimationPayloadLayout &layout,
         std::span<const Input> inputs,
         const Walk &walk,
         Diagnostics &d,
@@ -187,11 +192,11 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         std::vector<std::optional<std::size_t>> rotations(inputs.size()), translations(inputs.size());
-        rotations[0] = s.offset(0xc);
-        translations[0] = s.offset(0x1c);
-        for (std::size_t n = 1; n < inputs.size(); ++n) {
-            rotations[n] = s.offset(0x10 + 4 * (n - 1));
-            translations[n] = s.offset(0x20 + 4 * (n - 1));
+        const auto rotation_slots = layout.header.at("rotation_pools");
+        const auto translation_slots = layout.header.at("translation_pools");
+        for (std::size_t n = 0; n < inputs.size(); ++n) {
+            rotations[n] = s.offset(rotation_slots + n * sizeof(std::uint32_t));
+            translations[n] = s.offset(translation_slots + n * sizeof(std::uint32_t));
         }
         Pools result;
         for (const auto &e : walk.channels) {
@@ -205,7 +210,12 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                 continue;
             }
             // 0B9AFC40 按三个字节推进 class 5；0B9B6BD0 以 vpmovzxbd 零扩展采样。
-            const std::size_t stride = e.cls == 1 ? 4 : e.cls == 2 ? 8 : e.cls == 5 ? 3 : 6;
+            const auto &record_layout = e.cls == 1 ? layout.rotation_pair
+                : e.cls == 2                       ? layout.rotation_quaternion
+                : e.cls == 5                       ? layout.translation8
+                                                   : layout.translation16;
+            const auto stride = record_layout.size;
+            const auto value_offset = record_layout.at("values");
             std::vector<std::vector<PoolValue>> values(inputs.size());
             bool missing = false;
             for (std::size_t stream = 0; stream < e.ns.size(); ++stream) {
@@ -241,11 +251,12 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                                 "message.xanim-channels.value_pool_out_of_bounds", {std::string(class_names[e.cls])}));
                         break;
                     }
+                    const auto values_start = off + value_offset;
                     PoolValue v{};
                     if (e.cls == 5) {
                         for (std::size_t c = 0; c < 3; ++c) {
                             std::uint8_t read_1;
-                            if (!payload.read<std::uint8_t>(off + c, read_1, operation_failure)) {
+                            if (!payload.read<std::uint8_t>(values_start + c, read_1, operation_failure)) {
                                 return false;
                             }
                             v[c] = read_1;
@@ -253,7 +264,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                     } else if (e.cls == 6) {
                         for (std::size_t c = 0; c < 3; ++c) {
                             std::uint16_t read_2;
-                            if (!payload.read<std::uint16_t>(off + c * 2, read_2, operation_failure)) {
+                            if (!payload.read<std::uint16_t>(values_start + c * 2, read_2, operation_failure)) {
                                 return false;
                             }
                             v[c] = read_2;
@@ -261,7 +272,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
                     } else {
                         for (std::size_t c = 0; c < (e.cls == 1 ? 2 : e.cls == 2 ? 4 : 3); ++c) {
                             std::int16_t read_3;
-                            if (!payload.read<std::int16_t>(off + c * 2, read_3, operation_failure)) {
+                            if (!payload.read<std::int16_t>(values_start + c * 2, read_3, operation_failure)) {
                                 return false;
                             }
                             v[c] = read_3;
@@ -280,7 +291,12 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         operation_output = std::move(result);
         return true;
     }
-    void check_frames(Reader s, const Header &h, const Walk &walk, const Frames &frames, Diagnostics &d) {
+    void check_frames(Reader s,
+        const AnimationPayloadLayout &layout,
+        const Header &h,
+        const Walk &walk,
+        const Frames &frames,
+        Diagnostics &d) {
         for (std::size_t n = 0; n < walk.channels.size(); ++n) {
             const auto &e = walk.channels[n];
             if (!e.k) {
@@ -325,9 +341,10 @@ namespace qcodex::asset_readers::ff25::native::xanim {
             if (e.directory) {
                 const auto [off, words] = *e.directory;
                 std::vector<std::uint32_t> predicted = {merged.empty() ? 0 : merged.front()}, stored;
-                const auto pages = ((std::size_t(*e.k) - 1) >> 8) + 1;
+                const auto pages = (std::size_t(*e.k) - 1) / layout.directory_page_frames + 1;
                 for (std::size_t p = 1; p < pages; ++p) {
-                    predicted.push_back(p * 256 < merged.size() ? merged[p * 256] : 0);
+                    const auto frame = p * layout.directory_page_frames;
+                    predicted.push_back(frame < merged.size() ? merged[frame] : 0);
                 }
                 predicted.push_back(merged.empty() ? 0 : merged.back());
                 for (std::size_t p = 0; p < words; ++p) {

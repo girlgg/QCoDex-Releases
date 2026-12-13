@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/asset/source.hpp>
+#include <qcodex/asset/names.hpp>
 #include <map>
 
 namespace qcodex::catalog {
@@ -168,6 +169,7 @@ namespace qcodex::catalog {
         std::uint64_t published_entries = 0;
         std::vector<std::string> published_domains;
         bool directory_ready = false;
+        std::optional<asset::DisplayNameCounts> display_counts;
     };
 
     using CatalogProgressSink = std::function<void(const CatalogProgress &)>;

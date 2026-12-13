@@ -1,5 +1,6 @@
 #include "structured_animation.hpp"
 #include "source_state.hpp"
+#include "../xanim_layout.hpp"
 #include <bit>
 
 namespace qcodex::asset_readers::ff24::native::serialization {
@@ -49,159 +50,227 @@ namespace qcodex::asset_readers::ff24::native::serialization {
             std::size_t count,
             std::uint64_t animation,
             diagnostics::Failure &failure) {
+            const auto &layout = source.animation_layout();
             std::uint64_t frames;
-            if (!source.value(animation + 86, 2, frames, failure)) {
+            if (!source.value(animation + layout.root.at("numframes"), 2, frames, failure)) {
                 return false;
             }
-            return source.take(at, (count + 1) * (frames < 256 ? 1 : 2), failure);
+            return source.take(at, (count + 1) * layout.frame_width(frames), failure);
         }
 
-        /** @brief 03b21860/03b20250：8B前缀后按数量选择12B常量或32B动态描述与尾随帧号。 */
-        bool translation_track(
-            SourceState &source, std::uint64_t slot, std::uint64_t animation, diagnostics::Failure &failure) {
-            return source.read_fields(slot, 1, 8, 7, true, [&](std::uint64_t track, diagnostics::Failure &failure) {
-                std::uint64_t count;
-                if (!source.value(track, 2, count, failure)) {
-                    return false;
-                }
-                if (!count) {
-                    return source.take(track + 8, 12, failure);
-                }
-                if (!source.take(track + 8, 32, failure) ||
-                    !frame_indices(source, track + 40, count, animation, failure)) {
-                    return false;
-                }
-                std::uint64_t compact;
-                if (!source.value(track + 2, 1, compact, failure)) {
-                    return false;
-                }
-                return array(source, track + 32, count + 1, compact ? 3 : 6, compact ? 0 : 1, true, failure);
-            }, failure);
-        }
-
-        /** @brief 03b1fbf0/03b1fc70：8B前缀后保留4B或8B常量分支，动态样本按2B对齐。 */
-        bool rotation_track(SourceState &source,
+        /** @brief 根运动通道先读前缀，再按最后帧索引选择常量或动态描述、帧号与样本。 */
+        bool delta_track(SourceState &source,
             std::uint64_t slot,
             std::uint64_t animation,
-            std::size_t sample_bytes,
+            std::size_t channel,
             diagnostics::Failure &failure) {
-            return source.read_fields(slot, 1, 8, 7, true, [&](std::uint64_t track, diagnostics::Failure &failure) {
+            const auto &layouts = source.animation_layout();
+            const auto &prefix = layouts.delta_prefix;
+            return source.read_fields(
+                slot, 1, prefix.size, 7, true, [&](std::uint64_t track, diagnostics::Failure &failure) {
                 std::uint64_t count;
-                if (!source.value(track, 2, count, failure)) {
+                if (!source.value(track + prefix.at("last_key_index"), 2, count, failure)) {
                     return false;
                 }
-                if (!count) {
-                    return source.take(track + 8, sample_bytes, failure);
+                const bool animated = count != layouts.constant_last_key_index;
+                const auto &body = layouts.track_body(channel, animated);
+                const auto start = track + prefix.size;
+                if (!source.take(start, body.size, failure)) {
+                    return false;
                 }
-                return source.take(track + 8, 8, failure) &&
-                    frame_indices(source, track + 16, count, animation, failure) &&
-                    array(source, track + 8, count + 1, sample_bytes, 1, true, failure);
+                if (!animated) {
+                    return true;
+                }
+                if (!frame_indices(source, start + body.size, count, animation, failure)) {
+                    return false;
+                }
+                std::uint64_t compact = 0;
+                if (channel == 0 && !source.value(track + prefix.at("compact_samples"), 1, compact, failure)) {
+                    return false;
+                }
+                const auto components = channel == 0 ? 3u : channel == 1 ? 2u : 4u;
+                const auto width = compact ? 1u : 2u;
+                return array(
+                    source, start + body.at("samples"), count + 1, components * width, width - 1, true, failure);
             }, failure);
         }
 
         /** @brief 03b1fb20：24B指针记录只检查presence，三个通道各自消费不同的私有布局。 */
         bool delta_tracks(
             SourceState &source, std::uint64_t slot, std::uint64_t animation, diagnostics::Failure &failure) {
-            return source.read_fields(slot, 1, 24, 7, true, [&](std::uint64_t tracks, diagnostics::Failure &failure) {
-                return translation_track(source, tracks, animation, failure) &&
-                    rotation_track(source, tracks + 8, animation, 4, failure) &&
-                    rotation_track(source, tracks + 16, animation, 8, failure);
-            }, failure);
-        }
-
-        /** @brief 03b1fa40：48B presence记录；最后的字节数组长度为根帧数加1乘本记录u16。 */
-        bool primary_tracks(
-            SourceState &source, std::uint64_t slot, std::uint64_t animation, diagnostics::Failure &failure) {
-            return source.read_fields(slot, 1, 48, 7, true, [&](std::uint64_t tracks, diagnostics::Failure &failure) {
-                std::uint64_t first, second, channels, frames;
-                if (!source.value(tracks + 42, 2, first, failure) || !source.value(tracks + 44, 2, second, failure) ||
-                    !array(source, tracks, first, 4, 3, true, failure) ||
-                    !array(source, tracks + 8, second, 4, 3, true, failure) ||
-                    !source.value(tracks + 46, 2, channels, failure) ||
-                    !source.value(animation + 86, 2, frames, failure)) {
-                    return false;
-                }
-                return product_array(source,
-                    tracks + 16,
-                    static_cast<std::uint32_t>(frames) + 1,
-                    static_cast<std::uint32_t>(channels),
-                    1,
-                    0,
-                    true,
-                    failure);
-            }, failure);
-        }
-
-        /** @brief 03b202f0：根+16为presence；原始u32数量使用u8/u16帧号对应的宽度。 */
-        bool animation_indices(SourceState &source, std::uint64_t animation, diagnostics::Failure &failure) {
-            std::uint64_t frames, count;
-            if (!source.value(animation + 86, 2, frames, failure) || !source.value(animation + 64, 4, count, failure)) {
-                return false;
-            }
-            return array(source, animation + 16, count, frames < 256 ? 1 : 2, frames < 256 ? 0 : 1, true, failure);
-        }
-
-        /** @brief 03b21d70：根+136内嵌72B记录，flag bit0控制16B行是否拥有原始字节子块。 */
-        bool terminal_tracks(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-            std::uint64_t channels, count, flags;
-            if (!source.value(header + 36, 1, channels, failure) ||
-                !array(source, header + 16, channels, 4, 3, false, failure) ||
-                !array(source, header + 24, channels, 4, 3, false, failure) ||
-                !source.value(header + 48, 4, count, failure) ||
-                !array(source, header + 40, count, 4, 3, false, failure) ||
-                !source.value(header + 56, 1, flags, failure)) {
-                return false;
-            }
+            const auto &layout = source.animation_layout().delta;
             return source.read_fields(
-                header + 64, channels, 16, 7, false, [&](std::uint64_t rows, diagnostics::Failure &failure) {
-                if (flags & 1) {
-                    return true;
-                }
-                for (std::size_t index = 0; index < channels; ++index) {
-                    const auto row = rows + index * 16;
-                    std::uint64_t bytes;
-                    if (!source.value(row + 8, 4, bytes, failure) ||
-                        !array(source, row, bytes, 1, 15, false, failure)) {
+                slot, 1, layout.size, 7, true, [&](std::uint64_t tracks, diagnostics::Failure &failure) {
+                for (const auto step : layout.read_order) {
+                    const auto child = tracks + layout.at(xanim_layout::delta_children[step]);
+                    if (!delta_track(source, child, animation, step, failure)) {
                         return false;
                     }
                 }
                 return true;
             }, failure);
         }
+
+        /** @brief 03b1fa40：48B presence记录；最后的字节数组长度为根帧数加1乘本记录u16。 */
+        bool primary_tracks(
+            SourceState &source, std::uint64_t slot, std::uint64_t animation, diagnostics::Failure &failure) {
+            const auto &layouts = source.animation_layout();
+            const auto &layout = layouts.primary;
+            return source.read_fields(
+                slot, 1, layout.size, 7, true, [&](std::uint64_t tracks, diagnostics::Failure &failure) {
+                std::uint64_t first, second, channels, frames;
+                if (!source.value(tracks + layout.count_at("words"), 2, first, failure) ||
+                    !source.value(tracks + layout.count_at("values"), 2, second, failure)) {
+                    return false;
+                }
+                for (const auto step : layout.read_order) {
+                    const auto child = tracks + layout.at(xanim_layout::primary_children[step]);
+                    if (step < 2) {
+                        if (!array(source, child, step == 0 ? first : second, 4, 3, true, failure)) {
+                            return false;
+                        }
+                    } else if (!source.value(tracks + layout.count_at("samples"), 2, channels, failure) ||
+                        !source.value(animation + layouts.root.at("numframes"), 2, frames, failure) ||
+                        !product_array(source,
+                            child,
+                            static_cast<std::uint32_t>(frames) + 1,
+                            static_cast<std::uint32_t>(channels),
+                            1,
+                            0,
+                            true,
+                            failure)) {
+                        return false;
+                    }
+                }
+                return true;
+            }, failure);
+        }
+
+        /** @brief 03b202f0：根+16为presence；原始u32数量使用u8/u16帧号对应的宽度。 */
+        bool animation_indices(SourceState &source, std::uint64_t animation, diagnostics::Failure &failure) {
+            const auto &layout = source.animation_layout();
+            std::uint64_t frames, count;
+            if (!source.value(animation + layout.root.at("numframes"), 2, frames, failure) ||
+                !source.value(animation + layout.root.count_at("frame_indices"), 4, count, failure)) {
+                return false;
+            }
+            const auto width = layout.frame_width(frames);
+            return array(source, animation + layout.root.at("frame_indices"), count, width, width - 1, true, failure);
+        }
+
+        /** @brief 03b21d70：终端流的存储位选择资源键或原始内联字节。 */
+        bool stream_records(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
+            const auto &layouts = source.animation_layout();
+            const auto &root = layouts.root;
+            const auto &layout = layouts.stream;
+            std::uint64_t channels, flags;
+            if (!source.value(header + root.count_at("stream_records"), 1, channels, failure) ||
+                !source.value(header + root.at("stream_flags"), 1, flags, failure)) {
+                return false;
+            }
+            return source.read_fields(header + root.at("stream_records"),
+                channels,
+                layout.size,
+                7,
+                false,
+                [&](std::uint64_t rows, diagnostics::Failure &failure) {
+                if (flags & layouts.external_mask) {
+                    return true;
+                }
+                for (std::size_t index = 0; index < channels; ++index) {
+                    const auto row = rows + index * layout.size;
+                    std::uint64_t bytes;
+                    if (!source.value(row + layout.count_at("resident_bytes"), 4, bytes, failure) ||
+                        !array(source, row + layout.at("resident_bytes"), bytes, 1, 15, false, failure)) {
+                        return false;
+                    }
+                }
+                return true;
+            },
+                failure);
+        }
     }
 
     bool read_animation(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
         // 03b21930：根固定头和资产/流作用域由SourceState的普通分派建立。
-        std::uint64_t bone_count, notify_count, channel_count, curve_count, frames, index_count;
-        if (!source.value(header + 112, 2, bone_count, failure) ||
-            !array(source, header + 8, bone_count, 4, 3, false, failure) ||
-            !source.value(header + 114, 1, notify_count, failure) ||
-            !source.read_notifications(header + 24, notify_count, false, failure) ||
-            !delta_tracks(source, header + 32, header, failure) ||
-            !primary_tracks(source, header + 40, header, failure) ||
-            !source.value(header + 88, 2, channel_count, failure) ||
-            !source.value(header + 90, 2, curve_count, failure) ||
-            !product_array(source,
-                header + 48,
-                static_cast<std::uint32_t>(channel_count),
-                static_cast<std::uint32_t>(curve_count),
-                2,
-                1,
-                false,
-                failure) ||
-            !animation_indices(source, header, failure) || !source.value(header + 118, 2, index_count, failure) ||
-            !array(source, header + 120, index_count, 4, 3, true, failure) ||
-            !source.value(header + 86, 2, frames, failure) ||
-            !product_array(source,
-                header + 128,
-                static_cast<std::uint32_t>(frames) + 1,
-                static_cast<std::uint32_t>(index_count),
-                2,
-                1,
-                true,
-                failure)) {
-            return false;
+        using xanim_layout::Child;
+        const auto &layout = source.animation_layout().root;
+        for (const auto step : layout.read_order) {
+            const auto name = xanim_layout::children[step];
+            const auto slot = header + layout.at(name);
+            std::uint64_t count, first, second;
+            switch (static_cast<Child>(step)) {
+            case Child::bone_identifiers:
+            case Child::secondary_identifiers:
+            case Child::short_offsets:
+            case Child::byte_offsets:
+            case Child::channel_bitmap: {
+                const auto kind = static_cast<Child>(step);
+                const auto width = kind == Child::channel_bitmap                  ? 4
+                    : kind == Child::short_offsets || kind == Child::byte_offsets ? 1
+                                                                                  : 2;
+                if (!source.value(header + layout.count_at(name), width, count, failure) ||
+                    !array(source, slot, count, 4, 3, kind == Child::secondary_identifiers, failure)) {
+                    return false;
+                }
+                break;
+            }
+            case Child::notifications:
+                if (!source.value(header + layout.count_at(name), 1, count, failure) ||
+                    !source.read_notifications(slot, count, false, failure)) {
+                    return false;
+                }
+                break;
+            case Child::delta_tracks:
+                if (!delta_tracks(source, slot, header, failure)) {
+                    return false;
+                }
+                break;
+            case Child::primary_channels:
+                if (!primary_tracks(source, slot, header, failure)) {
+                    return false;
+                }
+                break;
+            case Child::channel_mappings:
+                if (!source.value(header + layout.at("channel_count"), 2, first, failure) ||
+                    !source.value(header + layout.at("mapping_count"), 2, second, failure) ||
+                    !product_array(source,
+                        slot,
+                        static_cast<std::uint32_t>(first),
+                        static_cast<std::uint32_t>(second),
+                        2,
+                        1,
+                        false,
+                        failure)) {
+                    return false;
+                }
+                break;
+            case Child::frame_indices:
+                if (!animation_indices(source, header, failure)) {
+                    return false;
+                }
+                break;
+            case Child::secondary_values:
+                if (!source.value(header + layout.at("numframes"), 2, first, failure) ||
+                    !source.value(header + layout.count_at("secondary_identifiers"), 2, second, failure) ||
+                    !product_array(source,
+                        slot,
+                        static_cast<std::uint32_t>(first) + 1,
+                        static_cast<std::uint32_t>(second),
+                        2,
+                        1,
+                        true,
+                        failure)) {
+                    return false;
+                }
+                break;
+            case Child::stream_records:
+                if (!stream_records(source, header, failure)) {
+                    return false;
+                }
+                break;
+            }
         }
-        return terminal_tracks(source, header + 136, failure);
+        return true;
     }
 }

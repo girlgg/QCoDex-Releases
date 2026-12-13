@@ -18,37 +18,38 @@ namespace qcodex::asset {
     struct SceneTerrainPatchTopology;
 }
 namespace qcodex::asset_readers::ff25::native {
+    struct FeatureField;
     namespace fastfile {
         class PackageGraph;
     }
     /** @brief ComMap 的两份原始灯表及共用的原 ID，字节视图借用来源图。 */
     struct ComMapLightTables {
-        static constexpr std::size_t stride = 280;
-        static constexpr std::uint32_t legacy_profile_slot = 0xf4;
-        static constexpr std::uint32_t current_mp_profile_slot = 0xf0;
         fastfile::ByteSpan primary, secondary, ids;
-        std::uint32_t count_slot = 0;
-        std::uint32_t profile_slot = legacy_profile_slot;
+        const FeatureRecord *body_layout = nullptr;
+        const FeatureRecord *row_layout = nullptr;
+        const FeatureRecord *authored_layout = nullptr;
+        const FeatureRecord *id_layout = nullptr;
+        bool current_mp = false;
 
-        /// @brief 原类型字节紧随 u16 profile 和形状选择字节。
-        [[nodiscard]] std::uint32_t type_slot() const {
-            return profile_slot + 3;
-        }
+        /// @brief 读取经过范围核对的原灯 ID。
+        [[nodiscard]] std::uint16_t id(std::size_t index) const;
     };
     /** @brief 核对 ComMap 表范围，并从两份原始零号记录确定同尺寸灯行的布局。 */
     bool read_com_map_light_tables(const fastfile::PackageGraph &,
         fastfile::zone::View header,
         ComMapLightTables &output,
         diagnostics::Failure &failure);
+    /// @brief 借用碰撞图当前来源核验过的原生根布局。
+    const FeatureRecord *collision_map_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View collision, diagnostics::Failure &);
 
-    /// @brief 已核验 World 主体的绘制表长度、瞬态分区与水体引用的字节偏移。
+    /// @brief 视图所属 World 的绘制、分区及水体声明，借用来源配置。
     struct WorldSourceLayout {
-        std::size_t draw_bytes, transient_slots, water_system_slot;
+        const FeatureField *draw, *draw_inputs, *probes, *water_system, *water_base_image, *decals;
+        std::size_t transient_slots, transient_count, transient_stride;
+        std::uint32_t transient_kind;
+        bool expanded;
     };
-    /// @brief World 主体中反射探针头的位移，调用方已核对 World 主体布局。
-    constexpr std::uint32_t world_reflection_probe_table_offset(std::size_t world_size) {
-        return world_size == 0xb370 ? 0x5ab8u : world_size == 0xc528 || world_size == 0xbeb0 ? 0x5cb8u : 0x5cc0u;
-    }
     /// @brief 原候选号及其分区描述引用。首项是静态 World 选用的配对。
     struct WorldReflectionProbeRoute {
         std::uint32_t candidate;
@@ -63,6 +64,7 @@ namespace qcodex::asset_readers::ff25::native {
     /// @brief 从已核对的 144 B 探针头读取候选表。成功后发布完整配对及计数。
     bool read_world_reflection_probe_routes(const fastfile::PackageGraph &,
         fastfile::zone::View probe_table,
+        const FeatureRecord &layout,
         WorldReflectionProbeRoutes &,
         diagnostics::Failure &,
         std::stop_token);
@@ -75,6 +77,7 @@ namespace qcodex::asset_readers::ff25::native {
     /// @brief 读取 World 的 52 B 探针行，按 World 探针编号保存原纹理寻址与系数条件位。
     bool read_world_probe_octahedron_addresses(const fastfile::PackageGraph &,
         fastfile::zone::View probe_table,
+        const FeatureRecord &layout,
         std::vector<WorldProbeOctahedronAddress> &,
         diagnostics::Failure &,
         std::stop_token);
@@ -82,15 +85,18 @@ namespace qcodex::asset_readers::ff25::native {
     struct WorldProbeOctahedronTable {
         std::uint32_t images_per_state, row_count;
         std::optional<fastfile::zone::View> rows;
+        const FeatureField *image_rows = nullptr;
     };
     /// @brief 从 World 直属探针头读取 typed14 图像指针表。行视图借用 World 来源图。
     bool read_world_probe_image_table(const fastfile::PackageGraph &,
         fastfile::zone::View probe_table,
+        const FeatureRecord &layout,
         WorldProbeOctahedronTable &,
         diagnostics::Failure &);
     /// @brief 从已核对的 40 B 分区探针头读取原图像行分配。
     bool read_world_probe_octahedron_table(const fastfile::PackageGraph &,
         fastfile::zone::View partition_table,
+        const FeatureRecord &layout,
         WorldProbeOctahedronTable &,
         diagnostics::Failure &);
     /// @brief 八面体纹理原格式和物理来源。格式零的行不参加原图集上传。
@@ -122,35 +128,22 @@ namespace qcodex::asset_readers::ff25::native {
         asset::SceneSkySvdVariant &,
         diagnostics::Failure &,
         std::stop_token);
-    inline bool world_source_layout(
-        std::size_t bytes, WorldSourceLayout &operation_output, diagnostics::Failure &operation_failure) {
-        switch (bytes) {
-        case 0xb370: {
-            operation_output = WorldSourceLayout{0x57b0, 0x6ac8, 0x64d8};
-            return true;
-        }
-        case 0xbeb0:
-        case 0xc530: {
-            operation_output = WorldSourceLayout{0x59b8, 0x7c88, 0x7698};
-            return true;
-        }
-        case 0xc528: {
-            // 原生 0x1cc1100：0x258 绘制表不变，分区引用表位于 0x7c80。
-            operation_output = WorldSourceLayout{0x59b8, 0x7c80, 0x7690};
-            return true;
-        }
-        case 0xc538: {
-            // SP455 0x1ddce60：绘制表仍为 0x59b8，分区引用表后移至 0x7c90。
-            operation_output = WorldSourceLayout{0x59b8, 0x7c90, 0x76a0};
-            return true;
-        }
-        default: {
-            operation_failure = diagnostics::Failure{
-                "invalid_content", localization::message("message.world-geometry.gfxworld_header_length_differs")};
-            return false;
-        }
-        }
-    }
+    /// @brief 借用实际物化主体对应的表结构，并核对来源布局。
+    bool world_source_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View world, WorldSourceLayout &, diagnostics::Failure &);
+    /// @brief 借用实际分区来源的根布局。视图必须是已绑定的 World 分区资产。
+    const FeatureRecord *world_partition_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View, diagnostics::Failure &);
+    /// @brief 借用已物化尺寸对应的表面光照图布局。缺少已核验光照字段时返回空。
+    const FeatureRecord *world_surface_atlas_layout(const FeatureField &, std::size_t extent);
+    /// @brief 从实际绑定的主体借用天气核心结构，偏移相对 World 主体。
+    struct WorldWeatherLayout {
+        const FeatureRecord *core = nullptr;
+        std::size_t offset = 0;
+    };
+    /// @brief 核验当前来源并定位原生天气核心。
+    bool world_weather_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View world, WorldWeatherLayout &, diagnostics::Failure &);
     /// @brief 读取 GfxWorld 主体尾部的天气行表，视图借用来源图。每行按原布局保留 224 或 240 字节。
     bool world_weather_rows(const fastfile::PackageGraph &,
         fastfile::zone::View world,
@@ -159,20 +152,32 @@ namespace qcodex::asset_readers::ff25::native {
         diagnostics::Failure &);
     /** @brief 稀疏天气的原基准描述符与瓦片行。视图在来源图存活时有效。 */
     struct WorldWeatherSparseTable {
-        static constexpr std::size_t tile_extent = 16, variant_extent = 40;
-        std::uint32_t descriptor;
-        std::uint16_t grid_selector, count;
-        std::uint8_t control_byte;
+        std::uint32_t grid_offset = 0, count_offset = 0, tiles_offset = 0, control_offset = 0;
+        std::uint16_t grid_selector = 0, count = 0;
+        std::uint8_t control_byte = 0;
+        bool has_scales = false;
+        const FeatureRecord *tile_layout = nullptr;
+        const FeatureRecord *variant_layout = nullptr;
         std::optional<fastfile::zone::View> tiles;
     };
     /** @brief 核对已识别 World 布局中的稀疏天气声明。 */
     bool read_world_sparse_weather_table(
         const fastfile::PackageGraph &, fastfile::zone::View, WorldWeatherSparseTable &, diagnostics::Failure &);
+    /** @brief 原生注册瓦片的来源相对槽、计数与已核验变体布局。 */
+    struct WeatherTileSource {
+        std::size_t registry_offset = 0, count_offset = 0, variants_offset = 0;
+        std::uint16_t registry_slot = 0, count = 0;
+        const FeatureRecord *variant_layout = nullptr;
+    };
+    /// @brief 从当前来源的 WeatherTile 声明取得替换槽和变体表位置。
+    bool read_weather_tile_source(
+        const fastfile::PackageGraph &, fastfile::zone::View, WeatherTileSource &, diagnostics::Failure &);
     /** @brief 从基准行或 WeatherTile 根核对完整的原变体表范围。 */
     bool read_sparse_weather_variants(const fastfile::PackageGraph &,
         fastfile::zone::View,
         std::size_t offset,
         std::uint16_t count,
+        std::size_t stride,
         std::optional<fastfile::zone::View> &,
         diagnostics::Failure &);
     /// @brief 页载荷中的一个二维纹理范围，偏移与长度以字节为单位。
@@ -250,28 +255,23 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<asset::SceneTerrainDecalRegion> &output,
         diagnostics::Failure &,
         std::stop_token);
-    /// @brief World 原俯视天气深度的分区表位置，以及所支持布局的动态投影参数位置。
-    struct WorldWeatherDepthLayout {
-        std::uint32_t region_count, region_table;
-        std::optional<std::uint32_t> dynamic_selector;
-    };
-    /// @brief 读取已核对的 World 布局使用的字段位置。
-    [[nodiscard]] WorldWeatherDepthLayout world_weather_depth_layout(std::size_t world_size);
-    /// @brief 读出动态深度启用和高度字段，后两者保持原始来源单位。
+    /// @brief World 原投影选择及高度范围，位置均来自当前 World 盘面布局。
     struct WorldWeatherDepthSource {
+        std::size_t selector_slot, minimum_slot, maximum_slot;
         std::uint8_t selector;
         float minimum_z, maximum_z;
     };
-    [[nodiscard]] WorldWeatherDepthSource world_weather_depth_source(
-        fastfile::ByteSpan world, std::uint32_t selector);
+    [[nodiscard]] std::optional<WorldWeatherDepthSource> world_weather_depth_source(
+        const FeatureRecord &, fastfile::ByteSpan world);
     /// @brief ColMap 原 32×32 网格中有候选的位置。数组视图在调用方持有来源图期间有效。
     struct WorldWeatherDepthTileSlot {
         std::uint32_t index, candidate_count;
         fastfile::zone::View candidates;
+        std::size_t tile_offset;
+        std::uint32_t tile_kind;
         std::array<float, 2> minimum_xy;
+        float extent;
     };
-    /// @brief MP 与 SP 原 ColMap 遮挡瓦片边长，单位为来源坐标。
-    inline constexpr float world_weather_depth_tile_extent = 8192.f;
     /// @brief 读出 ColMap 网格的全部非空位置，沿原候选数组保留首项及变体顺序。
     bool read_world_weather_depth_tile_slots(const fastfile::PackageGraph &,
         fastfile::zone::View collision,
@@ -285,14 +285,10 @@ namespace qcodex::asset_readers::ff25::native {
         std::vector<asset::SceneWeatherDepthNode> &,
         diagnostics::Failure &,
         std::stop_token);
-    /// @brief 读取一条已核验的 224 B World 天气行的原天气体计数。
-    [[nodiscard]] inline std::uint16_t world_weather_volume_count(fastfile::ByteSpan row) {
-        // MP 08a331e7、SP 0889f270 / 088a05ee。
-        return fastfile::zone::decode<std::uint16_t>(row.subspan(0x20, 2));
-    }
+    /// @brief 读取已核验天气行的原天气体计数。
+    [[nodiscard]] std::uint16_t world_weather_volume_count(const FeatureRecord &, fastfile::ByteSpan row);
     /** @brief 当前 176 B 区域描述符中已核验的浮点量和原图索引。 */
     struct WorldWeatherVolumeDescriptor {
-        static constexpr std::size_t bytes = 176;
         std::array<float, 3> auxiliary_amounts;
         float classified_layer_amount, lower_layer_amount;
         /// @brief 原覆盖边缘的倒宽，单位为每来源坐标单位。
@@ -308,19 +304,25 @@ namespace qcodex::asset_readers::ff25::native {
         /** @brief 第二组投影的原二维 UV 范围、缩放、偏移及四个越界通道。 */
         std::array<float, 2> second_projection_extent, second_projection_scale, second_projection_offset;
         std::array<float, 4> second_projection_border;
+        std::array<float, 2> rain_projection_extent, rain_projection_scale, rain_projection_offset;
+        float rain_projection_border;
     };
-    inline constexpr std::size_t world_weather_volume_bounds_bytes = 60;
     /// @brief 解码长度已核验的 176 B 原区域描述符，保留尚无图像绑定时的原索引。
-    [[nodiscard]] WorldWeatherVolumeDescriptor world_weather_volume_descriptor(fastfile::ByteSpan);
+    [[nodiscard]] WorldWeatherVolumeDescriptor world_weather_volume_descriptor(
+        const FeatureRecord &, fastfile::ByteSpan);
     /// @brief 解码长度已核验的 60 B 原有向边界，保留来源坐标和轴。
-    [[nodiscard]] asset::SceneWeatherVolumeBounds world_weather_volume_bounds(fastfile::ByteSpan);
+    [[nodiscard]] asset::SceneWeatherVolumeBounds world_weather_volume_bounds(
+        const FeatureRecord &, fastfile::ByteSpan);
     enum class WorldWeatherProjectionGroup : std::uint8_t { first, second };
     /** @brief 天气行的原投影图像表。视图借用来源图，表项按原索引排列。 */
     struct WorldWeatherProjectionTable {
         std::uint32_t count = 0;
+        std::size_t slot, stride, image_slot;
+        std::uint32_t image_kind, absent_index;
         std::optional<fastfile::zone::View> images;
     };
     bool read_world_weather_projection_table(const fastfile::PackageGraph &,
+        const FeatureRecord &layout,
         fastfile::zone::View rows,
         std::size_t row_offset,
         fastfile::ByteSpan row_bytes,
@@ -341,6 +343,7 @@ namespace qcodex::asset_readers::ff25::native {
      * @param[out] output 成功时替换，失败时由调用方保留作者计数和实际诊断。
      */
     bool read_world_weather_volumes(const fastfile::PackageGraph &,
+        const FeatureRecord &layout,
         fastfile::zone::View rows,
         std::size_t row_offset,
         std::uint16_t count,
@@ -351,6 +354,7 @@ namespace qcodex::asset_readers::ff25::native {
      * @param[in,out] volumes 已读取的完整区域序列。仅在整行通过后发布各区域输入。
      */
     bool read_world_nearest_wetness(const fastfile::PackageGraph &,
+        const FeatureRecord &layout,
         fastfile::zone::View rows,
         std::size_t row_offset,
         std::vector<asset::SceneWeatherVolume> &volumes,
@@ -364,6 +368,9 @@ namespace qcodex::asset_readers::ff25::native {
         std::uint32_t minutes_slot, end_policy_slot;
         bool compact_mp;
     };
+    /// @brief 借用实际根持有者的天气声明，按原生记录选取同尺寸来源变体。
+    const FeatureRecord *world_weather_state_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View state, diagnostics::Failure &);
     /// @brief 返回已核布局的原时钟字段。零毫秒表示该时长不能参与曲线取样。
     bool world_weather_clock(const fastfile::PackageGraph &,
         fastfile::zone::View state,
@@ -371,14 +378,12 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<WorldWeatherClockSource> &output,
         diagnostics::Failure &);
     /** @brief 原天气曲线的指定通道。未获支持的节点或空通道返回空序列。
-     * @param[in] descriptor 由 Weather 布局选定的曲线描述符在原记录内的字节偏移。
-     * @param[in] channel_index 原 24 字节通道表内的索引。
+     * @param[in] channel_index 由原 Weather 来源布局给出的通道表内索引。
      * @param[in] cubic_interpolation 该天气消费路径核验的三次插值形式。
      * @param[out] output 完整核验后替换，实际来源读取失败时不发布部分节点。
      */
     bool read_world_precipitation_knots(const fastfile::PackageGraph &,
         fastfile::zone::View curve,
-        std::size_t descriptor,
         std::size_t channel_index,
         asset::SceneWeatherRainInterpolation cubic_interpolation,
         std::vector<asset::SceneWeatherRainKnot> &output,
@@ -412,6 +417,7 @@ namespace qcodex::asset_readers::ff25::native {
     };
     /** @brief 沿紧凑 MP World 天气行的并行索引解析区域降雨，并重放原累计相位步进。 */
     bool read_world_region_rain(const fastfile::PackageGraph &,
+        const FeatureRecord &layout,
         fastfile::zone::View rows,
         std::size_t row_offset,
         fastfile::ByteSpan row_fields,
@@ -423,61 +429,49 @@ namespace qcodex::asset_readers::ff25::native {
     /// @brief World Lit 空间帧槽在 WeatherState 和 WeatherLayer 内的原始分派。
     struct WorldWeatherSpatialRoute {
         std::uint32_t frame_slot, source_slot, group;
-        /// @brief WeatherLayer 的作者开关偏移。无偏移的组随原层引用启用。
-        std::optional<std::size_t> enable_offset;
+        /// @brief 该空间组使用的作者字段。空名称表示随原层引用启用。
+        std::string_view author_field;
     };
     // MP 08a2bd34、SP 087f928c。两侧的图组分派一致。
-    inline constexpr std::array world_weather_spatial_routes{WorldWeatherSpatialRoute{18, 1, 1, 0x41},
-        WorldWeatherSpatialRoute{19, 1, 2, 0x42},
+    inline constexpr std::array world_weather_spatial_routes{WorldWeatherSpatialRoute{18, 1, 1, "author_1"},
+        WorldWeatherSpatialRoute{19, 1, 2, "author_2"},
         WorldWeatherSpatialRoute{20, 1, 5, {}},
-        WorldWeatherSpatialRoute{21, 0, 1, 0x41},
-        WorldWeatherSpatialRoute{22, 0, 2, 0x42},
-        WorldWeatherSpatialRoute{23, 0, 3, 0x43},
-        WorldWeatherSpatialRoute{24, 0, 4, 0x44},
+        WorldWeatherSpatialRoute{21, 0, 1, "author_1"},
+        WorldWeatherSpatialRoute{22, 0, 2, "author_2"},
+        WorldWeatherSpatialRoute{23, 0, 3, "author_3"},
+        WorldWeatherSpatialRoute{24, 0, 4, "author_4"},
         WorldWeatherSpatialRoute{25, 0, 5, {}}};
-    /// @brief 两侧已核对的 WeatherLayer 主体长度。
-    [[nodiscard]] constexpr bool world_weather_layer_layout(std::size_t bytes) {
-        return bytes == 1256 || bytes == 1448;
-    }
+    inline constexpr std::string_view world_weather_image_fields[] = {
+        "colour_reflectance", "normal_surface", "coverage", "emission"};
+    /// @brief 借用 WeatherLayer 实际来源布局。可报告未验证表面输入的原生版本。
+    const FeatureRecord *world_weather_layer_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View layer, diagnostics::Failure &);
     /// @brief 已核布局中的指定图组偏移，组序号来自原帧分派。
-    [[nodiscard]] constexpr std::size_t world_weather_layer_group(std::size_t bytes, std::uint32_t group) {
-        return 0x48 + group * (bytes == 1448 ? 0x70 : 0x58);
-    }
+    std::size_t world_weather_layer_group(const FeatureRecord &, std::uint32_t group);
     /// @brief 返回已核布局中实际选择的四个图像引用的首字节偏移。
-    [[nodiscard]] inline std::size_t world_weather_layer_image_slot(fastfile::ByteSpan fields, std::size_t group) {
-        // MP 085ad38b、SP 087fe918。作者字节相交时整体切换至局部图组。
-        const auto flags = group + (fields.size() == 1448 ? 0x68 : 0x50);
-        return (fields[flags] & fields[flags + 1]) != 0 ? group : 0x10u;
-    }
+    std::size_t world_weather_layer_image_slot(const FeatureRecord &, fastfile::ByteSpan fields, std::size_t group);
     /// @brief 返回已核布局中该空间图组的作者开关，与帧权值独立。
-    [[nodiscard]] inline bool world_weather_layer_enabled(
-        fastfile::ByteSpan fields, const WorldWeatherSpatialRoute &route) {
-        return !route.enable_offset || fields[*route.enable_offset] == 1;
-    }
+    bool world_weather_layer_enabled(
+        const FeatureRecord &, fastfile::ByteSpan fields, const WorldWeatherSpatialRoute &route);
     /// @brief World 环境预设的原始表坐标和模式 8 选择字段，行视图借用来源图。
     struct WorldEnvironmentPresets {
-        static constexpr std::size_t row_bytes = 0x8c;
-        std::uint32_t world_slot, row_count_slot, mode_count_slot, flags_slot;
+        const FeatureRecord *layout;
+        const FeatureRecord *gain_layout;
+        std::size_t row_bytes, world_slot, row_count_slot, mode_count_slot, flags_slot;
         std::uint32_t row_count, mode_count;
         std::uint16_t flags;
         fastfile::zone::View owner;
         std::optional<fastfile::zone::View> rows;
     };
-    /// @brief 环境预设原区域表在运行主体内的布局。盘面主体可在尾区增加 16 字节。
-    struct WorldEnvironmentRegionLayout {
-        std::uint32_t count_slot, table_slot;
-        /// @brief 无脚本实例的普通模式 8 会消费此表。
-        bool ordinary_mode_8;
-    };
-    inline constexpr std::array world_environment_region_layouts{WorldEnvironmentRegionLayout{0x538, 0x1f9b0, true},
-        WorldEnvironmentRegionLayout{0x53a, 0x1f9b8, false},
-        WorldEnvironmentRegionLayout{0x53c, 0x1f9c0, false},
-        WorldEnvironmentRegionLayout{0x53e, 0x1f9c8, true}};
-    inline constexpr std::size_t world_environment_region_bytes = 0x50;
+    /// @brief 模式 8 使用的原区域表顺序。
+    inline constexpr std::array<std::string_view, 4> world_environment_regions{
+        "preset_regions_0", "preset_regions_1", "preset_regions_2", "preset_regions_3"};
     /// @brief 原空间查找表，全部视图借用同一环境预设来源图。
     struct WorldEnvironmentSpatialTables {
-        static constexpr std::uint32_t cell_bytes = 8, index_bytes = 2, shape_bytes = 220, auxiliary_bytes = 84;
-        /// @brief 内联 80×80×10 个零基空间单元索引，X 轴连续。
+        std::size_t cell_bytes, index_bytes, shape_bytes, auxiliary_bytes;
+        std::size_t grid_offset;
+        std::array<std::uint16_t, 3> grid_extent;
+        /// @brief 零基空间单元索引，X 轴连续。
         fastfile::ByteSpan grid;
         fastfile::ByteSpan cells, indices, shapes, auxiliaries;
     };
@@ -489,7 +483,7 @@ namespace qcodex::asset_readers::ff25::native {
     /// @brief 按物理计数读取区域行。输出借用同一来源图，空表返回空视图。
     bool read_world_environment_regions(const fastfile::PackageGraph &,
         const WorldEnvironmentPresets &,
-        const WorldEnvironmentRegionLayout &,
+        const FeatureField &,
         fastfile::ByteSpan &,
         diagnostics::Failure &);
     /// @brief 核验原空间查找表的来源引用和实际字节范围，成功时发布完整视图。
@@ -515,13 +509,24 @@ namespace qcodex::asset_readers::ff25::native {
         asset::SceneCloudGainField &,
         diagnostics::Failure &,
         std::stop_token);
-    /// @brief 返回已核验 World 布局内的环境帧引用槽，未核验的 World 不提供偏移。
-    std::optional<std::uint32_t> world_environment_frame_slot(std::size_t world_size);
-    /// @brief 扩展 World 的原视区表。每行依次存储三个来源中心坐标及三个来源半宽。
+    /// @brief 借用对应物理来源核验过的 World 包装声明。
+    const FeatureRecord *world_shell_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View, diagnostics::Failure &);
+    /// @brief 沿已核验的 World 包装槽取得实际绑定的源体。
+    bool resolve_world_body(const fastfile::PackageGraph &,
+        fastfile::zone::View header,
+        std::optional<fastfile::zone::View> &,
+        diagnostics::Failure &);
+    /// @brief 借用具体源体的记录声明，生命周期由来源图持有。
+    const FeatureRecord *world_body_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View world, diagnostics::Failure &);
+    /// @brief 从实际绑定的环境帧持有者借用扩展或普通声明。
+    const FeatureRecord *world_environment_layout(
+        const fastfile::PackageGraph &, fastfile::zone::View frame, diagnostics::Failure &);
+    /// @brief 扩展 World 的原视区表与根边界行。布局、表和根字节均借用来源图。
     struct WorldFallbackProbeRegions {
-        static constexpr std::uint32_t stride = 24;
-        static constexpr std::uint32_t root_stride = 40, root_capacity = 32;
-        std::uint32_t table_slot;
+        const FeatureField *table = nullptr, *root_table = nullptr;
+        std::uint32_t layered_destination_slot = 0, first_on_miss_slot = 0;
         /// @brief 分层 World 装配时使用的运行时目标索引。原值 -1 时使用来源行号。
         std::int32_t layered_destination;
         /// @brief 原帧允许普通根视区查找未命中时返回第 0 行。

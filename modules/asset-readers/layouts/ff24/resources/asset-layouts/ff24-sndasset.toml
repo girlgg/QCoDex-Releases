@@ -1,0 +1,54 @@
+# FF24 sound loader 03b0b0dd and verified original Raw Opus consumer.
+schema_version = 1
+max_stream_padding = 15
+preload_alignment = 1
+backing_alignment = 128
+backing_inline_mask = 0x80000000
+opus_selector = 5
+procedural_selector = 2
+reverb_selector = 4
+empty_selector = 6
+resident_token = 0xfffffffffffffffc
+
+[struct.SndAsset]
+size = 88
+child_stream = 15
+read_order = ["resident_backing", "inline_preload"]
+
+[struct.SndAsset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+resident_backing = { at = 0x08, width = 8, encoding = "DataRef token", hexadecimal = true }
+resident_key_or_inline_descriptor = { at = 0x10, width = 8, encoding = "u64 LE", hexadecimal = true }
+external_stream_key = { at = 0x18, width = 8, encoding = "u64 LE", hexadecimal = true }
+inline_preload = { at = 0x28, width = 8, encoding = "presence token", hexadecimal = true, count = "inline_preload_bytes" }
+inline_preload_bytes = { at = 0x30, width = 4, encoding = "u32 LE" }
+resident_pcm_prefix_bytes = { at = 0x34, width = 4, encoding = "u32 LE" }
+seek_table_bytes = { at = 0x38, width = 4, encoding = "u32 LE" }
+encoded_audio_bytes = { at = 0x3c, width = 4, encoding = "u32 LE" }
+sample_frames = { at = 0x40, width = 4, encoding = "u32 LE" }
+sample_rate_hz = { at = 0x44, width = 4, encoding = "u32 LE" }
+envelope_boundary_0 = { at = 0x48, width = 2, encoding = "u16 LE" }
+envelope_boundary_1 = { at = 0x4a, width = 2, encoding = "u16 LE" }
+flags = { at = 0x4c, width = 1, encoding = "u8", hexadecimal = true }
+codec_selector = { at = 0x4d, width = 1, encoding = "u8" }
+mode = { at = 0x4e, width = 1, encoding = "u8", hexadecimal = true }
+channel_count = { at = 0x4f, width = 1, encoding = "u8" }
+envelope_level_0 = { at = 0x50, width = 1, encoding = "u8" }
+envelope_level_1 = { at = 0x51, width = 1, encoding = "u8" }
+envelope_level_2 = { at = 0x52, width = 1, encoding = "u8" }
+envelope_level_3 = { at = 0x53, width = 1, encoding = "u8" }
+
+[struct.SndAsset.overlays]
+resident_length = { at = 0x10, width = 4, encoding = "u32 LE", replaces = ["resident_key_or_inline_descriptor"] }
+resident_flags = { at = 0x14, width = 4, encoding = "u32 LE", hexadecimal = true, replaces = ["resident_key_or_inline_descriptor"] }
+
+[struct.SndAsset.projection_groups]
+resident_inline = ["resident_length", "resident_flags"]
+
+[struct.ResidentOpusWrapper]
+size = 32
+
+[struct.ResidentOpusWrapper.fields]
+reserved_zero = { at = 0, width = 8, encoding = "u64 LE" }
+payload_token = { at = 8, width = 8, encoding = "u64 LE", hexadecimal = true }
+payload_length = { at = 16, width = 4, encoding = "u32 LE" }

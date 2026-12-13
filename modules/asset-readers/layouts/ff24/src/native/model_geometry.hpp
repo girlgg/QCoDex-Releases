@@ -5,10 +5,15 @@
 #include "bytes.hpp"
 #include "material_world_source.hpp"
 #include <qcodex/asset/model.hpp>
+#include <array>
 #include <stop_token>
 #include <string_view>
 namespace qcodex::asset_readers::ff24::native {
     struct SurfaceBlendShapes;
+    struct TriangleClusterLayout;
+}
+namespace qcodex::asset_readers::ff24::native::model_record {
+    struct Layouts;
 }
 namespace qcodex::asset_readers::ff24::native::model_geometry {
     inline bool range(ByteSpan bytes,
@@ -85,6 +90,19 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
     struct SurfaceBlendShapeSource {
         Bytes header, controls, shared_data;
     };
+    /// @brief 表面快照生成时绑定的验收字段位置与范围，单位为字节。
+    struct SurfaceSnapshotLayout {
+        std::size_t surface_size = 0, flags = 0, vertices = 0, rigid_count = 0, rigid_size = 0;
+        std::size_t rigid_joint = 0, rigid_vertices = 0;
+        std::size_t color_offset = 0, skin_bytes = 0;
+        std::array<std::size_t, 8> skin_counts{};
+        std::size_t position_offset = 0, frame_offset = 0, position_scale = 0;
+        std::array<std::size_t, 3> bounds_center{}, bounds_extent{};
+        std::array<std::size_t, 6> extra_streams{};
+        std::size_t blend_size = 0, blend_count = 0, blend_bytes = 0;
+        std::size_t buffer_size = 0, buffer_bytes = 0;
+    };
+
     /// @brief ff24.surface/1 私有记录；原始区间使用 CBOR byte string，供绑定与导出独立消费。
     struct SurfaceSnapshot {
         Bytes header, colors, rigid, influences;
@@ -106,6 +124,8 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         std::optional<std::string> world_file_pose_policy;
         /// @brief 0x40 布局中经原始范围核验的第二套半精 UV，按表面顶点顺序保存。
         std::optional<Bytes> packed_secondary_uv;
+        /// @brief 缺省表示旧记录使用发布时的固定布局。
+        std::optional<SurfaceSnapshotLayout> source_layout;
     };
     /** @brief 从当前表面的原始半精流准备第二套 UV，只有顶点数及有限值均匹配时发布。 */
     bool secondary_material_uvs(const SurfaceSnapshot &source,
@@ -126,6 +146,8 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         diagnostics::Failure &,
         const std::optional<std::string> &secondary_vertex_material = std::nullopt);
     bool decode_surface(ByteSpan header,
+        const model_record::Layouts &layouts,
+        const TriangleClusterLayout &clusters,
         ByteSpan buffer,
         ByteSpan rigid,
         std::optional<std::size_t> bones,
@@ -142,6 +164,8 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         bool retain_packed_positions = false,
         bool retain_packed_frames = false,
         ByteSpan subdivision = {});
+    /// @brief 借用表面读取冻结的布局，旧记录使用其原始坐标。
+    const SurfaceSnapshotLayout &snapshot_layout(const SurfaceSnapshot &);
     // The same complete native intervals feed the reference-pose membership reader.
     bool mesh_record(const asset::MeshData &,
         SurfaceSnapshot &operation_output,
@@ -149,13 +173,18 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         std::optional<std::string> *reference_vertex_material = nullptr,
         std::optional<std::string> *secondary_vertex_material = nullptr);
     /// @brief 按原生表面路径核验已解析的刚性或混合成员布局。
-    bool validate_surface_skin_layout(ByteSpan, diagnostics::Failure &);
+    bool validate_surface_skin_layout(std::uint16_t flags, diagnostics::Failure &);
     /** @brief 核验原生参考帧并发布完整原始蒙皮成员，不执行辅助骨骼或顶点程序。 */
     bool bind_reference(asset::ModelGeometry &, diagnostics::Failure &operation_failure, std::stop_token);
 } // namespace qcodex::asset_readers::ff24::native::model_geometry
 
 template<> struct glz::meta<qcodex::asset_readers::ff24::native::model_geometry::ReferenceModelSnapshot> {
     // 旧记录可缺可选策略；所需能力仍逐项核验，原始 source 和 material_instance 键保持必需。
+    static constexpr bool requires_key(std::string_view, bool is_nullable) {
+        return !is_nullable;
+    }
+};
+template<> struct glz::meta<qcodex::asset_readers::ff24::native::model_geometry::SurfaceSnapshot> {
     static constexpr bool requires_key(std::string_view, bool is_nullable) {
         return !is_nullable;
     }

@@ -1,4 +1,5 @@
 #include "xanim.hpp"
+#include "xanim_layout.hpp"
 #include "blend_shapes.hpp"
 #include "model_geometry.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -126,26 +127,31 @@ namespace qcodex::asset_readers::ff24::native {
         }
 
         /** @brief 沿原生九分区消费位置、常量与范围池；长位置表按源 n 分段，不按端点猜边界。 */
-        bool metadata(ByteSpan header,
+        bool metadata(const xanim_layout::Layout &layouts,
+            ByteSpan header,
             ByteSpan body,
             ByteSpan full_indices,
             asset::AnimDocument &document,
             std::vector<Series> &series,
             Snapshot &snapshot,
             diagnostics::Failure &failure) {
+            const auto &root = layouts.root;
             std::uint32_t byte_start, short_start, int_start, byte_count;
             std::uint16_t short_count, int_count;
-            if (!u32(header, 0x88, byte_start, failure) || !u32(header, 0x8c, short_start, failure) ||
-                !u32(header, 0x90, int_start, failure) || !u32(header, 0x4c, byte_count, failure) ||
-                !model_geometry::u16(header, 0x50, short_count, failure) ||
-                !model_geometry::u16(header, 0x52, int_count, failure)) {
+            if (!u32(header, root.at("byte_pool_start"), byte_start, failure) ||
+                !u32(header, root.at("short_pool_start"), short_start, failure) ||
+                !u32(header, root.at("int_pool_start"), int_start, failure) ||
+                !u32(header, root.at("byte_pool_count"), byte_count, failure) ||
+                !model_geometry::u16(header, root.at("short_pool_count"), short_count, failure) ||
+                !model_geometry::u16(header, root.at("int_pool_count"), int_count, failure)) {
                 return false;
             }
             Cursor shorts{body, short_start}, bytes{body, byte_start}, integers{body, int_start};
             Cursor complete{full_indices};
             std::array<std::uint16_t, 9> counts{};
             for (std::size_t index = 0; index < counts.size(); ++index) {
-                if (!model_geometry::u16(header, 0x5e + index * 2, counts[index], failure)) {
+                if (!model_geometry::u16(
+                        header, root.at(xanim_layout::channel_classes[index]), counts[index], failure)) {
                     return false;
                 }
             }
@@ -184,7 +190,7 @@ namespace qcodex::asset_readers::ff24::native {
                 value.width = classification == C::trans_byte ? 1 : 2;
                 value.signed_components = classification == C::rot2d_anim || classification == C::rot3d_anim;
                 const auto count = std::size_t(last) + 1;
-                if (document.numframes < 256) {
+                if (layouts.frame_width(document.numframes) == 1) {
                     if (!frame_list(bytes, count, 1, document.numframes, value.frames, failure)) {
                         return false;
                     }
@@ -316,10 +322,13 @@ namespace qcodex::asset_readers::ff24::native {
             const auto chunks = bodies.size();
             ByteSpan short_offsets, byte_offsets, bit_bytes;
             std::uint32_t word_count, bit_count;
-            if (!array(memory, header_at + 0x98, chunks * 4, short_offsets, failure, false) ||
-                !array(memory, header_at + 0xa0, chunks * 4, byte_offsets, failure, false) ||
-                !u32(header, 0xb8, word_count, failure) || !u32(header, 0xbc, bit_count, failure) ||
-                !array(memory, header_at + 0xb0, std::size_t(word_count) * 4, bit_bytes, failure)) {
+            const auto &root = memory.animation_layout().root;
+            if (!array(memory, header_at + root.at("short_offsets"), chunks * 4, short_offsets, failure, false) ||
+                !array(memory, header_at + root.at("byte_offsets"), chunks * 4, byte_offsets, failure, false) ||
+                !u32(header, root.count_at("channel_bitmap"), word_count, failure) ||
+                !u32(header, root.at("bitmap_bit_count"), bit_count, failure) ||
+                !array(
+                    memory, header_at + root.at("channel_bitmap"), std::size_t(word_count) * 4, bit_bytes, failure)) {
                 return false;
             }
             if (std::uint64_t(bit_count) > std::uint64_t(word_count) * 32) {
@@ -497,21 +506,28 @@ namespace qcodex::asset_readers::ff24::native {
             asset::AnimDocument &document,
             diagnostics::Failure &failure) {
             ByteSpan rows;
-            const auto count = header[0x72];
-            if (!array(memory, header_at + 0x18, std::size_t(count) * 32, rows, failure)) {
+            const auto &layouts = memory.animation_layout();
+            const auto &root = layouts.root;
+            const auto &notify = layouts.notify;
+            const auto &parameter_layout = layouts.parameter;
+            const auto count = header[root.count_at("notifications")];
+            if (!array(memory, header_at + root.at("notifications"), std::size_t(count) * notify.size, rows, failure)) {
                 return false;
             }
             std::optional<std::size_t> rows_at;
-            if (!memory.resolve(header_at + 0x18, std::size_t(count) * 32, rows_at, failure)) {
+            if (!memory.resolve(
+                    header_at + root.at("notifications"), std::size_t(count) * notify.size, rows_at, failure)) {
                 return false;
             }
             for (std::size_t index = 0; index < count; ++index) {
-                const auto row = rows.subspan(index * 32, 32);
+                const auto row = rows.subspan(index * notify.size, notify.size);
                 asset::AnimEvent event;
                 std::uint32_t flags, backlink, parameter_count;
-                if (!u32(row, 0, event.identifier_index, failure) ||
-                    !model_geometry::f32(row, 4, event.frame, failure) || !u32(row, 8, backlink, failure) ||
-                    !u32(row, 12, flags, failure) || !u32(row, 16, parameter_count, failure)) {
+                if (!u32(row, notify.at("script_string_index"), event.identifier_index, failure) ||
+                    !model_geometry::f32(row, notify.at("normalized_frame"), event.frame, failure) ||
+                    !u32(row, notify.at("backlink"), backlink, failure) ||
+                    !u32(row, notify.at("flags"), flags, failure) ||
+                    !u32(row, notify.count_at("parameters"), parameter_count, failure)) {
                     return false;
                 }
                 if (event.identifier_index < memory.scriptstrings.size()) {
@@ -540,19 +556,29 @@ namespace qcodex::asset_readers::ff24::native {
                     return fail(failure, "FF24 XAnim notify window backlink precedes its notification array");
                 }
                 ByteSpan parameters;
-                if (!array(memory, *rows_at + index * 32 + 24, std::size_t(parameter_count) * 8, parameters, failure)) {
+                if (!array(memory,
+                        *rows_at + index * notify.size + notify.at("parameters"),
+                        std::size_t(parameter_count) * parameter_layout.size,
+                        parameters,
+                        failure)) {
                     return false;
                 }
                 if (parameter_count) {
                     event.bundle.emplace();
                     for (std::size_t parameter = 0; parameter < parameter_count; ++parameter) {
                         std::uint32_t tag, raw;
-                        if (!u32(parameters, parameter * 8, tag, failure) ||
-                            !u32(parameters, parameter * 8 + 4, raw, failure)) {
+                        if (!u32(parameters,
+                                parameter * parameter_layout.size + parameter_layout.at("tag"),
+                                tag,
+                                failure) ||
+                            !u32(parameters,
+                                parameter * parameter_layout.size + parameter_layout.at("value"),
+                                raw,
+                                failure)) {
                             return false;
                         }
                         asset::AnimEventParam value{asset::AnimEventParam::Kind::raw, std::uint64_t(raw)};
-                        if (tag == 1) {
+                        if (tag == layouts.script_parameter_tag) {
                             value.kind = asset::AnimEventParam::Kind::name_ref;
                         }
                         event.bundle->push_back(std::move(value));
@@ -569,8 +595,10 @@ namespace qcodex::asset_readers::ff24::native {
         /** @brief 独立读取三条根运动通道与原稀疏时间；不绑定首骨或推断两种旋转的合成顺序。 */
         bool root_motion(
             const Memory &memory, std::size_t header_at, asset::AnimDocument &document, diagnostics::Failure &failure) {
+            const auto &layouts = memory.animation_layout();
+            const auto &delta = layouts.delta;
             std::optional<std::size_t> root;
-            if (!memory.resolve(header_at + 0x20, 24, root, failure)) {
+            if (!memory.resolve(header_at + layouts.root.at("delta_tracks"), delta.size, root, failure)) {
                 return false;
             }
             if (!root) {
@@ -578,14 +606,18 @@ namespace qcodex::asset_readers::ff24::native {
             }
             xanim_wire::RootSnapshot snapshot;
             ByteSpan root_header;
-            if (!memory.bytes(*root, 24, root_header, failure)) {
+            if (!memory.bytes(*root, delta.size, root_header, failure)) {
                 return false;
             }
             snapshot.header.assign(root_header.begin(), root_header.end());
             asset::AnimRootMotion motion;
+            const auto &prefix_layout = layouts.delta_prefix;
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 std::optional<std::size_t> track_at;
-                if (!memory.resolve(*root + channel * 8, 8, track_at, failure)) {
+                if (!memory.resolve(*root + delta.at(xanim_layout::delta_children[channel]),
+                        prefix_layout.size,
+                        track_at,
+                        failure)) {
                     return false;
                 }
                 if (!track_at) {
@@ -595,55 +627,66 @@ namespace qcodex::asset_readers::ff24::native {
                     continue;
                 }
                 ByteSpan prefix;
-                if (!memory.bytes(*track_at, 8, prefix, failure)) {
+                if (!memory.bytes(*track_at, prefix_layout.size, prefix, failure)) {
                     return false;
                 }
                 std::uint16_t last;
-                if (!model_geometry::u16(prefix, 0, last, failure)) {
+                if (!model_geometry::u16(prefix, prefix_layout.at("last_key_index"), last, failure)) {
                     return false;
                 }
+                const bool animated = last != layouts.constant_last_key_index;
+                const auto &body = layouts.track_body(channel, animated);
+                const auto fixed = prefix_layout.size + body.size;
                 const auto components = channel == 0 ? 3 : channel == 1 ? 2 : 4;
-                const auto width = channel == 0 && prefix[2] ? 1 : 2;
+                const auto width = channel == 0 && prefix[prefix_layout.at("compact_samples")] ? 1 : 2;
                 ByteSpan record, values;
                 std::vector<std::uint32_t> frames;
-                if (!last) {
-                    const auto bytes = channel == 0 ? 12 : components * 2;
-                    if (!memory.bytes(*track_at, 8 + bytes, record, failure)) {
+                if (!animated) {
+                    if (!memory.bytes(*track_at, fixed, record, failure)) {
                         return false;
                     }
-                    values = record.subspan(8, bytes);
+                    values = record.subspan(prefix_layout.size, body.size);
                     if (channel == 0) {
                         asset::Vec3 translation;
                         for (std::size_t axis = 0; axis < 3; ++axis) {
-                            if (!model_geometry::f32(values, axis * 4, translation[axis], failure)) {
+                            if (!model_geometry::f32(
+                                    values, body.at(xanim_layout::delta_values[axis]), translation[axis], failure)) {
                                 return false;
                             }
                         }
                         motion.translation = translation;
                     }
                 } else {
-                    const auto fixed = channel == 0 ? 40 : 16;
-                    const auto index_width = document.numframes < 256 ? 1 : 2;
+                    const auto index_width = layouts.frame_width(document.numframes);
                     const auto count = std::size_t(last) + 1;
                     if (!memory.bytes(*track_at, fixed + count * index_width, record, failure)) {
                         return false;
                     }
-                    Cursor indices{record, static_cast<std::size_t>(fixed)};
+                    Cursor indices{record, fixed};
                     if (!frame_list(indices, count, index_width, document.numframes, frames, failure) ||
-                        !array(
-                            memory, *track_at + (channel == 0 ? 32 : 8), count * components * width, values, failure)) {
+                        !array(memory,
+                            *track_at + prefix_layout.size + body.at("samples"),
+                            count * components * width,
+                            values,
+                            failure)) {
                         return false;
                     }
                     if (channel == 0) {
                         for (std::size_t axis = 0; axis < 3; ++axis) {
-                            if (!model_geometry::f32(record, 8 + axis * 4, motion.trans_mins[axis], failure) ||
-                                !model_geometry::f32(record, 20 + axis * 4, motion.trans_scale[axis], failure)) {
+                            if (!model_geometry::f32(record,
+                                    prefix_layout.size + body.at(xanim_layout::translation_mins[axis]),
+                                    motion.trans_mins[axis],
+                                    failure) ||
+                                !model_geometry::f32(record,
+                                    prefix_layout.size + body.at(xanim_layout::translation_scale[axis]),
+                                    motion.trans_scale[axis],
+                                    failure)) {
                                 return false;
                             }
                         }
                     }
                 }
-                if (channel == 0 && last) {
+                if (channel == 0 && animated) {
                     if (width == 1) {
                         asset::AnimTrack<asset::AnimI3> track;
                         track.frames = frames;
@@ -671,20 +714,22 @@ namespace qcodex::asset_readers::ff24::native {
                     const auto decode = [&]<class T>(T &value, std::size_t sample) {
                         for (std::size_t axis = 0; axis < value.size(); ++axis) {
                             std::uint16_t word;
-                            if (!model_geometry::u16(values, (sample * components + axis) * 2, word, failure)) {
+                            const auto offset =
+                                animated ? (sample * components + axis) * 2 : body.at(xanim_layout::delta_values[axis]);
+                            if (!model_geometry::u16(values, offset, word, failure)) {
                                 return false;
                             }
                             value[axis] = std::bit_cast<std::int16_t>(word);
                         }
                         return true;
                     };
-                    if (!last && channel == 1) {
+                    if (!animated && channel == 1) {
                         asset::AnimI2 raw;
                         if (!decode(raw, 0)) {
                             return false;
                         }
                         rotation = asset::Vec2{float(raw[0]) / 32767.f, float(raw[1]) / 32767.f};
-                    } else if (!last) {
+                    } else if (!animated) {
                         asset::AnimI4 value;
                         if (!decode(value, 0)) {
                             return false;
@@ -736,26 +781,40 @@ namespace qcodex::asset_readers::ff24::native {
             Snapshot &snapshot,
             diagnostics::Failure &failure,
             std::stop_token stop) {
+            const auto &layouts = memory.animation_layout();
+            const auto &root = layouts.root;
+            const auto &primary_layout = layouts.primary;
             std::optional<std::size_t> primary_at;
-            if (!memory.resolve(header_at + 0x28, 48, primary_at, failure)) {
+            if (!memory.resolve(header_at + root.at("primary_channels"), primary_layout.size, primary_at, failure)) {
                 return false;
             }
             if (primary_at) {
                 ByteSpan primary;
-                if (!memory.bytes(*primary_at, 48, primary, failure)) {
+                if (!memory.bytes(*primary_at, primary_layout.size, primary, failure)) {
                     return false;
                 }
                 std::uint16_t identifiers_count, float_count, stride;
-                if (!model_geometry::u16(primary, 42, identifiers_count, failure) ||
-                    !model_geometry::u16(primary, 44, float_count, failure) ||
-                    !model_geometry::u16(primary, 46, stride, failure)) {
+                if (!model_geometry::u16(primary, primary_layout.count_at("words"), identifiers_count, failure) ||
+                    !model_geometry::u16(primary, primary_layout.count_at("values"), float_count, failure) ||
+                    !model_geometry::u16(primary, primary_layout.count_at("samples"), stride, failure)) {
                     return false;
                 }
                 ByteSpan identities, floating, samples;
-                if (!array(memory, *primary_at, std::size_t(identifiers_count) * 4, identities, failure) ||
-                    !array(memory, *primary_at + 8, std::size_t(float_count) * 4, floating, failure) ||
-                    !array(
-                        memory, *primary_at + 16, (std::size_t(document.numframes) + 1) * stride, samples, failure)) {
+                if (!array(memory,
+                        *primary_at + primary_layout.at("words"),
+                        std::size_t(identifiers_count) * 4,
+                        identities,
+                        failure) ||
+                    !array(memory,
+                        *primary_at + primary_layout.at("values"),
+                        std::size_t(float_count) * 4,
+                        floating,
+                        failure) ||
+                    !array(memory,
+                        *primary_at + primary_layout.at("samples"),
+                        (std::size_t(document.numframes) + 1) * stride,
+                        samples,
+                        failure)) {
                     return false;
                 }
                 snapshot.primary.assign(primary.begin(), primary.end());
@@ -774,7 +833,8 @@ namespace qcodex::asset_readers::ff24::native {
                 std::size_t entry = 0, sample_offset = 0;
                 for (std::size_t family = 0; family < 9; ++family) {
                     std::uint16_t end;
-                    if (!model_geometry::u16(primary, 24 + family * 2, end, failure)) {
+                    if (!model_geometry::u16(
+                            primary, primary_layout.at(xanim_layout::primary_partitions[family]), end, failure)) {
                         return false;
                     }
                     if (end < entry || end > identifiers_count) {
@@ -902,10 +962,14 @@ namespace qcodex::asset_readers::ff24::native {
             }
             ByteSpan values;
             std::uint16_t channel_count, curve_count;
-            if (!model_geometry::u16(header, 0x58, channel_count, failure) ||
-                !model_geometry::u16(header, 0x5a, curve_count, failure) ||
-                !array(
-                    memory, header_at + 0x30, std::size_t(channel_count) * curve_count * 2, values, failure, false)) {
+            if (!model_geometry::u16(header, root.at("channel_count"), channel_count, failure) ||
+                !model_geometry::u16(header, root.at("mapping_count"), curve_count, failure) ||
+                !array(memory,
+                    header_at + root.at("channel_mappings"),
+                    std::size_t(channel_count) * curve_count * 2,
+                    values,
+                    failure,
+                    false)) {
                 return false;
             }
             snapshot.channel_mappings.assign(values.begin(), values.end());
@@ -1001,17 +1065,21 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         ByteSpan header;
-        if (!memory.bytes(header_at, 208, header, failure)) {
+        const auto &layouts = memory.animation_layout();
+        const auto &root = layouts.root;
+        const auto &stream_layout = layouts.stream;
+        if (!memory.bytes(header_at, root.size, header, failure)) {
             return false;
         }
         asset::AnimationData result;
         auto &document = result.animation;
         std::uint64_t key;
         std::uint16_t frames, bones;
-        if (!u64(header, 0, key, failure) || !model_geometry::u16(header, 0x56, frames, failure) ||
-            !model_geometry::u16(header, 0x70, bones, failure) ||
-            !model_geometry::f32(header, 0x44, document.framerate, failure) ||
-            !model_geometry::f32(header, 0x48, document.seconds_reciprocal, failure)) {
+        if (!u64(header, root.at("registered_asset_key"), key, failure) ||
+            !model_geometry::u16(header, root.at("numframes"), frames, failure) ||
+            !model_geometry::u16(header, root.count_at("bone_identifiers"), bones, failure) ||
+            !model_geometry::f32(header, root.at("framerate"), document.framerate, failure) ||
+            !model_geometry::f32(header, root.at("seconds_reciprocal"), document.seconds_reciprocal, failure)) {
             return false;
         }
         if (key >> 63) {
@@ -1028,7 +1096,7 @@ namespace qcodex::asset_readers::ff24::native {
         Snapshot snapshot;
         snapshot.header.assign(header.begin(), header.end());
         ByteSpan identifiers;
-        if (!array(memory, header_at + 8, std::size_t(bones) * 4, identifiers, failure)) {
+        if (!array(memory, header_at + root.at("bone_identifiers"), std::size_t(bones) * 4, identifiers, failure)) {
             return false;
         }
         for (std::size_t index = 0; index < bones; ++index) {
@@ -1043,7 +1111,7 @@ namespace qcodex::asset_readers::ff24::native {
             !value_tracks(memory, header_at, header, document, snapshot, failure, stop)) {
             return false;
         }
-        const auto chunk_count = std::size_t(header[0xac]);
+        const auto chunk_count = std::size_t(header[root.count_at("stream_records")]);
         document.capabilities.stream_count = static_cast<std::uint32_t>(chunk_count);
         // 这里只发布原始通道与来源；不由文件布局声明游戏运行时播放能力。
         for (const auto &event : document.events) {
@@ -1054,17 +1122,23 @@ namespace qcodex::asset_readers::ff24::native {
         }
         ByteSpan wrappers;
         std::optional<std::size_t> wrappers_at;
-        if (!array(memory, header_at + 0xc8, chunk_count * 16, wrappers, failure) ||
-            !memory.resolve(header_at + 0xc8, chunk_count * 16, wrappers_at, failure)) {
+        if (!array(
+                memory, header_at + root.at("stream_records"), chunk_count * stream_layout.size, wrappers, failure) ||
+            !memory.resolve(
+                header_at + root.at("stream_records"), chunk_count * stream_layout.size, wrappers_at, failure)) {
             return false;
         }
         snapshot.stream_wrappers.assign(wrappers.begin(), wrappers.end());
+        const bool external = (header[root.at("stream_flags")] & layouts.external_mask) != 0;
+        const auto key_at = stream_layout.at(external ? "resource_key" : "resident_bytes");
+        const auto size_at = external ? stream_layout.at("word_08") : stream_layout.count_at("resident_bytes");
         std::vector<Bytes> bodies(chunk_count);
         snapshot.stream_sources.resize(chunk_count, "not-consumed");
         for (std::size_t index = 0; index < chunk_count; ++index) {
             std::uint64_t source_key;
             std::uint32_t size;
-            if (!u64(wrappers, index * 16, source_key, failure) || !u32(wrappers, index * 16 + 8, size, failure)) {
+            if (!u64(wrappers, index * stream_layout.size + key_at, source_key, failure) ||
+                !u32(wrappers, index * stream_layout.size + size_at, size, failure)) {
                 return false;
             }
             asset::AnimStream stream;
@@ -1084,12 +1158,12 @@ namespace qcodex::asset_readers::ff24::native {
             }
             std::uint64_t source_key;
             std::uint32_t size;
-            if (!u64(wrappers, index * 16, source_key, stream_failure) ||
-                !u32(wrappers, index * 16 + 8, size, stream_failure)) {
+            if (!u64(wrappers, index * stream_layout.size + key_at, source_key, stream_failure) ||
+                !u32(wrappers, index * stream_layout.size + size_at, size, stream_failure)) {
                 return false;
             }
             std::string physical;
-            if (header[0xc0] & 1) {
+            if (external) {
                 if (!source_key) {
                     stream_failure = {
                         "missing_stream", std::format("FF24 required header+0xc8[{}] is a null resource slot", index)};
@@ -1108,7 +1182,8 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             } else {
                 ByteSpan resident;
-                stream.loaded = array(memory, *wrappers_at + index * 16, size, resident, stream_failure);
+                stream.loaded =
+                    array(memory, *wrappers_at + index * stream_layout.size + key_at, size, resident, stream_failure);
                 if (stream.loaded) {
                     bodies[index].assign(resident.begin(), resident.end());
                     physical = "resident";
@@ -1125,8 +1200,9 @@ namespace qcodex::asset_readers::ff24::native {
         if (!bodies.empty()) {
             std::uint32_t byte_count;
             std::uint16_t short_count, int_count;
-            if (!u32(header, 0x4c, byte_count, failure) || !model_geometry::u16(header, 0x50, short_count, failure) ||
-                !model_geometry::u16(header, 0x52, int_count, failure)) {
+            if (!u32(header, root.at("byte_pool_count"), byte_count, failure) ||
+                !model_geometry::u16(header, root.at("short_pool_count"), short_count, failure) ||
+                !model_geometry::u16(header, root.at("int_pool_count"), int_count, failure)) {
                 return false;
             }
             document.streams[0].required = bones || byte_count || short_count || int_count;
@@ -1144,16 +1220,20 @@ namespace qcodex::asset_readers::ff24::native {
         if (metadata_available && !bodies.empty()) {
             std::uint32_t index_count;
             ByteSpan indices;
-            if (!u32(header, 0x40, index_count, failure) ||
-                !array(memory, header_at + 0x10, std::size_t(index_count) * (frames < 256 ? 1 : 2), indices, failure)) {
+            if (!u32(header, root.count_at("frame_indices"), index_count, failure) ||
+                !array(memory,
+                    header_at + root.at("frame_indices"),
+                    std::size_t(index_count) * layouts.frame_width(frames),
+                    indices,
+                    failure)) {
                 return false;
             }
-            if (frames < 256 && index_count) {
+            if (layouts.frame_width(frames) == 1 && index_count) {
                 document.diagnostics.push_back({"animation_index_variant_unverified",
                     "FF24 nonempty serialized header+0x10 u8 consumer is unverified"});
             } else {
                 std::vector<Series> series;
-                if (!metadata(header, bodies.front(), indices, document, series, snapshot, failure) ||
+                if (!metadata(layouts, header, bodies.front(), indices, document, series, snapshot, failure) ||
                     !components(memory, header_at, header, bodies, series, document, load_chunk, failure, stop)) {
                     return false;
                 }

@@ -22,7 +22,8 @@ namespace qcodex::asset_readers::ff25::native {
             MaterialError &failure) {
             std::uint32_t offset;
             diagnostics::Failure read_failure;
-            if (!geometry::u32(snapshot.ugb_row.bytes, 0x54, offset, read_failure)) {
+            if (!geometry::u32(
+                    snapshot.ugb_row.bytes, world_mesh_evidence_layout(snapshot).displacement, offset, read_failure)) {
                 failure = std::move(read_failure);
                 return false;
             }

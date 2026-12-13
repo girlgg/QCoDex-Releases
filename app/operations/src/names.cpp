@@ -63,17 +63,20 @@ namespace qcodex::application {
             }
             break;
         }
-        case DictionaryOperation::import_csv:
+        case DictionaryOperation::import_directory:
         case DictionaryOperation::sync: {
             auto value = request.operation == DictionaryOperation::sync
-                ? service.sync(stop, progress)
-                : service.import_csv(request.directory, request.commit, stop, progress);
+                ? service.sync(stop, progress, request.sync)
+                : service.import_directory(request.directory, request.commit, stop, progress);
             out.committed = value.committed;
             if (value.failure) {
                 out.failure = std::move(value.failure);
                 return out;
             }
             out.imported = std::move(value);
+            if (out.imported->review) {
+                return out;
+            }
             break;
         }
         case DictionaryOperation::query: {
@@ -99,6 +102,17 @@ namespace qcodex::application {
             break;
         }
         case DictionaryOperation::candidates: {
+            if (view && view->expected) {
+                names::CandidateView value;
+                if (!service.inspect(request.keys.front(), value, failure, stop, view->query.domain)) {
+                    out.failure = std::move(failure);
+                } else if (value.identity != *view->expected) {
+                    out.failure = diagnostics::Failure{"name_source_changed", "The name dictionary changed"};
+                } else {
+                    out.candidates = std::move(value.candidates);
+                }
+                return out;
+            }
             std::vector<std::string> value;
             if (!service.candidates(request.keys.front(), value, failure, stop, request.query.domain)) {
                 out.failure = std::move(failure);

@@ -13,7 +13,7 @@
 namespace qcodex::localization {
     struct Message;
     struct TextSequence;
-    /** @brief 拥有 UTF-8 原文或不可变消息引用；构造和复制不访问语言、Qt 或全局状态。 */
+    /** @brief 拥有 UTF-8 原文或不可变消息引用；构造和复制不访问语言或全局状态。 */
     class Text {
     public:
         using Value = std::variant<std::string, std::shared_ptr<const Message>, std::shared_ptr<const TextSequence>>;
@@ -61,7 +61,7 @@ namespace qcodex::localization {
         Argument(T number) : value(static_cast<double>(number)) {}
         friend bool operator==(const Argument &, const Argument &) = default;
     };
-    /** @brief 稳定 ID、拥有的有类型实参及 Qt numerus 数量；-1 表示无复数选择。 */
+    /** @brief 稳定 ID、拥有的有类型实参及复数数量；-1 表示无复数选择。 */
     struct Message {
         std::string id;
         std::vector<Argument> arguments;

@@ -20,12 +20,13 @@ namespace qcodex::asset_readers::ff25::native::original {
                                std::size_t slot,
                                std::size_t count,
                                std::optional<View> &operation_output,
-                               diagnostics::Failure &operation_failure) -> bool {
+                               diagnostics::Failure &operation_failure,
+                               std::size_t stride = 8) -> bool {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> value;
             if (!graph.resolve(parent, slot, value, operation_failure)) {
                 return false;
             }
-            if (value && value->size != count * 8) {
+            if (value && value->size != count * stride) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.native-export-shaders.native_shader_array_length_mismatch")};
                 return false;
@@ -33,152 +34,117 @@ namespace qcodex::asset_readers::ff25::native::original {
             operation_output = std::move(value);
             return true;
         };
+        const auto bytecode = [&](View descriptor, const iw_fastfile::RecordLayout &layout, std::string filename) {
+            fastfile::ByteSpan wire;
+            std::uint32_t size;
+            if (!graph.bytes(descriptor, wire, operation_failure) ||
+                !fastfile::u32(wire, layout.count_at("bytecode"), size, operation_failure)) {
+                return false;
+            }
+            const auto slot = layout.at("bytecode");
+            std::optional<View> target;
+            if (!graph.resolve(descriptor, slot, target, operation_failure)) {
+                return false;
+            }
+            return (size && !target) ||
+                payload(graph, descriptor, slot, size, std::move(filename), files, operation_failure);
+        };
         if (kind == 11) {
+            const TechsetLayouts *layouts;
+            if (!techset_layouts(graph, header, layouts, operation_failure)) {
+                return false;
+            }
+            const auto &layout = layouts->compute;
+            const auto &row = layouts->record_slot;
             std::vector<View> groups;
-            for (const auto slot : {16u, 24u}) {
-                std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_1;
-                if (!graph.resolve(header, slot, read_1, operation_failure)) {
+            for (const auto field : std::span{compute_shader_children}.first(2)) {
+                std::optional<View> group;
+                if (!graph.resolve(header, layout.at(field), group, operation_failure)) {
                     return false;
                 }
-                if (const auto group = std::move(read_1)) {
+                if (group) {
                     groups.push_back(*group);
                 }
             }
-            std::uint32_t read_3;
-            if (!fastfile::u32(bytes, 12, read_3, operation_failure)) {
+            std::uint32_t count;
+            std::optional<View> table;
+            if (!fastfile::u32(bytes, layout.count_at("groups"), count, operation_failure) ||
+                !array(header, layout.at("groups"), count, table, operation_failure, row.size)) {
                 return false;
             }
-            std::optional<View> read_4;
-            if (!array(header, 32, read_3, read_4, operation_failure)) {
-                return false;
-            }
-            if (const auto table = std::move(read_4)) {
-                for (std::size_t i = 0; i < table->size / 8; ++i) {
-                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_2;
-                    if (!graph.resolve(*table, i * 8, read_2, operation_failure)) {
-                        return false;
-                    }
-                    if (const auto group = std::move(read_2)) {
-                        groups.push_back(*group);
-                    }
+            for (std::size_t index = 0; table && index < count; ++index) {
+                std::optional<View> group;
+                if (!graph.resolve(*table, index * row.size + row.at("field_00"), group, operation_failure)) {
+                    return false;
+                }
+                if (group) {
+                    groups.push_back(*group);
                 }
             }
-
-            for (std::size_t i = 0; i < groups.size(); ++i) {
-                for (const auto slot : {0u, 8u, 16u}) {
-                    if ((stop).stop_requested()) {
+            for (std::size_t index = 0; index < groups.size(); ++index) {
+                const TechsetLayouts *group_layouts;
+                if (!techset_layouts(graph, groups[index], group_layouts, operation_failure)) {
+                    return false;
+                }
+                for (const auto field : compute_group_children) {
+                    if (stop.stop_requested()) {
                         operation_failure = diagnostics::cancellation_failure();
                         return false;
                     }
-
-                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_8;
-                    if (!graph.resolve(groups[i], slot, read_8, operation_failure)) {
+                    const auto slot = group_layouts->compute_group.at(field);
+                    std::optional<View> variant;
+                    if (!graph.resolve(groups[index], slot, variant, operation_failure)) {
                         return false;
                     }
-                    if (const auto value = std::move(read_8)) {
-                        qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_5;
-                        if (!graph.bytes(*value, read_5, operation_failure)) {
+                    if (variant) {
+                        const TechsetLayouts *variant_layouts;
+                        if (!techset_layouts(graph, *variant, variant_layouts, operation_failure) ||
+                            !bytecode(*variant,
+                                variant_layouts->compute_variant,
+                                std::format("shaders/compute_{:04}_{}.bin", index, slot))) {
                             return false;
-                        }
-                        std::uint32_t size;
-                        if (!fastfile::u32(std::move(read_5), 32, size, operation_failure)) {
-                            return false;
-                        }
-                        std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_6;
-                        if (!graph.resolve(*value, 24, read_6, operation_failure)) {
-                            return false;
-                        }
-                        bool condition_read_7 = static_cast<bool>(std::move(read_6));
-                        if (!condition_read_7) {
-                            condition_read_7 = static_cast<bool>(!size);
-                        }
-                        if (condition_read_7) {
-                            if (!payload(graph,
-                                    *value,
-                                    24,
-                                    size,
-                                    std::format("shaders/compute_{:04}_{}.bin", i, slot),
-                                    files,
-                                    operation_failure)) {
-                                return false;
-                            }
                         }
                     }
                 }
             }
         } else if (kind == 12) {
-            std::uint32_t size;
-            if (!fastfile::u32(bytes, 24, size, operation_failure)) {
+            const TechsetLayouts *layouts;
+            if (!techset_layouts(graph, header, layouts, operation_failure) ||
+                !bytecode(header, layouts->library, "shader-library.bin")) {
                 return false;
             }
-            std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_9;
-            if (!graph.resolve(header, 16, read_9, operation_failure)) {
+            const auto &layout = layouts->library;
+            const auto &slot = layouts->record_slot;
+            std::uint32_t count;
+            std::optional<View> table;
+            if (!fastfile::u32(bytes, layout.count_at("candidates"), count, operation_failure) ||
+                !array(header, layout.at("candidates"), count, table, operation_failure, slot.size)) {
                 return false;
             }
-            bool condition_read_10 = static_cast<bool>(std::move(read_9));
-            if (!condition_read_10) {
-                condition_read_10 = static_cast<bool>(!size);
-            }
-            if (condition_read_10) {
-                if (!payload(graph, header, 16, size, "shader-library.bin", files, operation_failure)) {
+            for (std::size_t index = 0; table && index < count; ++index) {
+                if (stop.stop_requested()) {
+                    operation_failure = diagnostics::cancellation_failure();
                     return false;
                 }
-            }
-
-            std::uint32_t read_15;
-            if (!fastfile::u32(bytes, 56, read_15, operation_failure)) {
-                return false;
-            }
-            std::optional<View> read_16;
-            if (!array(header, 48, read_15, read_16, operation_failure)) {
-                return false;
-            }
-            if (const auto table = std::move(read_16)) {
-                for (std::size_t i = 0; i < table->size / 8; ++i) {
-                    if ((stop).stop_requested()) {
-                        operation_failure = diagnostics::cancellation_failure();
+                std::optional<View> candidate;
+                if (!graph.resolve(*table, index * slot.size + slot.at("field_00"), candidate, operation_failure)) {
+                    return false;
+                }
+                if (candidate) {
+                    const TechsetLayouts *candidate_layouts;
+                    if (!techset_layouts(graph, *candidate, candidate_layouts, operation_failure) ||
+                        !bytecode(*candidate,
+                            candidate_layouts->library_candidate,
+                            std::format("shaders/library_{:04}.bin", index))) {
                         return false;
-                    }
-
-                    std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_14;
-                    if (!graph.resolve(*table, i * 8, read_14, operation_failure)) {
-                        return false;
-                    }
-                    if (const auto row = std::move(read_14)) {
-                        qcodex::asset_readers::ff25::native::fastfile::ByteSpan read_11;
-                        if (!graph.bytes(*row, read_11, operation_failure)) {
-                            return false;
-                        }
-                        std::uint32_t size;
-                        if (!fastfile::u32(std::move(read_11), 24, size, operation_failure)) {
-                            return false;
-                        }
-                        std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_12;
-                        if (!graph.resolve(*row, 16, read_12, operation_failure)) {
-                            return false;
-                        }
-                        bool condition_read_13 = static_cast<bool>(std::move(read_12));
-                        if (!condition_read_13) {
-                            condition_read_13 = static_cast<bool>(!size);
-                        }
-                        if (condition_read_13) {
-                            if (!payload(graph,
-                                    *row,
-                                    16,
-                                    size,
-                                    std::format("shaders/library_{:04}.bin", i),
-                                    files,
-                                    operation_failure)) {
-                                return false;
-                            }
-                        }
                     }
                 }
             }
-
         } else if (kind == 13) {
-            qcodex::asset_readers::ff25::native::TechniqueSetLayout layout;
-            if (!technique_set_layout(bytes, layout, operation_failure)) {
+            const TechsetLayouts *layouts;
+            TechniqueSetLayout layout;
+            if (!techset_layouts(graph, header, layouts, operation_failure) ||
+                !technique_set_layout(*layouts, bytes, layout, operation_failure)) {
                 return false;
             }
             const auto count = layout.technique_count;
@@ -186,7 +152,7 @@ namespace qcodex::asset_readers::ff25::native::original {
                 return true;
             }
             std::optional<View> table;
-            if (!array(header, layout.references_offset, count, table, operation_failure)) {
+            if (!array(header, layout.references_offset, count, table, operation_failure, layouts->reference.size)) {
                 return false;
             }
             if (!table) {
@@ -201,13 +167,21 @@ namespace qcodex::asset_readers::ff25::native::original {
                 }
 
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> technique;
-                if (!graph.resolve(*table, i * 8, technique, operation_failure)) {
+                if (!graph.resolve(*table,
+                        i * layouts->reference.size + layouts->reference.at("record"),
+                        technique,
+                        operation_failure)) {
                     return false;
                 }
                 if (!technique) {
                     continue;
                 }
-                for (std::size_t slot = 0x38; slot < 0x60; slot += 8) {
+                const TechsetLayouts *technique_layout;
+                if (!techset_layouts(graph, *technique, technique_layout, operation_failure)) {
+                    return false;
+                }
+                for (std::size_t index = 0; index < std::size(technique_shader_stages); ++index) {
+                    const auto slot = technique_layout->technique.at(technique_children[index]);
                     std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> descriptor;
                     if (!graph.resolve(*technique, slot, descriptor, operation_failure)) {
                         return false;
@@ -219,25 +193,27 @@ namespace qcodex::asset_readers::ff25::native::original {
                     if (!graph.bytes(*descriptor, raw, operation_failure)) {
                         return false;
                     }
-                    if (raw.size() != 104 && raw.size() != 112) {
+                    const TechsetLayouts *shader_layout;
+                    if (!techset_layouts(graph, *descriptor, shader_layout, operation_failure)) {
+                        return false;
+                    }
+                    if (!shader_layout->shader_for_size(raw.size())) {
                         operation_failure = diagnostics::Failure{"invalid_content",
                             qcodex::localization::message(
                                 "message.native-export-shaders.shader_description_record_incomplete")};
                         return false;
                     }
-                    const auto h = raw;
-                    std::uint32_t size;
-                    if (!fastfile::u32(h, 0x2c, size, operation_failure)) {
+                    ShaderDescriptor input;
+                    if (!shader_descriptor(*shader_layout, raw, input, operation_failure)) {
                         return false;
                     }
-                    std::uint64_t storage;
-                    if (!fastfile::u64(h, 0x20, storage, operation_failure)) {
-                        return false;
+                    const auto size = input.bytecode_bytes;
+                    const auto storage = input.storage;
+                    std::optional<std::string> stage;
+                    if (index < 2) {
+                        stage = technique_shader_stages[index];
                     }
-                    const auto stage = slot == 0x38 ? std::optional<std::string>("vs")
-                        : slot == 0x40              ? std::optional<std::string>("ps")
-                                                    : std::nullopt;
-                    const auto label = slot == 0x38 ? "vs" : slot == 0x40 ? "ps" : std::format("slot_{:04x}", slot);
+                    const auto label = stage ? *stage : std::format("slot_{:04x}", slot);
                     const auto name = std::format("shaders/technique_{:04}_{}", i, label);
                     if (!size && !storage) {
                         auto data = std::make_shared<Bytes>(raw.begin(), raw.end());
@@ -266,7 +242,7 @@ namespace qcodex::asset_readers::ff25::native::original {
                     }
                     const std::array<View, 1> sources{*descriptor};
                     qcodex::asset_readers::ff25::native::ShaderProgram program;
-                    if (!reader.program(graph, h, sources, program, operation_failure)) {
+                    if (!reader.program(graph, raw, sources, program, operation_failure)) {
                         return false;
                     }
                     auto data = std::make_shared<Bytes>(std::move(program.bytes));
@@ -274,6 +250,7 @@ namespace qcodex::asset_readers::ff25::native::original {
                     if (!io::decode_path(name + ".bin", read_18, operation_failure)) {
                         return false;
                     }
+                    const auto code_offset = shader_layout->shader_wrapper.size;
                     if (!file(files,
                             std::move(read_18),
                             "shader_program",
@@ -285,7 +262,7 @@ namespace qcodex::asset_readers::ff25::native::original {
                                 slot,
                                 std::format("{:016x}", storage),
                                 program.sha256,
-                                24,
+                                code_offset,
                                 size,
                                 true},
                             operation_failure)) {
@@ -300,9 +277,9 @@ namespace qcodex::asset_readers::ff25::native::original {
                             std::move(read_19),
                             "shader_container",
                             data,
-                            24,
+                            code_offset,
                             size,
-                            SubrangeMetadata{"original_subrange", name + ".bin", 24},
+                            SubrangeMetadata{"original_subrange", name + ".bin", code_offset},
                             operation_failure)) {
                         return false;
                     }

@@ -1,55 +1,10 @@
 {
   "format": "qcodex-dependency-inputs-v1",
-  "qt": {
-    "version": "6.12.0",
-    "source": "https://code.qt.io/cgit/qt/",
-    "mode": "Installed shared MSVC x64 toolchain with Vulkan; prepare from fixed source archives using scripts/prepare-qt.ps1",
-    "source_archives": [
-      {
-        "component": "qtbase",
-        "version": "6.12.0",
-        "archive": "qtbase-everywhere-src-6.12.0.tar.xz",
-        "sha256": "a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307"
-      },
-      {
-        "component": "qtdeclarative",
-        "version": "6.12.0",
-        "archive": "qtdeclarative-everywhere-src-6.12.0.tar.xz",
-        "sha256": "311f3a2603e1973bb59baef9dfa740a376de713157d4782ee043681e889c9260"
-      },
-      {
-        "component": "qtshadertools",
-        "version": "6.12.0",
-        "archive": "qtshadertools-everywhere-src-6.12.0.tar.xz",
-        "sha256": "c7d84f436e1aaef39fdcadebf2bd71bdf24dc69497e13f2e0198873cbbfea2ab"
-      },
-      {
-        "component": "qtsvg",
-        "version": "6.12.0",
-        "archive": "qtsvg-everywhere-src-6.12.0.tar.xz",
-        "sha256": "e4ab39534ec97987b1b9b60ef7f4d3253d5912a69f8c713a01753174a4029331"
-      },
-      {
-        "component": "qtimageformats",
-        "version": "6.12.0",
-        "archive": "qtimageformats-everywhere-src-6.12.0.tar.xz",
-        "sha256": "0943132b5db8de6b6a7f1d162682173e8763c7ed94e80fd39113292845f67762"
-      }
-    ],
-    "license_records": "Qt component SPDX headers, LICENSES directories and installed SDK sbom/*.spdx; preserve dependency notices with deployment",
-    "patch_scope": "Qt internal Vulkan declaration / Fluent build-path fixes and active-swapchain finish() acquisition semaphore wait; modified compilation unit generated only in our binary tree, original Qt source and installed kit unchanged",
-    "local_patches": [
-      "scripts/qt/vulkan-declarations.cmake",
-      "scripts/qt/vulkan-swapchain-finish.cmake"
-    ],
-    "linguist_tools": {
-      "version": "6.12.0",
-      "archive": "qttools-everywhere-src-6.12.0.tar.xz",
-      "sha256": "8dab8f3611496486a470ad5f115ceea584f36bc22a2b8b6f6ebdbafbb8160693",
-      "bytes": 10819720,
-      "source": "https://download.qt.io/official_releases/qt/6.12/6.12.0/submodules/qttools-everywhere-src-6.12.0.tar.xz",
-      "mode": "Optional offline preparation of lrelease and lupdate with scripts/prepare-linguist.ps1; existing Qt kit remains read-only"
-    }
+  "cpython": {
+    "name": "CPython",
+    "version": "3.14.11",
+    "manifest": "app/python/thirdparty/source.json",
+    "mode": "Fixed Windows x64 SDK and embedded runtime for the editor Python console"
   },
   "vulkan_headers": {
     "name": "Vulkan-Headers",
@@ -59,7 +14,7 @@
     "archive_sha256": "7937d8ec21785736436d9ff52564db7d55992070b5ac98324472cce6e425a7ba",
     "archive_bytes": 3059121,
     "license": "Apache-2.0 OR MIT",
-    "mode": "Vendored source archive; one header target shared by Qt and the native renderer"
+    "mode": "Vendored source archive for the native renderer and workbench"
   },
   "validation": {
     "name": "Vulkan-ValidationLayers",

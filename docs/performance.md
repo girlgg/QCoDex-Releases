@@ -2,6 +2,8 @@
 
 ## Tracy 无界面采集
 
+定位目录加载尾部耗时时，按 Tracy 时间轴查看 `Catalog::IndexSources`、`Database::FinishIndexes`、`Catalog::PublishDirectory` 和 `Catalog::FinishFileNames`。`Database::BuildCatalogIndexes` 包含四个查询索引的时间，`Database::BuildSearchIndex` 包含搜索文本汇总和全文索引重建。`Composition::NamePipeline` 可能与目录发布和文件内名称读取重叠。单文件的 `Catalog::ReadFileNames` 与 `Ff25::OpenModelNames` 是嵌套区间；不得将各线程累计时间相加当作用户等待时间。
+
 产品使用固定 Tracy **0.14.1** 统一记录 CPU 和原生 Vulkan GPU。GUI 分析器是可选查看器；采集、官方 CSV 导出和 Markdown 阅读不要求打开 GUI。先离线构建独立工具（不属于普通产品运行时），并准备 Python 3.11+：
 
 ```powershell
@@ -62,7 +64,7 @@ Render 的 GPU timestamp 按整帧与 pass 录制整体采样，不逐计划 pas
 
 视口 `loadMetrics.backendStages.planMs` 是共享编译前后两段 CPU 规划的墙钟之和，包含来源几何配方、绑定计划及反射核验，不包含编译依赖暂停。`shaderWaitMs` 是共享编译依赖结清的墙钟，包含缓存查询、调度、实际编译和等待；它不是 DXC CPU 执行时间。`shaderEntriesMs` 是 Render 在创建 GPU 资源之前的入口确认墙钟；异步路径所需的重建入口已先通过共享编译完成，同步捕获路径还可在此准备这些入口。`resourcesMs` / `passesMs` 来自实际 GPU 资源 / pass 准备统计。并发编译的执行量继续查 CompilerCache / Tracy，不把累计执行量当作本次端到端墙钟。
 
-高清补图分别观察 `Desktop::PrepareCompositionImagePatch` / `PrepareImagePatch` 的后台来源与输入准备，以及 `PublishCompositionImagePatch` / `PublishImagePatch` 的 GUI 发布。后台核验冻结文档和新增图像 lease，GUI 只核对请求代次与同一快照的身份。上传 fence 完成后，`Preview::VerifyScenePublication` 在 CPU 通道再次复核冻结来源，渲染同步只接收成功且仍属当前候选的结果；核验期间继续显示上一份材质。`Desktop::Viewport::Sync`、`PrepareMaterials`、`CollectRetired` 与 `Desktop::QtSubmissionLock` 分开记录，不能将后台准备时间当作 GUI 停顿。整体窗口移动须采集真实 Windows 系统拖动，同时查看 `Desktop::Window::FrameSwapped`；脚本移动坐标或离屏录制不能替代这项验证。
+可见桌面以实际 SDL 宿主和 Vulkan 呈现为观察边界，上传 fence、来源复核和窗口合成各自提供完成事实。比较拖动或跨屏呈现时，应采集真实 Windows 系统拖动期间的窗口提交。
 
 资产列表的 `queryMilliseconds` 计服务页查询，`firstAssetsMilliseconds` / `firstPageMilliseconds` 计桌面浏览器首次非空页和首次查询回调；分别报告新库创建、名称、定义和已有目录浏览，不把建库耗时算成每页查询。查询比较应保持页大小、过滤、词库及来源规模相同，并区分首次访问与重复访问；OS 文件缓存未经控制时不称作冷盘结果。定义处理同时报告 requested / processed / reused / unavailable / failed，部分覆盖的复用仍须保留限制原因。`Composition::ReadDefinition` 与 `Database::PublishReferenceGraph` 分开观察投影与持久化；原生逐记录计数按解析 pass 汇总，采样开关不改变业务分支。
 
@@ -119,9 +121,9 @@ transitions 测量重准备、取消和最新请求发布，不使用稳态帧�
 
 CPU 的 active / peak_active 是准入占用（包含恢复调度预留），不是 OS 中此刻正在运行的线程数。CPU 统计分别报告 memory hit、磁盘 hit/miss/invalid、写入失败、真实编译、合并等待、准入等待和保留引用估计字节。正常文件缺失是 miss，不计 invalid；文件无法读取或完整性/兼容性不符才计 invalid。订阅者取消与真实编译所有者取消分别发生，cold_* 为所有者统计；`retained_bytes` 仅覆盖完成结果的缓存引用预算。桌面对应 `host.graphicsMetrics.compilation.retainedBytes`，离屏报告保存 `compilation.before/after` 的同一 CPU 累计字段。
 
-DXC 的实际 CPU 编译统计归 `CompilerCache`，原生 graphics / compute 创建耗时归 DeviceCache；驱动 pipeline cache 不提供可验证的命中计数。shader 依赖与 GPU fence 完成等待不计作持续占用 Jobs worker。离线 sample 进度在真实提交完成后推进；桌面 sample 进度在 Qt 再次取得已退休帧槽时推进，frameSwapped 只表示窗口换帧。
+DXC 的实际 CPU 编译统计归 `CompilerCache`，原生 graphics / compute 创建耗时归 DeviceCache；驱动 pipeline cache 不提供可验证的命中计数。shader 依赖与 GPU fence 完成等待不计作持续占用 Jobs worker。离线 sample 进度在真实提交完成后推进；桌面合成区分实际 fence 退休和 WSI 接受呈现。
 
-桌面 `host.graphicsMetrics.nativeMemory` 返回自有 Vulkan 分配的当前、峰值和上限字节，设备本地与非设备本地分别计量，池块只计一次；包含未退休资源。它不覆盖 Qt、直接桌面适配分配、驱动 shader / pipeline 内存或进程 RSS。路径状态的 6 MiB tile 上限也不包含分辨率相关的历史和帧图像。对比性能须保持输入、分辨率、sample / depth、缓存冷热和捕获状态一致；单次运行只证明该路径实际执行。
+自有 Vulkan 分配按 VMA 实际块统计，设备本地与非设备本地分别计量，包含未退休资源。路径状态的 tile 上限单独计量，分辨率相关历史、帧图像、驱动内存与进程 RSS 各有不同口径。比较性能时保持输入、分辨率、sample / depth、缓存冷热和捕获状态一致。
 
 ## 添加埋点
 
@@ -146,7 +148,7 @@ void refresh() {
 
 普通作用域和计数只链接 `QCoDex::Measurement`。Tracy 按需采集，关闭时宏不求值计数参数、不读时钟、不拼接上下文。关联参数通过稳定执行边界的惰性回调准备；Jobs 只在实际执行 / 恢复段建立真实 TaskId，作用域不得跨协程暂停点。产品进度、任务耗时、preview-audit 性能指标及 IO 完成字节继续保留。
 
-`measurement.hpp` 的 `MeasurementSession` 单独消费 Io、JSON 与普通诊断，轻量库不依赖 Qt、Jobs、Io 或 TracyServer。Vulkan 适配位于 `libraries/vulkan`，使用官方 `TracyVulkan.hpp`；离线工具的 TracyServer 与依赖仅在 `tools/tracy` 独立构建。窗口换帧适配仍在 `infrastructure.hpp`。
+`measurement.hpp` 的 `MeasurementSession` 单独消费 Io、JSON 与普通诊断，轻量库独立于桌面控件、Jobs、Io 与 TracyServer。Vulkan 适配位于 `libraries/vulkan`，使用官方 `TracyVulkan.hpp`；离线工具的 TracyServer 与依赖仅在 `tools/tracy` 独立构建。桌面窗口呈现位于 `app/desktop/src/native/window_presentation.cpp`。
 
 IO 的 `io_range_transfer` 记录同步范围调用的经过时间（包含 OS 完成等待），`io_read_bytes` / `io_written_bytes` 记录实际完成字节，`io_flush` 记录显式刷新调用。它们不能分离物理磁盘服务、页缓存和内核等待，也没有 IO 调度队列等待指标。整文件读取在分配前检查调用方字节上限，UTF-8 读取只剥离起始 UTF-8 BOM；大文件流式处理可复用 `read_blocks` 的调用方缓冲区。普通 `save_file` / `save_text_utf8` 可留下部分文件且不隐式 flush，配置等原子替换继续使用 `publish_atomically`。
 
@@ -158,7 +160,7 @@ runtime 注入统一 CPU `memory::Budget` 成本账本，共享缓存按独立 L
 
 `clear()` 清空全部类型索引并推进失效代次；`erase<T>(key)` 删除指定键并保守推进全局代次。查询 / 构建前捕获旧代次的插入被拒绝，已有 `shared_ptr` 继续有效；`trim_idle()` 只清理空闲项。替换和 LRU 淘汰可释放在用对象的缓存引用，实际析构在锁外。读取器按类型、完整来源和请求选项协调同键构建，不持协调锁执行解码、IO、来源核验或回调。等待者响应自己的取消；构建失败或取消会移除 pending 并唤醒等待者，由未取消请求接任重试。同线程递归返回 `recursive_read`；跨线程依赖形成环时不等待该构建，以避免死锁。`native_fields` 导出读取继续绕过预览内容缓存。
 
-Vulkan 原生内存指标按 VMA 实际块计费，含空闲子分配与 fence 未退休资源；设备本地 / 其他内存按真实 heap 区分，不能用 host-visible 推算系统内存。桌面自有纹理与显式捕获也进入该预算，Qt 与驱动内部对象不在范围内。Tracy 官方初始化保留 `Vulkan::TracyInitializeQueueIdle` CPU 区间，实际会等待队列；仅在采集代次改变时初始化，不把开销记为零或每帧重建。TimestampIntervals 继续提供离线数值统计，完成后非阻塞读查询。
+Vulkan 原生内存指标按 VMA 实际块计费，含空闲子分配与 fence 未退休资源；设备本地 / 其他内存按真实 heap 区分，不能用 host-visible 推算系统内存。桌面自有纹理与显式捕获也进入该预算，桌面控件及驱动内部对象不在范围内。Tracy 官方初始化保留 `Vulkan::TracyInitializeQueueIdle` CPU 区间，实际会等待队列；仅在采集代次改变时初始化，不把开销记为零或每帧重建。TimestampIntervals 继续提供离线数值统计，完成后非阻塞读查询。
 
 ## 目录加载口径
 

@@ -1,5 +1,5 @@
 add_library(qcodex_asset_readers_ff24 STATIC src/provider.cpp src/formats/ff24.cpp
-    src/native/fastfile.cpp src/native/scriptstrings.cpp src/native/images.cpp src/native/streams.cpp src/native/cdn.cpp src/export_bindings.cpp src/preview_bindings.cpp
+    src/native/fastfile.cpp src/native/root_layouts.cpp src/native/scriptstrings.cpp src/native/images.cpp src/native/streams.cpp src/native/cdn.cpp src/export_bindings.cpp src/preview_bindings.cpp
     src/native/serialization/source_state.cpp
     src/native/serialization/structured_models.cpp
     src/native/serialization/structured_assets.cpp
@@ -7,27 +7,10 @@ add_library(qcodex_asset_readers_ff24 STATIC src/provider.cpp src/formats/ff24.c
     src/native/serialization/structured_animation.cpp
     src/native/serialization/structured_techniques.cpp
     src/native/serialization/structured_physics.cpp
-    src/native/serialization/structured_effects.cpp
     src/native/serialization/structured_model_auxiliary.cpp
     src/native/serialization/structured_sound.cpp
-    src/native/serialization/structured_gameplay_config.cpp
-    src/native/serialization/structured_gameplay_characters.cpp
-    src/native/serialization/structured_gameplay_packages.cpp
-    src/native/serialization/structured_gameplay_behavior.cpp
     src/native/serialization/structured_tables.cpp
-    src/native/serialization/structured_configuration.cpp
-    src/native/serialization/structured_material_animation.cpp
-    src/native/serialization/structured_world_geometry.cpp
-    src/native/serialization/structured_world_entities.cpp
-    src/native/serialization/structured_gameplay_animation.cpp
-    src/native/serialization/structured_vehicle.cpp
-    src/native/serialization/structured_ai_markup.cpp
-    src/native/serialization/structured_animation_nodes.cpp
-    src/native/serialization/structured_spatial.cpp
-    src/native/serialization/structured_terrain.cpp
-    src/native/serialization/structured_water.cpp
-    src/native/serialization/structured_scriptable.cpp
-    src/native/serialization/structured_weapons.cpp
+    src/native/serialization/structured_layouts.cpp
     src/native/serialization/index.cpp src/native/serialization/content.cpp
     src/catalog/source.cpp src/catalog/source_input.cpp src/catalog/inspection.cpp src/catalog/names.cpp src/catalog/images.cpp src/catalog/records.cpp src/catalog/dependencies.cpp src/catalog/materials.cpp src/native/material_fields.cpp src/native/material_programs.cpp src/native/material_program_inputs.cpp src/native/material_specialized.cpp src/native/material_instance.cpp src/native/shader_programs.cpp)
 add_library(QCoDex::AssetReadersFf24 ALIAS qcodex_asset_readers_ff24)

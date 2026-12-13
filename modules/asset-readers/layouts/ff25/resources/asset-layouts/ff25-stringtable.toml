@@ -1,0 +1,35 @@
+# FF25 kind 66 loader 0x1EDB5D0, rows 0x1EDB110 and index arrays 0x1EDAE90.
+schema_version = 1
+aux_stride = 8
+index_stride = 2
+
+# Unlisted tags use the format's CString token encoding.
+[value_widths]
+scalar1 = [4]
+scalar4 = [3, 9]
+scalar8 = [2, 5, 6, 7, 8, 10, 11]
+
+[struct.StringTable]
+size = 40
+child_stream = 15
+read_order = ["records", "auxiliary"]
+
+[struct.StringTable.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+record_count = { at = 8, width = 4, encoding = "u32 LE" }
+auxiliary_count = { at = 16, width = 4, encoding = "i32 LE" }
+records = { at = 24, width = 8, encoding = "record[] token", hexadecimal = true, count = "record_count" }
+auxiliary = { at = 32, width = 8, encoding = "8 B record[] token", hexadecimal = true, count = "auxiliary_count" }
+
+[struct.StringTableRow]
+size = 40
+read_order = ["indices_0", "indices_1", "indices_2", "values"]
+
+[struct.StringTableRow.fields]
+tag = { at = 0, width = 1, encoding = "u8" }
+value_count = { at = 2, width = 2, encoding = "u16 LE" }
+index_count = { at = 4, width = 2, encoding = "u16 LE" }
+indices_0 = { at = 8, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+indices_1 = { at = 16, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+indices_2 = { at = 24, width = 8, encoding = "index[] token", hexadecimal = true, count = "index_count" }
+values = { at = 32, width = 8, encoding = "typed value[] token", hexadecimal = true, count = "value_count" }

@@ -12,23 +12,6 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
             return false;
         }
 
-        /// @brief 三个原生列表根的已证字段及其记录TYPE。
-        struct ListLayout {
-            std::string_view root, values, names, crc32s, entry_type;
-        };
-        constexpr ListLayout body_quality{"HavokPhysicsBodyQualityList",
-            "bodyQualitys",
-            "bodyQualityNames",
-            "bodyQualityNameCRC32s",
-            "hknpBodyQuality"};
-        constexpr ListLayout material{
-            "HavokPhysicsMaterialList", "materials", {}, "materialsNameCRC32s", "hknpMaterial"};
-        constexpr ListLayout motion_properties{"HavokPhysicsMotionPropertiesList",
-            "motionProperties",
-            "motionPropertiesNames",
-            "motionPropertiesNameCRC32s",
-            "hknpMotionProperties"};
-
         std::uint64_t scalar_bits(ByteSpan bytes) {
             std::uint64_t bits = 0;
             for (std::size_t index = 0; index < bytes.size(); ++index) {
@@ -855,41 +838,41 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
         return true;
     }
 
-    bool read_source(
-        ByteSpan header, ByteSpan payload, Library &output, diagnostics::Failure &failure, std::stop_token stop) {
+    bool read_source(const Layout &layouts,
+        ByteSpan header,
+        ByteSpan payload,
+        Library &output,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
         if (stop.stop_requested()) {
             failure = diagnostics::cancellation_failure();
             return false;
         }
         Library library;
-        if (header.size() != 24) {
-            return invalid(failure, "FF24 physics library requires its original 24-byte header");
+        const auto &header_layout = layouts.root;
+        if (header.size() != header_layout.size) {
+            return invalid(failure, "FF24 physics library header differs from the source layout");
         }
-        if (!u64(header, 0, library.key, failure) || !u32(header, 12, library.payload_bytes, failure) ||
-            !u64(header, 16, library.payload_token, failure)) {
+        if (!u64(header, header_layout.at("registered_asset_key"), library.key, failure) ||
+            !u32(header, header_layout.count_at("payload"), library.payload_bytes, failure) ||
+            !u64(header, header_layout.at("payload"), library.payload_token, failure)) {
             return false;
         }
-        std::ranges::copy(header.subspan(8, library.selectors.size()), library.selectors.begin());
+        for (std::size_t index = 0; index < library.selectors.size(); ++index) {
+            library.selectors[index] = header[header_layout.at(audit_selector_fields[index])];
+        }
         if (!library.payload_token || library.payload_bytes != payload.size() || payload.empty()) {
             return invalid(failure, "FF24 physics library payload is absent or disagrees with its source byte count");
         }
-        const ListLayout *layout;
-        if (library.selectors[1]) {
-            library.branch = Branch::body_quality;
-            layout = &body_quality;
-        } else if (library.selectors[0]) {
-            library.branch = Branch::material;
-            layout = &material;
-        } else if (library.selectors[2]) {
-            library.branch = Branch::motion_properties;
-            layout = &motion_properties;
-        } else if (library.selectors[3]) {
-            library.branch = Branch::reflection_type;
-            layout = nullptr;
-        } else {
+        const auto selected = std::ranges::find_if(layouts.selector_order, [&](auto branch) {
+            return header[header_layout.at(selector_fields[branch])] != 0;
+        });
+        if (selected == layouts.selector_order.end()) {
             failure = {"unsupported_content", "FF24 physics library has no selected TAG0 branch"};
             return false;
         }
+        library.branch = static_cast<Branch>(*selected);
+        const auto *layout = *selected < layouts.lists.size() ? &layouts.lists[*selected] : nullptr;
         const auto profile = layout ? tag0::Profile::physics_library : tag0::Profile::physics_reflection;
         if (!tag0::read_source(payload, profile, library.source, failure, stop)) {
             return false;
@@ -939,17 +922,19 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
             failure = diagnostics::cancellation_failure();
             return false;
         }
-        std::array<std::uint8_t, asset_types[0].size> original;
+        const auto &layout = memory.physics_library_layout();
+        Bytes original(layout.root.size);
         std::uint32_t size;
         std::optional<std::size_t> target;
-        if (!memory.original_header(header, original, failure) || !u32(original, 12, size, failure) ||
-            !memory.resolve(header + 16, size, target, failure)) {
+        if (!memory.original_header(header, original, failure) ||
+            !u32(original, layout.root.count_at("payload"), size, failure) ||
+            !memory.resolve(header + layout.root.at("payload"), size, target, failure)) {
             return false;
         }
         ByteSpan payload;
         if (target && !memory.bytes(*target, size, payload, failure)) {
             return false;
         }
-        return read_source(original, payload, output, failure, stop);
+        return read_source(layout, original, payload, output, failure, stop);
     }
 }

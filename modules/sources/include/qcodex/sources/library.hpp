@@ -54,7 +54,7 @@ namespace qcodex::sources {
             const source::LibraryProgressSink &progress = {}) const;
         source::RegistrationChange rename(std::string_view, std::string, std::stop_token cancel = {}) const;
         /// @brief 不读游戏来源，条件移除持久登记并清理本进程选择、名称与发现值。
-        source::RegistrationChange remove(std::string_view) const;
+        source::RegistrationChange remove(std::string_view, std::stop_token cancel = {}) const;
         /// @brief 明确发现尚未发布的登记；用于既有后台加载，不属于快照查询。
         source::LibraryUpdates discover_missing(
             std::stop_token cancel = {}, const source::LibraryProgressSink &progress = {}) const;

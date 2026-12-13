@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "images.hpp"
+#include "serialization/structured_layouts.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/image/pixels.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -10,6 +11,46 @@ namespace qcodex::asset_readers::ff24::native {
 
         std::uint32_t small(ByteSpan b, std::size_t at) {
             return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8);
+        }
+
+        bool valid_image_coordinates(const ImageCoordinates &layout, ByteSpan bytes) {
+            if (layout.root_size != bytes.size() || layout.root_size > 65536 || !layout.stream_stride ||
+                layout.stream_stride > 65536) {
+                return false;
+            }
+            const auto fits = [](std::size_t offset, std::size_t width, std::size_t size) {
+                return offset <= size && width <= size - offset;
+            };
+            const std::pair<std::size_t, std::size_t> fields[] = {{layout.asset_key, 8},
+                {layout.flags, 4},
+                {layout.resident_bytes, 4},
+                {layout.width, 2},
+                {layout.height, 2},
+                {layout.depth, 2},
+                {layout.array_layers, 2},
+                {layout.internal_format, 1},
+                {layout.mip_count, 1},
+                {layout.stream_count, 1}};
+            for (const auto &[offset, width] : fields) {
+                if (!fits(offset, width, bytes.size())) {
+                    return false;
+                }
+            }
+            for (const auto slot : layout.source_slots) {
+                if (!fits(slot, 8, bytes.size()) || std::ranges::any_of(bytes.subspan(slot, 8), [](auto value) {
+                    return value != 0;
+                })) {
+                    return false;
+                }
+            }
+            const auto &bits = layout.stream_bits;
+            return fits(layout.stream_key, 8, layout.stream_stride) &&
+                fits(layout.packed_extent, 8, layout.stream_stride) &&
+                std::ranges::all_of(bits,
+                    [](auto width) {
+                return width && width <= 32;
+            }) &&
+                bits[0] + bits[1] + bits[2] + bits[3] == 64 && bits[4] <= bits[3];
         }
         constexpr std::array<std::uint32_t, 52> formats = {0,
             61,
@@ -112,8 +153,10 @@ namespace qcodex::asset_readers::ff24::native {
             bool independent_mip_counts,
             std::vector<Row> &operation_output,
             diagnostics::Failure &operation_failure) {
-            const auto count = input.header[46];
-            if (!count || count > image.mip_count || input.streams.size() != std::size_t(count) * 24) {
+            const auto &layout = input.layout();
+            const auto count = input.header[layout.stream_count];
+            if (!count || count > image.mip_count ||
+                input.streams.size() != std::size_t(count) * layout.stream_stride) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.images.iw_ff24_image_stream_row_count_differs")};
                 return false;
@@ -122,18 +165,26 @@ namespace qcodex::asset_readers::ff24::native {
             std::size_t previous = 0;
             std::uint32_t mips = 0;
             for (std::size_t n = 0; n < count; ++n) {
-                const auto row = ByteSpan(input.streams).subspan(n * 24, 24);
+                const auto row = ByteSpan(input.streams).subspan(n * layout.stream_stride, layout.stream_stride);
                 std::uint64_t packed;
-                if (!u64(row, 16, packed, operation_failure)) {
+                if (!u64(row, layout.packed_extent, packed, operation_failure)) {
                     return false;
                 }
-                const auto width = std::uint32_t(packed & 0x7fff);
-                const auto height = std::uint32_t((packed >> 15) & 0x7fff);
+                const auto mask = [](unsigned bits) {
+                    return (std::uint64_t{1} << bits) - 1;
+                };
+                const auto width = static_cast<std::uint32_t>(packed & mask(layout.stream_bits[0]));
+                packed >>= layout.stream_bits[0];
+                const auto height = static_cast<std::uint32_t>(packed & mask(layout.stream_bits[1]));
+                packed >>= layout.stream_bits[1];
+                const auto cumulative = static_cast<std::size_t>(packed & mask(layout.stream_bits[2]));
+                packed >>= layout.stream_bits[2];
                 // FF24 55bfb10：flags bit3 置位时，行内 4 位 mip 数直接用于本行。
                 // 例如天空的 1000² 和 2000² BC6H 行各提供 1 个 mip，字节界仍按累计值核验。
-                const auto mip_word = std::uint32_t(packed >> 59);
-                const auto next_mips = independent_mip_counts ? mips + (mip_word & 0xfu) : mip_word;
-                const auto cumulative = std::size_t((packed >> 30) & 0x1fffffff);
+                const auto mip_word = static_cast<std::uint32_t>(packed);
+                const auto next_mips = independent_mip_counts
+                    ? mips + static_cast<std::uint32_t>(mip_word & mask(layout.stream_bits[4]))
+                    : mip_word;
                 if (next_mips <= mips || next_mips > image.mip_count || cumulative <= previous) {
                     operation_failure = diagnostics::Failure{"invalid_content",
                         qcodex::localization::message("message.images.iw_ff24_image_cumulative_mip_range_differs")};
@@ -146,7 +197,7 @@ namespace qcodex::asset_readers::ff24::native {
                     return false;
                 }
                 std::uint64_t read_1;
-                if (!u64(row, 0, read_1, operation_failure)) {
+                if (!u64(row, layout.stream_key, read_1, operation_failure)) {
                     return false;
                 }
                 result.push_back(
@@ -218,8 +269,9 @@ namespace qcodex::asset_readers::ff24::native {
             asset::ImageData &output,
             diagnostics::Failure &failure,
             std::stop_token cancel) {
+            const auto &layout = input.layout();
             std::uint32_t flags;
-            if (!u32(input.header, 20, flags, failure)) {
+            if (!u32(input.header, layout.flags, flags, failure)) {
                 return false;
             }
             // World 块图集的非压缩布局为紧密 R11G11B10_FLOAT。
@@ -240,8 +292,9 @@ namespace qcodex::asset_readers::ff24::native {
             const bool sky_compressed_block_atlas =
                 image.dxgi_format == 95 && flags == 0x1003u && image.depth == 16 && image.mip_count == 1;
             const bool compressed = cloud_noise || hg_volume || sky_svd_coefficients || sky_compressed_block_atlas;
-            if ((flags & 0x10003804u) != 0x1000u || (!compressed && (!pixel_bytes || image.mip_count != 1)) ||
-                !image.depth || image.depth > 16384 || image.array_layers != 1 || !input.streams.empty()) {
+            if ((flags & (0x10000000u | layout.dimension_mask | layout.streamed_mask)) != layout.volume_dimension ||
+                (!compressed && (!pixel_bytes || image.mip_count != 1)) || !image.depth || image.depth > 16384 ||
+                image.array_layers != 1 || !input.streams.empty()) {
                 failure = {"semantic_unknown", "FF24 native volume requires a verified resident mip layout"};
                 return false;
             }
@@ -327,11 +380,12 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             const auto &h = input.header;
+            const auto &layout = input.layout();
             if (image.dimension == asset::ImageDimension::d3) {
                 return resident_volume(input, options, std::move(image), operation_output, operation_failure, cancel);
             }
             std::uint32_t flags;
-            if (!u32(h, 20, flags, operation_failure)) {
+            if (!u32(h, layout.flags, flags, operation_failure)) {
                 return false;
             }
             // 原水体遮罩、高度和流向数组均使用 0x2000 布局及各 mip 的独立行。
@@ -352,7 +406,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::uint32_t size;
-            if (!u32(h, 24, size, operation_failure)) {
+            if (!u32(h, layout.resident_bytes, size, operation_failure)) {
                 return false;
             }
             crypto::Sha256 read_1;
@@ -362,7 +416,7 @@ namespace qcodex::asset_readers::ff24::native {
             crypto::Sha256 hash = std::move(read_1);
             std::uint32_t selected = 0;
             std::vector<asset::ImageMip> mips;
-            const auto stream_layout = flags & 0x10003800u;
+            const auto stream_layout = flags & (0x10000000u | layout.dimension_mask);
             // World 反射探针块实际引用的 BC6H 八面体图使用单层六级 mip，并保留原数组视图。
             const bool streamed_probe_image = flags == 0x2004u && image.dxgi_format == 95 && image.array_layers == 1 &&
                 image.width == 256 && image.height == 256 && image.mip_count == 6;
@@ -370,11 +424,12 @@ namespace qcodex::asset_readers::ff24::native {
             const bool resident_water_blocks = water_array && (image.dxgi_format == 83 || image.dxgi_format == 80) &&
                 flags == 0x2003u && image.width == 4 && image.height == 4 && image.mip_count == 1 &&
                 size == 16u * image.array_layers;
-            if (water_array && !resident_water_blocks && (!(flags & 4u) || stream_layout != 0x2000u)) {
+            if (water_array && !resident_water_blocks &&
+                (!(flags & layout.streamed_mask) || stream_layout != layout.array_dimension)) {
                 operation_failure = {"semantic_unknown", "FF24 water image array has an unsupported layout"};
                 return false;
             }
-            if (flags & 4) {
+            if (flags & layout.streamed_mask) {
                 if (stream_layout != 0x800u && !water_array && !streamed_probe_image) {
                     image.diagnostic = asset::DataDiagnostic{"semantic_unknown",
                         qcodex::localization::message(
@@ -384,7 +439,7 @@ namespace qcodex::asset_readers::ff24::native {
                 }
 
                 std::vector<Row> table;
-                if (!rows(input, image, (flags & 8) != 0, table, operation_failure)) {
+                if (!rows(input, image, (flags & layout.independent_mips_mask) != 0, table, operation_failure)) {
                     return false;
                 }
                 // 每段流保存同一 mip 的全部层，层按原始纹理数组顺序保留。
@@ -616,14 +671,18 @@ namespace qcodex::asset_readers::ff24::native {
         asset::ImageData &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
-        constexpr std::uint32_t payload_bytes = 87360;
+        const auto &layout = memory.configuration_record("GraphicsZoneDataRefRow");
+        const auto &reference = *layout.child("data_ref");
+        const auto &payload_field = *reference.element->child("payload");
+        const auto &constants = layout.constants;
         ByteSpan header, payload;
         std::uint32_t flags, length;
-        if (!memory.bytes(row, 32, header, failure) || !u32(header, 12, flags, failure) ||
-            !u32(header, 16, length, failure)) {
+        if (!memory.bytes(row, layout.layout.size, header, failure) ||
+            !u32(header, reference.offset + payload_field.flags_offset, flags, failure) ||
+            !u32(header, layout.layout.at("image_byte_count"), length, failure)) {
             return false;
         }
-        if (length != payload_bytes) {
+        if (length != constants.at("expected_payload_bytes")) {
             failure = {
                 "unsupported_layout", "FF24 partition probe does not declare a complete six-mip BC6H octahedron"};
             return false;
@@ -631,9 +690,9 @@ namespace qcodex::asset_readers::ff24::native {
         asset::ImageData result;
         StreamData stream;
         Bytes resident;
-        if (flags & 0x80000000u) {
+        if (flags & payload_field.payload_mask) {
             std::uint32_t resident_length;
-            if (!u32(header, 8, resident_length, failure)) {
+            if (!u32(header, reference.offset + payload_field.count_offset, resident_length, failure)) {
                 return false;
             }
             if (resident_length != length) {
@@ -642,7 +701,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::optional<std::size_t> at;
-            if (!memory.resolve(row, length, at, failure)) {
+            if (!memory.resolve(row + reference.offset + payload_field.offset, length, at, failure)) {
                 return false;
             }
             if (!at) {
@@ -658,7 +717,7 @@ namespace qcodex::asset_readers::ff24::native {
             result.source = "fastfile";
         } else {
             std::uint64_t key;
-            if (!u64(header, 8, key, failure)) {
+            if (!u64(header, reference.offset + payload_field.count_offset, key, failure)) {
                 return false;
             }
             if (!key) {
@@ -673,11 +732,16 @@ namespace qcodex::asset_readers::ff24::native {
             payload = stream.bytes;
         }
         // 03b10bd0 物化驻留载荷。原分区两种来源的六级 256² BC6H 块均按从大到小存储。
-        result.internal_format = 45;
+        const auto format = constants.at("format");
+        if (format >= std::size(formats) || !formats[format]) {
+            failure = {"unsupported_layout", "FF24 partition probe format has no verified image mapping"};
+            return false;
+        }
+        result.internal_format = static_cast<std::uint32_t>(format);
         result.dxgi_format = formats[result.internal_format];
-        result.width = 256;
-        result.height = 256;
-        result.mip_count = 6;
+        result.width = static_cast<std::uint32_t>(constants.at("width"));
+        result.height = static_cast<std::uint32_t>(constants.at("height"));
+        result.mip_count = static_cast<std::uint32_t>(constants.at("mip_count"));
         result.dimension = asset::ImageDimension::d2_array;
         result.selected_mip = 0;
         std::vector<asset::ImageMip> mips;
@@ -700,30 +764,64 @@ namespace qcodex::asset_readers::ff24::native {
         return true;
     }
 
+    const ImageCoordinates &legacy_image_coordinates() {
+        static constexpr ImageCoordinates legacy{
+            .root_size = 64,
+            .stream_stride = 24,
+            .asset_key = 0,
+            .flags = 20,
+            .resident_bytes = 24,
+            .width = 32,
+            .height = 34,
+            .depth = 36,
+            .array_layers = 38,
+            .internal_format = 42,
+            .mip_count = 44,
+            .stream_count = 46,
+            .stream_key = 0,
+            .packed_extent = 16,
+            .source_slots = {8, 48, 56},
+            .streamed_mask = 4,
+            .independent_mips_mask = 8,
+            .dimension_mask = 0x3800,
+            .volume_dimension = 0x1000,
+            .array_dimension = 0x2000,
+            .stream_bits = {15, 15, 29, 5, 4},
+        };
+        return legacy;
+    }
+
+    const ImageCoordinates &ImageInput::layout() const {
+        return source_layout ? *source_layout : legacy_image_coordinates();
+    }
+
     bool image_input(const serialization::Memory &memory,
         std::size_t at,
         ImageInput &operation_output,
         diagnostics::Failure &operation_failure) {
+        const auto &layout = memory.image_layout().coordinates;
         qcodex::asset_readers::ff24::native::ByteSpan source;
-        if (!memory.bytes(at, 64, source, operation_failure)) {
+        if (!memory.bytes(at, layout.root_size, source, operation_failure)) {
             return false;
         }
         ImageInput result;
+        result.source_layout = layout;
         result.header.assign(source.begin(), source.end());
         const auto &h = result.header;
         std::uint32_t read_1;
-        if (!u32(h, 20, read_1, operation_failure)) {
+        if (!u32(h, layout.flags, read_1, operation_failure)) {
             return false;
         }
-        if (read_1 & 4) {
-            const auto count = h[46];
+        if (read_1 & layout.streamed_mask) {
+            const auto count = h[layout.stream_count];
             if (!count || count > 15) {
                 operation_failure = diagnostics::Failure{"invalid_content",
                     qcodex::localization::message("message.images.iw_ff24_streamed_image_row_count_is_invalid")};
                 return false;
             }
             std::optional<std::size_t> array;
-            if (!memory.resolve(at + 48, std::size_t(count) * 24, array, operation_failure)) {
+            if (!memory.resolve(
+                    at + layout.source_slots[1], std::size_t(count) * layout.stream_stride, array, operation_failure)) {
                 return false;
             }
             if (!array) {
@@ -732,13 +830,13 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             qcodex::asset_readers::ff24::native::ByteSpan raw;
-            if (!memory.bytes(*array, std::size_t(count) * 24, raw, operation_failure)) {
+            if (!memory.bytes(*array, std::size_t(count) * layout.stream_stride, raw, operation_failure)) {
                 return false;
             }
             result.streams.assign(raw.begin(), raw.end());
         } else {
             std::uint32_t size;
-            if (!u32(h, 24, size, operation_failure)) {
+            if (!u32(h, layout.resident_bytes, size, operation_failure)) {
                 return false;
             }
             if (!size || size > 512 * 1024 * 1024) {
@@ -747,7 +845,7 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::optional<std::size_t> read_2;
-            if (!memory.resolve(at + 56, size, read_2, operation_failure)) {
+            if (!memory.resolve(at + layout.source_slots[2], size, read_2, operation_failure)) {
                 return false;
             }
             if (const auto buffer = std::move(read_2)) {
@@ -759,8 +857,9 @@ namespace qcodex::asset_readers::ff24::native {
             }
         }
 
-        std::fill(result.header.begin() + 8, result.header.begin() + 16, 0);
-        std::fill(result.header.begin() + 48, result.header.end(), 0);
+        for (const auto slot : layout.source_slots) {
+            std::fill_n(result.header.begin() + slot, 8, 0);
+        }
         if (asset::ImageData validated_value; !describe_image(result, validated_value, operation_failure)) {
             return false;
         }
@@ -770,26 +869,21 @@ namespace qcodex::asset_readers::ff24::native {
     bool describe_image(
         const ImageInput &input, asset::ImageData &operation_output, diagnostics::Failure &operation_failure) {
         const auto &h = input.header;
-        if (h.size() != 64 ||
-            std::ranges::any_of(ByteSpan(h).subspan(8, 8),
-                [](auto b) {
-            return b != 0;
-        }) ||
-            std::ranges::any_of(ByteSpan(h).subspan(48), [](auto b) {
-            return b != 0;
-        })) {
+        const auto &layout = input.layout();
+        if (!valid_image_coordinates(layout, h)) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 qcodex::localization::message(
                     "message.images.iw_ff24_image_snapshot_header_contains_invalid_references")};
             return false;
         }
         std::uint32_t read_1;
-        if (!u32(h, 20, read_1, operation_failure)) {
+        if (!u32(h, layout.flags, read_1, operation_failure)) {
             return false;
         }
-        const bool streamed = (read_1 & 4) != 0;
-        bool condition_read_6 = static_cast<bool>(
-            (streamed && (input.streams.size() != std::size_t(h[46]) * 24 || !input.resident.empty())));
+        const bool streamed = (read_1 & layout.streamed_mask) != 0;
+        bool condition_read_6 = static_cast<bool>((streamed &&
+            (input.streams.size() != std::size_t(h[layout.stream_count]) * layout.stream_stride ||
+                !input.resident.empty())));
         if (!condition_read_6) {
             bool condition_read_5 = static_cast<bool>(!streamed);
             if (condition_read_5) {
@@ -798,7 +892,7 @@ namespace qcodex::asset_readers::ff24::native {
                     bool condition_read_3 = static_cast<bool>(!input.resident.empty());
                     if (condition_read_3) {
                         std::uint32_t read_2;
-                        if (!u32(h, 24, read_2, operation_failure)) {
+                        if (!u32(h, layout.resident_bytes, read_2, operation_failure)) {
                             return false;
                         }
                         condition_read_3 = static_cast<bool>(input.resident.size() != read_2);
@@ -817,22 +911,22 @@ namespace qcodex::asset_readers::ff24::native {
 
         asset::ImageData result;
         std::uint64_t read_7;
-        if (!u64(h, 0, read_7, operation_failure)) {
+        if (!u64(h, layout.asset_key, read_7, operation_failure)) {
             return false;
         }
         result.logical_key = std::format("{:016x}", read_7);
-        result.internal_format = h[42];
-        result.dxgi_format = h[42] < formats.size() ? formats[h[42]] : 0;
-        result.width = small(h, 32);
-        result.height = small(h, 34);
-        result.depth = small(h, 36);
-        result.array_layers = small(h, 38);
-        if ((read_1 & 0x3800u) == 0x1000u) {
+        result.internal_format = h[layout.internal_format];
+        result.dxgi_format = h[layout.internal_format] < formats.size() ? formats[h[layout.internal_format]] : 0;
+        result.width = small(h, layout.width);
+        result.height = small(h, layout.height);
+        result.depth = small(h, layout.depth);
+        result.array_layers = small(h, layout.array_layers);
+        if ((read_1 & layout.dimension_mask) == layout.volume_dimension) {
             result.dimension = asset::ImageDimension::d3;
-        } else if ((read_1 & 0x3800u) == 0x2000u) {
+        } else if ((read_1 & layout.dimension_mask) == layout.array_dimension) {
             result.dimension = asset::ImageDimension::d2_array;
         }
-        result.mip_count = h[44];
+        result.mip_count = h[layout.mip_count];
         if (!result.width || !result.height || result.width > 16384 || result.height > 16384 || !result.mip_count ||
             result.mip_count > 15) {
             operation_failure = diagnostics::Failure{"invalid_content",

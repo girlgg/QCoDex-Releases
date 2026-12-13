@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 // Exact descriptor input rules from preview/appearance/shader_input.rs.
 #include "shaders.hpp"
+#include "model_record.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/io/error.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -102,15 +103,16 @@ namespace qcodex::asset_readers::ff25::native {
         }
         bool container(ByteSpan bytes,
             std::uint32_t size,
+            const TechsetLayouts &layouts,
             const char *code,
             std::string &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
-            const auto needed = std::size_t(size) + 24;
+            const auto needed = std::size_t(size) + layouts.shader_wrapper.size;
             bool condition_read_2 = static_cast<bool>(bytes.size() < needed);
             if (!condition_read_2) {
                 std::uint64_t read_1;
-                if (!u64(bytes, 16, read_1, operation_failure)) {
+                if (!u64(bytes, layouts.shader_wrapper.at("bytecode_size"), read_1, operation_failure)) {
                     return false;
                 }
                 condition_read_2 = static_cast<bool>(read_1 != size);
@@ -121,7 +123,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
 
-            const auto code_bytes = bytes.subspan(24, size);
+            const auto code_bytes = bytes.subspan(layouts.shader_wrapper.size, size);
             bool condition_read_4 = static_cast<bool>(code_bytes.size() < 28);
             if (!condition_read_4) {
                 std::uint32_t read_3;
@@ -145,6 +147,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         template<class F>
         bool variants(std::uint32_t size,
+            const TechsetLayouts &layouts,
             F &&get,
             ShaderProgram &operation_output,
             diagnostics::Failure &operation_failure,
@@ -154,8 +157,9 @@ namespace qcodex::asset_readers::ff25::native {
                     qcodex::localization::message("message.shaders.invalid_shader_bytecode_length")};
                 return false;
             }
-            const auto exact = std::size_t(size) + 24;
-            const auto padded = (exact + 15) / 16 * 16;
+            const auto exact = std::size_t(size) + layouts.shader_wrapper.size;
+            const auto aligned = layouts.shader_alignment;
+            const auto padded = (exact + aligned - 1) & ~(aligned - 1);
             StreamData data_value;
             diagnostics::Failure data_failure;
             bool data = get(padded, data_value, data_failure);
@@ -178,7 +182,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             auto value = std::move(data_value);
             std::string sha;
-            if (!container(value.bytes, size, "shader_stream_invalid", sha, operation_failure, stop)) {
+            if (!container(value.bytes, size, layouts, "shader_stream_invalid", sha, operation_failure, stop)) {
                 return false;
             }
             operation_output = ShaderProgram{std::move(value.bytes), {}, std::move(value.source), std::move(sha)};
@@ -196,27 +200,81 @@ namespace qcodex::asset_readers::ff25::native {
         operation_output = std::move(read_1);
         return true;
     }
-    bool technique_set_layout(
-        fastfile::ByteSpan header, TechniqueSetLayout &operation_output, diagnostics::Failure &operation_failure) {
-        if (header.size() != 72 && header.size() != 80) {
-            operation_failure = diagnostics::Failure{
-                "unsupported_layout", "techset: unverified header extent " + std::to_string(header.size())};
+    namespace {
+        bool checked_techset_layout(
+            const ModelLayouts &source, const TechsetLayouts *&output, diagnostics::Failure &failure) {
+            if (!source.techset_failure.code.empty()) {
+                failure = source.techset_failure;
+                return false;
+            }
+            output = &source.techset;
+            return true;
+        }
+
+        bool shader_layouts(const fastfile::PackageGraph &graph,
+            std::span<const fastfile::zone::View> sources,
+            const TechsetLayouts *&output,
+            diagnostics::Failure &failure) {
+            return sources.empty() ? checked_techset_layout(graph.model_layouts(), output, failure)
+                                   : techset_layouts(graph, sources.front(), output, failure);
+        }
+    }
+
+    bool techset_layouts(const fastfile::PackageGraph &graph,
+        fastfile::zone::View view,
+        const TechsetLayouts *&output,
+        diagnostics::Failure &failure) {
+        const fastfile::LoadedZone *owner;
+        return graph.origin(view, owner, failure) &&
+            checked_techset_layout(*owner->session->wire_body().model_layouts, output, failure);
+    }
+
+    bool technique_set_layout(const TechsetLayouts &layouts,
+        fastfile::ByteSpan header,
+        TechniqueSetLayout &output,
+        diagnostics::Failure &failure) {
+        const auto *layout = layouts.root_for_size(header.size());
+        if (!layout) {
+            failure = {"unsupported_layout", "techset: unverified header extent " + std::to_string(header.size())};
             return false;
         }
-        const std::size_t mask_count = header.size() == 72 ? 4 : 5;
+        const auto &masks = layout->fields.find("masks")->second;
         TechniqueSetLayout result;
-        result.references_offset = 0x18 + mask_count * 8;
-        for (std::size_t i = 0; i < mask_count; ++i) {
+        result.references_offset = layout->at("techniques");
+        for (std::size_t offset = 0; offset < masks.width; offset += sizeof(std::uint64_t)) {
             std::uint64_t mask;
-            if (!fastfile::u64(header, 0x18 + i * 8, mask, operation_failure)) {
+            if (!fastfile::u64(header, masks.offset + offset, mask, failure)) {
                 return false;
             }
             result.masks.push_back(mask);
             result.technique_count += std::popcount(mask);
         }
-        operation_output = std::move(result);
+        output = std::move(result);
         return true;
     }
+
+    bool shader_descriptor(const TechsetLayouts &layouts,
+        fastfile::ByteSpan bytes,
+        ShaderDescriptor &output,
+        diagnostics::Failure &failure) {
+        const auto *layout = layouts.shader_for_size(bytes.size());
+        if (!layout) {
+            failure = {"shader_stream_invalid",
+                localization::message("message.shaders.shader_descriptor_header_length_differs")};
+            return false;
+        }
+        ShaderDescriptor result;
+        if (!fastfile::u64(bytes, layout->at("registered_shader_key"), result.key, failure) ||
+            !fastfile::u64(bytes, layout->at("storage"), result.storage, failure) ||
+            !fastfile::u32(bytes, layout->at("bytecode_bytes"), result.bytecode_bytes, failure)) {
+            return false;
+        }
+        result.resident_slot = layout->at("resident_slot");
+        result.resident = ((result.storage >> 32) & layouts.resident_mask) != 0;
+        output = result;
+        return true;
+    }
+
     bool ShaderReader::program(const fastfile::PackageGraph &graph,
         fastfile::ByteSpan header,
         std::span<const fastfile::zone::View> sources,
@@ -228,22 +286,18 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        if (header.size() != 112 && header.size() != 104) {
-            operation_failure = diagnostics::Failure{"shader_stream_invalid",
-                qcodex::localization::message("message.shaders.shader_descriptor_header_length_differs")};
+        const TechsetLayouts *layouts;
+        ShaderDescriptor descriptor;
+        if (!shader_layouts(graph, sources, layouts, operation_failure) ||
+            !shader_descriptor(*layouts, header, descriptor, operation_failure)) {
             return false;
         }
-        std::uint64_t storage;
-        if (!u64(header, 0x20, storage, operation_failure)) {
-            return false;
-        }
-        std::uint32_t size;
-        if (!u32(header, 0x2c, size, operation_failure)) {
-            return false;
-        }
-        if ((storage & (1ull << 63)) != 0) {
+        const auto storage = descriptor.storage;
+        const auto size = descriptor.bytecode_bytes;
+        if (descriptor.resident) {
             const auto span = std::size_t(storage & 0xffffffff);
-            const auto padded = (std::size_t(size) + 24 + 15) / 16 * 16;
+            const auto alignment = layouts->shader_alignment;
+            const auto padded = (std::size_t(size) + layouts->shader_wrapper.size + alignment - 1) & ~(alignment - 1);
             if (size > limit || span > limit) {
                 operation_failure = diagnostics::Failure{"resource_limit",
                     qcodex::localization::message("message.shaders.resident_shader_exceeds_its_original_input_limit")};
@@ -262,8 +316,21 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
 
+                const TechsetLayouts *source_layout;
+                ShaderDescriptor other;
+                if (!techset_layouts(graph, source, source_layout, operation_failure) ||
+                    !shader_descriptor(*source_layout, header, other, operation_failure)) {
+                    return false;
+                }
+                if (!other.resident || other.storage != storage || other.bytecode_bytes != size ||
+                    source_layout->shader_wrapper.size != layouts->shader_wrapper.size ||
+                    source_layout->shader_wrapper.at("bytecode_size") != layouts->shader_wrapper.at("bytecode_size")) {
+                    operation_failure = {
+                        "ambiguous_reference", "Shader descriptors disagree under their source layouts"};
+                    return false;
+                }
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> target;
-                if (!graph.resolve(source, 0x18, target, operation_failure)) {
+                if (!graph.resolve(source, other.resident_slot, target, operation_failure)) {
                     return false;
                 }
                 if (!target) {
@@ -294,7 +361,7 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             std::string sha;
-            if (!container(*found, size, "shader_resident_invalid", sha, operation_failure, this->stop)) {
+            if (!container(*found, size, *layouts, "shader_resident_invalid", sha, operation_failure, this->stop)) {
                 return false;
             }
             operation_output = ShaderProgram{std::move(*found), "resident", "resident", sha};
@@ -317,6 +384,7 @@ namespace qcodex::asset_readers::ff25::native {
         ShaderProgram loaded_value;
         diagnostics::Failure loaded_failure;
         bool loaded = variants(size,
+            *layouts,
             [&](std::size_t expected, StreamData &operation_output, diagnostics::Failure &operation_failure) -> bool {
             qcodex::asset_readers::ff25::native::StreamData validation_value;
             if (!streams->read(storage, expected, validation_value, operation_failure, this->stop)) {
@@ -335,6 +403,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             state = "cached";
             loaded = variants(size,
+                *layouts,
                 [&](std::size_t expected,
                     StreamData &operation_output,
                     diagnostics::Failure &operation_failure) -> bool {
@@ -366,24 +435,23 @@ namespace qcodex::asset_readers::ff25::native {
         std::span<const fastfile::zone::View> sources,
         ShaderFetch &operation_output,
         diagnostics::Failure &operation_failure) {
-        std::uint64_t read_1;
-        if (!fastfile::u64(header, 0x20, read_1, operation_failure)) {
+        const TechsetLayouts *layouts;
+        ShaderDescriptor descriptor;
+        if (!shader_layouts(graph, sources, layouts, operation_failure) ||
+            !shader_descriptor(*layouts, header, descriptor, operation_failure)) {
             return false;
         }
-        bool condition_read_3 = static_cast<bool>((read_1 & (1ull << 63)) != 0);
-        if (condition_read_3) {
-            std::uint64_t read_2;
-            if (!fastfile::u64(header, 0x18, read_2, operation_failure)) {
+        if (descriptor.resident) {
+            std::uint64_t token;
+            if (!fastfile::u64(header, descriptor.resident_slot, token, operation_failure)) {
                 return false;
             }
-            condition_read_3 = static_cast<bool>(!read_2);
+            if (!token) {
+                operation_failure = {"shader_resident_invalid",
+                    localization::message("message.shaders.resident_shader_raw_reference_is_absent")};
+                return false;
+            }
         }
-        if (condition_read_3) {
-            operation_failure = diagnostics::Failure{"shader_resident_invalid",
-                qcodex::localization::message("message.shaders.resident_shader_raw_reference_is_absent")};
-            return false;
-        }
-
         ShaderProgram value;
         if (!program(graph, header, sources, value, operation_failure)) {
             return false;
@@ -426,16 +494,14 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
 
-        std::uint64_t storage;
-        if (!u64(header, 0x20, storage, operation_failure)) {
+        const TechsetLayouts *layouts;
+        ShaderDescriptor descriptor;
+        if (!shader_layouts(graph, sources, layouts, operation_failure) ||
+            !shader_descriptor(*layouts, header, descriptor, operation_failure)) {
             return false;
         }
-        std::uint32_t size;
-        if (!u32(header, 0x2c, size, operation_failure)) {
-            return false;
-        }
-        const bool resident = (storage & (1ull << 63)) != 0;
-        const auto key = std::pair{storage, size};
+        const auto resident = descriptor.resident;
+        const auto key = std::tuple{layouts, descriptor.storage, descriptor.bytecode_bytes};
         if (!resident) {
             const auto found = cache.find(key);
             if (found != cache.end()) {

@@ -25,9 +25,10 @@ namespace qcodex::asset_readers {
         public:
             Definitions(const catalog::Service &catalog,
                 const assets::SourceService &sources,
-                std::shared_ptr<cache::ICache> memory)
+                std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ff25::ModelLayouts> layouts)
                 : sources(sources), ff24(ff24::make_definitions(catalog, memory)),
-                  ff25(ff25::make_definitions(catalog, sources, std::move(memory))) {}
+                  ff25(ff25::make_definitions(catalog, sources, std::move(memory), std::move(layouts))) {}
             bool supports(const source::FormatIdentity &identity) const override {
                 return ff24->supports(identity) || ff25->supports(identity);
             }
@@ -71,11 +72,12 @@ namespace qcodex::asset_readers {
             Characters(const catalog::Service &catalog,
                 const assets::SourceService &sources,
                 const std::filesystem::path &cache,
-                std::shared_ptr<cache::ICache> memory)
+                std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ff25::ModelLayouts> layouts)
                 : sources(sources) {
                 const auto ff24_cache = memory;
                 this->providers.push_back(asset_readers::ff25::make_characters(
-                    catalog, sources, cache / L"native" / L"rosters", std::move(memory)));
+                    catalog, sources, cache / L"native" / L"rosters", std::move(memory), std::move(layouts)));
                 this->providers.push_back(
                     asset_readers::ff24::make_characters(catalog, sources, cache / L"native" / L"rosters", ff24_cache));
             }
@@ -183,11 +185,12 @@ namespace qcodex::asset_readers {
             Weapons(const catalog::Service &catalog,
                 const assets::SourceService &sources,
                 const std::filesystem::path &cache,
-                std::shared_ptr<cache::ICache> memory)
+                std::shared_ptr<cache::ICache> memory,
+                std::shared_ptr<const ff25::ModelLayouts> layouts)
                 : sources(sources) {
                 const auto ff24_cache = memory;
                 this->providers.push_back(asset_readers::ff25::make_weapons(
-                    catalog, sources, cache / L"native" / L"rosters", std::move(memory)));
+                    catalog, sources, cache / L"native" / L"rosters", std::move(memory), std::move(layouts)));
                 this->providers.push_back(
                     asset_readers::ff24::make_weapons(catalog, sources, cache / L"native" / L"rosters", ff24_cache));
             }
@@ -360,14 +363,16 @@ namespace qcodex::asset_readers {
     std::unique_ptr<composition::ICharacters> make_characters(const catalog::Service &catalog,
         const assets::SourceService &sources,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<Characters>(catalog, sources, cache, std::move(memory));
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts> layouts) {
+        return std::make_unique<Characters>(catalog, sources, cache, std::move(memory), std::move(layouts));
     }
     std::unique_ptr<composition::IWeapons> make_weapons(const catalog::Service &catalog,
         const assets::SourceService &sources,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<Weapons>(catalog, sources, cache, std::move(memory));
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts> layouts) {
+        return std::make_unique<Weapons>(catalog, sources, cache, std::move(memory), std::move(layouts));
     }
     std::unique_ptr<composition::ICompositionGraph> make_composition_graph(const catalog::Service &catalog,
         const composition::ICharacters &characters,
@@ -378,9 +383,11 @@ namespace qcodex::asset_readers {
     std::unique_ptr<composition::IOfflineSequence> make_offline_sequence(const catalog::Service &c) {
         return ff25::make_offline_sequence(c);
     }
-    std::unique_ptr<composition::IDefinitions> make_definitions(
-        const catalog::Service &catalog, const assets::SourceService &sources, std::shared_ptr<cache::ICache> memory) {
-        return std::make_unique<Definitions>(catalog, sources, std::move(memory));
+    std::unique_ptr<composition::IDefinitions> make_definitions(const catalog::Service &catalog,
+        const assets::SourceService &sources,
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts> layouts) {
+        return std::make_unique<Definitions>(catalog, sources, std::move(memory), std::move(layouts));
     }
 
 } // namespace qcodex::asset_readers

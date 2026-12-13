@@ -38,6 +38,7 @@ namespace qcodex::application {
         const auto *old = snapshot ? std::get_if<preview::AssetOrigin>(&snapshot->request.origin) : nullptr;
         const auto *current = std::get_if<preview::AssetOrigin>(&request.origin);
         if (old && current && *old == *current && snapshot->request.previewer_id == request.previewer_id &&
+            snapshot->request.original_asset == request.original_asset &&
             snapshot->request.inspect_materials == request.inspect_materials &&
             snapshot->request.dependency_selections == request.dependency_selections &&
             snapshot->request.window_bytes == request.window_bytes && snapshot->request.max_edge == request.max_edge) {

@@ -18,13 +18,67 @@ set_target_properties(qcodex_gui PROPERTIES
     OUTPUT_NAME QCoDex
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+set(qcodex_layout_outputs)
+foreach(layout_entry ff24/ff24-roots.toml ff24/ff24-rawfile.toml ff24/ff24-stringtable.toml ff24/ff24-model.toml ff24/ff24-xanim.toml ff24/ff24-material.toml ff24/ff24-shaders.toml
+                     ff24/ff24-text.toml ff24/ff24-sndasset.toml ff24/ff24-sound-tables.toml ff25/ff25-sndasset.toml
+                     ff24/ff24-configuration.toml ff24/ff24-scriptbundle.toml ff25/ff25-feature-settings.toml
+                     ff25/ff25-ai-layouts.toml ff25/ff25-vehicle-layouts.toml ff25/ff25-character-layouts.toml ff25/ff25-misc-layouts.toml
+                     ff25/ff25-animation-inputs.toml ff25/ff25-animation-graph.toml ff25/ff25-streaming.toml ff25/ff25-soundbank.toml
+                     ff25/ff25-sound-modifiers.toml
+                     ff25/ff25-material-inputs.toml
+                     ff25/ff25-auxiliary.toml
+                     ff25/ff25-effect-inputs.toml
+                     ff25/ff25-configuration-inputs.toml
+                     ff25/ff25-text-and-table-layouts.toml
+                     ff25/ff25-map-entity-layouts.toml
+                     ff25/ff25-hardware-and-schema-layouts.toml
+                     ff25/ff25-graphics-auxiliary.toml ff25/ff25-scenario-and-definition-layouts.toml
+                     ff25/ff25-bone-and-transition-layouts.toml
+                     ff25/ff25-ordered-payload-layouts.toml
+                     ff25/ff25-vector-field.toml
+                     ff25/ff25-ai-asm.toml
+                     ff25/ff25-equipment-sfx.toml
+                     ff25/ff25-blueprint-layouts.toml
+                     ff25/ff25-weapon-tunables.toml
+                     ff25/ff25-weapon-layouts.toml
+                     ff25/ff25-attachment-layouts.toml
+                     ff25/ff25-particle-layouts.toml
+                     ff25/ff25-scriptables.toml
+                     ff25/ff25-model-children.toml
+                     ff24/ff24-physics-events.toml ff25/ff25-physics-events.toml ff24/ff24-image.toml ff25/ff25-image.toml ff25/ff25-xanim.toml
+                     ff24/ff24-physics-debug.toml ff25/ff25-physics-debug.toml
+                     ff24/ff24-physics-fx.toml ff25/ff25-physics-fx.toml
+                     ff24/ff24-physics-asset.toml ff25/ff25-physics-asset.toml ff25/ff25-physics-asset-tag0.toml
+                     ff24/ff24-physics-library.toml
+                     ff25/ff25-material.toml ff25/ff25-techset.toml
+        ff25/ff25-model.toml ff25/ff25-rawfile.toml ff25/ff25-stringtable.toml
+        ff25/ff25-fixed-roots.toml ff25/ff25-array-roots.toml)
+    cmake_path(GET layout_entry PARENT_PATH layout_format)
+    cmake_path(GET layout_entry FILENAME layout)
+    set(layout_source "${PROJECT_SOURCE_DIR}/modules/asset-readers/layouts/${layout_format}/resources/asset-layouts/${layout}")
+    set(layout_output "${CMAKE_BINARY_DIR}/bin/asset-layouts/${layout}")
+    add_custom_command(OUTPUT "${layout_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_BINARY_DIR}/bin/asset-layouts"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${layout_source}" "${layout_output}"
+        DEPENDS "${layout_source}"
+        VERBATIM)
+    list(APPEND qcodex_layout_outputs "${layout_output}")
+endforeach()
+add_custom_target(qcodex_asset_layouts DEPENDS ${qcodex_layout_outputs})
+add_dependencies(qcodex_gui qcodex_asset_layouts)
+add_dependencies(qcodex_cmd qcodex_asset_layouts)
+
+get_target_property(qcodex_oodle_runtime QCoDex::Compression QCODEX_OODLE_RUNTIME)
 foreach(executable qcodex_gui qcodex_cmd)
+    set_property(TARGET ${executable} APPEND PROPERTY LINK_DEPENDS "${qcodex_oodle_runtime}")
     add_custom_command(TARGET ${executable} POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${executable}>/licenses/vma"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${PROJECT_SOURCE_DIR}/libraries/vulkan/thirdparty/vma/LICENSE.txt"
             "${PROJECT_SOURCE_DIR}/libraries/vulkan/thirdparty/vma/source.json"
             "$<TARGET_FILE_DIR:${executable}>/licenses/vma"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${qcodex_oodle_runtime}" "$<TARGET_FILE_DIR:${executable}>/oo2core_8_win64.dll"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${executable}>/licenses/lz4"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${PROJECT_SOURCE_DIR}/libraries/compression/thirdparty/lz4/LICENSE"
@@ -36,6 +90,7 @@ endforeach()
 target_include_directories(qcodex_app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(qcodex_app PRIVATE QCoDex::Image)
 target_link_libraries(qcodex_app PUBLIC QCoDex::PortableUpdate)
+target_link_libraries(qcodex_app PRIVATE QCoDex::Mcp)
 target_link_libraries(qcodex_app PUBLIC
     QCoDex::Diagnostics QCoDex::Cli QCoDex::Sources QCoDex::AssetReaders QCoDex::MaterialLibrary QCoDex::Sources QCoDex::Jobs QCoDex::Io
     QCoDex::Database QCoDex::Cache QCoDex::Preview QCoDex::Settings QCoDex::Assets QCoDex::Catalog QCoDex::Export QCoDex::Sequences QCoDex::HttpRequest QCoDex::NameDictionary QCoDex::MaterialPrograms shell32 ole32)
@@ -89,10 +144,8 @@ add_custom_command(TARGET qcodex_gui POST_BUILD
             "${PROJECT_SOURCE_DIR}/libraries/render/resources/environment/NOTICE.txt"
             "$<TARGET_FILE_DIR:qcodex_gui>/licenses/environment/NOTICE.txt"
         VERBATIM)
-    qt_add_resources(qcodex_app "qcodex_branding"
-        PREFIX "/qcodex" BASE "resources"
-        FILES resources/qcodex.ico resources/qcodex.svg)
-    target_link_libraries(qcodex_app PUBLIC QCoDex::Desktop qcodex_desktopplugin QCoDex::Materials QCoDex::Render QCoDex::Instance QCoDex::Crypto QCoDex::Vulkan)
+    target_link_libraries(qcodex_app PUBLIC QCoDex::Desktop QCoDex::Materials QCoDex::Render
+        QCoDex::Instance QCoDex::Crypto QCoDex::Vulkan)
     get_target_property(qcodex_dxc_notices qcodex_dxc QCODEX_NOTICE_FILES)
     get_target_property(qcodex_spirv_tools_license QCoDex::ShaderCompiler QCODEX_SPIRV_TOOLS_LICENSE)
     get_target_property(qcodex_spirv_headers_license QCoDex::ShaderCompiler QCODEX_SPIRV_HEADERS_LICENSE)
@@ -125,22 +178,18 @@ add_custom_command(TARGET qcodex_gui POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_vulkan_license}"
             "$<TARGET_FILE_DIR:qcodex_gui>/licenses/vulkan"
         VERBATIM)
-    if(WIN32)
-        # IDE builds must deploy the same QML imports as scripts/build.ps1.
-        # Imported tool targets select the kit used by this build configuration.
-        add_custom_command(TARGET qcodex_gui POST_BUILD
-            COMMAND Qt6::windeployqt
-                "$<IF:$<CONFIG:Debug>,--debug,--release>" --no-translations
-                --qmldir "${PROJECT_SOURCE_DIR}/app/desktop/qml"
-                "$<TARGET_FILE:qcodex_gui>"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory
-                "$<TARGET_FILE_DIR:Qt6::qmake>/../licenses/qt"
-                "$<TARGET_FILE_DIR:qcodex_gui>/licenses/qt"
-            COMMENT "Deploying Qt runtime, QML imports and notices"
-            VERBATIM)
-    endif()
 
-
+get_target_property(qcodex_imgui_notice QCoDex::Desktop QCODEX_IMGUI_NOTICE)
+get_target_property(qcodex_sdl_notice QCoDex::Desktop QCODEX_SDL_NOTICE)
+add_custom_command(TARGET qcodex_gui POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:qcodex_gui>/licenses/desktop"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_imgui_notice}"
+        "$<TARGET_FILE_DIR:qcodex_gui>/licenses/desktop/Dear-ImGui.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_sdl_notice}"
+        "$<TARGET_FILE_DIR:qcodex_gui>/licenses/desktop/SDL3.txt"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/app/desktop/thirdparty/source.json"
+        "$<TARGET_FILE_DIR:qcodex_gui>/licenses/desktop/source.json"
+    VERBATIM)
 
 get_target_property(qcodex_audio_notices QCoDex::Audio QCODEX_NOTICE_FILES)
 get_target_property(qcodex_export_notices QCoDex::Export QCODEX_NOTICE_FILES)
@@ -217,31 +266,33 @@ add_custom_command(TARGET qcodex_gui POST_BUILD
         "$<TARGET_FILE_DIR:qcodex_gui>/licenses/tracy"
     VERBATIM)
 
-# Product language resources are compiled by Qt lrelease. Source ID discovery is a maintenance action.
-find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
-set(QCODEX_LINGUIST_ROOT "${PROJECT_SOURCE_DIR}/out/dependencies/linguist" CACHE PATH "Qt Linguist tools prefix")
-find_program(QCODEX_LRELEASE lrelease HINTS "${QCODEX_LINGUIST_ROOT}/bin" "${QCODEX_QT_ROOT}/bin" REQUIRED)
-find_program(QCODEX_LUPDATE lupdate HINTS "${QCODEX_LINGUIST_ROOT}/bin" "${QCODEX_QT_ROOT}/bin" REQUIRED)
-file(GLOB translation_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/i18n/*.ts")
-set(qm_files)
-foreach(ts IN LISTS translation_sources)
-    get_filename_component(stem "${ts}" NAME_WE)
-    set(qm "${CMAKE_CURRENT_BINARY_DIR}/i18n/${stem}.qm")
-    add_custom_command(OUTPUT "${qm}"
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/i18n"
-        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/localization/messages.py" --root "${PROJECT_SOURCE_DIR}"
-        COMMAND "${QCODEX_LRELEASE}" -idbased -nounfinished "${ts}" -qm "${qm}"
-        DEPENDS ${translation_sources} "${PROJECT_SOURCE_DIR}/scripts/localization/messages.py"
-        VERBATIM)
-    list(APPEND qm_files "${qm}")
-endforeach()
-qt_add_resources(qcodex_app qcodex_i18n PREFIX "/i18n" BASE "${CMAKE_CURRENT_BINARY_DIR}/i18n" FILES ${qm_files})
-target_link_libraries(qcodex_app PUBLIC QCoDex::Localization)
-add_custom_target(qcodex_update_translations
-    COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/localization/messages.py"
-        --root "${PROJECT_SOURCE_DIR}" --collect "${CMAKE_CURRENT_BINARY_DIR}/i18n/ids.cpp"
-    COMMAND "${QCODEX_LUPDATE}" "${CMAKE_CURRENT_BINARY_DIR}/i18n/ids.cpp" -locations none -ts ${translation_sources}
+add_custom_target(qcodex_language_deployment
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/i18n/languages" "$<TARGET_FILE_DIR:qcodex_gui>/languages"
     VERBATIM)
+add_dependencies(qcodex_gui qcodex_language_deployment)
+get_target_property(qcodex_python_root QCoDex::Python QCODEX_PYTHON_ROOT)
+get_target_property(qcodex_python_extensions QCoDex::Python QCODEX_PYTHON_EXTENSIONS)
+get_target_property(qcodex_python_manifest QCoDex::Python QCODEX_PYTHON_MANIFEST)
+add_custom_target(qcodex_python_deployment
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:qcodex_gui>/python" "$<TARGET_FILE_DIR:qcodex_gui>/licenses/python"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_python_root}/python314.dll" "${qcodex_python_root}/python3.dll"
+        "$<TARGET_FILE_DIR:qcodex_gui>"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_python_root}/python314.zip" ${qcodex_python_extensions}
+        "$<TARGET_FILE_DIR:qcodex_gui>/python"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${qcodex_python_root}/LICENSE.txt" "${qcodex_python_manifest}"
+        "$<TARGET_FILE_DIR:qcodex_gui>/licenses/python"
+    VERBATIM)
+add_dependencies(qcodex_gui qcodex_python_deployment)
+target_link_libraries(qcodex_app PUBLIC QCoDex::Localization)
+
+find_package(Python3 3.11 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_custom_target(qcodex_check_translations
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/scripts/localization/messages.py"
+            --root "${PROJECT_SOURCE_DIR}" --check
+        VERBATIM)
+endif()
 
 # OIDN dispatches to its packaged CPU/CUDA/HIP/SYCL devices; no CUDA SDK is needed at runtime.
 file(GLOB qcodex_oidn_runtime "${qcodex_oidn_denoise_root}/bin/*.dll")

@@ -1,0 +1,60 @@
+# 向量场的内嵌联合、体素数据及依赖图像层数的数组。
+schema_version = 1
+
+[struct.VectorFieldVoxels]
+size = 64
+read_order = ["values"]
+[struct.VectorFieldVoxels.fields]
+values = { at = 0, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee8730, gated = true, stride = 16, count_terms = ["dimension_y", "dimension_x", "dimension_z"], count_product_width = 4, wrap_count_product = true, extent_after_reference = true, stream = 13 }
+dimension_x = { at = 48, width = 4, encoding = "u32 LE" }
+dimension_y = { at = 52, width = 4, encoding = "u32 LE" }
+dimension_z = { at = 56, width = 4, encoding = "u32 LE" }
+
+[struct.VectorFieldVoxelsStorageCompact]
+size = 128
+read_order = ["groups"]
+[struct.VectorFieldVoxelsStorageCompact.fields]
+groups = { at = 24, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee7990, gated = true, element = "VectorFieldVoxels", count = "group_count", count_width = 4, extent_after_reference = true }
+group_count = { at = 32, width = 4, encoding = "u32 LE" }
+
+[struct.VectorFieldVoxelsStorage]
+size = 128
+read_order = ["groups"]
+wire_choice = { wire = "vector_field_payload_offsets", record = "VectorFieldVoxelsStorageCompact", when_any = [["compact_probe"], ["groups"]], rva = 0x1ee7cc0 }
+[struct.VectorFieldVoxelsStorage.fields]
+compact_probe = { at = 24, width = 8, encoding = "FastFile token", unknown_use = true }
+groups = { at = 32, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee7990, gated = true, element = "VectorFieldVoxels", count = "group_count", count_width = 4, extent_after_reference = true }
+group_count = { at = 40, width = 4, encoding = "u32 LE" }
+
+[struct.VectorFieldImageBody]
+size = 32
+read_order = ["image", "layers"]
+[struct.VectorFieldImageBody.fields]
+image = { at = 0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+layers = { at = 8, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee8450, gated = false, stride = 4, count_from_image = { slot = "image", field = "array_layers" }, extent_after_reference = true }
+
+[struct.VectorFieldImageStorageCompact]
+size = 128
+read_order = ["image_payload"]
+[struct.VectorFieldImageStorageCompact.fields]
+image_payload = { at = 112, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee7cc0, gated = false, element = "VectorFieldImageBody", fixed_count = 1, extent_after_reference = true }
+
+[struct.VectorFieldImageStorage]
+size = 128
+read_order = ["image_payload"]
+wire_choice = { wire = "vector_field_payload_offsets", record = "VectorFieldImageStorageCompact", when_any = [["compact_probe"], ["image_payload"]], rva = 0x1ee7cc0 }
+[struct.VectorFieldImageStorage.fields]
+compact_probe = { at = 112, width = 8, encoding = "FastFile token", unknown_use = true }
+image_payload = { at = 120, width = 8, encoding = "FastFile token", action = "array", alignment = 1, rva = 0x1ee7cc0, gated = false, element = "VectorFieldImageBody", fixed_count = 1, extent_after_reference = true }
+
+[root."74"]
+record = "VectorField"
+
+[struct.VectorField]
+size = 144
+child_stream = 15
+read_order = ["storage"]
+[struct.VectorField.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE" }
+kind = { at = 8, width = 1, encoding = "u8" }
+storage = { at = 16, width = 128, encoding = "embedded record", action = "variant", rva = 0x1ee7cc0, selector = "kind", alternatives = [{ value = 0, record = "VectorFieldVoxelsStorage" }, { value = 1, record = "VectorFieldImageStorage" }] }

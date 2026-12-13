@@ -449,12 +449,14 @@ namespace qcodex::asset_readers::frostbite {
                 SourceRecord &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop,
-                const catalog::IReferences *references) const override {
+                const catalog::IReferences *references,
+                bool include_body) const override {
                 if (!record_available(ref)) {
                     return unsupported(operation_failure);
                 }
                 ContentRead read(context, references, stop);
-                return read_record(read, ref, !specialized_record(ref), operation_output, operation_failure);
+                return read_record(
+                    read, ref, !specialized_record(ref), operation_output, operation_failure, include_body);
             }
             bool text(const source::SourceContext &,
                 const AssetRef &,

@@ -543,6 +543,66 @@ namespace qcodex::preview {
             operation_failure = diagnostics::Failure{"geometry_unavailable", "The prepared source has no geometry"};
             return false;
         }
+        if (const auto &dismemberment = settings.dismemberment) {
+            const auto &selected_model = result.model_source;
+            if (!selected_model || selected_model->asset.asset_id != dismemberment->asset ||
+                selected_model->identity.family_id != "fastfile" || selected_model->identity.format_version != "25" ||
+                !selected_model->model.skeleton || !selected_model->model.skeleton->bind_pose_verified) {
+                operation_failure = invalid("Dismemberment requires the named FF25 model and its verified skeleton");
+                return false;
+            }
+            const auto &bones = selected_model->model.skeleton->bones;
+            if (dismemberment->groups.empty() || dismemberment->groups.size() > 255) {
+                operation_failure = invalid("Dismemberment requires between 1 and 255 bone groups");
+                return false;
+            }
+            PreparedDismemberment prepared;
+            prepared.detached = dismemberment->detached;
+            prepared.weight_blend = dismemberment->weight_blend;
+            prepared.bone_groups.assign(bones.size(), 255);
+            for (const auto &group : dismemberment->groups) {
+                const auto compensation = group.compensation_bone.value_or(group.point_bone);
+                if (group.bones.empty() || group.point_bone >= bones.size() || compensation >= bones.size()) {
+                    operation_failure = invalid("Dismemberment group has an invalid point bone or empty membership");
+                    return false;
+                }
+                for (const auto bone : group.bones) {
+                    if (bone >= bones.size() || prepared.bone_groups[bone] != 255) {
+                        operation_failure =
+                            invalid("Dismemberment bone index is invalid or belongs to multiple groups");
+                        return false;
+                    }
+                    prepared.bone_groups[bone] = static_cast<std::uint32_t>(prepared.points.size());
+                }
+                prepared.points.push_back(
+                    {compensation, group.point_bone, bones[group.point_bone].reference_world.translation});
+            }
+            auto scene = std::make_shared<SceneGeometry>(*result.scene);
+            bool grouped_surface = false;
+            for (auto &mesh : scene->meshes) {
+                if (mesh.mesh >= selected_model->model.meshes.size()) {
+                    operation_failure = invalid("Dismemberment mesh does not match the selected model geometry");
+                    return false;
+                }
+                const auto &source_mesh = selected_model->model.meshes[mesh.mesh];
+                const auto &skin = source_mesh.skin;
+                if (!skin || skin->reference_pose_only || skin->source_influence_counts().empty()) {
+                    continue;
+                }
+                if (skin->source_influence_counts().size() != source_mesh.positions.size()) {
+                    operation_failure = invalid("Dismemberment requires the original influence counts");
+                    return false;
+                }
+                mesh.frame_deformation = std::shared_ptr<const asset::SkinWeights>(selected_model, &*skin);
+                grouped_surface = true;
+            }
+            if (!grouped_surface) {
+                operation_failure = invalid("Dismemberment requires a verified grouped surface at the selected LOD");
+                return false;
+            }
+            scene->dismemberment = std::move(prepared);
+            result.scene = std::move(scene);
+        }
         if (raw_leaf) {
             // Use the same first indexed-mesh/instance ordering as the scene recipe.
             // Preserve every matching source row rather than guessing through aliases.

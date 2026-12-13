@@ -1,0 +1,124 @@
+# 骨骼约束、动态骨骼及姿态匹配过渡表。
+schema_version = 1
+
+[struct.ProceduralBoneDescriptor]
+size = 48
+read_order = ["values", "asset_28"]
+[struct.ProceduralBoneDescriptor.fields]
+count_18 = { at = 0x18, width = 8, encoding = "u64 LE" }
+values = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1df1fc0, alignment = 1, gated = false, count = "count_18", count_width = 8, stride = 8, eager_count = true, extent_before_reference = true }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 322, rva = 0x1df2170 }
+
+[struct.ProceduralBoneReferenceBlock]
+size = 304
+read_order = ["asset_08", "descriptors"]
+[struct.ProceduralBoneReferenceBlock.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 322, rva = 0x1df2170 }
+descriptors = { at = 0x10, encoding = "inline array", action = "inline_array", record = "ProceduralBoneDescriptor", fixed_count = 6, rva = 0x1f10590 }
+
+[struct.ProceduralBoneCountedBlock]
+size = 16
+read_order = ["rows"]
+[struct.ProceduralBoneCountedBlock.fields]
+count_00 = { at = 0x0, width = 4, encoding = "i32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f10590, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 100, signed_count = true, extent_before_reference = true, signed_count_message = "message.bones.negative_constraint_count_would_request_an_invalid_native_read" }
+
+[struct.ProceduralBoneConstraint]
+size = 424
+read_order = ["tagged", "asset_198"]
+[struct.ProceduralBoneConstraint.fields]
+kind = { at = 0x0, width = 1, encoding = "u8 LE" }
+tagged = { at = 56, width = 352, encoding = "embedded record", action = "variant", rva = 0x1f10590, selector = "kind", alternatives = [{ value = 5, record = "ProceduralBoneReferenceBlock" }, { value = 10, record = "ProceduralBoneCountedBlock" }] }
+asset_198 = { at = 0x198, width = 8, encoding = "FastFile token", action = "asset", kind = 279, rva = 0x1df2840 }
+
+[root."96"]
+record = "ProceduralBones"
+
+[struct.ProceduralBones]
+size = 64
+child_stream = 15
+read_order = ["rows_8", "rows_10", "rows_28", "rows_30"]
+[struct.ProceduralBones.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_18 = { at = 0x18, width = 2, encoding = "u16 LE" }
+rows_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1cbf0, alignment = 1, gated = false, count = "count_18", count_width = 2, element = "ProceduralBoneConstraint", eager_count = true, extent_before_reference = true }
+count_24 = { at = 0x24, width = 1, encoding = "u8 LE" }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1cbf0, alignment = 1, gated = false, count = "count_24", count_width = 1, stride = 108, eager_count = true, extent_before_reference = true }
+count_22 = { at = 0x22, width = 2, encoding = "u16 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1cbf0, alignment = 1, gated = false, count = "count_22", count_width = 2, stride = 8, eager_count = true, extent_before_reference = true }
+count_38 = { at = 0x38, width = 1, encoding = "u8 LE" }
+rows_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f1cbf0, alignment = 1, gated = false, count = "count_38", count_width = 1, stride = 8, eager_count = true, extent_before_reference = true }
+
+[struct.DynamicBoneRow]
+size = 472
+read_order = ["asset_120", "asset_138", "asset_150", "asset_170", "asset_188", "asset_1a0", "asset_1c8"]
+[struct.DynamicBoneRow.fields]
+asset_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_170 = { at = 0x170, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_188 = { at = 0x188, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_1a0 = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 99, rva = 0x1ead580 }
+asset_1c8 = { at = 0x1c8, width = 8, encoding = "FastFile token", action = "asset", kind = 279, rva = 0x1df2840 }
+
+[root."97"]
+record = "DynamicBones"
+
+[struct.DynamicBones]
+size = 96
+child_stream = 15
+read_order = ["rows_18", "rows_28", "rows_38", "rows_48", "rows_58"]
+[struct.DynamicBones.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f12730, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "DynamicBoneRow", eager_count = true, extent_before_reference = true }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+rows_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f12730, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 16, eager_count = true, extent_before_reference = true }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+rows_38 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f12730, alignment = 1, gated = false, count = "count_34", count_width = 4, stride = 36, eager_count = true, extent_before_reference = true }
+count_40 = { at = 0x40, width = 4, encoding = "u32 LE" }
+rows_48 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f12730, alignment = 1, gated = false, count = "count_40", count_width = 4, stride = 44, eager_count = true, extent_before_reference = true }
+count_50 = { at = 0x50, width = 4, encoding = "u32 LE" }
+rows_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f12730, alignment = 1, gated = false, count = "count_50", count_width = 4, stride = 8, eager_count = true, extent_before_reference = true }
+
+[struct.PoseMatchingTransitionBytes]
+size = 24
+count_parent = "PoseMatchingTransitionSet"
+read_order = ["keys", "bytes"]
+[struct.PoseMatchingTransitionBytes.fields]
+keys = { at = 0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e958c0, alignment = 1, gated = false, stride = 4, count_terms = [{ parent = "count_28" }], count_requires_slot = true, extent_before_reference = true }
+count_08 = { at = 0x8, width = 8, encoding = "u64 LE" }
+bytes = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e958c0, alignment = 1, gated = false, count = "count_08", count_width = 8, stride = 1, extent_before_reference = true }
+
+[struct.PoseMatchingTransitionRowA]
+size = 48
+count_parent = "PoseMatchingTransitionSet"
+read_order = ["assets", "payload"]
+[struct.PoseMatchingTransitionRowA.fields]
+count_28 = { at = 0x28, width = 2, encoding = "u16 LE" }
+assets = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95ab0, alignment = 1, gated = false, count = "count_28", count_width = 2, stride = 8, extent_before_reference = true }
+payload = { at = 0x10, encoding = "embedded record", action = "embedded", record = "PoseMatchingTransitionBytes", rva = 0x1e95ab0, keep_count_scope = true }
+
+[struct.PoseMatchingTransitionRowB]
+size = 40
+count_parent = "PoseMatchingTransitionSet"
+read_order = ["payload"]
+[struct.PoseMatchingTransitionRowB.fields]
+payload = { at = 0x8, encoding = "embedded record", action = "embedded", record = "PoseMatchingTransitionBytes", rva = 0x1e95fe0, keep_count_scope = true }
+
+[root."286"]
+record = "PoseMatchingTransitionSet"
+
+[struct.PoseMatchingTransitionSet]
+size = 48
+child_stream = 15
+read_order = ["rows_8", "rows_10", "rows_18", "rows_20"]
+[struct.PoseMatchingTransitionSet.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 2, encoding = "u16 LE" }
+rows_8 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95fe0, alignment = 1, gated = false, count = "count_28", count_width = 2, stride = 8, extent_before_reference = true }
+rows_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95fe0, alignment = 1, gated = false, count = "count_28", count_width = 2, stride = 2, extent_before_reference = true }
+count_2a = { at = 0x2a, width = 2, encoding = "u16 LE" }
+rows_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95fe0, alignment = 1, gated = false, count = "count_2a", count_width = 2, element = "PoseMatchingTransitionRowA", extent_before_reference = true }
+count_2c = { at = 0x2c, width = 2, encoding = "u16 LE" }
+rows_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e95fe0, alignment = 1, gated = false, count = "count_2c", count_width = 2, element = "PoseMatchingTransitionRowB", extent_before_reference = true }

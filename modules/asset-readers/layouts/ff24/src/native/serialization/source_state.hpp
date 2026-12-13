@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 namespace qcodex::asset_readers::ff24::native::serialization {
+    struct StructuredField;
     /// @brief FF24 文件编码的共享内联、私有内联及插入式内联标记。
     inline constexpr std::uint64_t shared_inline = UINT64_MAX, private_inline = UINT64_MAX - 1,
                                    inserted_inline = UINT64_MAX - 2;
@@ -67,12 +68,50 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         bool initialize(const Directory &, diagnostics::Failure &);
         /// @brief 在不消费BODY的长数组遍历中保留当前读取请求的取消检查。
         bool check_cancel(diagnostics::Failure &) const;
+        /// @brief 该读取请求冻结的动画布局。
+        const xanim_layout::Layout &animation_layout() const {
+            return reader.animation_layout();
+        }
+        /// @brief 返回该读取会话固定的 ScriptBundle 共用声明。
+        const ScriptLayouts &script_layouts() const {
+            return reader.script_layouts();
+        }
+        /// @brief 返回与当前快照绑定的声效与视觉事件布局。
+        const iw_fastfile::PhysicsEventLayouts &physics_event_layouts() const {
+            return reader.physics_event_layouts();
+        }
+        /// @brief 返回原生遍历固定的碰撞资产声明。
+        const iw_fastfile::PhysicsAssetLayouts &physics_asset_layouts() const {
+            return reader.physics_asset_layouts();
+        }
+        /// @brief 返回此次遍历已冻结的物理调试声明。
+        const iw_fastfile::PhysicsDebugLayouts &physics_debug_layouts() const {
+            return reader.physics_debug_layouts();
+        }
+        /// @brief 返回已冻结的 TAG0 库读取声明。
+        const physics_library::Layout &physics_library_layout() const {
+            return reader.physics_library_layout();
+        }
+        /// @brief 返回此次遍历使用的物理特效布局。
+        const iw_fastfile::PhysicsFxLayouts &physics_fx_layouts() const {
+            return reader.physics_fx_layouts();
+        }
+        /// @brief 固定表与 singleton 声音结构使用本请求布局。
+        const SoundTableLayouts &sound_table_layouts() const {
+            return reader.sound_table_layouts();
+        }
+        /// @brief 返回本次遍历冻结的着色器布局。
+        const ShaderLayouts &shader_layouts() const {
+            return reader.shader_layouts();
+        }
         /// @brief 通过真实 kind 读取目录项；目录、内容与原始字段捕获共用此入口。
         bool read_entry(std::uint64_t entry, diagnostics::Failure &);
         /// @brief 格式具有已知普通结构布局的原生 kind；未知内联布局明确拒绝。
         static bool has_asset_layout(std::uint32_t kind);
         /// @brief 在资产帧内读取固定根头及其类型字段。
         bool read_asset_record(std::uint32_t kind, std::uint64_t header, diagnostics::Failure &);
+        /// @brief 按已登记的结构在资产帧内消费子体并绑定引用。
+        bool read_asset_children(std::uint32_t kind, std::uint64_t header, diagnostics::Failure &);
         /// @brief 读取 rawfile 的原始存储载荷，不解释或解压其内层格式。
         bool read_rawfile(std::uint64_t header, diagnostics::Failure &);
         /// @brief 读取 netconststrings 的 CString 槽数组。
@@ -84,11 +123,17 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         /// @brief 按精确选择值读取材质的类型引用及原始数组。
         bool read_material_record(std::uint64_t header, diagnostics::Failure &);
         /// @brief 读取复合模型的固定/计数数组及递归模型槽。
-        bool read_composite_model(std::uint64_t header, diagnostics::Failure &);
         /// @brief 读取curve的40B记录及各自独立的数组和24B子描述符。
-        bool read_curve(std::uint64_t header, diagnostics::Failure &);
         /// @brief 读取内嵌16B分布描述符、u8计数的32B行和行内两组原始数组。
         bool read_distribution(std::uint64_t descriptor, diagnostics::Failure &);
+        /// @brief 用当前来源的命名声明消费私有子记录。
+        bool read_configuration_record(std::uint64_t header, std::string_view name, diagnostics::Failure &);
+        /// @brief 从父槽按原生绑定方式打开一个命名记录，大小和子体顺序取自来源快照。
+        bool read_configuration_reference(std::uint64_t slot,
+            std::string_view name,
+            std::size_t alignment_mask,
+            bool presence,
+            diagnostics::Failure &);
         /// @brief 读取32B通知行及8B属性数组；presence区分外层槽的真实编码，脚本索引保留原值。
         bool read_notifications(std::uint64_t slot, std::size_t count, bool presence, diagnostics::Failure &);
         /// @brief 读取8B图像槽数组，并逐槽维护 typed image 引用。
@@ -99,10 +144,19 @@ namespace qcodex::asset_readers::ff24::native::serialization {
          * @note 逻辑流与对齐由当前字段上下文决定；此处不解释载荷内容。
          */
         bool read_data_reference(std::uint64_t descriptor, diagnostics::Failure &);
+        /** @brief 读取 DataRef 的已核验槽、标志和长度，保留当前调用方的流与对齐覆盖。 */
+        bool read_data_reference(std::uint64_t slot,
+            std::uint64_t flags_slot,
+            std::uint64_t length_slot,
+            std::uint32_t inline_mask,
+            std::size_t default_alignment,
+            diagnostics::Failure &);
         /// @brief 读取已在父结构内的40B打包数据描述、DataRef行及两组原始数组。
-        bool read_packed_data(std::uint64_t descriptor, diagnostics::Failure &);
         /// @brief 读取分离位置槽和36B描述的presence字节；高位长度标记与描述+32控制流1分支。
-        bool read_streamed_payload(std::uint64_t slot, std::uint64_t descriptor, diagnostics::Failure &);
+        bool read_streamed_payload(std::uint64_t descriptor, diagnostics::Failure &);
+        /// @brief 根据来源布局选择载荷长度、当前流或独立内联流，并保留零长 presence 绑定。
+        bool read_streamed_payload(
+            std::uint64_t slot, std::uint64_t descriptor, const StructuredField &field, diagnostics::Failure &);
         /// @brief 压入格式声明的 alignment/stream/原始第三字段；默认上下文为 {0,16,0}。
         bool push_field_context(std::array<std::uint32_t, 3>, diagnostics::Failure &);
         bool pop_field_context(diagnostics::Failure &);
@@ -166,6 +220,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         bool read_model_record(std::uint32_t kind, std::uint64_t header, diagnostics::Failure &);
         bool read_model_body(std::uint64_t header, diagnostics::Failure &);
         bool read_surface_set(std::uint64_t header, diagnostics::Failure &);
+        /// @brief 按表面声明消费有序的几何、刚性、细分和混合形状子体。
+        bool read_surface_fields(std::uint64_t surface, diagnostics::Failure &);
         bool read_skeletal_fields(std::uint64_t header, diagnostics::Failure &);
         bool read_shared_buffer(std::uint64_t header, diagnostics::Failure &);
         bool push_stream(std::size_t, diagnostics::Failure &);
@@ -198,6 +254,8 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         bool capture_model = false;
         /// @brief 保存目标发生项的实读范围，外层封套和其他资产不进入本记录。
         void observe_field(std::uint64_t slot, iw_fastfile::ObservedField field) const;
+        /// @brief 为实读记录借用有界布局，声明随来源快照保持到原始页关闭。
+        void observe_layout(std::uint64_t header, const iw_fastfile::RecordLayout &layout);
         /// @brief 为已记录的成员标记提供方确认的原名、数量公式与分支。
         void describe_field(std::uint64_t slot,
             std::string_view name,
@@ -211,6 +269,7 @@ namespace qcodex::asset_readers::ff24::native::serialization {
         std::optional<std::uint64_t> observed_header, observed_owned_header;
         std::size_t observed_header_size = 0;
         mutable std::map<std::uint64_t, iw_fastfile::ObservedField> observed_fields;
+        std::map<std::pair<std::uint64_t, std::size_t>, const iw_fastfile::RecordLayout *> observed_layouts;
         /** @brief 按 FF24 编码定位来源；bit36 使用最外层资产基址，低32位运算保留回绕。
          * @note 对应 03ad9570 / 0314bf60 的文件逻辑来源规则，不模拟运行时压缩整理历史。
          */

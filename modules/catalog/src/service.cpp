@@ -117,7 +117,8 @@ namespace qcodex::catalog {
         const asset::AssetRef &ref,
         std::shared_ptr<const asset::SourceRecord> &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) const {
+        std::stop_token stop,
+        bool include_body) const {
         SourceRead prepared;
         catalog::CatalogEntry current;
         if (!prepare_read(installation, ref, current, prepared, operation_failure, stop)) {
@@ -135,7 +136,8 @@ namespace qcodex::catalog {
             return false;
         }
         SourceReferences references(*this, installation, context->asset_root, stop);
-        if (!source_service.record_shared(installation, ref, out_input_value, operation_failure, stop, &references)) {
+        if (!source_service.record_shared(
+                installation, ref, out_input_value, operation_failure, stop, &references, include_body)) {
             return false;
         }
         auto out = std::move(out_input_value);

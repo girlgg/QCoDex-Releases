@@ -2,6 +2,11 @@
 #include <qcodex/diagnostics/failure.hpp>
 #include "../native/fastfile/package.hpp"
 
+namespace qcodex::asset_readers::ff25::native {
+    class MaterialReader;
+    struct FeatureRecord;
+}
+
 namespace qcodex::asset_readers::ff25::catalog_detail {
     bool record_available(const asset::AssetRef &);
     /// @brief 武器及动画包声明的独立原生引用读取范围。
@@ -18,6 +23,12 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         std::uint32_t type,
         const catalog::IReferences &,
         std::optional<asset::AssetRef> &,
+        diagnostics::Failure &);
+    /// @brief 将实际图像发生项发布为材质导航依赖。
+    bool bind_material_images(native::MaterialReader &,
+        const native::fastfile::PackageGraph &,
+        const catalog::IReferences *,
+        asset::SourceReceipt &,
         diagnostics::Failure &);
     /// @brief 原始投影是否消费此类型已物化的 BODY 和逻辑流位置。
     bool data_record_captures_positions(std::uint32_t);
@@ -50,8 +61,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::SourceRecord &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token,
-        const catalog::IReferences *);
-    bool record_fields(asset::RecordData &, diagnostics::Failure &operation_failure);
+        const catalog::IReferences *,
+        bool include_body = false);
+    bool record_fields(asset::RecordData &, diagnostics::Failure &, const native::FeatureRecord *layout = nullptr);
     bool streaming_record(const native::fastfile::PackageGraph &,
         native::fastfile::zone::View,
         asset::RecordData &,

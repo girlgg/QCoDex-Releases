@@ -1,0 +1,230 @@
+# FF25 roots whose children are bounded arrays of uninterpreted source records.
+schema_version = 1
+
+[root."15"] # soundglobalvolmod
+size = 24
+child_stream = 15
+reader_rva = 0x1ec3830
+arrays = [
+  { at = 16, count_at = 8, stride = 16 },
+]
+
+[root."16"] # soundglobalentchannel
+size = 16
+child_stream = 15
+reader_rva = 0x1ec2570
+arrays = [
+  { at = 8, count_at = 0, stride = 16 },
+]
+
+[root."17"] # soundglobalcontext
+size = 24
+child_stream = 15
+reader_rva = 0x1ec1560
+arrays = [
+  { at = 0, count_at = 16, stride = 16 },
+  { at = 8, count_at = 20, stride = 16 },
+]
+
+[root."18"] # soundglobalwhizby
+size = 16
+child_stream = 15
+reader_rva = 0x1ec41f0
+arrays = [
+  { at = 0, count_at = 8, stride = 72 },
+]
+
+[root."19"] # soundglobalbulletcrack
+size = 16
+child_stream = 15
+reader_rva = 0x1ec1110
+arrays = [
+  { at = 0, count_at = 8, stride = 32 },
+]
+
+[root."23"] # soundglobaldoppler
+size = 16
+child_stream = 15
+reader_rva = 0x1ec2120
+arrays = [
+  { at = 0, count_at = 8, stride = 24 },
+]
+
+[root."43"] # iesprofile
+size = 40
+child_stream = 15
+reader_rva = 0x1e2f920
+arrays = [
+  { at = 24, count_at = 20, stride = 1 },
+]
+
+[root."64"] # gscobj
+size = 24
+child_stream = 10
+reader_rva = 0x1e4c070
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."65"] # gscgdb
+size = 24
+child_stream = 15
+reader_rva = 0x1cac370
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."99"] # xanimcurve
+size = 32
+child_stream = 15
+reader_rva = 0x1f108f0
+arrays = [
+  { at = 8, count_at = 16, stride = 12, signed_count = true },
+]
+
+[root."123"] # soundbanklist
+size = 32
+child_stream = 15
+reader_rva = 0x1ecc720
+arrays = [
+  { at = 8, count_at = 24, stride = 8, gated = true },
+]
+
+[root."165"] # motionmatchingfeatures
+size = 24
+child_stream = 15
+reader_rva = 0x1e74c70
+arrays = [
+  { at = 16, count_at = 12, stride = 32 },
+]
+
+[root."191"] # reactiveaudioparams
+size = 32
+child_stream = 15
+reader_rva = 0x1e9b090
+arrays = [
+  { at = 16, count_at = 24, stride = 16 },
+]
+
+[root."198"] # typeinfo
+size = 24
+child_stream = 15
+reader_rva = 0x1d776b0
+arrays = [
+  { at = 8, count_at = 16, stride = 16 },
+]
+
+[root."217"] # ttlos
+size = 24
+child_stream = 15
+reader_rva = 0x1e8e160
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."235"] # sndfilter
+size = 24
+child_stream = 15
+reader_rva = 0x1ec0390
+arrays = [
+  { at = 8, count_at = 16, stride = 32, alternate_stride = 36 },
+]
+
+[root."260"] # sndtimescale
+size = 24
+child_stream = 15
+reader_rva = 0x1eca580
+arrays = [
+  { at = 8, count_at = 16, stride = 8 },
+]
+
+[root."264"] # sndocclusion
+size = 24
+child_stream = 15
+reader_rva = 0x1ec86a0
+arrays = [
+  { at = 8, count_at = 16, stride = 56 },
+]
+
+[root."291"] # downloadgroupset
+size = 56
+child_stream = 15
+reader_rva = 0x1e7ebf8
+arrays = [
+  { at = 24, count_at = 8, stride = 16 },
+  { at = 32, count_at = 12, stride = 16 },
+  { at = 40, count_at = 16, stride = 8 },
+]
+
+[root."315"] # physicsmateriallibrary
+size = 24
+child_stream = 15
+reader_rva = 0x1e91620
+tag0_payload_type = "HavokPhysicsMaterialList"
+tag0_data_alignment = 16
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."316"] # physicsbodyqualitylibrary
+size = 24
+child_stream = 15
+reader_rva = 0x1e8f880
+tag0_payload_type = "HavokPhysicsBodyQualityList"
+tag0_data_alignment = 16
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."317"] # physicsmotionpropertieslibrary
+size = 24
+child_stream = 15
+reader_rva = 0x1e91a70
+tag0_payload_type = "HavokPhysicsMotionPropertiesList"
+tag0_data_alignment = 16
+arrays = [
+  { at = 16, count_at = 8, stride = 1 },
+]
+
+[root."321"] # aidebugdata
+size = 72
+child_stream = 15
+reader_rva = 0x1dd0200
+arrays = [
+  { at = 8, count_at = 16, stride = 24 },
+  { at = 24, count_at = 32, stride = 24 },
+  { at = 40, count_at = 48, stride = 12 },
+  { at = 56, count_at = 64, stride = 32 },
+]
+
+[root."354"] # sndchannels
+size = 24
+child_stream = 15
+reader_rva = 0x1ebe970
+arrays = [
+  { at = 8, count_at = 16, stride = 16 },
+]
+
+[root."362"] # vehiclerevsfx
+size = 184
+child_stream = 15
+reader_rva = 0x1eef7e0
+arrays = [
+  { at = 80, count_at = 100, stride = 12, gated = true },
+]
+
+[root."365"] # turretshootstyle
+size = 24
+child_stream = 15
+reader_rva = 0x1ee57f0
+arrays = [
+  { at = 16, count_at = 8, stride = 20, signed_count = true, gated = true },
+]
+
+[root."406"] # shaderdebugdata
+size = 24
+child_stream = 15
+reader_rva = 0x1ddf5b0
+arrays = [
+  { at = 16, count_at = 8, stride = 48 },
+]

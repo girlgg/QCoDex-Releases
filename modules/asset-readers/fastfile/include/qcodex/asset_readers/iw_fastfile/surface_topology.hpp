@@ -38,10 +38,21 @@ namespace qcodex::asset_readers::iw_fastfile {
         const SurfaceTopologyLayout &layout,
         std::size_t kind,
         std::size_t rows,
+        std::optional<asset::DataPosition> source,
         asset::DataValue &output,
         diagnostics::Failure &failure) {
         using asset::DataValue;
         const auto length = bytes.size();
+        const auto encode =
+            [source](DataValue value, std::size_t at, std::string format, std::span<const std::uint8_t> raw) {
+            auto position = source;
+            if (position) {
+                position->offset += at;
+            }
+            value.encoding = std::make_shared<asset::DataEncoding>(
+                asset::DataEncoding{at, std::move(format), {raw.begin(), raw.end()}, position});
+            return value;
+        };
         const auto invalid = [&] {
             failure = {"invalid_content", "Surface subdivision table exceeds its declared source range"};
             return false;
@@ -67,7 +78,7 @@ namespace qcodex::asset_readers::iw_fastfile {
                 if (value >= bound) {
                     return false;
                 }
-                values.push_back(with_encoding({value}, at, width == 2 ? "u16 LE" : "u32 LE", raw));
+                values.push_back(encode({value}, at, width == 2 ? "u16 LE" : "u32 LE", raw));
             }
             output.value = std::move(values);
             return true;
@@ -101,7 +112,7 @@ namespace qcodex::asset_readers::iw_fastfile {
             asset::DataValue::Object members;
             const auto put =
                 [&](std::size_t col, std::uint64_t value, std::size_t at, std::size_t width, const char *format) {
-                members.push_back({columns[kind][col], with_encoding({value}, at, format, bytes.subspan(at, width))});
+                members.push_back({columns[kind][col], encode({value}, at, format, bytes.subspan(at, width))});
             };
             if (kind == 0) {
                 auto at = row * 8;
@@ -161,14 +172,14 @@ namespace qcodex::asset_readers::iw_fastfile {
                     DataValue::Array unused;
                     for (std::size_t slot = count; slot < 4; ++slot) {
                         const auto unused_offset = offset + slot * 4;
-                        unused.push_back(with_encoding(
+                        unused.push_back(encode(
                             {word(bytes, unused_offset, 4)}, unused_offset, "u32 LE", bytes.subspan(unused_offset, 4)));
                     }
                     const auto unused_at = offset + count * 4;
                     // 已知记录容量中的未用邻接槽按原值展示，不作为未解释范围或 ABI 对齐填充。
                     auto adjacency_fields = DataValue::Object{{"pairs", std::move(value)},
                         {"unused_slots",
-                            with_encoding(
+                            encode(
                                 {std::move(unused)}, unused_at, "u32 LE[]", bytes.subspan(unused_at, (4 - count) * 4)),
                             "ui.DataPreview.unused_adjacency_slots"}};
                     value.value = std::move(adjacency_fields);
@@ -234,13 +245,24 @@ namespace qcodex::asset_readers::iw_fastfile {
             if (length && !reader.open_original(*target, length, read, failure)) {
                 return false;
             }
+            const auto position = reader.position(*target);
+            if (position && length) {
+                auto rule = std::make_shared<asset::DataReadRule>();
+                rule->target = position;
+                rule->target_size = length;
+                field.read_rule = std::move(rule);
+            }
             field.deferred_array =
                 std::make_shared<const asset::DataValue::DeferredArray>(asset::DataValue::DeferredArray{rows,
-                    [read = std::move(read), layout, kind, rows, length](
-                        asset::DataValue &output, diagnostics::Failure &failure) {
+                    [read = std::move(read), layout, kind, rows, length, position](
+                        asset::DataValue &output, diagnostics::Failure &failure, std::stop_token stop) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
                 std::vector<std::uint8_t> bytes(length);
                 return (!length || read(0, bytes, failure)) &&
-                    surface_topology_array(bytes, layout, kind, rows, output, failure);
+                    surface_topology_array(bytes, layout, kind, rows, position, output, failure);
             }});
         }
         return true;

@@ -1,0 +1,91 @@
+# FF24 verified native physicssfxeventasset and physicsvfxeventasset.
+schema_version = 1
+alignment = 8
+sound_target_kind = 200
+visual_target_kind = 62
+sound_elapsed_label = "elapsed_threshold"
+
+[struct.EventAsset]
+size = 16
+child_stream = 15
+read_order = ["event_rules"]
+
+[struct.EventAsset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+event_rules = { at = 8, width = 8, encoding = "presence token", hexadecimal = true }
+
+[struct.EventGraph]
+size = 16
+read_order = ["primary", "secondary"]
+
+[struct.EventGraph.fields]
+primary = { at = 0, width = 8, encoding = "presence token", hexadecimal = true }
+secondary = { at = 8, width = 8, encoding = "presence token", hexadecimal = true }
+
+[struct.PrimaryRules]
+size = 24
+read_order = ["records"]
+
+[struct.PrimaryRules.fields]
+per_body_quota = { at = 0, width = 4, encoding = "i32 LE" }
+elapsed_threshold_ms = { at = 4, width = 4, encoding = "f32 LE" }
+record_count = { at = 8, width = 4, encoding = "i32 LE" }
+alignment_padding = { at = 12, width = 4, encoding = "bytes", padding = true }
+records = { at = 16, width = 8, encoding = "presence token", hexadecimal = true, count = "record_count" }
+
+[struct.SecondaryRules]
+size = 16
+read_order = ["records"]
+
+[struct.SecondaryRules.fields]
+record_count = { at = 0, width = 4, encoding = "i32 LE" }
+alignment_padding = { at = 4, width = 4, encoding = "bytes", padding = true }
+records = { at = 8, width = 8, encoding = "presence token", hexadecimal = true, count = "record_count" }
+
+[struct.SoundPrimaryRow]
+size = 72
+read_order = ["target"]
+
+[struct.SoundPrimaryRow.fields]
+target = { at = 0, width = 8, encoding = "materialsfxtable token", hexadecimal = true }
+metric_a_min = { at = 8, width = 4, encoding = "f32 LE" }
+metric_a_ramp_start = { at = 12, width = 4, encoding = "f32 LE" }
+metric_a_ramp_end = { at = 16, width = 4, encoding = "f32 LE" }
+metric_a_max = { at = 20, width = 4, encoding = "f32 LE" }
+pitch_a_lower_endpoint_semitones = { at = 24, width = 4, encoding = "f32 LE" }
+pitch_a_upper_endpoint_semitones = { at = 28, width = 4, encoding = "f32 LE" }
+volume_a_lower_endpoint_db = { at = 32, width = 4, encoding = "f32 LE" }
+volume_a_upper_endpoint_db = { at = 36, width = 4, encoding = "f32 LE" }
+metric_b_min = { at = 40, width = 4, encoding = "f32 LE" }
+metric_b_ramp_start = { at = 44, width = 4, encoding = "f32 LE" }
+metric_b_ramp_end = { at = 48, width = 4, encoding = "f32 LE" }
+metric_b_max = { at = 52, width = 4, encoding = "f32 LE" }
+pitch_b_lower_endpoint_semitones = { at = 56, width = 4, encoding = "f32 LE" }
+pitch_b_upper_endpoint_semitones = { at = 60, width = 4, encoding = "f32 LE" }
+volume_b_lower_endpoint_db = { at = 64, width = 4, encoding = "f32 LE" }
+volume_b_upper_endpoint_db = { at = 68, width = 4, encoding = "f32 LE" }
+
+[struct.SoundSecondaryRow]
+size = 40
+
+[struct.SoundSecondaryRow.fields]
+
+[struct.VisualPrimaryRow]
+size = 32
+read_order = ["target"]
+
+[struct.VisualPrimaryRow.fields]
+target = { at = 0, width = 8, encoding = "effect token", hexadecimal = true }
+relative_contact_speed_min = { at = 8, width = 4, encoding = "f32 LE" }
+relative_contact_speed_max = { at = 12, width = 4, encoding = "f32 LE" }
+incidence_angle_min = { at = 16, width = 4, encoding = "f32 LE" }
+incidence_angle_max = { at = 20, width = 4, encoding = "f32 LE" }
+alignment_padding = { at = 24, width = 8, encoding = "bytes", padding = true }
+
+[struct.VisualSecondaryRow]
+size = 16
+read_order = ["value"]
+
+[struct.VisualSecondaryRow.fields]
+value = { at = 0, width = 8, encoding = "CString token", hexadecimal = true }
+alignment_padding = { at = 8, width = 8, encoding = "bytes", padding = true }

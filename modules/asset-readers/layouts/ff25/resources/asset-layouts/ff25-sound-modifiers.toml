@@ -1,0 +1,453 @@
+# 声音修饰器、标签与共用参数的原生结构。
+schema_version = 1
+
+[struct.SoundModifierGroups]
+size = 208
+read_order = ["modifiers", "group_10", "group_20", "group_30", "group_40", "group_50", "group_60", "group_70", "group_80", "group_90", "group_a0", "group_b0", "group_c0"]
+[struct.SoundModifierGroups.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+modifiers = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_08", count_width = 4, element = "SoundBankModifierAsset" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+group_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4 }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+group_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 4 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+group_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 4 }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+group_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_48", count_width = 4, stride = 4 }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+group_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_58", count_width = 4, stride = 4 }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+group_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_68", count_width = 4, stride = 4 }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+group_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_78", count_width = 4, stride = 4 }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+group_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_88", count_width = 4, stride = 4 }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+group_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_98", count_width = 4, stride = 4 }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+group_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_a8", count_width = 4, stride = 4 }
+count_b8 = { at = 0xb8, width = 4, encoding = "u32 LE" }
+group_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_b8", count_width = 4, stride = 4 }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+group_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_c8", count_width = 4, stride = 4 }
+
+[struct.SoundModifierGroupsShifted]
+size = 224
+read_order = ["modifiers", "group_10", "group_20", "group_30", "group_40", "group_50", "group_60", "group_70", "group_80", "group_90", "group_a0", "group_b0", "group_c0", "group_d0"]
+[struct.SoundModifierGroupsShifted.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+modifiers = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_08", count_width = 4, element = "SoundBankModifierAsset" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+group_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4 }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+group_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 4 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+group_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 4 }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+group_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_48", count_width = 4, stride = 4 }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+group_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_58", count_width = 4, stride = 4 }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+group_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_68", count_width = 4, stride = 4 }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+group_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_78", count_width = 4, stride = 4 }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+group_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_88", count_width = 4, stride = 4 }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+group_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_98", count_width = 4, stride = 4 }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+group_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_a8", count_width = 4, stride = 4 }
+count_b8 = { at = 0xb8, width = 4, encoding = "u32 LE" }
+group_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_b8", count_width = 4, stride = 4 }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+group_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_c8", count_width = 4, stride = 4 }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+group_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_d8", count_width = 4, stride = 4 }
+
+[struct.SoundModifierGroupsExpanded]
+size = 256
+read_order = ["modifiers", "group_10", "group_20", "group_30", "group_40", "group_50", "group_60", "group_70", "group_80", "group_90", "group_a0", "group_b0", "group_c0", "group_d0", "group_e0", "group_f0"]
+[struct.SoundModifierGroupsExpanded.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+modifiers = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_08", count_width = 4, element = "SoundBankModifierAsset" }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+group_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_18", count_width = 4, stride = 4 }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+group_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 4 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+group_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 4 }
+count_48 = { at = 0x48, width = 4, encoding = "u32 LE" }
+group_40 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_48", count_width = 4, stride = 4 }
+count_58 = { at = 0x58, width = 4, encoding = "u32 LE" }
+group_50 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_58", count_width = 4, stride = 4 }
+count_68 = { at = 0x68, width = 4, encoding = "u32 LE" }
+group_60 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_68", count_width = 4, stride = 4 }
+count_78 = { at = 0x78, width = 4, encoding = "u32 LE" }
+group_70 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_78", count_width = 4, stride = 4 }
+count_88 = { at = 0x88, width = 4, encoding = "u32 LE" }
+group_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_88", count_width = 4, stride = 4 }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+group_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_98", count_width = 4, stride = 4 }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+group_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_a8", count_width = 4, stride = 4 }
+count_b8 = { at = 0xb8, width = 4, encoding = "u32 LE" }
+group_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_b8", count_width = 4, stride = 4 }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+group_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_c8", count_width = 4, stride = 4 }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+group_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_d8", count_width = 4, stride = 4 }
+count_e8 = { at = 0xe8, width = 4, encoding = "u32 LE" }
+group_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_e8", count_width = 4, stride = 4 }
+count_f8 = { at = 0xf8, width = 4, encoding = "u32 LE" }
+group_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec5ba0, alignment = 1, gated = false, count = "count_f8", count_width = 4, stride = 4 }
+
+[struct.SoundModifierTail]
+size = 24
+wire_choice = { wire = "modifier_tables", record = "SoundModifierTailShifted", rva = 0x1ec6ef0, when_different = [{ slot = "entries", first = "count_0c", second = "count_0d", second_rva = 0x1f3b300 }] }
+read_order = ["entries"]
+[struct.SoundModifierTail.fields]
+count_0c = { at = 0xc, width = 1, encoding = "u8 LE" }
+entries = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec6ef0, alignment = 1, gated = false, count = "count_0c", count_width = 1, stride = 24 }
+count_0d = { at = 0xd, width = 1, encoding = "u8 LE" }
+
+[struct.SoundModifierTailShifted]
+size = 24
+read_order = ["entries"]
+[struct.SoundModifierTailShifted.fields]
+count_0d = { at = 0xd, width = 1, encoding = "u8 LE" }
+entries = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec6ef0, alignment = 1, gated = false, count = "count_0d", count_width = 1, stride = 24 }
+
+[struct.SoundModifierTailExpanded]
+size = 24
+read_order = ["entries"]
+[struct.SoundModifierTailExpanded.fields]
+count_0f = { at = 0xf, width = 1, encoding = "u8 LE" }
+entries = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d7cdd0, alignment = 1, gated = false, count = "count_0f", count_width = 1, stride = 24 }
+
+[root."156"]
+record = "SoundModifier"
+alternatives = [{ wire = "modifier_root216", record = "SoundModifierExpanded" }]
+
+[struct.SoundModifier]
+size = 200
+child_stream = 15
+read_order = ["parameters_20", "parameters_30", "parameters_40", "parameters_50", "parameters_60", "parameters_70", "rows_88", "groups", "tail"]
+[struct.SoundModifier.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_20 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_30 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_50 = { at = 0x50, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_60 = { at = 0x60, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+count_80 = { at = 0x80, width = 4, encoding = "i32 LE" }
+rows_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec6740, alignment = 1, gated = false, count = "count_80", count_width = 4, stride = 40, signed_count = true, deferred_count = true, sign_extend_count = true }
+groups = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", element = "SoundModifierGroups", fixed_count = 1, alignment = 1, gated = false, rva = 0x1ec6740, extent_before_reference = true, wire_element = { wire = "modifier_tables", record = "SoundModifierGroupsShifted", before_binding = true, require_slot = true } }
+tail = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", element = "SoundModifierTail", fixed_count = 1, alignment = 1, gated = false, rva = 0x1ec6740 }
+
+[struct.SoundModifierExpanded]
+size = 216
+child_stream = 15
+read_order = ["parameters_20", "parameters_30", "parameters_40", "parameters_50", "parameters_60", "parameters_70", "parameters_80", "rows_98", "groups", "tail"]
+[struct.SoundModifierExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_20 = { at = 0x20, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_30 = { at = 0x30, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_50 = { at = 0x50, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_60 = { at = 0x60, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+parameters_80 = { at = 0x80, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ec6740 }
+count_90 = { at = 0x90, width = 4, encoding = "i32 LE" }
+rows_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ec6740, alignment = 1, gated = false, count = "count_90", count_width = 4, stride = 40, signed_count = true, deferred_count = true, sign_extend_count = true }
+groups = { at = 0xc8, width = 8, encoding = "FastFile token", action = "array", element = "SoundModifierGroupsExpanded", fixed_count = 1, alignment = 1, gated = false, rva = 0x1ec6740 }
+tail = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", element = "SoundModifierTailExpanded", fixed_count = 1, alignment = 1, gated = false, rva = 0x1ec6740 }
+
+[struct.SoundTagRegistryEntry]
+size = 24
+recursion_rva = 0x1f3fb20
+read_order = ["name", "children"]
+[struct.SoundTagRegistryEntry.fields]
+name = { at = 0x0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f3fb20 }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+children = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3fb20, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTagRegistryEntry", recursive_rows = true }
+
+[struct.SoundTagRegistryCompact]
+size = 16
+child_stream = 15
+read_order = ["descriptor"]
+[struct.SoundTagRegistryCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+descriptor = { at = 8, width = 8, encoding = "FastFile token", action = "unsupported", when = { field = "descriptor", values = [0], invert = true }, rva = 0x1f3f800, message = "message.structured.compact_sound_tag_registry_descriptor_is_not_supported" }
+
+[root."417"]
+record = "SoundTagRegistry"
+alternatives = [{ wire = "sound_tag_registry_compact", record = "SoundTagRegistryCompact" }]
+
+[struct.SoundTagRegistry]
+size = 40
+child_stream = 15
+read_order = ["tags", "lookup"]
+[struct.SoundTagRegistry.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+tags = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3f800, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTagRegistryEntry" }
+count_20 = { at = 0x20, width = 4, encoding = "u32 LE" }
+lookup = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3f800, alignment = 1, gated = false, count = "count_20", count_width = 4, stride = 4 }
+
+[struct.SoundTagParameterRow]
+size = 32
+read_order = ["parameters"]
+[struct.SoundTagParameterRow.fields]
+parameters = { at = 0x0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e5bc20 }
+
+[struct.SoundTagParameterTable]
+size = 48
+read_order = ["rows"]
+[struct.SoundTagParameterTable.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3e840, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTagParameterRow" }
+
+[struct.SoundTagPackageRow]
+size = 24
+read_order = ["rows"]
+[struct.SoundTagPackageRow.fields]
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3e9f0, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTagParameterTable" }
+
+[root."418"]
+record = "SoundTagPackage"
+
+[struct.SoundTagPackage]
+size = 24
+child_stream = 15
+read_order = ["rows"]
+[struct.SoundTagPackage.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_10 = { at = 0x10, width = 4, encoding = "u32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3f350, alignment = 1, gated = false, count = "count_10", count_width = 4, element = "SoundTagPackageRow" }
+
+[struct.SoundTagPackageSlot]
+size = 24
+read_order = ["asset_08"]
+[struct.SoundTagPackageSlot.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 418, rva = 0x1f3f010 }
+
+[struct.SoundTagManagerExpanded]
+size = 32
+child_stream = 15
+read_order = ["asset_08", "packages"]
+[struct.SoundTagManagerExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 418, rva = 0x1f3f010 }
+count_18 = { at = 0x18, width = 4, encoding = "u32 LE" }
+packages = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f3ee20, alignment = 1, gated = false, count = "count_18", count_width = 4, element = "SoundTagPackageSlot" }
+
+[root."402"]
+record = "SoundTagManager"
+alternatives = [{ wire = "sound_tag_manager", record = "SoundTagManagerExpanded" }]
+
+[struct.SoundTagManager]
+size = 16
+child_stream = 15
+read_order = []
+[struct.SoundTagManager.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[root."234"]
+record = "SoundMasterPreset"
+alternatives = [{ wire = "sound_master_preset", record = "SoundMasterPresetExpanded" }]
+
+[struct.SoundMasterPreset]
+size = 6832
+child_stream = 15
+read_order = []
+[struct.SoundMasterPreset.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[struct.SoundMasterPresetExpanded]
+size = 6840
+child_stream = 15
+read_order = ["name"]
+[struct.SoundMasterPresetExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+name = { at = 0x1ab0, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f39880 }
+
+[root."293"]
+record = "SoundAmbientElement"
+alternatives = [{ wire = "ambient_element", record = "SoundAmbientElementCompact" }]
+
+[struct.SoundAmbientElement]
+size = 48
+child_stream = 15
+read_order = ["elements"]
+[struct.SoundAmbientElement.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_28 = { at = 0x28, width = 4, encoding = "u32 LE" }
+elements = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ebc6f0, alignment = 1, gated = false, count = "count_28", count_width = 4, stride = 4 }
+
+[struct.SoundAmbientElementCompact]
+size = 40
+child_stream = 15
+read_order = []
+[struct.SoundAmbientElementCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[root."403"]
+record = "ThreatType"
+alternatives = [{ wire = "threat_type72", record = "ThreatTypeShifted" }, { wire = "threat_type", record = "ThreatTypeExpanded" }]
+
+[struct.ThreatType]
+size = 64
+child_stream = 15
+read_order = ["weights", "lookup"]
+[struct.ThreatType.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_24 = { at = 0x24, width = 4, encoding = "u32 LE" }
+weights = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee20c0, alignment = 1, gated = false, count = "count_24", count_width = 4, stride = 20 }
+count_30 = { at = 0x30, width = 4, encoding = "u32 LE" }
+lookup = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee20c0, alignment = 1, gated = false, count = "count_30", count_width = 4, stride = 2 }
+
+[struct.ThreatTypeShifted]
+size = 72
+child_stream = 15
+read_order = ["weights", "lookup"]
+[struct.ThreatTypeShifted.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+count_2c = { at = 0x2c, width = 4, encoding = "u32 LE" }
+weights = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e90530, alignment = 1, gated = false, count = "count_2c", count_width = 4, stride = 20 }
+count_38 = { at = 0x38, width = 4, encoding = "u32 LE" }
+lookup = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e90530, alignment = 1, gated = false, count = "count_38", count_width = 4, stride = 2 }
+
+[struct.ThreatTypeExpanded]
+size = 80
+child_stream = 15
+read_order = ["asset_10", "weights", "lookup"]
+[struct.ThreatTypeExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 136, rva = 0x1e411b0 }
+count_34 = { at = 0x34, width = 4, encoding = "u32 LE" }
+weights = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f59570, alignment = 1, gated = false, count = "count_34", count_width = 4, stride = 20 }
+count_40 = { at = 0x40, width = 4, encoding = "u32 LE" }
+lookup = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f59570, alignment = 1, gated = false, count = "count_40", count_width = 4, stride = 2 }
+
+[root."206"]
+record = "PlayerSpawnInfluencer"
+alternatives = [{ wire = "spawn_influencer_root16", record = "PlayerSpawnInfluencerCompact" }]
+
+[struct.PlayerSpawnInfluencer]
+size = 112
+child_stream = 15
+read_order = ["parameters"]
+[struct.PlayerSpawnInfluencer.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters = { at = 0x10, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e94ae0 }
+
+[struct.PlayerSpawnInfluencerCompact]
+size = 16
+child_stream = 15
+read_order = []
+[struct.PlayerSpawnInfluencerCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+
+[root."250"]
+record = "VehicleTunables"
+alternatives = [{ wire = "vehicle_tunables_root728", record = "VehicleTunablesExpanded" }]
+
+[struct.VehicleTunables]
+size = 688
+child_stream = 15
+read_order = ["asset_08", "asset_10", "asset_18", "parameters_58", "parameters_70", "parameters_88", "parameters_c8", "parameters_2a0"]
+[struct.VehicleTunables.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x1ee94a0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x1ee94a0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x1df9040 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_88 = { at = 0x88, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_c8 = { at = 0xc8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_2a0 = { at = 0x2a0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+
+[struct.VehicleTunablesExpanded]
+size = 728
+child_stream = 15
+read_order = ["asset_08", "asset_10", "asset_18", "parameters_58", "parameters_70", "parameters_88", "parameters_b0", "parameters_e8", "parameters_2c8"]
+[struct.VehicleTunablesExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x1ee94a0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 250, rva = 0x1ee94a0 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 83, rva = 0x1df9040 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_70 = { at = 0x70, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_88 = { at = 0x88, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_b0 = { at = 0xb0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_e8 = { at = 0xe8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+parameters_2c8 = { at = 0x2c8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ef21f0 }
+
+[struct.CameraExpanded]
+size = 1472
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_3c0", "parameters_3d0", "parameters_4c8", "parameters_4d8"]
+[struct.CameraExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_3c0 = { at = 0x3c0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_3d0 = { at = 0x3d0, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_4c8 = { at = 0x4c8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+parameters_4d8 = { at = 0x4d8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1ca11e0 }
+
+[struct.Camera1280]
+size = 1280
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_390", "parameters_470"]
+[struct.Camera1280.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_390 = { at = 0x390, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_470 = { at = 0x470, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+
+[struct.CameraCompact]
+size = 984
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_290", "parameters_350"]
+[struct.CameraCompact.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_290 = { at = 0x290, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_350 = { at = 0x350, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+
+[struct.Camera992]
+size = 992
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_290", "parameters_350"]
+[struct.Camera992.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_290 = { at = 0x290, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_350 = { at = 0x350, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+
+[root."83"]
+record = "Camera"
+alternatives = [{ wire = "camera_root1472", record = "CameraExpanded" }, { wire = "camera_root1280", record = "Camera1280" }, { wire = "camera", also = ["camera_compact_tail"], record = "CameraCompact" }, { wire = "camera", record = "Camera992" }]
+
+[struct.Camera]
+size = 928
+child_stream = 15
+read_order = ["parameters_40", "parameters_58", "parameters_8", "parameters_270", "parameters_328"]
+[struct.Camera.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+parameters_40 = { at = 0x40, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_58 = { at = 0x58, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_8 = { at = 0x8, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_270 = { at = 0x270, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }
+parameters_328 = { at = 0x328, encoding = "embedded record", action = "embedded", record = "NativePayloadGroups", rva = 0x1e630a0 }

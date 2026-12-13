@@ -1,10 +1,13 @@
+#include "model_record.hpp"
 #include "model_audit.hpp"
 #include "material_record.hpp"
 #include "model_geometry.hpp"
+#include "packed_geometry.hpp"
 #include "model_skeleton.hpp"
 #include "animation_curve.hpp"
 #include "xanim.hpp"
 #include "blend_shapes.hpp"
+#include "serialization/structured_model_auxiliary.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
@@ -28,7 +31,9 @@ namespace qcodex::asset_readers::ff24::native {
                 failure = {"source_changed", "FF24 model inspection dependency changed its registered kind"};
                 return false;
             }
-            if (!source.memory->bytes(source.header, 8, header, failure) || !u64(header, 0, actual_key, failure)) {
+            const auto key_offset = source.memory->root_layout(kind).key_offset.value_or(0);
+            if (!source.memory->bytes(source.header + key_offset, 8, header, failure) ||
+                !u64(header, 0, actual_key, failure)) {
                 return false;
             }
             if ((actual_key >> 63) || actual_key != (key & 0x7fffffffffffffff)) {
@@ -47,11 +52,18 @@ namespace qcodex::asset_readers::ff24::native {
             const ModelAuditDependency &resolve,
             const ModelAuditStreams &read_stream,
             std::optional<std::uint32_t> expected_count = {}) {
+            const auto &model_layouts = memory.model_layouts();
+            const auto clusters = triangle_cluster_layout(memory.configuration_record("PackedTriangleCluster").layout,
+                memory.configuration_record("PackedTriangleLookup").layout);
+            const auto &layout = model_layouts.surface_set;
+            const auto &surface_layout = model_layouts.surface;
+            const auto &buffer_layout = model_layouts.buffer;
             ByteSpan header;
             std::uint64_t key;
             std::uint16_t count;
-            if (!memory.bytes(at, 80, header, failure) || !u64(header, 0, key, failure) ||
-                !u16(header, 40, count, failure)) {
+            if (!memory.bytes(at, layout.size, header, failure) ||
+                !u64(header, layout.at("registered_asset_key"), key, failure) ||
+                !u16(header, layout.count_at("surfaces"), count, failure)) {
                 return false;
             }
             if (key >> 63) {
@@ -83,8 +95,9 @@ namespace qcodex::asset_readers::ff24::native {
                 return false;
             }
             std::optional<std::size_t> surfaces, shared;
-            if (!memory.resolve(at + 8, std::size_t(count) * 224, surfaces, failure) ||
-                !memory.resolve(at + 32, 16, shared, failure)) {
+            if (!memory.resolve(
+                    at + layout.at("surfaces"), std::size_t(count) * surface_layout.size, surfaces, failure) ||
+                !memory.resolve(at + layout.at("shared_buffer"), buffer_layout.size, shared, failure)) {
                 return false;
             }
             if (count && !surfaces) {
@@ -98,19 +111,21 @@ namespace qcodex::asset_readers::ff24::native {
                     failure = diagnostics::cancellation_failure();
                     return false;
                 }
-                const auto surface_at = *surfaces + std::size_t(index) * 224;
+                const auto surface_at = *surfaces + std::size_t(index) * surface_layout.size;
                 ByteSpan surface;
                 std::uint16_t flags;
                 std::uint32_t vertices, triangles;
-                if (!memory.bytes(surface_at, 224, surface, failure) || !u16(surface, 0, flags, failure) ||
-                    !u32(surface, 24, vertices, failure) || !u32(surface, 28, triangles, failure)) {
+                if (!memory.bytes(surface_at, surface_layout.size, surface, failure) ||
+                    !u16(surface, surface_layout.at("flags"), flags, failure) ||
+                    !u32(surface, surface_layout.at("vertex_count"), vertices, failure) ||
+                    !u32(surface, surface_layout.at("triangle_count"), triangles, failure)) {
                     return false;
                 }
                 ++record.values["surfaces_declared"];
                 ++record.values[std::format("surface_flags_{:04x}", flags)];
                 record.values["vertices_declared"] += vertices;
                 record.values["triangles_declared"] += triangles;
-                record.values["row112_declared"] += surface[19];
+                record.values["row112_declared"] += surface[surface_layout.count_at("subdivision")];
                 SurfaceBlendShapes blend_shapes;
                 if (!read_surface_blend_shapes(memory, surface_at, blend_shapes, failure, stop)) {
                     return false;
@@ -129,7 +144,8 @@ namespace qcodex::asset_readers::ff24::native {
                     }
                 }
                 std::optional<std::size_t> direct;
-                if (!memory.resolve(surface_at + 120, 16, direct, failure)) {
+                if (!memory.resolve(
+                        surface_at + surface_layout.at("shared_buffer"), buffer_layout.size, direct, failure)) {
                     return false;
                 }
                 const auto info_at = direct ? direct : shared;
@@ -139,16 +155,17 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 ByteSpan info;
                 std::uint32_t size;
-                if (!memory.bytes(*info_at, 16, info, failure) || !u32(info, 8, size, failure)) {
+                if (!memory.bytes(*info_at, buffer_layout.size, info, failure) ||
+                    !u32(info, buffer_layout.count_at("inline_data"), size, failure)) {
                     return false;
                 }
-                const bool streamed = info[12] & 1;
+                const bool streamed = info[buffer_layout.at("flags")] & model_layouts.shared_external_mask;
                 ByteSpan data;
                 std::uint64_t data_identity;
                 SurfaceLocation location;
                 if (streamed) {
                     std::uint64_t stream_key;
-                    if (!u64(header, 16, stream_key, failure)) {
+                    if (!u64(header, layout.at("geometry_stream_key"), stream_key, failure)) {
                         return false;
                     }
                     ++record.values["streamed_surfaces_declared"];
@@ -173,7 +190,7 @@ namespace qcodex::asset_readers::ff24::native {
                     location = {"local_stream", std::format("{:016x}", stream_key), stream->second.source};
                 } else {
                     std::optional<std::size_t> data_at;
-                    if (!memory.resolve(*info_at, size, data_at, failure)) {
+                    if (!memory.resolve(*info_at + buffer_layout.at("inline_data"), size, data_at, failure)) {
                         return false;
                     }
                     if (!data_at) {
@@ -187,7 +204,11 @@ namespace qcodex::asset_readers::ff24::native {
                     location = {"resident", {}, {}};
                 }
                 Bytes rigid;
-                if (!material_array(memory, surface_at + 128, std::size_t(surface[18]) * 12, rigid, failure)) {
+                if (!material_array(memory,
+                        surface_at + surface_layout.at("rigid_groups"),
+                        std::size_t(surface[surface_layout.count_at("rigid_groups")]) * model_layouts.rigid.size,
+                        rigid,
+                        failure)) {
                     return false;
                 }
                 const auto identity = std::tuple{streamed, data_identity, std::size_t(size)};
@@ -201,6 +222,8 @@ namespace qcodex::asset_readers::ff24::native {
                 }
                 asset::MeshData mesh;
                 if (!decode_surface(surface,
+                        model_layouts,
+                        clusters,
                         data,
                         rigid,
                         skeleton ? std::optional{skeleton->bones.size()} : std::nullopt,
@@ -265,11 +288,13 @@ namespace qcodex::asset_readers::ff24::native {
         // 审计失败仍保留此前逐步核验的来源事实；最终状态及失败原因由正常审计调用方记录。
         auto &record = output;
         record.checker = "ff24.model-native-layout-source-geometry";
-        record.header_bytes = kind == 9 ? 232 : 80;
+        const auto &layouts = memory.model_layouts();
+        const auto &root = kind == 9 ? layouts.model : layouts.surface_set;
+        record.header_bytes = root.size;
         ByteSpan header;
         std::uint64_t key;
         if (!memory.bytes(at, static_cast<std::size_t>(record.header_bytes), header, failure) ||
-            !u64(header, 0, key, failure)) {
+            !u64(header, root.at("registered_asset_key"), key, failure)) {
             return false;
         }
         record.structure_verified = true;
@@ -343,14 +368,15 @@ namespace qcodex::asset_readers::ff24::native {
                     return false;
                 }
                 std::optional<std::size_t> skeleton_at;
-                if (!memory.resolve(at + 112, 128, skeleton_at, failure)) {
+                if (!memory.resolve(at + layouts.model.at("skeleton"), layouts.skeletal.size, skeleton_at, failure)) {
                     return false;
                 }
                 if (!skeleton_at) {
                     failure = {"invalid_content", "FF24 model inspection lost its declared skeleton header"};
                     return false;
                 }
-                for (const auto [offset, auxiliary_kind] : {std::pair{40u, 102u}, std::pair{48u, 103u}}) {
+                for (const auto [offset, auxiliary_kind] : {std::pair{layouts.skeletal.at("record_28"), 102u},
+                         std::pair{layouts.skeletal.at("record_30"), 103u}}) {
                     std::uint64_t reference;
                     if (!u64(snapshot.header, offset, reference, failure)) {
                         return false;
@@ -424,29 +450,35 @@ namespace qcodex::asset_readers::ff24::native {
                 }
             }
             std::uint16_t material_count;
-            if (!u16(header, 16, material_count, failure)) {
+            if (!u16(header, layouts.model.count_at("materials"), material_count, failure)) {
                 return false;
             }
             record.values["material_slots_declared"] = material_count;
-            record.values["lods_declared"] = header[18];
+            const auto lod_count = header[layouts.model.count_at("lods")];
+            record.values["lods_declared"] = lod_count;
             if (!material_count) {
                 record.values["no_geometry_declared"] = 1;
             } else {
                 Bytes lods;
-                if (!header[18] || header[18] > 16 ||
-                    !material_array(memory, at + 152, std::size_t(header[18]) * 72, lods, failure)) {
+                if (!lod_count || lod_count > 16 ||
+                    !material_array(memory,
+                        at + layouts.model.at("lods"),
+                        std::size_t(lod_count) * layouts.lod.size,
+                        lods,
+                        failure)) {
                     if (failure.code.empty()) {
                         failure = {"invalid_content", "FF24 nonempty model has an invalid LOD count"};
                     }
                     return false;
                 }
                 std::optional<std::size_t> lod_at;
-                if (!memory.resolve(at + 152, lods.size(), lod_at, failure)) {
+                if (!memory.resolve(at + layouts.model.at("lods"), lods.size(), lod_at, failure)) {
                     return false;
                 }
-                for (std::size_t index = 0; index < header[18]; ++index) {
+                for (std::size_t index = 0; index < lod_count; ++index) {
                     std::uint16_t count, start;
-                    if (!u16(lods, index * 72 + 28, count, failure) || !u16(lods, index * 72 + 30, start, failure)) {
+                    if (!u16(lods, index * layouts.lod.size + layouts.lod.at("surface_count"), count, failure) ||
+                        !u16(lods, index * layouts.lod.size + layouts.lod.at("surface_start"), start, failure)) {
                         return false;
                     }
                     if (std::size_t(start) + count > material_count) {
@@ -455,7 +487,11 @@ namespace qcodex::asset_readers::ff24::native {
                     }
                     record.values["lod_surfaces_declared"] += count;
                     std::optional<std::size_t> set;
-                    if (!memory.resolve_asset(*lod_at + index * 72, 8, 80, set, failure)) {
+                    if (!memory.resolve_asset(*lod_at + index * layouts.lod.size + layouts.lod.at("surface_set"),
+                            8,
+                            layouts.surface_set.size,
+                            set,
+                            failure)) {
                         return false;
                     }
                     if (set &&
@@ -491,11 +527,12 @@ namespace qcodex::asset_readers::ff24::native {
         }
         asset::ParseAuditRecord record = output;
         record.checker = "ff24.model-auxiliary-source-fields";
-        record.header_bytes = kind == 102 ? 56 : kind == 103 ? 88 : 136;
+        const auto &type = memory.root_layout(kind);
+        record.header_bytes = type.size;
         ByteSpan header;
         std::uint64_t key;
         if (!memory.bytes(at, static_cast<std::size_t>(record.header_bytes), header, failure) ||
-            !u64(header, 0, key, failure)) {
+            !u64(header, type.key_offset.value_or(0), key, failure)) {
             return false;
         }
         record.structure_verified = true;
@@ -520,23 +557,37 @@ namespace qcodex::asset_readers::ff24::native {
             if (!read_procedural_bones(memory, at, program, failure, stop)) {
                 return false;
             }
-            record.values["array_at_8_count"] = program.rules.size();
-            record.values["array_at_16_count"] = program.secondary_rows.size() / 108;
-            record.values["array_at_40_count"] = program.identifiers.size();
-            record.values["array_at_48_count"] = program.auxiliary_keys.size() / 4;
-            record.values["records_232_declared"] = program.rules.size();
-            record.values["records_108_declared"] = program.secondary_rows.size() / 108;
-            record.values["records_4_declared"] = program.identifiers.size() + program.auxiliary_keys.size() / 4;
+            const auto &layout = *type.structured;
+            const auto &rules = *layout.child("rules");
+            const auto &secondary = *layout.child("secondary_rows");
+            const auto &identifiers = *layout.child("identifiers");
+            const auto &auxiliary = *layout.child("auxiliary_keys");
+            const auto &parameters = *rules.element->child("parameters");
+            const std::pair<const serialization::StructuredField *, std::size_t> arrays[] = {
+                {&rules, program.rules.size()},
+                {&secondary, program.secondary_rows.size() / secondary.stride},
+                {&identifiers, program.identifiers.size()},
+                {&auxiliary, program.auxiliary_keys.size() / auxiliary.stride}};
+            std::map<std::size_t, std::size_t> counts;
+            for (const auto &[field, count] : arrays) {
+                record.values[std::format("array_at_{}_count", field->offset)] = count;
+                counts[field->stride] += count;
+            }
+            for (const auto &[stride, count] : counts) {
+                record.values[std::format("records_{}_declared", stride)] = count;
+            }
             constexpr std::array<std::uint64_t, 6> finite_parameters = {13, 8, 15, 14, 16, 0};
             for (const auto &rule : program.rules) {
-                ++record.values[std::format("selector_{}_declared", rule.raw_row[0])];
+                ++record.values[std::format("selector_{}_declared", rule.source_selector)];
                 ++record.values[std::format("target_{:08x}_declared", rule.target_identifier)];
                 ++record.values[std::format("record_flag5_{:02x}", rule.source_flag5)];
                 for (const auto &points : rule.response_points) {
                     ++record.values["response_input_channels_declared"];
                     record.values["response_input_channels_nonnull"] += points.present;
                     record.values["response_point_bytes_verified"] += points.values.size();
-                    record.values["response_points_8_verified"] += points.values.size() / 8;
+                    const auto *branch = parameters.alternative(rule.source_selector);
+                    const auto stride = branch->child(serialization::procedural_response_slots[points.channel])->stride;
+                    record.values[std::format("response_points_{}_verified", stride)] += points.values.size() / stride;
                 }
                 for (const auto input : rule.input_identifiers) {
                     ++record.values[input ? "nonzero_bone_inputs" : "zero_bone_inputs"];
@@ -555,28 +606,31 @@ namespace qcodex::asset_readers::ff24::native {
             if (!read_cloth_source(memory, at, source, failure, stop)) {
                 return false;
             }
-            constexpr std::array<std::array<std::size_t, 3>, 4> declarations = {
-                {{16, 12, 1}, {32, 40, 16}, {64, 72, 24}, {120, 128, 32}}};
-            for (const auto &[pointer_offset, count_offset, stride] : declarations) {
-                std::uint32_t count;
-                if (!u32(header, count_offset, count, failure)) {
-                    return false;
-                }
-                record.values[std::format("array_at_{}_count", pointer_offset)] = count;
-                record.values[std::format("records_{}_declared", stride)] += count;
+            const auto &layout = *type.structured;
+            const auto &names = serialization::cloth_arrays;
+            for (std::size_t index = 0; index < std::size(names); ++index) {
+                const auto &field = *layout.child(names[index]);
+                const auto count = source.arrays[index].size() / field.stride;
+                record.values[std::format("array_at_{}_count", field.offset)] = count;
+                record.values[std::format("records_{}_declared", field.stride)] += count;
             }
             record.values["cloth_blob_bytes_verified"] = source.arrays.front().size();
             const auto &nested = *source.cloth_source;
             record.values["cloth_binding_sets_verified"] = nested.binding_sets.size();
             record.values["cloth_root_text_present"] = nested.root_text.has_value();
-            record.values["cloth_record24_text_slots_verified"] = nested.record24_texts.size();
+            const auto text_stride = layout.child("text_rows")->stride;
+            record.values[std::format("cloth_record{}_text_slots_verified", text_stride)] =
+                nested.record24_texts.size();
             for (const auto &text : nested.record24_texts) {
-                record.values["cloth_record24_texts_present"] += text.has_value();
+                record.values[std::format("cloth_record{}_texts_present", text_stride)] += text.has_value();
             }
+            const auto &sets = *layout.child("binding_sets");
+            const auto value_stride = sets.element->child("bindings")->element->child("values")->stride;
             for (const auto &set : nested.binding_sets) {
                 record.values["cloth_binding_rows_verified"] += set.bindings.size();
                 for (const auto &binding : set.bindings) {
-                    record.values["cloth_binding_values_4_verified"] += binding.values.size() / 4;
+                    record.values[std::format("cloth_binding_values_{}_verified", value_stride)] +=
+                        binding.values.size() / value_stride;
                 }
             }
             const auto &tag = *nested.tag_source;
@@ -592,47 +646,51 @@ namespace qcodex::asset_readers::ff24::native {
             output = std::move(record);
             return true;
         }
-        const std::vector<std::array<std::size_t, 4>> fields = {
-            {16, 8, 4, 440}, {32, 24, 4, 12}, {48, 44, 4, 36}, {64, 56, 4, 44}, {80, 72, 4, 4}};
-        std::vector<Bytes> arrays;
-        std::vector<std::size_t> counts;
-        for (const auto &field : fields) {
-            const auto [pointer_offset, count_offset, count_width, stride] = field;
-            std::size_t count = 0;
-            for (std::size_t byte = 0; byte < count_width; ++byte) {
-                count |= std::size_t(header[count_offset + byte]) << (byte * 8);
-            }
-            Bytes data;
-            if (!material_array(memory, at + pointer_offset, count * stride, data, failure)) {
-                return false;
-            }
-            record.values[std::format("array_at_{}_count", pointer_offset)] = count;
-            record.values[std::format("records_{}_declared", stride)] += count;
-            counts.push_back(count);
-            arrays.push_back(std::move(data));
-        }
-        std::optional<std::size_t> source_rows;
-        const auto stride = std::size_t(440);
-        if (!memory.resolve(at + fields.front()[0], counts.front() * stride, source_rows, failure)) {
+        AuxiliaryBoneSnapshot source;
+        if (!read_dynamic_bone_source(memory, at, source, failure)) {
             return false;
         }
-        for (std::size_t index = 0; index < counts.front(); ++index) {
+        const auto &layout = *type.structured;
+        const auto &names = serialization::dynamic_bone_arrays;
+        for (std::size_t i = 0; i < std::size(names); ++i) {
+            const auto &field = *layout.child(names[i]);
+            const auto count = source.arrays[i].size() / field.stride;
+            record.values[std::format("array_at_{}_count", field.offset)] = count;
+            record.values[std::format("records_{}_declared", field.stride)] += count;
+        }
+        const auto &rows = *layout.child("rows");
+        const auto &row_layout = rows.element->layout;
+        const auto &bytes = source.arrays.front();
+        const auto count = bytes.size() / rows.stride;
+        std::optional<std::size_t> source_rows;
+        if (!memory.resolve(at + rows.offset, bytes.size(), source_rows, failure)) {
+            return false;
+        }
+        for (std::size_t index = 0; index < count; ++index) {
             if (stop.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
-            const auto row = ByteSpan(arrays.front()).subspan(index * stride, stride);
+            const auto row = ByteSpan(bytes).subspan(index * rows.stride, rows.stride);
             std::uint32_t target;
-            if (!u32(row, 0, target, failure)) {
+            if (!u32(row, row_layout.at("bone_identifier"), target, failure)) {
                 return false;
             }
             ++record.values[std::format("target_{:08x}_declared", target)];
-            for (const auto offset : {186u, 187u, 188u, 189u, 190u, 191u, 192u, 256u, 257u}) {
-                ++record.values[std::format("source_byte_{}_{:02x}", offset, row[offset])];
+            for (const auto &[name, field] : row_layout.fields) {
+                if (name.starts_with("source_byte_")) {
+                    ++record.values[std::format("source_byte_{}_{:02x}", field.offset, row[field.offset])];
+                }
             }
-            for (const auto offset : {272u, 296u, 320u, 352u, 376u, 400u}) {
+            for (const auto name : serialization::dynamic_bone_curve_slots) {
+                const auto &field = *rows.element->child(name);
+                const auto &curve_type = memory.root_layout(field.kind);
                 std::optional<std::size_t> curve_at;
-                if (!memory.resolve_asset(*source_rows + index * stride + offset, 106, 32, curve_at, failure)) {
+                if (!memory.resolve_asset(*source_rows + index * rows.stride + field.offset,
+                        field.kind,
+                        curve_type.size,
+                        curve_at,
+                        failure)) {
                     return false;
                 }
                 if (!curve_at) {
@@ -642,7 +700,8 @@ namespace qcodex::asset_readers::ff24::native {
                 ++record.values["curve_references_declared"];
                 ByteSpan curve_header;
                 std::uint64_t curve_key;
-                if (!memory.bytes(*curve_at, 32, curve_header, failure) || !u64(curve_header, 0, curve_key, failure)) {
+                if (!memory.bytes(*curve_at, curve_type.size, curve_header, failure) ||
+                    !u64(curve_header, curve_type.key_offset.value_or(0), curve_key, failure)) {
                     return false;
                 }
                 ModelAuditSource curve{&memory, *curve_at};
@@ -651,7 +710,8 @@ namespace qcodex::asset_readers::ff24::native {
                     if (!resolve) {
                         continue;
                     }
-                    if (!resolve(106, curve_key, curve, failure) || !resolved_source(106, curve_key, curve, failure)) {
+                    if (!resolve(field.kind, curve_key, curve, failure) ||
+                        !resolved_source(field.kind, curve_key, curve, failure)) {
                         return false;
                     }
                 }

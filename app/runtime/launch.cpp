@@ -4,6 +4,7 @@
 #include "runtime.hpp"
 #include <qcodex/cli/frontend.hpp>
 #include <qcodex/cli/application.hpp>
+#include <qcodex/mcp/stdio.hpp>
 #include <qcodex/application/material_services.hpp>
 #include <qcodex/material_library/bundle.hpp>
 #include <qcodex/materials/compiler.hpp>
@@ -33,7 +34,7 @@ namespace qcodex::app {
         /// @brief 同一 Windows 登录会话的产品级桌面标识，不随安装路径或 data-root 改变。
         constexpr std::wstring_view desktop_instance_identity = L"Local\\QCoDex.Desktop";
 
-        // Startup-only process environment: implicit layer discovery precedes Qt and Vulkan.
+        // Startup-only process environment: implicit layer discovery precedes Vulkan.
         // Keep the generic temporary directories untouched for every other module/child.
         bool prepare_capture_environment(const std::filesystem::path &installation, diagnostics::Failure &failure) {
             std::error_code error;
@@ -72,10 +73,6 @@ namespace qcodex::app {
         // Owns this launch's arguments, services and frontend, including partial startup.
         class LaunchContext final {
         public:
-            LaunchContext() {
-                localization::bind_catalog(&translations);
-            }
-
             ~LaunchContext() {
                 shutdown();
                 localization::bind_catalog(nullptr);
@@ -108,13 +105,9 @@ namespace qcodex::app {
 
             void shutdown();
 
-            localization::Catalog translations{
-                {{"en", "English", ":/i18n/qcodex_en.qm"}, {"zh-Hans", "简体中文", ":/i18n/qcodex_zh-Hans.qm"}}};
+            localization::Catalog translations;
             std::optional<int> early_code;
 
-            int argc = 0;
-            std::vector<std::string> arguments;
-            std::vector<char *> argv;
             std::filesystem::path root;
             update::Layout portable = update::installed_layout();
             update::Trial trial;
@@ -134,22 +127,30 @@ namespace qcodex::app {
 
         bool LaunchContext::pre_init(int argc, wchar_t **wide_arguments, diagnostics::Failure &failure) {
             QCODEX_MEASURE_SCOPE(App::PreInit);
+            const auto executable = update::executable_path();
+            if (executable.empty()) {
+                failure = {"executable_directory_unavailable", "Cannot locate the application language directory"};
+                return false;
+            }
+            if (!translations.open(executable.parent_path() / L"languages", failure)) {
+                return false;
+            }
+            localization::bind_catalog(&translations);
             if (!update::enter_product(portable, argc, wide_arguments, trial, portable_run, failure)) {
                 return false;
             }
             application::NotificationCenter::Initialize();
-            this->argc = argc;
-            this->arguments.reserve(static_cast<std::size_t>(argc));
-            for (int i = 0; i < argc; ++i) {
+            std::vector<std::string> arguments;
+            for (int i = 1; i < argc; ++i) {
                 std::string argument;
                 if (!io::encode_utf16(wide_arguments[i], argument, failure)) {
                     return false;
                 }
-                this->arguments.push_back(std::move(argument));
+                arguments.push_back(std::move(argument));
             }
             std::vector<std::string_view> input;
-            for (int i = 1; i < argc; ++i) {
-                input.push_back(this->arguments[i]);
+            for (const auto &argument : arguments) {
+                input.push_back(argument);
             }
             std::filesystem::path default_root;
             if (!default_data_root(default_root, failure)) {
@@ -188,10 +189,6 @@ namespace qcodex::app {
                 }
             }
 
-            for (auto &argument : this->arguments) {
-                argv.push_back(argument.data());
-            }
-            argv.push_back(nullptr);
             return true;
         }
 
@@ -232,8 +229,13 @@ namespace qcodex::app {
             if (!prepare_runtime_root(root, failure)) {
                 return false;
             }
-            if (!portable.root.empty() && !trial.owner && !io::FileLock::acquire(root / L"portable-update.lock",
-                    portable_data, failure, {}, io::LockPolicy::try_once, io::LockMode::shared)) {
+            if (!portable.root.empty() && !trial.owner &&
+                !io::FileLock::acquire(root / L"portable-update.lock",
+                    portable_data,
+                    failure,
+                    {},
+                    io::LockPolicy::try_once,
+                    io::LockMode::shared)) {
                 return false;
             }
             runtime = create_runtime(root, std::move(configuration), failure);
@@ -256,8 +258,12 @@ namespace qcodex::app {
                         return false;
                     }
                     return update::finish_trial(portable, trial, portable_run, failure) &&
-                        io::FileLock::acquire(root / L"portable-update.lock", portable_data, failure,
-                            {}, io::LockPolicy::try_once, io::LockMode::shared);
+                        io::FileLock::acquire(root / L"portable-update.lock",
+                            portable_data,
+                            failure,
+                            {},
+                            io::LockPolicy::try_once,
+                            io::LockMode::shared);
                 }
             }
             return true;
@@ -327,8 +333,10 @@ namespace qcodex::app {
                 materials,
                 {measurement, &renderdoc, QCODEX_VERSION}};
             desktop::SessionOptions options{
-                {ui.offscreen, ui.script, ui.output, ui.width, ui.height, ui.pixel_ratio}, instance.get(), root};
-            frontend = desktop::Session::create(argc, argv.data(), desktop_services, options, [this] {
+                {ui.offscreen, ui.script, ui.output, ui.width, ui.height, ui.pixel_ratio, ui.automation},
+                instance.get(),
+                root};
+            frontend = desktop::Session::create(desktop_services, options, [this] {
                 return request_exit();
             }, failure);
             if (!this->frontend) {
@@ -339,6 +347,11 @@ namespace qcodex::app {
 
         int LaunchContext::execute_command(
             const cli::CommandLine &command, std::ostream &output, std::ostream &errors, std::stop_token stop) {
+            if (command.command == cli::Command::mcp_attach) {
+                // 转发进程只借用当前桌面，不占用便携包的数据或运行使用权。
+                portable_run = {};
+                return mcp::run(std::cin, output, QCODEX_VERSION, stop);
+            }
             diagnostics::Failure failure;
             if (command.command == cli::Command::diagnostics) {
                 if (command.diagnostics().operation == cli::DiagnosticOperation::memory_status &&

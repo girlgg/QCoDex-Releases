@@ -1,0 +1,130 @@
+# ComputeShader and LibShader use local variant and record references, respectively.
+schema_version = 1
+record_alignment = 8
+pointer_table_alignment = 8
+payload_alignment = 4
+technique_alignment = 8
+shader_alignment = 8
+resident_alignment = 128
+resident_mask = 0x80000000
+wrapper_alignment = 16
+pipeline_entries_alignment = 8
+pipeline_defaults_alignment = 1
+variant_rows_alignment = 1
+arguments_alignment = 2
+
+[struct.ComputeShader]
+size = 48
+child_stream = 15
+read_order = ["name", "variant_10", "variant_18", "variants"]
+[struct.ComputeShader.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+name = { at = 8, width = 8, hexadecimal = true, encoding = "CString token" }
+variant_10 = { at = 16, width = 8, hexadecimal = true, encoding = "80 B record token" }
+variant_18 = { at = 24, width = 8, hexadecimal = true, encoding = "80 B record token" }
+variant_count = { at = 32, width = 4, encoding = "u32 LE" }
+variants = { at = 40, width = 8, hexadecimal = true, encoding = "80 B record slot[] token", count = "variant_count" }
+
+[struct.LibraryShader]
+size = 80
+child_stream = 15
+read_order = ["name", "payload", "records"]
+[struct.LibraryShader.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+name = { at = 8, width = 8, hexadecimal = true, encoding = "CString token" }
+payload = { at = 24, width = 8, hexadecimal = true, encoding = "bytes token", count = "payload_bytes" }
+payload_bytes = { at = 32, width = 4, encoding = "u32 LE" }
+record_count = { at = 64, width = 4, encoding = "u32 LE" }
+records = { at = 72, width = 8, hexadecimal = true, encoding = "72 B record slot[] token", count = "record_count" }
+
+[struct.ComputeVariant]
+size = 80
+read_order = ["name", "payload"]
+[struct.ComputeVariant.fields]
+name = { at = 8, width = 8, hexadecimal = true, encoding = "CString token" }
+payload = { at = 24, width = 8, hexadecimal = true, encoding = "bytes token", count = "payload_bytes" }
+payload_bytes = { at = 32, width = 4, encoding = "u32 LE" }
+
+[struct.LibraryRecord]
+size = 72
+read_order = ["name", "payload"]
+[struct.LibraryRecord.fields]
+name = { at = 8, width = 8, hexadecimal = true, encoding = "CString token" }
+payload = { at = 24, width = 8, hexadecimal = true, encoding = "bytes token", count = "payload_bytes" }
+payload_bytes = { at = 32, width = 4, encoding = "u32 LE" }
+
+[struct.ShaderRecordSlot]
+size = 8
+[struct.ShaderRecordSlot.fields]
+record = { at = 0, width = 8, hexadecimal = true, encoding = "record token" }
+
+[struct.TechSet]
+size = 48
+child_stream = 15
+read_order = ["techniques"]
+[struct.TechSet.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+mask_0_63 = { at = 24, width = 8, encoding = "u64 LE" }
+mask_64_127 = { at = 32, width = 8, encoding = "u64 LE" }
+techniques = { at = 40, width = 8, encoding = "technique slot[] token", hexadecimal = true }
+
+[struct.TechniqueSlot]
+size = 8
+[struct.TechniqueSlot.fields]
+record = { at = 0, width = 8, encoding = "technique token", hexadecimal = true }
+
+[struct.Technique]
+size = 168
+read_order = ["pipeline_entries", "pipeline_defaults", "vs", "hs", "ds", "ps", "variant_rows", "arguments"]
+[struct.Technique.fields]
+pipeline_variant_columns = { at = 15, width = 1, encoding = "u8" }
+pipeline_entries = { at = 24, width = 8, encoding = "pipeline[] token", hexadecimal = true, count = "pipeline_variant_rows" }
+pipeline_defaults = { at = 64, width = 8, encoding = "record token", hexadecimal = true }
+vs = { at = 72, width = 8, encoding = "shader token", hexadecimal = true }
+hs = { at = 80, width = 8, encoding = "shader token", hexadecimal = true }
+ds = { at = 88, width = 8, encoding = "shader token", hexadecimal = true }
+ps = { at = 96, width = 8, encoding = "shader token", hexadecimal = true }
+argument_group_a = { at = 104, width = 1, encoding = "u8" }
+argument_group_b = { at = 105, width = 1, encoding = "u8" }
+argument_group_c = { at = 106, width = 1, encoding = "u8" }
+argument_group_d = { at = 107, width = 1, encoding = "u8" }
+argument_group_e = { at = 108, width = 1, encoding = "u8" }
+argument_count = { at = 109, width = 1, encoding = "u8" }
+pipeline_variant_rows = { at = 117, width = 1, encoding = "u8" }
+variant_rows = { at = 120, width = 8, encoding = "variant[] token", hexadecimal = true, count = "pipeline_variant_rows" }
+raster_state = { at = 136, width = 8, encoding = "u64 LE", hexadecimal = true }
+blend_state = { at = 144, width = 8, encoding = "u64 LE", hexadecimal = true }
+arguments = { at = 152, width = 8, encoding = "argument[] token", hexadecimal = true, count = "argument_count" }
+
+[struct.TechniquePipelineEntry]
+size = 16
+[struct.TechniquePipelineEntry.fields]
+[struct.TechniquePipelineDefaults]
+size = 10
+[struct.TechniquePipelineDefaults.fields]
+[struct.TechniqueVariantRow]
+size = 5
+[struct.TechniqueVariantRow.fields]
+[struct.TechniqueArgument]
+size = 8
+[struct.TechniqueArgument.fields]
+
+[struct.Shader]
+size = 88
+child_stream = 15
+read_order = ["name", "bytecode"]
+[struct.Shader.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+name = { at = 8, width = 8, encoding = "CString token", hexadecimal = true }
+bytecode_declared = { at = 32, width = 4, encoding = "u32 LE" }
+bytecode = { at = 40, width = 8, encoding = "bytes token", hexadecimal = true, count = "bytecode_length" }
+bytecode_length = { at = 48, width = 4, encoding = "u32 LE" }
+bytecode_flags = { at = 52, width = 4, encoding = "u32 LE", hexadecimal = true }
+[struct.Shader.overlays]
+stream_key = { at = 48, width = 8, encoding = "stream key", hexadecimal = true, replaces = ["bytecode_length", "bytecode_flags"] }
+
+[struct.ShaderWrapper]
+# The DXBC bytes start immediately after the original wrapper header.
+size = 24
+[struct.ShaderWrapper.fields]
+bytecode_size = { at = 16, width = 8, encoding = "u64 LE" }

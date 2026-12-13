@@ -106,6 +106,12 @@ namespace qcodex::cli::catalog_output {
         std::vector<std::array<double, 8>> weights;
         std::optional<Restriction> reference_pose_only;
         const asset::WeightBlend *weight_blend = nullptr;
+        bool dual_quaternion = false;
+        bool frame_rebuild = false;
+        bool frame_factors = false;
+    };
+    struct SubdivisionSummary {
+        std::size_t vertices, triangles, face_points;
     };
     struct Mesh {
         std::uint32_t surface_index = 0, material_slot = 0;
@@ -116,6 +122,7 @@ namespace qcodex::cli::catalog_output {
         const std::vector<std::array<std::uint32_t, 3>> *triangles;
         std::optional<Skin> skin;
         Payload payload;
+        std::optional<SubdivisionSummary> subdivision;
     };
     struct Parameter {
         std::string type;
@@ -480,12 +487,19 @@ namespace qcodex::cli {
             if (value.skin) {
                 Skin skin{&value.skin->joints, numbers(value.skin->weights), {}};
                 skin.weight_blend = value.skin->weight_blend ? &*value.skin->weight_blend : nullptr;
+                skin.dual_quaternion = value.skin->uses_dual_quaternion_skinning();
+                skin.frame_rebuild = value.skin->frame_rebuild.has_value();
+                skin.frame_factors = value.skin->frame_factors.has_value();
                 if (value.skin->reference_pose_only) {
                     const auto &reason = *value.skin->reference_pose_only;
                     skin.reference_pose_only = Restriction{
                         localization::render(reason.reason, "en"), localization::render(reason.message, "en")};
                 }
                 result.skin = std::move(skin);
+            }
+            if (const auto &subdivision = value.subdivision) {
+                result.subdivision = SubdivisionSummary{
+                    subdivision->positions.size(), subdivision->triangles.size(), subdivision->face_point_count};
             }
             return result;
         }

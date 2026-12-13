@@ -50,7 +50,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     record.direct_name ? asset::NameKind::direct : asset::NameKind::verified_hash_match,
                     "native:24:asset",
                     std::format("{:016x}", key),
-                    record.direct_name ? std::format("iwffa100-v24:{}.name+8:utf8:v1", types[kind].name)
+                    record.direct_name ? std::format("iwffa100-v24:{}.name+{}:utf8:v1",
+                                             types[kind].name,
+                                             *prepared.source->input->layouts->roots[kind].name_offset)
                                        : std::string(name_rules::rule),
                     prepared.facts.input_sha256};
             }
@@ -137,7 +139,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return false;
         }
         const auto descriptor = description();
-        const auto key = "ff24.compact-index/1:" + descriptor.reader_revision + ":" + observation;
+        const auto key = "ff24.compact-index/1:" + descriptor.reader_revision + ":" + source->input->layouts->revision +
+            ":" + observation;
         const auto scope = iw_fastfile::input_scope(installation.dependency_root);
         const auto epoch = cache->generation(scope);
         // 仅合并活动构建；结果由注入的运行时缓存拥有，不跨请求共享解析游标。

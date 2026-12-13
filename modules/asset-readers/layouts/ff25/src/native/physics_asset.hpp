@@ -1,10 +1,12 @@
 #pragma once
 #include "fastfile/package.hpp"
+#include "physics_asset_layouts.hpp"
 #include <qcodex/asset/data.hpp>
 
 namespace qcodex::asset_readers::ff25::native {
     /** @brief 读取有界 TAG0 刚体和约束，未知形状记录仍可检查。 */
     bool read_physics_asset(fastfile::ByteSpan,
+        const physics_layout::Layouts &,
         std::uint32_t bodies,
         std::uint32_t constraints,
         asset::ModelPhysics &,
@@ -13,6 +15,7 @@ namespace qcodex::asset_readers::ff25::native {
 
     /// @brief 从原始载荷投影经核验的 TAG0 块和相对引用，字段偏移基于载荷起点。
     asset::DataValue physics_payload_fields(fastfile::ByteSpan,
+        const physics_layout::Layouts &,
         std::uint32_t bodies,
         std::uint32_t constraints,
         diagnostics::Failure &issue,

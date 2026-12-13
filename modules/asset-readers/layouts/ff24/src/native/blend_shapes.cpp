@@ -1,5 +1,7 @@
 #include "blend_shapes.hpp"
 #include "model_geometry.hpp"
+#include "model_record.hpp"
+#include "xanim_layout.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <bit>
 #include <format>
@@ -35,9 +37,10 @@ namespace qcodex::asset_readers::ff24::native {
         std::stop_token stop) {
         ByteSpan header;
         BlendShapeAnimation result;
-        if (!memory.bytes(header_at, 208, header, failure) ||
-            !model_geometry::u16(header, 0x56, result.last_frame, failure) ||
-            !model_geometry::u16(header, 0x76, result.declared_weights, failure)) {
+        const auto &layout = memory.animation_layout().root;
+        if (!memory.bytes(header_at, layout.size, header, failure) ||
+            !model_geometry::u16(header, layout.at("numframes"), result.last_frame, failure) ||
+            !model_geometry::u16(header, layout.count_at("secondary_identifiers"), result.declared_weights, failure)) {
             return false;
         }
         result.header.assign(header.begin(), header.end());
@@ -47,13 +50,13 @@ namespace qcodex::asset_readers::ff24::native {
             return false;
         }
         if (!source_array(memory,
-                header_at + 0x78,
+                header_at + layout.at("secondary_identifiers"),
                 std::size_t(result.declared_weights) * 4,
                 result.identifier_bytes,
                 result.identifiers_present,
                 failure) ||
             !source_array(memory,
-                header_at + 0x80,
+                header_at + layout.at("secondary_values"),
                 std::size_t(original_count) * 2,
                 result.sample_bytes,
                 result.samples_present,
@@ -94,8 +97,10 @@ namespace qcodex::asset_readers::ff24::native {
             failure = diagnostics::cancellation_failure();
             return false;
         }
+        const auto &layouts = memory.model_layouts();
+        const auto &layout = layouts.blend;
         std::optional<std::size_t> descriptor;
-        if (!memory.resolve(surface_header + 0xd0, 32, descriptor, failure)) {
+        if (!memory.resolve(surface_header + layouts.surface.at("blend_shape"), layout.size, descriptor, failure)) {
             return false;
         }
         SurfaceBlendShapes result;
@@ -106,20 +111,29 @@ namespace qcodex::asset_readers::ff24::native {
         result.present = true;
         ByteSpan header;
         std::uint16_t count;
-        if (!memory.bytes(*descriptor, 32, header, failure) || !u32(header, 8, result.shared_offset, failure) ||
-            !u32(header, 12, result.shared_bytes, failure) || !model_geometry::u16(header, 16, count, failure) ||
-            !model_geometry::u16(header, 18, result.model_weights, failure) ||
-            !model_geometry::u16(header, 26, result.control_boundary, failure)) {
+        if (!memory.bytes(*descriptor, layout.size, header, failure) ||
+            !u32(header, layout.at("buffer_offset"), result.shared_offset, failure) ||
+            !u32(header, layout.at("byte_count"), result.shared_bytes, failure) ||
+            !model_geometry::u16(header, layout.count_at("controls"), count, failure) ||
+            !model_geometry::u16(header, layout.at("model_weight_count"), result.model_weights, failure) ||
+            !model_geometry::u16(header, layout.at("control_bound"), result.control_boundary, failure)) {
             return false;
         }
         result.header.assign(header.begin(), header.end());
         for (std::size_t group = 0; group < result.vertex_groups.size(); ++group) {
-            if (!model_geometry::u16(header, 20 + group * 2, result.vertex_groups[group], failure)) {
+            if (!model_geometry::u16(header,
+                    layout.at(model_record::blend_vertex_counts[group]),
+                    result.vertex_groups[group],
+                    failure)) {
                 return false;
             }
         }
-        if (!source_array(
-                memory, *descriptor, std::size_t(count) * 2, result.control_bytes, result.controls_present, failure)) {
+        if (!source_array(memory,
+                *descriptor + layout.at("controls"),
+                std::size_t(count) * 2,
+                result.control_bytes,
+                result.controls_present,
+                failure)) {
             return false;
         }
         if (count && !result.controls_present) {

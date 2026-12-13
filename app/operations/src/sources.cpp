@@ -17,6 +17,7 @@ namespace qcodex::application {
             const auto &choices = declared_value.localization_encodings;
             if (std::ranges::find(choices, encoding) != choices.end()) {
                 context.text_encoding = encoding;
+                context.text_encoding_from_settings = false;
             }
             for (auto &member : context.members) {
                 if (!apply_source_encoding(sources, member, encoding, failure)) {
@@ -134,7 +135,7 @@ namespace qcodex::application {
                 change = service.rename(request.id, request.name, stop);
                 break;
             case SourceAction::remove:
-                change = service.remove(request.id);
+                change = service.remove(request.id, stop);
                 break;
             case SourceAction::load: {
                 const auto discovered = service.discover_missing(stop, progress);

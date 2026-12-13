@@ -3,7 +3,6 @@
 #include "model.hpp"
 #include "image_attachments.hpp"
 #include "codec.hpp"
-#include "geometry.hpp"
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/export/png.hpp>
@@ -62,7 +61,8 @@ namespace qcodex::exporting::detail {
         const ModelConfiguration &config,
         ModelExport &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token stop) {
+        std::stop_token stop,
+        ModelSkinning skinning) {
         const auto &catalog = source_data.catalog;
         const auto &ref = source_data.ref;
         asset::ModelReadOptions options;
@@ -82,7 +82,7 @@ namespace qcodex::exporting::detail {
         }
         ModelExport result;
         const auto prepare_lod = [&](asset::SourceModel &source, diagnostics::Failure &failure) {
-            if (config.allow_reference_pose) {
+            if (skinning == ModelSkinning::supported && config.allow_reference_pose) {
                 if (!source.model.validate(failure)) {
                     return false;
                 }
@@ -98,7 +98,7 @@ namespace qcodex::exporting::detail {
                     }
                 }
             }
-            return require_exportable_model(source, failure);
+            return require_exportable_model(source, failure, skinning);
         };
         asset::SourceModel read_1;
         if (!catalog.model(source_data.installation, ref, read_1, operation_failure, options, stop)) {

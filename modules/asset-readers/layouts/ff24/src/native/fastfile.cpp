@@ -358,6 +358,7 @@ namespace qcodex::asset_readers::ff24::native {
     std::shared_ptr<const Reader::Input> Reader::prepared_input(const Directory &directory) {
         auto result = std::make_shared<Input>();
         result->size = native_zone_size;
+        result->layouts = configured_layouts;
         result->blocks = input;
         result->counters = block_counters;
         result->patched_body = effective_body;

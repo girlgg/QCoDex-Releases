@@ -136,12 +136,42 @@ namespace qcodex::asset {
         std::vector<float> blend;
         std::vector<Vec4> frames;
     };
-    /** @brief 每顶点最多八个有序骨骼影响、可选混合算法及独立的未支持变形限制。 */
+    /** @brief 邻点扇中的一个三角，切线系数全零时仅贡献法线。 */
+    struct FrameRebuildTriangle {
+        std::uint32_t previous, next;
+        Vec2 tangent_coefficients;
+    };
+    /** @brief 蒙皮后的顶点帧重建输入，offsets 含每顶点起点及最终结束位置。 */
+    struct FrameRebuild {
+        std::vector<std::uint32_t> offsets;
+        std::vector<FrameRebuildTriangle> triangles;
+    };
+    /** @brief 双四元数或 weight-blend 蒙皮后的帧修正，每顶点按七个次级影响槽保存有符号系数。 */
+    struct BoneFrameFactors {
+        std::vector<std::array<Vec2, 7>> coefficients;
+        /// @brief 每顶点原分组的影响槽数，包含原始零权重槽。旧归档可为空。
+        std::vector<std::uint8_t> influence_counts;
+    };
+    /** @brief 每顶点最多八个有序骨骼影响、附加帧通道及独立的未支持变形限制。 */
     struct SkinWeights {
         std::vector<std::array<std::uint16_t, 8>> joints;
         std::vector<std::array<float, 8>> weights;
         std::optional<DeformationRestriction> reference_pose_only;
         std::optional<WeightBlend> weight_blend;
+        std::optional<FrameRebuild> frame_rebuild;
+        std::optional<BoneFrameFactors> frame_factors;
+        /// @brief 来源要求普通双四元数累加；混合和因子通道各自已隐含该算法。
+        bool dual_quaternion = false;
+        /// @brief 非因子曲面每顶点的原始影响槽数，包含零权重槽。空值表示来源未提供分组。
+        std::vector<std::uint8_t> grouped_influence_counts;
+        /// @brief 返回可供骨组遮罩消费的原始槽数；借用本对象。
+        const std::vector<std::uint8_t> &source_influence_counts() const noexcept {
+            return frame_factors ? frame_factors->influence_counts : grouped_influence_counts;
+        }
+        /// @brief 来源的活动位置路径是否使用双四元数调色板。
+        bool uses_dual_quaternion_skinning() const noexcept {
+            return dual_quaternion || weight_blend.has_value() || frame_factors.has_value();
+        }
         bool validate(std::size_t vertices, std::size_t bones, diagnostics::Failure &operation_failure) const {
             if (!vertices || !bones || bones > 65536 || joints.size() != vertices || weights.size() != vertices) {
                 operation_failure = diagnostics::Failure{"invalid_content",
@@ -183,6 +213,114 @@ namespace qcodex::asset {
                     }
                 }
             }
+            if (frame_rebuild &&
+                (reference_pose_only || frame_factors || frame_rebuild->offsets.size() != vertices + 1 ||
+                    frame_rebuild->offsets.front() ||
+                    frame_rebuild->offsets.back() != frame_rebuild->triangles.size() ||
+                    !std::ranges::is_sorted(frame_rebuild->offsets) ||
+                    !std::ranges::all_of(frame_rebuild->triangles, [vertices](const auto &triangle) {
+                return triangle.previous < vertices && triangle.next < vertices &&
+                    std::isfinite(triangle.tangent_coefficients[0]) && std::isfinite(triangle.tangent_coefficients[1]);
+            }))) {
+                operation_failure = {"invalid_content", "Invalid skin frame reconstruction adjacency"};
+                return false;
+            }
+            const auto &counts = source_influence_counts();
+            if (!counts.empty() && (counts.size() != vertices || !std::ranges::all_of(counts, [](std::uint8_t count) {
+                return count >= 1 && count <= 8;
+            }))) {
+                operation_failure = {"invalid_content", "Invalid source skin influence counts"};
+                return false;
+            }
+            if (frame_factors &&
+                (reference_pose_only || frame_factors->coefficients.size() != vertices ||
+                    !std::ranges::all_of(frame_factors->coefficients, [](const auto &vertex) {
+                return std::ranges::all_of(vertex, [](const auto &pair) {
+                    return std::isfinite(pair[0]) && std::isfinite(pair[1]);
+                });
+            }))) {
+                operation_failure = {"invalid_content", "Invalid skin deformation frame factors"};
+                return false;
+            }
+            return true;
+        }
+    };
+    /// @brief 一个细分点的位置加权项，索引以基础顶点、子级顶点为连续地址。
+    struct SubdivisionWeight {
+        std::uint32_t vertex;
+        float weight;
+    };
+    /// @brief 细分点的位置权重、初始切线与重建法线邻接区间。
+    struct SubdivisionPoint {
+        std::uint32_t position_offset, tangent_offset, normal_offset;
+    };
+    /** @brief 蒙皮后首级细分。子级保留作者中性通道，姿态路径使用原位置模板及法线扇。 */
+    struct SurfaceSubdivision {
+        float position_radius = 0;
+        std::uint32_t face_point_count = 0;
+        std::vector<Vec3> positions, normals;
+        std::vector<Vec4> tangents;
+        std::vector<Vec2> uvs;
+        std::vector<std::array<std::uint32_t, 3>> triangles;
+        /// @brief 子级顶点区间起点，末项为三条邻接流的结束位置。
+        std::vector<SubdivisionPoint> points;
+        std::vector<SubdivisionWeight> position_weights;
+        std::vector<std::uint32_t> tangent_sources;
+        std::vector<std::array<std::uint32_t, 2>> normal_pairs;
+        bool validate(std::size_t base_vertices, diagnostics::Failure &failure) const {
+            const auto invalid = [&] {
+                failure = {"invalid_content", "Invalid surface subdivision geometry or stencil"};
+                return false;
+            };
+            const auto count = positions.size();
+            const auto finite = [](const auto &values) {
+                return std::ranges::all_of(values, [](const auto &value) {
+                    return std::ranges::all_of(value, [](float v) {
+                        return std::isfinite(v);
+                    });
+                });
+            };
+            if (!base_vertices || !count || count > 65535 || base_vertices > 65535 || !std::isfinite(position_radius) ||
+                position_radius <= 0 || !face_point_count || face_point_count >= count || normals.size() != count ||
+                tangents.size() != count || uvs.size() != count || triangles.empty() || points.size() != count + 1 ||
+                !finite(positions) || !finite(normals) || !finite(tangents) || !finite(uvs)) {
+                return invalid();
+            }
+            const auto first = points.front(), end = points.back();
+            if (first.position_offset || first.tangent_offset || first.normal_offset ||
+                end.position_offset != position_weights.size() || end.tangent_offset != tangent_sources.size() ||
+                end.normal_offset != normal_pairs.size()) {
+                return invalid();
+            }
+            for (std::size_t n = 0; n < count; ++n) {
+                const auto a = points[n], b = points[n + 1];
+                if (a.position_offset >= b.position_offset || b.position_offset > end.position_offset ||
+                    a.tangent_offset >= b.tangent_offset || b.tangent_offset > end.tangent_offset ||
+                    a.normal_offset >= b.normal_offset || b.normal_offset > end.normal_offset) {
+                    return invalid();
+                }
+                const auto bound = base_vertices + (n < face_point_count ? 0 : face_point_count);
+                for (auto i = a.position_offset; i < b.position_offset; ++i) {
+                    const auto term = position_weights[i];
+                    if (term.vertex >= bound || !std::isfinite(term.weight)) {
+                        return invalid();
+                    }
+                }
+            }
+            if (!std::ranges::all_of(tangent_sources,
+                    [base_vertices](auto index) {
+                return index < base_vertices;
+            }) ||
+                !std::ranges::all_of(normal_pairs,
+                    [count](const auto &pair) {
+                return pair[0] < count && pair[1] < count;
+            }) ||
+                !std::ranges::all_of(triangles, [count](const auto &triangle) {
+                const auto [a, b, c] = triangle;
+                return a < count && b < count && c < count && a != b && a != c && b != c;
+            })) {
+                return invalid();
+            }
             return true;
         }
     };
@@ -199,6 +337,7 @@ namespace qcodex::asset {
         std::vector<std::array<std::uint32_t, 3>> triangles;
         std::optional<SkinWeights> skin;
         ProviderPayload payload;
+        std::optional<SurfaceSubdivision> subdivision;
         bool validate(diagnostics::Failure &operation_failure) const {
             const auto size = positions.size();
             if (!size || triangles.empty()) {
@@ -231,6 +370,9 @@ namespace qcodex::asset {
                 if (!skin->validate(size, 65536, operation_failure)) {
                     return false;
                 }
+            }
+            if (subdivision && !subdivision->validate(size, operation_failure)) {
+                return false;
             }
             return true;
         }

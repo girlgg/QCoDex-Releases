@@ -1,10 +1,39 @@
 #include "transport.hpp"
+#include <qcodex/asset/data.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
 
 namespace qcodex::asset_readers::ff25::native::fastfile {
+    std::shared_ptr<const asset::DataBodyView> WireInput::body_view(std::optional<std::size_t> root) const {
+        if (!owner || (prefix.size() < extent && !source_blocks)) {
+            return {};
+        }
+        auto body = std::make_shared<asset::DataBodyView>();
+        body->size = extent;
+        body->root = root;
+        body->read_page = [wire = prefix, size = extent, retained = owner, blocks = source_blocks](std::size_t offset,
+                              std::span<std::uint8_t> bytes,
+                              diagnostics::Failure &failure,
+                              std::stop_token stop) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            if (offset > size || bytes.size() > size - offset) {
+                failure = {"input_missing", "Serialized read is outside the available BODY input"};
+                return false;
+            }
+            if (offset <= wire.size() && bytes.size() <= wire.size() - offset) {
+                std::ranges::copy(wire.subspan(offset, bytes.size()), bytes.begin());
+                return true;
+            }
+            return blocks->read_cached_into(offset, bytes, failure, stop);
+        };
+        return body;
+    }
+
     namespace {
         constexpr std::uint64_t block_stream_offset = 32780;
         constexpr std::array<std::uint8_t, 12> auth{2, 'I', 'W', 'C', 'I', 'W', 'f', 'f', 's', '1', '0', '0'};

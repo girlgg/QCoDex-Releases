@@ -10,6 +10,47 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return std::chrono::duration<double, std::milli>(Clock::now() - from).count();
         }
     } // namespace
+    bool ReferenceCandidates::load_owned(std::span<const std::uint32_t> kinds, diagnostics::Failure &failure) {
+        if (kinds.empty()) {
+            return true;
+        }
+        catalog::CatalogQuery query;
+        query.source_id = root.source_id;
+        query.limit = 500;
+        query.references_only = true;
+        for (const auto kind : kinds) {
+            query.type_ids.push_back(std::format("native:24:{:08x}", kind));
+        }
+        decltype(matches) loaded;
+        do {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
+            }
+            catalog::CatalogPage page;
+            if (!catalog.query(page, failure, query)) {
+                return false;
+            }
+            for (auto &entry : page.entries) {
+                if (entry.ref.source_id != root.source_id || entry.ref.source_generation != root.source_generation ||
+                    entry.ref.source_revision != root.source_revision) {
+                    continue;
+                }
+                Occurrence item;
+                if (!occurrence(entry.ref, item, failure)) {
+                    return false;
+                }
+                if (item.key && !(item.key >> 63)) {
+                    loaded[{item.kind, item.key, false}].push_back(std::move(entry));
+                }
+            }
+            query.cursor = page.next_cursor;
+        } while (query.cursor);
+        matches.merge(loaded);
+        loaded_owned_kinds.insert(kinds.begin(), kinds.end());
+        return true;
+    }
+
     bool ReferenceCandidates::find(std::uint32_t kind,
         std::uint64_t raw_key,
         std::optional<std::size_t> owned_header,
@@ -22,6 +63,10 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         const bool reference_only = (raw_key >> 63) || !owned_header;
         const auto identity = std::tuple{kind, raw_key & 0x7fffffffffffffff, reference_only};
         if (!matches.contains(identity)) {
+            if (!reference_only && loaded_owned_kinds.contains(kind)) {
+                output.clear();
+                return true;
+            }
             catalog::CatalogQuery query;
             query.type_ids = {std::format("native:24:{:08x}", kind)};
             query.name_key =

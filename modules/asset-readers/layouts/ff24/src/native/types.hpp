@@ -5,7 +5,23 @@
 #include <optional>
 #include <string_view>
 namespace qcodex::asset_readers::ff24::native {
+    namespace serialization {
+        struct StructuredRecord;
+    }
     // IW FF24 registry 0x90B0FD0 / 0x90B3EB0: provider-owned format facts.
+    /// @brief 非零 presence 打开的原始数组。偏移、宽度、步长和对齐均以字节计。
+    struct CountedPayload {
+        std::size_t slot = 0, count_offset = 0, count_width = 0, stride = 0, alignment = 0;
+        std::optional<std::uint32_t> stream;
+        std::uint32_t extra_count = 0;
+        bool signed_count = false;
+
+        /// @brief 有额外元素时沿用原生的 u32 回绕计算。
+        static std::uint64_t element_count(std::uint64_t count, std::uint32_t extra_count) {
+            return extra_count ? static_cast<std::uint32_t>(count + extra_count) : count;
+        }
+    };
+
     /** @brief FF24 注册表声明的原生头大小、名称及原始键位置。 */
     struct Type {
         std::string_view name;
@@ -15,257 +31,270 @@ namespace qcodex::asset_readers::ff24::native {
         std::optional<std::size_t> name_offset, key_offset;
         /// @brief 原生注册回调固定返回的键；不以显示名称替换该值。
         std::optional<std::uint64_t> fixed_key;
+        /// @brief 开始读取原生子体时切换至的逻辑流。
+        std::uint32_t child_stream = 15;
+        /// @brief 仅用于已证实按一个 presence 数组读取子体的类型。
+        std::optional<CountedPayload> payload;
+        /// @brief 冻结在同一个来源配置中的有序子体和原始字段声明。
+        const serialization::StructuredRecord *structured = nullptr;
+        /// @brief 原生包装只消费固定根。由已核验的根配置显式声明。
+        bool fixed_body = false;
     };
-    inline constexpr std::array<Type, 250> asset_types = {{
-        {"physicslibrary", 24, std::nullopt, 0, std::nullopt},                            // 0
-        {"physicssfxeventasset", 16, std::nullopt, 0, std::nullopt},                      // 1
-        {"physicsvfxeventasset", 16, std::nullopt, 0, std::nullopt},                      // 2
-        {"physicsasset", 136, std::nullopt, 0, std::nullopt},                             // 3
-        {"physicsfxpipeline", 56, std::nullopt, 0, std::nullopt},                         // 4
-        {"physicsfxshape", 88, std::nullopt, 0, std::nullopt},                            // 5
-        {"physicsdebugdata", 312, std::nullopt, 0, std::nullopt},                         // 6
-        {"xanim", 208, std::nullopt, 0, std::nullopt},                                    // 7
-        {"xmodelsurfs", 80, std::nullopt, 0, std::nullopt},                               // 8
-        {"xmodel", 232, 8, 0, std::nullopt},                                              // 9
-        {"mayhem", 80, std::nullopt, 0, std::nullopt},                                    // 10
-        {"material", 120, std::nullopt, 0, std::nullopt},                                 // 11
-        {"computeshader", 48, std::nullopt, 0, std::nullopt},                             // 12
-        {"tileshader", 8, std::nullopt, 0, std::nullopt},                                 // 13
-        {"libshader", 80, std::nullopt, 0, std::nullopt},                                 // 14
-        {"vertexshader", 88, std::nullopt, 0, std::nullopt},                              // 15
-        {"hullshader", 88, std::nullopt, 0, std::nullopt},                                // 16
-        {"domainshader", 88, std::nullopt, 0, std::nullopt},                              // 17
-        {"pixelshader", 88, std::nullopt, 0, std::nullopt},                               // 18
-        {"serializedshader", 8, std::nullopt, 0, std::nullopt},                           // 19
-        {"techset", 48, std::nullopt, 0, std::nullopt},                                   // 20
-        {"image", 64, std::nullopt, 0, std::nullopt},                                     // 21
-        {"soundglobalvolmod", 24, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},        // 22
-        {"soundglobalentchannel", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},    // 23
-        {"soundglobalcontext", 24, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},       // 24
-        {"soundglobalwhizby", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},        // 25
-        {"soundglobalbulletcrack", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},   // 26
-        {"soundglobalperk", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},          // 27
-        {"soundglobalocclusion", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},     // 28
-        {"soundglobalsurfaceinfo", 1536, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b}, // 29
-        {"soundglobalcurve", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},         // 30
-        {"soundglobaldoppler", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},       // 31
-        {"soundglobalshapecone", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},     // 32
-        {"soundglobalfutz", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},          // 33
-        {"soundglobalsendeffect", 16, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},    // 34
-        {"soundglobalnametable", 24, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},     // 35
-        {"soundglobalfactiontable", 24, std::nullopt, std::nullopt, 0x0ea6a6eaed15195b},  // 36
-        {"soundbank", 368, std::nullopt, 0, std::nullopt},                                // 37
-        {"soundbank_merge", 1, std::nullopt, std::nullopt, 0x0000000000000000},           // 38
-        {"soundbanktransient", 368, std::nullopt, 0, std::nullopt},                       // 39
-        {"col_map", 8720, std::nullopt, 0, std::nullopt},                                 // 40
-        {"com_map", 480, std::nullopt, 0, std::nullopt},                                  // 41
-        {"glass_map", 16, std::nullopt, 0, std::nullopt},                                 // 42
-        {"aipaths", 176, std::nullopt, 0, std::nullopt},                                  // 43
-        {"navmesh", 192, std::nullopt, 0, std::nullopt},                                  // 44
-        {"tacgraph", 56, std::nullopt, 0, std::nullopt},                                  // 45
-        {"airegiongraphs", 40, std::nullopt, 0, std::nullopt},                            // 46
-        {"map_ents", 2928, std::nullopt, 0, std::nullopt},                                // 47
-        {"map_ents_trzone", 296, std::nullopt, 0, std::nullopt},                          // 48
-        {"fx_map", 12696, std::nullopt, 0, std::nullopt},                                 // 49
-        {"gfx_map", 20440, std::nullopt, 0, std::nullopt},                                // 50
-        {"gfx_map_trzone", 376, std::nullopt, 0, std::nullopt},                           // 51
-        {"iesprofile", 48, std::nullopt, 0, std::nullopt},                                // 52
-        {"lightdef", 16, std::nullopt, 0, std::nullopt},                                  // 53
-        {"gradingclut", 24, std::nullopt, 0, std::nullopt},                               // 54
-        {"fogspline", 32, std::nullopt, 0, std::nullopt},                                 // 55
-        {"animclass", 80, std::nullopt, 0, std::nullopt},                                 // 56
-        {"playeranim", 168, std::nullopt, 0, std::nullopt},                               // 57
-        {"gesture", 216, std::nullopt, 0, std::nullopt},                                  // 58
-        {"localize", 16, std::nullopt, 0, std::nullopt},                                  // 59
-        {"attachment", 2632, 8, 0, std::nullopt},                                         // 60
-        {"weapon", 1400, 8, 0, std::nullopt},                                             // 61
-        {"vfx", 128, std::nullopt, 0, std::nullopt},                                      // 62
-        {"impactfx", 8, std::nullopt, 0, std::nullopt},                                   // 63
-        {"surfacefx", 40, std::nullopt, 0, std::nullopt},                                 // 64
-        {"aitype", 248, std::nullopt, 0, std::nullopt},                                   // 65
-        {"character", 88, std::nullopt, 0, std::nullopt},                                 // 66
-        {"xmodelalias", 1, std::nullopt, std::nullopt, 0x0000000000000000},               // 67
-        {"rawfile", 32, std::nullopt, 0, std::nullopt},                                   // 68
-        {"gscobj", 24, std::nullopt, 0, std::nullopt},                                    // 69
-        {"gscgdb", 24, std::nullopt, 0, std::nullopt},                                    // 70
-        {"stringtable", 40, std::nullopt, 0, std::nullopt},                               // 71
-        {"ddl", 16, std::nullopt, 0, std::nullopt},                                       // 72
-        {"tracer", 320, std::nullopt, 0, std::nullopt},                                   // 73
-        {"vehicle", 9768, std::nullopt, 0, std::nullopt},                                 // 74
-        {"netconststrings", 40, std::nullopt, 0, std::nullopt},                           // 75
-        {"luafile", 24, std::nullopt, 0, std::nullopt},                                   // 76
-        {"scriptable", 184, std::nullopt, 0, std::nullopt},                               // 77
-        {"vectorfield", 64, std::nullopt, 0, std::nullopt},                               // 78
-        {"particlesimanimation", 120, std::nullopt, 0, std::nullopt},                     // 79
-        {"streaminginfo", 168, std::nullopt, 0, std::nullopt},                            // 80
-        {"laser", 168, std::nullopt, 0, std::nullopt},                                    // 81
-        {"gameprops", 296, std::nullopt, 0, std::nullopt},                                // 82
-        {"materialstandard", 112, std::nullopt, 0, std::nullopt},                         // 83
-        {"beam", 8, std::nullopt, 0, std::nullopt},                                       // 84
-        {"ttf", 32, std::nullopt, 0, std::nullopt},                                       // 85
-        {"suit", 3040, std::nullopt, 0, std::nullopt},                                    // 86
-        {"suitanimpackage", 56, std::nullopt, 0, std::nullopt},                           // 87
-        {"camera", 624, std::nullopt, 0, std::nullopt},                                   // 88
-        {"hudoutline", 144, std::nullopt, 0, std::nullopt},                               // 89
-        {"rumble", 56, std::nullopt, 0, std::nullopt},                                    // 90
-        {"rumblegraph", 144, std::nullopt, 0, std::nullopt},                              // 91
-        {"animpkg", 1696, std::nullopt, 0, std::nullopt},                                 // 92
-        {"sfxpkg", 352, std::nullopt, 0, std::nullopt},                                   // 93
-        {"vfxpkg", 16, std::nullopt, 0, std::nullopt},                                    // 94
-        {"footstepvfx", 1032, std::nullopt, 0, std::nullopt},                             // 95
-        {"behaviortree", 64, std::nullopt, 0, std::nullopt},                              // 96
-        {"behaviorsequencer", 136, std::nullopt, 0, std::nullopt},                        // 97
-        {"sightconfig", 48, std::nullopt, 0, std::nullopt},                               // 98
-        {"sightconfigtemplate", 584, std::nullopt, 0, std::nullopt},                      // 99
-        {"aianimset", 104, std::nullopt, 0, std::nullopt},                                // 100
-        {"aiasm", 96, std::nullopt, 0, std::nullopt},                                     // 101
-        {"proceduralbones", 56, std::nullopt, 0, std::nullopt},                           // 102
-        {"dynamicbones", 88, std::nullopt, 0, std::nullopt},                              // 103
-        {"proceduralblendweights", 8, std::nullopt, 0, std::nullopt},                     // 104
-        {"reticle", 80, std::nullopt, 0, std::nullopt},                                   // 105
-        {"xanimcurve", 32, std::nullopt, 0, std::nullopt},                                // 106
-        {"coverselector", 144, std::nullopt, 0, std::nullopt},                            // 107
-        {"enemyselector", 144, std::nullopt, 0, std::nullopt},                            // 108
-        {"clientcharacter", 32, std::nullopt, 0, std::nullopt},                           // 109
-        {"clothasset", 136, std::nullopt, 0, std::nullopt},                               // 110
-        {"cinematicmotion", 904, std::nullopt, 0, std::nullopt},                          // 111
-        {"accessory", 48, std::nullopt, 0, std::nullopt},                                 // 112
-        {"locdmgtable", 96, std::nullopt, 0, std::nullopt},                               // 113
-        {"bulletpenetration", 1544, std::nullopt, 0, std::nullopt},                       // 114
-        {"scriptbundle", 48, std::nullopt, 0, std::nullopt},                              // 115
-        {"blendspace2d", 96, std::nullopt, 0, std::nullopt},                              // 116
-        {"xcam", 144, std::nullopt, 0, std::nullopt},                                     // 117
-        {"camo", 464, std::nullopt, 0, std::nullopt},                                     // 118
-        {"xcompositemodel", 48, 8, 0, std::nullopt},                                      // 119
-        {"xmodeldetailcollision", 40, std::nullopt, 0, std::nullopt},                     // 120
-        {"streamtreeoverride", 24, std::nullopt, 0, std::nullopt},                        // 121
-        {"keyvaluepairs", 24, std::nullopt, 0, std::nullopt},                             // 122
-        {"stterrain", 736, std::nullopt, 0, std::nullopt},                                // 123
-        {"vhmdata", 104, std::nullopt, 0, std::nullopt},                                  // 124
-        {"vtm_surfacemapsdata", 128, std::nullopt, 0, std::nullopt},                      // 125
-        {"collisiontile", 128, std::nullopt, 0, std::nullopt},                            // 126
-        {"execution", 128, std::nullopt, 0, std::nullopt},                                // 127
-        {"carryobject", 56, std::nullopt, 0, std::nullopt},                               // 128
-        {"soundbanklist", 32, std::nullopt, 0, std::nullopt},                             // 129
-        {"weaponaccuracy", 24, std::nullopt, 0, std::nullopt},                            // 130
-        {"decalvolumematerial", 136, std::nullopt, 0, std::nullopt},                      // 131
-        {"decalvolumemask", 24, std::nullopt, 0, std::nullopt},                           // 132
-        {"dynentitylist", 64, std::nullopt, 0, std::nullopt},                             // 133
-        {"fx_map_trzone", 160, std::nullopt, 0, std::nullopt},                            // 134
-        {"volumetricheightmap", 64, std::nullopt, 0, std::nullopt},                       // 135
-        {"dlogschema", 104, std::nullopt, 0, std::nullopt},                               // 136
-        {"edgelist", 160, std::nullopt, 0, std::nullopt},                                 // 137
-        {"standaloneumbratome", 8, std::nullopt, 0, std::nullopt},                        // 138
-        {"xboneset", 24, std::nullopt, 0, std::nullopt},                                  // 139
-        {"ragdollasset", 504, std::nullopt, 0, std::nullopt},                             // 140
-        {"physicsbonegraph", 48, std::nullopt, 0, std::nullopt},                          // 141
-        {"curve", 32, std::nullopt, 0, std::nullopt},                                     // 142
-        {"skeletonconstraints", 24, std::nullopt, 0, std::nullopt},                       // 143
-        {"triggereffect", 24, std::nullopt, 0, std::nullopt},                             // 144
-        {"weapontrigger", 56, std::nullopt, 0, std::nullopt},                             // 145
-        {"volumetriccloud", 128, std::nullopt, 0, std::nullopt},                          // 146
-        {"codcasterdata", 56, std::nullopt, 0, std::nullopt},                             // 147
-        {"watersystem", 216, std::nullopt, 0, std::nullopt},                              // 148
-        {"waterbuoyancy", 1336, std::nullopt, 0, std::nullopt},                           // 149
-        {"keybinds", 14840, std::nullopt, 0, std::nullopt},                               // 150
-        {"calloutmarkerping", 104, std::nullopt, 0, std::nullopt},                        // 151
-        {"lightstate", 128, std::nullopt, 0, std::nullopt},                               // 152
-        {"radianttelemetry", 152, std::nullopt, 0, std::nullopt},                         // 153
-        {"aimarkup", 200, std::nullopt, 0, std::nullopt},                                 // 154
-        {"aimarkup_generated", 32, std::nullopt, 0, std::nullopt},                        // 155
-        {"scenario", 56, std::nullopt, 0, std::nullopt},                                  // 156
-        {"ai_interaction", 88, std::nullopt, 0, std::nullopt},                            // 157
-        {"mapvoxelizedstateformat", 120, std::nullopt, 0, std::nullopt},                  // 158
-        {"watervis", 480, std::nullopt, 0, std::nullopt},                                 // 159
-        {"gametype", 432, std::nullopt, 0, std::nullopt},                                 // 160
-        {"gametypetable", 32, std::nullopt, 0, std::nullopt},                             // 161
-        {"sndmodifier", 80, std::nullopt, 0, std::nullopt},                               // 162
-        {"weaponblueprint", 488, std::nullopt, 0, std::nullopt},                          // 163
-        {"attachmentblueprint", 360, std::nullopt, 0, std::nullopt},                      // 164
-        {"movingplatform", 72, std::nullopt, 0, std::nullopt},                            // 165
-        {"hwconfig", 48, std::nullopt, 0, std::nullopt},                                  // 166
-        {"timelapsesky", 56, std::nullopt, 0, std::nullopt},                              // 167
-        {"hwconfiguratorinfo", 24, std::nullopt, 0, std::nullopt},                        // 168
-        {"objectivedata", 80, std::nullopt, 0, std::nullopt},                             // 169
-        {"font", 88, std::nullopt, 0, std::nullopt},                                      // 170
-        {"motionmatchingfeatures", 24, std::nullopt, 0, std::nullopt},                    // 171
-        {"motionmatchingset", 48, std::nullopt, 0, std::nullopt},                         // 172
-        {"gametypestatdata", 24, std::nullopt, 0, std::nullopt},                          // 173
-        {"fonticon", 24, std::nullopt, 0, std::nullopt},                                  // 174
-        {"calloutmarkerpingwheel", 72, std::nullopt, 0, std::nullopt},                    // 175
-        {"hwconfigvar", 56, std::nullopt, 0, std::nullopt},                               // 176
-        {"zivart", 8, std::nullopt, 0, std::nullopt},                                     // 177
-        {"movie", 56, std::nullopt, 0, std::nullopt},                                     // 178
-        {"mapinfo", 160, std::nullopt, 0, std::nullopt},                                  // 179
-        {"maptable", 24, std::nullopt, 0, std::nullopt},                                  // 180
-        {"achievement", 72, std::nullopt, 0, std::nullopt},                               // 181
-        {"achievementlist", 32, std::nullopt, 0, std::nullopt},                           // 182
-        {"materialdebugdata", 24, std::nullopt, 0, std::nullopt},                         // 183
-        {"scriptablevariant", 96, std::nullopt, 0, std::nullopt},                         // 184
-        {"leagueplayseasons", 56, std::nullopt, 0, std::nullopt},                         // 185
-        {"settingcontext", 24, std::nullopt, 0, std::nullopt},                            // 186
-        {"ai_eventlist", 24, std::nullopt, 0, std::nullopt},                              // 187
-        {"soundevent", 40, std::nullopt, 0, std::nullopt},                                // 188
-        {"calloutmarkerpingmetadata", 24, std::nullopt, 0, std::nullopt},                 // 189
-        {"project", 32, std::nullopt, 0, std::nullopt},                                   // 190
-        {"projecttable", 24, std::nullopt, 0, std::nullopt},                              // 191
-        {"gamemode", 16, std::nullopt, 0, std::nullopt},                                  // 192
-        {"sndasset", 88, std::nullopt, 0, std::nullopt},                                  // 193
-        {"gfxumbratome", 24, std::nullopt, 0, std::nullopt},                              // 194
-        {"audiovisualizer", 80, std::nullopt, 0, std::nullopt},                           // 195
-        {"materialanimationparams", 192, std::nullopt, 0, std::nullopt},                  // 196
-        {"nameplatesettings", 216, std::nullopt, 0, std::nullopt},                        // 197
-        {"reactiveaudioparams", 32, std::nullopt, 0, std::nullopt},                       // 198
-        {"reactivevfxpackage", 296, std::nullopt, 0, std::nullopt},                       // 199
-        {"materialsfxtable", 520, std::nullopt, 0, std::nullopt},                         // 200
-        {"footstepsfxtable", 40, std::nullopt, 0, std::nullopt},                          // 201
-        {"reactivestageset", 672, std::nullopt, 0, std::nullopt},                         // 202
-        {"foliagesfxtable", 32, std::nullopt, 0, std::nullopt},                           // 203
-        {"impactsfxtable", 200, std::nullopt, 0, std::nullopt},                           // 204
-        {"aiimpactvfxtable", 72, std::nullopt, 0, std::nullopt},                          // 205
-        {"typeinfo", 24, std::nullopt, 0, std::nullopt},                                  // 206
-        {"handplantsfxtable", 56, std::nullopt, 0, std::nullopt},                         // 207
-        {"sndtable", 232, std::nullopt, 0, std::nullopt},                                 // 208
-        {"equipmentsfx", 520, std::nullopt, 0, std::nullopt},                             // 209
-        {"soundsubmix", 176, std::nullopt, 0, std::nullopt},                              // 210
-        {"shock", 192, std::nullopt, 0, std::nullopt},                                    // 211
-        {"storagefile", 72, std::nullopt, 0, std::nullopt},                               // 212
-        {"ecsasset", 24, std::nullopt, 0, std::nullopt},                                  // 213
-        {"trackerfootstepfx", 136, std::nullopt, 0, std::nullopt},                        // 214
-        {"playerspawnsettings", 144, std::nullopt, 0, std::nullopt},                      // 215
-        {"playerspawninfluencer", 16, std::nullopt, 0, std::nullopt},                     // 216
-        {"soundspeakermap", 400, std::nullopt, 0, std::nullopt},                          // 217
-        {"reverbpreset", 192, std::nullopt, 0, std::nullopt},                             // 218
-        {"aishootstyleslist", 24, std::nullopt, 0, std::nullopt},                         // 219
-        {"operatorlist", 40, std::nullopt, 0, std::nullopt},                              // 220
-        {"operator", 88, std::nullopt, 0, std::nullopt},                                  // 221
-        {"operatorskin", 80, std::nullopt, 0, std::nullopt},                              // 222
-        {"dismemberment", 32, std::nullopt, 0, std::nullopt},                             // 223
-        {"conversation", 24, std::nullopt, 0, std::nullopt},                              // 224
-        {"xanimnode", 128, std::nullopt, 0, std::nullopt},                                // 225
-        {"sndmodifierset", 16, std::nullopt, 0, std::nullopt},                            // 226
-        {"sndcurve", 32, std::nullopt, 0, std::nullopt},                                  // 227
-        {"ttlos", 24, std::nullopt, 0, std::nullopt},                                     // 228
-        {"materialtintanimationparams", 104, std::nullopt, 0, std::nullopt},              // 229
-        {"materialuvanimationparams", 104, std::nullopt, 0, std::nullopt},                // 230
-        {"materialcamoanimationparams", 24, std::nullopt, 0, std::nullopt},               // 231
-        {"materialanimation", 120, std::nullopt, 0, std::nullopt},                        // 232
-        {"impactfxtable", 2800, std::nullopt, 0, std::nullopt},                           // 233
-        {"impacttypetoimpactfxtable", 192, std::nullopt, 0, std::nullopt},                // 234
-        {"reactiveoperator", 80, std::nullopt, 0, std::nullopt},                          // 235
-        {"weathervolume", 64, std::nullopt, 0, std::nullopt},                             // 236
-        {"vehicletrick", 232, std::nullopt, 0, std::nullopt},                             // 237
-        {"reactiveaudiopackage", 264, std::nullopt, 0, std::nullopt},                     // 238
-        {"ambientsfxpackage", 16, std::nullopt, 0, std::nullopt},                         // 239
-        {"objectstoreproject", 24, std::nullopt, 0, std::nullopt},                        // 240
-        {"objectstoregamemode", 40, std::nullopt, 0, std::nullopt},                       // 241
-        {"proceduralbonelodsettings", 16, std::nullopt, 0, std::nullopt},                 // 242
-        {"hwconfigvargroup", 24, std::nullopt, 0, std::nullopt},                          // 243
-        {"hwconfigtieredgroup", 32, std::nullopt, 0, std::nullopt},                       // 244
-        {"sndmasterpreset", 1648, std::nullopt, 0, std::nullopt},                         // 245
-        {"materialflipbookparams", 80, std::nullopt, 0, std::nullopt},                    // 246
-        {"materialuvdistortionparams", 72, std::nullopt, 0, std::nullopt},                // 247
-        {"genericblueprint", 120, std::nullopt, 0, std::nullopt},                         // 248
-        {"downloadgroupset", 48, std::nullopt, 0, std::nullopt},                          // 249
+    /// @brief 稳定的原生类型标识及提供方原始字段能力。
+    struct KindIdentity {
+        std::string_view name;
+        bool registered_key;
+    };
+    inline constexpr std::array<KindIdentity, 250> asset_types = {{
+        {"physicslibrary", true},              // 0
+        {"physicssfxeventasset", true},        // 1
+        {"physicsvfxeventasset", true},        // 2
+        {"physicsasset", true},                // 3
+        {"physicsfxpipeline", true},           // 4
+        {"physicsfxshape", true},              // 5
+        {"physicsdebugdata", true},            // 6
+        {"xanim", true},                       // 7
+        {"xmodelsurfs", true},                 // 8
+        {"xmodel", true},                      // 9
+        {"mayhem", true},                      // 10
+        {"material", true},                    // 11
+        {"computeshader", true},               // 12
+        {"tileshader", true},                  // 13
+        {"libshader", true},                   // 14
+        {"vertexshader", true},                // 15
+        {"hullshader", true},                  // 16
+        {"domainshader", true},                // 17
+        {"pixelshader", true},                 // 18
+        {"serializedshader", true},            // 19
+        {"techset", true},                     // 20
+        {"image", true},                       // 21
+        {"soundglobalvolmod", true},           // 22
+        {"soundglobalentchannel", true},       // 23
+        {"soundglobalcontext", true},          // 24
+        {"soundglobalwhizby", true},           // 25
+        {"soundglobalbulletcrack", true},      // 26
+        {"soundglobalperk", true},             // 27
+        {"soundglobalocclusion", true},        // 28
+        {"soundglobalsurfaceinfo", true},      // 29
+        {"soundglobalcurve", true},            // 30
+        {"soundglobaldoppler", true},          // 31
+        {"soundglobalshapecone", true},        // 32
+        {"soundglobalfutz", true},             // 33
+        {"soundglobalsendeffect", true},       // 34
+        {"soundglobalnametable", true},        // 35
+        {"soundglobalfactiontable", true},     // 36
+        {"soundbank", true},                   // 37
+        {"soundbank_merge", true},             // 38
+        {"soundbanktransient", true},          // 39
+        {"col_map", true},                     // 40
+        {"com_map", true},                     // 41
+        {"glass_map", true},                   // 42
+        {"aipaths", true},                     // 43
+        {"navmesh", true},                     // 44
+        {"tacgraph", true},                    // 45
+        {"airegiongraphs", true},              // 46
+        {"map_ents", true},                    // 47
+        {"map_ents_trzone", true},             // 48
+        {"fx_map", true},                      // 49
+        {"gfx_map", true},                     // 50
+        {"gfx_map_trzone", true},              // 51
+        {"iesprofile", true},                  // 52
+        {"lightdef", true},                    // 53
+        {"gradingclut", true},                 // 54
+        {"fogspline", true},                   // 55
+        {"animclass", true},                   // 56
+        {"playeranim", true},                  // 57
+        {"gesture", true},                     // 58
+        {"localize", true},                    // 59
+        {"attachment", true},                  // 60
+        {"weapon", true},                      // 61
+        {"vfx", true},                         // 62
+        {"impactfx", true},                    // 63
+        {"surfacefx", true},                   // 64
+        {"aitype", true},                      // 65
+        {"character", true},                   // 66
+        {"xmodelalias", true},                 // 67
+        {"rawfile", true},                     // 68
+        {"gscobj", true},                      // 69
+        {"gscgdb", true},                      // 70
+        {"stringtable", true},                 // 71
+        {"ddl", true},                         // 72
+        {"tracer", true},                      // 73
+        {"vehicle", true},                     // 74
+        {"netconststrings", true},             // 75
+        {"luafile", true},                     // 76
+        {"scriptable", true},                  // 77
+        {"vectorfield", true},                 // 78
+        {"particlesimanimation", true},        // 79
+        {"streaminginfo", true},               // 80
+        {"laser", true},                       // 81
+        {"gameprops", true},                   // 82
+        {"materialstandard", true},            // 83
+        {"beam", true},                        // 84
+        {"ttf", true},                         // 85
+        {"suit", true},                        // 86
+        {"suitanimpackage", true},             // 87
+        {"camera", true},                      // 88
+        {"hudoutline", true},                  // 89
+        {"rumble", true},                      // 90
+        {"rumblegraph", true},                 // 91
+        {"animpkg", true},                     // 92
+        {"sfxpkg", true},                      // 93
+        {"vfxpkg", true},                      // 94
+        {"footstepvfx", true},                 // 95
+        {"behaviortree", true},                // 96
+        {"behaviorsequencer", true},           // 97
+        {"sightconfig", true},                 // 98
+        {"sightconfigtemplate", true},         // 99
+        {"aianimset", true},                   // 100
+        {"aiasm", true},                       // 101
+        {"proceduralbones", true},             // 102
+        {"dynamicbones", true},                // 103
+        {"proceduralblendweights", true},      // 104
+        {"reticle", true},                     // 105
+        {"xanimcurve", true},                  // 106
+        {"coverselector", true},               // 107
+        {"enemyselector", true},               // 108
+        {"clientcharacter", true},             // 109
+        {"clothasset", true},                  // 110
+        {"cinematicmotion", true},             // 111
+        {"accessory", true},                   // 112
+        {"locdmgtable", true},                 // 113
+        {"bulletpenetration", true},           // 114
+        {"scriptbundle", true},                // 115
+        {"blendspace2d", true},                // 116
+        {"xcam", true},                        // 117
+        {"camo", true},                        // 118
+        {"xcompositemodel", true},             // 119
+        {"xmodeldetailcollision", true},       // 120
+        {"streamtreeoverride", true},          // 121
+        {"keyvaluepairs", true},               // 122
+        {"stterrain", true},                   // 123
+        {"vhmdata", true},                     // 124
+        {"vtm_surfacemapsdata", true},         // 125
+        {"collisiontile", true},               // 126
+        {"execution", true},                   // 127
+        {"carryobject", true},                 // 128
+        {"soundbanklist", true},               // 129
+        {"weaponaccuracy", true},              // 130
+        {"decalvolumematerial", true},         // 131
+        {"decalvolumemask", true},             // 132
+        {"dynentitylist", true},               // 133
+        {"fx_map_trzone", true},               // 134
+        {"volumetricheightmap", true},         // 135
+        {"dlogschema", true},                  // 136
+        {"edgelist", true},                    // 137
+        {"standaloneumbratome", true},         // 138
+        {"xboneset", true},                    // 139
+        {"ragdollasset", true},                // 140
+        {"physicsbonegraph", true},            // 141
+        {"curve", true},                       // 142
+        {"skeletonconstraints", true},         // 143
+        {"triggereffect", true},               // 144
+        {"weapontrigger", true},               // 145
+        {"volumetriccloud", true},             // 146
+        {"codcasterdata", true},               // 147
+        {"watersystem", true},                 // 148
+        {"waterbuoyancy", true},               // 149
+        {"keybinds", true},                    // 150
+        {"calloutmarkerping", true},           // 151
+        {"lightstate", true},                  // 152
+        {"radianttelemetry", true},            // 153
+        {"aimarkup", true},                    // 154
+        {"aimarkup_generated", true},          // 155
+        {"scenario", true},                    // 156
+        {"ai_interaction", true},              // 157
+        {"mapvoxelizedstateformat", true},     // 158
+        {"watervis", true},                    // 159
+        {"gametype", true},                    // 160
+        {"gametypetable", true},               // 161
+        {"sndmodifier", true},                 // 162
+        {"weaponblueprint", true},             // 163
+        {"attachmentblueprint", true},         // 164
+        {"movingplatform", true},              // 165
+        {"hwconfig", true},                    // 166
+        {"timelapsesky", true},                // 167
+        {"hwconfiguratorinfo", true},          // 168
+        {"objectivedata", true},               // 169
+        {"font", true},                        // 170
+        {"motionmatchingfeatures", true},      // 171
+        {"motionmatchingset", true},           // 172
+        {"gametypestatdata", true},            // 173
+        {"fonticon", true},                    // 174
+        {"calloutmarkerpingwheel", true},      // 175
+        {"hwconfigvar", true},                 // 176
+        {"zivart", true},                      // 177
+        {"movie", true},                       // 178
+        {"mapinfo", true},                     // 179
+        {"maptable", true},                    // 180
+        {"achievement", true},                 // 181
+        {"achievementlist", true},             // 182
+        {"materialdebugdata", true},           // 183
+        {"scriptablevariant", true},           // 184
+        {"leagueplayseasons", true},           // 185
+        {"settingcontext", true},              // 186
+        {"ai_eventlist", true},                // 187
+        {"soundevent", true},                  // 188
+        {"calloutmarkerpingmetadata", true},   // 189
+        {"project", true},                     // 190
+        {"projecttable", true},                // 191
+        {"gamemode", true},                    // 192
+        {"sndasset", true},                    // 193
+        {"gfxumbratome", true},                // 194
+        {"audiovisualizer", true},             // 195
+        {"materialanimationparams", true},     // 196
+        {"nameplatesettings", true},           // 197
+        {"reactiveaudioparams", true},         // 198
+        {"reactivevfxpackage", true},          // 199
+        {"materialsfxtable", true},            // 200
+        {"footstepsfxtable", true},            // 201
+        {"reactivestageset", true},            // 202
+        {"foliagesfxtable", true},             // 203
+        {"impactsfxtable", true},              // 204
+        {"aiimpactvfxtable", true},            // 205
+        {"typeinfo", true},                    // 206
+        {"handplantsfxtable", true},           // 207
+        {"sndtable", true},                    // 208
+        {"equipmentsfx", true},                // 209
+        {"soundsubmix", true},                 // 210
+        {"shock", true},                       // 211
+        {"storagefile", true},                 // 212
+        {"ecsasset", true},                    // 213
+        {"trackerfootstepfx", true},           // 214
+        {"playerspawnsettings", true},         // 215
+        {"playerspawninfluencer", true},       // 216
+        {"soundspeakermap", true},             // 217
+        {"reverbpreset", true},                // 218
+        {"aishootstyleslist", true},           // 219
+        {"operatorlist", true},                // 220
+        {"operator", true},                    // 221
+        {"operatorskin", true},                // 222
+        {"dismemberment", true},               // 223
+        {"conversation", true},                // 224
+        {"xanimnode", true},                   // 225
+        {"sndmodifierset", true},              // 226
+        {"sndcurve", true},                    // 227
+        {"ttlos", true},                       // 228
+        {"materialtintanimationparams", true}, // 229
+        {"materialuvanimationparams", true},   // 230
+        {"materialcamoanimationparams", true}, // 231
+        {"materialanimation", true},           // 232
+        {"impactfxtable", true},               // 233
+        {"impacttypetoimpactfxtable", true},   // 234
+        {"reactiveoperator", true},            // 235
+        {"weathervolume", true},               // 236
+        {"vehicletrick", true},                // 237
+        {"reactiveaudiopackage", true},        // 238
+        {"ambientsfxpackage", true},           // 239
+        {"objectstoreproject", true},          // 240
+        {"objectstoregamemode", true},         // 241
+        {"proceduralbonelodsettings", true},   // 242
+        {"hwconfigvargroup", true},            // 243
+        {"hwconfigtieredgroup", true},         // 244
+        {"sndmasterpreset", true},             // 245
+        {"materialflipbookparams", true},      // 246
+        {"materialuvdistortionparams", true},  // 247
+        {"genericblueprint", true},            // 248
+        {"downloadgroupset", true},            // 249
     }};
 }

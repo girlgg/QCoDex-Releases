@@ -1,5 +1,6 @@
 #include "gltf_document.hpp"
 #include <qcodex/asset/display_name.hpp>
+#include <qcodex/export/naming.hpp>
 #include <qcodex/localization/message.hpp>
 // glTF 2.0 model export with external buffers.
 #include "gltf.hpp"
@@ -683,7 +684,7 @@ namespace qcodex::exporting::detail {
             if (!transaction.primary("gltf",
                     file,
                     operation_failure,
-                    prepared.documents.size() > 1 ? "_lod" + std::to_string(source.model.selected_lod) : "")) {
+                    model_lod_suffix(source.model.selected_lod, prepared.documents.size()))) {
                 return false;
             }
             auto buffer = file;

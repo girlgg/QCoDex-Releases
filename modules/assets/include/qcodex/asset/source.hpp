@@ -253,6 +253,7 @@ namespace qcodex::asset {
      * @brief 原始记录数据及其 AssetRef 和来源核验收据。
      */
     struct DataValue;
+    struct DataBodyView;
     struct SourceGeometryPreview;
     /// @brief 本发生项实际核验的有效正文坐标，end 是末尾后一字节。
     struct DataBodyRange {
@@ -273,6 +274,8 @@ namespace qcodex::asset {
         std::shared_ptr<const SourceGeometryPreview> geometry_preview;
         /// @brief 只有来源读者能证明此发生项的边界时才提供。
         std::optional<DataBodyRange> data_body_range;
+        /// @brief 原始资产查看请求独占的正文访问；不写入预览文档或普通记录缓存。
+        std::shared_ptr<const DataBodyView> body;
         /** @brief 声库中已核验的别名及其样本目录键。若有未解析的样本槽，保留空项。 */
         struct SoundBank {
             std::string sample_type;
@@ -699,15 +702,17 @@ namespace qcodex::asset {
             SourceRecord &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token,
-            const catalog::IReferences * = nullptr) const = 0;
+            const catalog::IReferences * = nullptr,
+            bool include_body = false) const = 0;
         virtual bool record_shared(const source::SourceContext &installation,
             const AssetRef &ref,
             std::shared_ptr<const SourceRecord> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
-            const catalog::IReferences *references = nullptr) const {
+            const catalog::IReferences *references = nullptr,
+            bool include_body = false) const {
             qcodex::asset::SourceRecord value_value;
-            if (!record(installation, ref, value_value, operation_failure, stop, references)) {
+            if (!record(installation, ref, value_value, operation_failure, stop, references, include_body)) {
                 return false;
             }
             operation_output = std::move(std::make_shared<const SourceRecord>(std::move(value_value)));

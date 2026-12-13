@@ -65,9 +65,6 @@ namespace qcodex::asset_readers::ff25::native::geometry {
     struct IndexHashes {
         std::string surface_header, table_rows, lookup_words, packed_prefix, declared_packed_span;
     };
-    struct UnresolvedIndices {
-        std::string state = "unresolved", issue;
-    };
     /// @brief 显式预览映射保留重排后的表面与材质槽，不替换原始来源身份。
     struct PreviewMapping {
         std::uint32_t surface_index = 0;
@@ -77,6 +74,45 @@ namespace qcodex::asset_readers::ff25::native::geometry {
     struct PreviewMappingField {
         bool present = false;
         std::optional<PreviewMapping> value;
+    };
+    /// @brief 刚性蒙皮记录的实际步长及各 u16 字段坐标。
+    struct RigidGroupEvidenceLayout {
+        std::size_t size = 0;
+        std::size_t joint = 0, reserved = 0, vertex_start = 0, vertex_count = 0;
+        std::size_t triangle_start = 0, triangle_count = 0, meshlet_start = 0, meshlet_count = 0;
+        bool operator==(const RigidGroupEvidenceLayout &) const = default;
+    };
+    /// @brief 资产几何缓冲中有序 meshlet 表项的步长和四个 u32 原始字段。
+    struct MeshletEvidenceLayout {
+        std::size_t size = 0, triangle_range = 0, remap_range = 0, packed_byte_offset = 0, packing_selector = 0;
+        bool operator==(const MeshletEvidenceLayout &) const = default;
+    };
+    /// @brief 曲面量化坐标和 MAYHEM 顶点数据在已冻结曲面头内的字节偏移。
+    struct SurfaceEvidenceOffsets {
+        std::size_t position_scale = 0, mayhem_indices = 0;
+        std::array<std::size_t, 3> center{}, half_size{};
+        bool operator==(const SurfaceEvidenceOffsets &) const = default;
+    };
+    /// @brief 源索引生成时绑定的曲面头和共享缓冲坐标。大小及偏移均以字节计。
+    struct IndexEvidenceLayout {
+        std::size_t surface_size = 0;
+        std::size_t flags = 0, vertex_count = 0, triangle_count = 0, meshlet_count = 0, index_byte_count = 0;
+        std::size_t position_offset = 0, remap_offset = 0, meshlet_offset = 0, index_bits_offset = 0;
+        std::size_t shared_size = 0, resident_slot = 0, stream_key = 0, buffer_byte_count = 0;
+        std::size_t uv_offset = 0, frame_offset = 0, color_offset = 0, secondary_uv_offset = 0;
+        std::size_t secondary_frame_offset = 0, normal_transform_0_offset = 0, normal_transform_1_offset = 0;
+        std::size_t uv_set_count = 0;
+        std::size_t rigid_count = 0;
+        RigidGroupEvidenceLayout rigid;
+        MeshletEvidenceLayout meshlet;
+        /// @brief 缺省沿用早期 ff25.mesh/1 的通道坐标。
+        std::optional<SurfaceEvidenceOffsets> surface_offsets;
+        bool operator==(const IndexEvidenceLayout &) const = default;
+    };
+    struct UnresolvedIndices {
+        std::string state = "unresolved", issue;
+        /// @brief 原始顶点通道仍可保留其坐标；此字段不授权已解析索引的路径。
+        std::optional<IndexEvidenceLayout> source_layout;
     };
     /// @brief 经原始页、查找表、哈希和实际三角形核验的源索引证据。
     struct ParsedIndices {
@@ -89,6 +125,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         std::array<std::uint32_t, 3> native_to_preview{0, 2, 1};
         IndexHashes hashes;
         PreviewMappingField preview_mapping;
+        /// @brief 缺省表示采用固定坐标的既有 ff25.mesh/1 载荷。
+        std::optional<IndexEvidenceLayout> source_layout;
     };
     using SourceIndices = std::variant<UnresolvedIndices, ParsedIndices>;
     /** @brief 普通模型预览明确创建的新实例上下文，与原始几何字段分别冻结。
@@ -138,6 +176,28 @@ namespace qcodex::asset_readers::ff25::native::geometry {
 
 }
 
+template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::IndexEvidenceLayout> {
+    static constexpr bool requires_key(std::string_view key, bool) {
+        return key != "surface_offsets";
+    }
+    static constexpr bool skip_if(const auto &value, std::string_view, const glz::meta_context &) {
+        if constexpr (requires { value.has_value(); }) {
+            return !value;
+        }
+        return false;
+    }
+};
+template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::UnresolvedIndices> {
+    static constexpr bool requires_key(std::string_view key, bool) {
+        return key != "source_layout";
+    }
+    static constexpr bool skip_if(const auto &value, std::string_view, const glz::meta_context &) {
+        if constexpr (requires { value.has_value(); }) {
+            return !value;
+        }
+        return false;
+    }
+};
 template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::MeshSnapshot> {
     static constexpr bool requires_key(std::string_view key, bool) {
         return key != "preview_instance" && key != "reference_pose_deformation_factors";
@@ -210,15 +270,20 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::Parse
         "hashes",
         &T::hashes,
         "preview_mapping",
-        &T::preview_mapping);
+        &T::preview_mapping,
+        "source_layout",
+        &T::source_layout);
     static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "preview_mapping";
+        return key != "preview_mapping" && key != "source_layout";
     }
 };
 template<> struct glz::to<glz::CBOR, qcodex::asset_readers::ff25::native::geometry::ParsedIndices> {
     template<auto Options> static void op(const auto &value, auto &context, auto &buffer, auto &index) {
-        if (!glz::cbor_detail::encode_arg(
-                context, glz::cbor::major::map, 12 + std::size_t(value.preview_mapping.present), buffer, index)) {
+        if (!glz::cbor_detail::encode_arg(context,
+                glz::cbor::major::map,
+                12 + std::size_t(value.preview_mapping.present) + std::size_t(value.source_layout.has_value()),
+                buffer,
+                index)) {
             return;
         }
         const auto field = [&](std::string_view key, const auto &item) {
@@ -239,6 +304,9 @@ template<> struct glz::to<glz::CBOR, qcodex::asset_readers::ff25::native::geomet
         field("hashes", value.hashes);
         if (value.preview_mapping.present) {
             field("preview_mapping", value.preview_mapping.value);
+        }
+        if (value.source_layout) {
+            field("source_layout", *value.source_layout);
         }
     }
 };

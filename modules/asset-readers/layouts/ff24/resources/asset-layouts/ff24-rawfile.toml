@@ -1,0 +1,16 @@
+# FF24 loader 0x03B012B0 and bounded reader 0x03B94AC0.
+schema_version = 1
+plain_suffix_bytes = 1
+
+[struct.RawFile]
+size = 32
+child_stream = 15
+read_order = ["payload_slot"]
+
+[struct.RawFile.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+storage_type_hash = { at = 8, width = 4, encoding = "u32 LE", hexadecimal = true }
+compressed_payload_length = { at = 12, width = 4, encoding = "u32 LE" }
+plain_payload_length = { at = 16, width = 4, encoding = "u32 LE" }
+word_14 = { at = 20, width = 4, encoding = "u32 LE", hexadecimal = true, unknown_use = true }
+payload_slot = { at = 24, width = 8, encoding = "inline presence", hexadecimal = true }

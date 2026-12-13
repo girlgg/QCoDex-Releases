@@ -104,6 +104,11 @@ namespace qcodex::exporting {
         std::vector<ExporterInfo> exporters;
         std::string sample_name;
     };
+    /// @brief 按导出命名顺序抽取的模型引用和目录名称，供窗口读取 LOD 和预览文件名。
+    struct ModelOutputSample {
+        asset::AssetRef ref;
+        std::string name;
+    };
     /**
      * @brief 规划前的绑定 / 参数能力检查及实际选择的冻结引用。
      */
@@ -112,6 +117,8 @@ namespace qcodex::exporting {
         std::optional<std::uint64_t> generation;
         std::vector<Group> groups;
         std::vector<asset::AssetRef> selected_references;
+        /// @brief 纯模型范围的前若干项，批量预览可以根据 total 标明省略项。
+        std::vector<ModelOutputSample> model_output_samples;
     };
     /**
      * @brief 冻结计划摘要、目录代次及用于核验的摘要。

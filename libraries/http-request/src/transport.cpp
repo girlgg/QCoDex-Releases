@@ -355,14 +355,14 @@ namespace qcodex::http::detail {
             const bool bracketed = host.size() > 2 && host.front() == '[' && host.back() == ']';
             if (host.empty() || host.find_first_of(" /\\\t\r\n;=@?#") != std::string_view::npos ||
                 (!bracketed && host.find(':') != std::string_view::npos) || !number(endpoint, port) || port == 0 ||
-                port > 65535 || c.proxy_bypass.find_first_of("\r\n") != std::string::npos) {
+                port > 65535) {
                 failure = {"invalid_http_proxy",
                     "手动 HTTP 代理须为主机:端口（IPv6 使用 [地址]:端口），不支持 SOCKS 或地址内凭据"};
                 return false;
             }
         }
-        std::wstring proxy, bypass;
-        if (!io::decode_utf8(c.proxy_address, proxy, failure) || !io::decode_utf8(c.proxy_bypass, bypass, failure)) {
+        std::wstring proxy;
+        if (!io::decode_utf8(c.proxy_address, proxy, failure)) {
             return false;
         }
         if (c.proxy == ProxyMode::manual && proxy.empty()) {
@@ -374,7 +374,7 @@ namespace qcodex::http::detail {
                 : c.proxy == ProxyMode::direct ? WINHTTP_ACCESS_TYPE_NO_PROXY
                                                : WINHTTP_ACCESS_TYPE_NAMED_PROXY,
             c.proxy != ProxyMode::manual ? WINHTTP_NO_PROXY_NAME : proxy.c_str(),
-            c.proxy != ProxyMode::manual || bypass.empty() ? WINHTTP_NO_PROXY_BYPASS : bypass.c_str(),
+            WINHTTP_NO_PROXY_BYPASS,
             WINHTTP_FLAG_ASYNC);
         if (!handle) {
             failure = failed(GetLastError(), {}, "WinHttpOpen");

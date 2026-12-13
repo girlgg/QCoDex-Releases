@@ -1,0 +1,138 @@
+# 电影输入、贴花引用、泛光图像和材质声音表。
+schema_version = 1
+
+[root."46"]
+record = "PbgBloom"
+
+[struct.PbgBloom]
+size = 448
+child_stream = 15
+read_order = ["asset_08"]
+[struct.PbgBloom.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1c929bf }
+
+[root."125"]
+record = "DecalVolumeMaterial"
+
+[struct.DecalVolumeMaterial]
+size = 128
+child_stream = 15
+constants = { allowed_projection_mask = 0xc, disabled_projection_mask = 0xae80, projected_rgba8 = 6, projected_bc7 = 52 }
+read_order = ["asset_08", "asset_10", "asset_18", "asset_20", "asset_28", "asset_30"]
+[struct.DecalVolumeMaterial.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_18 = { at = 0x18, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_20 = { at = 0x20, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_28 = { at = 0x28, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_30 = { at = 0x30, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+projection_flags = { at = 0x50, width = 4, encoding = "u32 LE", hexadecimal = true }
+
+[root."126"]
+record = "DecalVolumeMask"
+
+[struct.DecalVolumeMask]
+size = 24
+child_stream = 15
+read_order = ["asset_08"]
+[struct.DecalVolumeMask.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+
+[struct.MaterialSfxRows216]
+size = 216
+read_order = []
+[struct.MaterialSfxRows216.fields]
+
+[struct.MaterialSfxRows224]
+size = 224
+read_order = []
+[struct.MaterialSfxRows224.fields]
+
+[root."193"]
+record = "MaterialSfxTable"
+
+[struct.MaterialSfxTable]
+size = 536
+child_stream = 15
+read_order = ["auxiliary_table"]
+[struct.MaterialSfxTable.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+auxiliary_table = { at = 0x210, width = 8, encoding = "FastFile token", action = "array", element = "MaterialSfxRows216", fixed_count = 1, alignment = 1, gated = true, rva = 0x1edb880, deferred_count = true, value_rows = true, wire_element = { wire = "material_sfx_table", record = "MaterialSfxRows224" } }
+
+[struct.MovieAssetSlot]
+size = 16
+read_order = ["asset_08"]
+[struct.MovieAssetSlot.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 171, rva = 0x1e67360 }
+
+[struct.MovieConditionalString]
+size = 24
+read_order = ["text"]
+[struct.MovieConditionalString.fields]
+kind = { at = 0xc, width = 1, encoding = "u8 LE" }
+text = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e67080, when = { field = "kind", values = [1] } }
+
+[struct.MovieListEntry24]
+size = 24
+read_order = ["items"]
+[struct.MovieListEntry24.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+items = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e666e0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 8, eager_count = true }
+
+[struct.MovieDescriptor]
+size = 24
+read_order = ["list", "text"]
+[struct.MovieDescriptor.fields]
+list = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "MovieListEntry24", alignment = 1, gated = false, rva = 0x1e66bb0 }
+text = { at = 0x10, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e66bb0 }
+
+[struct.Movie]
+size = 176
+child_stream = 15
+read_order = ["text_08", "first", "second", "asset_58", "movies", "strings"]
+[struct.Movie.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ee5a50 }
+first = { at = 0x10, encoding = "embedded record", action = "embedded", record = "MovieDescriptor", rva = 0x1ee5a50 }
+second = { at = 0x28, encoding = "embedded record", action = "embedded", record = "MovieDescriptor", rva = 0x1ee5a50 }
+asset_58 = { at = 0x58, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+movies = { at = 0x90, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee5a50, alignment = 1, gated = false, count = "count_98", count_width = 4, element = "MovieAssetSlot", eager_count = true }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+strings = { at = 0xa0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee5a50, alignment = 1, gated = false, count = "count_a8", count_width = 4, element = "MovieConditionalString", eager_count = true }
+
+[struct.MovieListEntry16]
+size = 16
+read_order = ["items"]
+[struct.MovieListEntry16.fields]
+count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
+items = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e666e0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 8, eager_count = true }
+
+[struct.MovieExpandedDescriptor]
+size = 48
+read_order = ["list", "text"]
+[struct.MovieExpandedDescriptor.fields]
+list = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "MovieListEntry16", alignment = 1, gated = false, rva = 0x1e66bb0 }
+text = { at = 0x28, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e66bb0 }
+
+[struct.MovieExpanded]
+size = 224
+child_stream = 15
+read_order = ["text_08", "first", "second", "asset_88", "movies", "strings"]
+[struct.MovieExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+text_08 = { at = 0x8, width = 8, encoding = "CString token", action = "cstring", rva = 0x1ee5a50 }
+first = { at = 0x10, encoding = "embedded record", action = "embedded", record = "MovieExpandedDescriptor", rva = 0x1ee5a50 }
+second = { at = 0x40, encoding = "embedded record", action = "embedded", record = "MovieExpandedDescriptor", rva = 0x1ee5a50 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+movies = { at = 0xc0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee5a50, alignment = 1, gated = false, count = "count_c8", count_width = 4, element = "MovieAssetSlot", eager_count = true }
+count_d8 = { at = 0xd8, width = 4, encoding = "u32 LE" }
+strings = { at = 0xd0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ee5a50, alignment = 1, gated = false, count = "count_d8", count_width = 4, element = "MovieConditionalString", eager_count = true }
+
+[root."171"]
+record = "Movie"
+alternatives = [{ wire = "movie", record = "MovieExpanded" }]

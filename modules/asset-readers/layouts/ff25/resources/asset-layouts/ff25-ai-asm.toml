@@ -1,0 +1,118 @@
+# AIAsm 状态、条件与由根选择的引用载荷。
+schema_version = 1
+
+[struct.AiAsmArgument]
+size = 12
+read_order = ["script_00"]
+[struct.AiAsmArgument.fields]
+kind = { at = 0x8, width = 4, encoding = "u32 LE" }
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830, when = { field = "kind", values = [2] } }
+
+[struct.AiAsmScriptSlot]
+size = 4
+read_order = ["script_00"]
+[struct.AiAsmScriptSlot.fields]
+script_00 = { at = 0x0, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+
+[struct.AiAsmCondition]
+size = 24
+read_order = ["arguments"]
+[struct.AiAsmCondition.fields]
+count_0c = { at = 0xc, width = 4, encoding = "i32 LE" }
+arguments = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcb440, alignment = 1, gated = true, count = "count_0c", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+
+[struct.AiAsmConditionRow]
+size = 32
+read_order = ["arguments"]
+[struct.AiAsmConditionRow.fields]
+count_0c = { at = 0xc, width = 4, encoding = "i32 LE" }
+arguments = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcb440, alignment = 1, gated = true, count = "count_0c", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+
+[struct.AiAsmStateMode0]
+size = 32
+read_order = ["script_10", "script_14", "script_18", "rows"]
+[struct.AiAsmStateMode0.fields]
+script_10 = { at = 0x10, width = 4, encoding = "script string", action = "script_string", rva = 0x1dc9ef0 }
+script_14 = { at = 0x14, width = 4, encoding = "script string", action = "script_string", rva = 0x1dc9ef0 }
+script_18 = { at = 0x18, width = 4, encoding = "script string", action = "script_string", rva = 0x1dc9ef0 }
+count_00 = { at = 0x0, width = 4, encoding = "i32 LE" }
+rows = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dc9ef0, alignment = 1, gated = false, count = "count_00", count_width = 4, stride = 16, signed_count = true, eager_count = true, sign_extend_count = true }
+
+[struct.AiAsmStateMode1]
+size = 16
+read_order = ["arguments"]
+[struct.AiAsmStateMode1.fields]
+count_04 = { at = 0x4, width = 4, encoding = "i32 LE" }
+arguments = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcc5b0, alignment = 1, gated = false, count = "count_04", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+
+[struct.AiAsmState]
+size = 304
+count_parent = "AiAsm"
+read_order = ["conditions", "script_50", "scripts", "condition_0", "condition_1", "condition_2", "condition_3", "condition_4", "script_54", "script_f0", "arguments_0", "arguments_1", "arguments_2", "arguments_3", "arguments_4", "arguments_5", "arguments_6", "mode"]
+[struct.AiAsmState.fields]
+count_58 = { at = 0x58, width = 4, encoding = "i32 LE" }
+conditions = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_58", count_width = 4, element = "AiAsmConditionRow", signed_count = true, eager_count = true, sign_extend_count = true }
+script_50 = { at = 0x50, width = 4, encoding = "script string", action = "script_string", rva = 0x1dcbcc0 }
+count_70 = { at = 0x70, width = 4, encoding = "i32 LE" }
+scripts = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_70", count_width = 4, element = "AiAsmScriptSlot", signed_count = true, eager_count = true, sign_extend_count = true }
+condition_0 = { at = 0x78, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcbcc0 }
+condition_1 = { at = 0x90, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcbcc0 }
+condition_2 = { at = 0xa8, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcbcc0 }
+condition_3 = { at = 0xc0, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcbcc0 }
+condition_4 = { at = 0xd8, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcbcc0 }
+script_54 = { at = 0x54, width = 4, encoding = "script string", action = "script_string", rva = 0x1dcbcc0 }
+script_f0 = { at = 0xf0, width = 4, encoding = "script string", action = "script_string", rva = 0x1dcbcc0 }
+count_f8 = { at = 0xf8, width = 4, encoding = "i32 LE" }
+arguments_0 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_f8", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_100 = { at = 0x100, width = 4, encoding = "i32 LE" }
+arguments_1 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_100", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_108 = { at = 0x108, width = 4, encoding = "i32 LE" }
+arguments_2 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_108", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_110 = { at = 0x110, width = 4, encoding = "i32 LE" }
+arguments_3 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_110", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_118 = { at = 0x118, width = 4, encoding = "i32 LE" }
+arguments_4 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_118", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_120 = { at = 0x120, width = 4, encoding = "i32 LE" }
+arguments_5 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_120", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+count_128 = { at = 0x128, width = 4, encoding = "i32 LE" }
+arguments_6 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcbcc0, alignment = 1, gated = false, count = "count_128", count_width = 4, element = "AiAsmArgument", signed_count = true, eager_count = true, sign_extend_count = true }
+mode = { at = 72, width = 8, encoding = "FastFile token", action = "wire_reference", rva = 0x1dcc4a0, selector_from_parent = "kind", alternatives = [{ value = 0, rva = 0x1dcc4a0, record = "AiAsmStateMode0", gated = false, extent_before_reference = false }, { value = 1, rva = 0x1dcc4a0, record = "AiAsmStateMode1", gated = false, extent_before_reference = false }] }
+
+[struct.AiAsmConditionPair]
+size = 56
+read_order = ["first", "second"]
+[struct.AiAsmConditionPair.fields]
+first = { at = 0x8, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcae00 }
+second = { at = 0x20, encoding = "embedded record", action = "embedded", record = "AiAsmCondition", rva = 0x1dcae00 }
+
+[struct.AiAsmRootModes]
+size = 16
+read_order = ["rows"]
+[struct.AiAsmRootModes.fields]
+count_08 = { at = 0x8, width = 4, encoding = "i32 LE" }
+rows = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dc9cf0, alignment = 1, gated = false, count = "count_08", count_width = 4, stride = 4, signed_count = true, eager_count = true, sign_extend_count = true }
+
+[struct.AiAsmOneByteMode]
+size = 1
+read_order = []
+[struct.AiAsmOneByteMode.fields]
+
+[root."95"]
+record = "AiAsm"
+
+[struct.AiAsm]
+size = 80
+child_stream = 15
+read_order = ["script_30", "states", "pairs", "rows_a", "rows_b", "mode"]
+[struct.AiAsm.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+kind = { at = 0x44, width = 4, encoding = "u32 LE" }
+script_30 = { at = 0x30, width = 4, encoding = "script string", action = "script_string", rva = 0x1dcae00 }
+count_34 = { at = 0x34, width = 4, encoding = "i32 LE" }
+states = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcae00, alignment = 1, gated = false, count = "count_34", count_width = 4, element = "AiAsmState", signed_count = true, eager_count = true, sign_extend_count = true }
+count_38 = { at = 0x38, width = 4, encoding = "i32 LE" }
+pairs = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcae00, alignment = 1, gated = false, count = "count_38", count_width = 4, element = "AiAsmConditionPair", signed_count = true, eager_count = true, sign_extend_count = true }
+count_3c = { at = 0x3c, width = 4, encoding = "i32 LE" }
+rows_a = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcae00, alignment = 1, gated = false, count = "count_3c", count_width = 4, stride = 16, signed_count = true, eager_count = true, sign_extend_count = true }
+rows_b = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1dcae00, alignment = 1, gated = false, count = "count_3c", count_width = 4, stride = 4, signed_count = true, eager_count = true, sign_extend_count = true }
+mode = { at = 40, width = 8, encoding = "FastFile token", action = "wire_reference", rva = 0x1dcb290, selector = "kind", alternatives = [{ value = 0, rva = 0x1dcb290, record = "AiAsmRootModes", gated = false, extent_before_reference = false }, { value = 1, rva = 0x1dcb290, record = "AiAsmOneByteMode", gated = false, extent_before_reference = false }, { value = 2, rva = 0x1dcb290, record = "AiAsmRootModes", gated = false, extent_before_reference = false }] }

@@ -303,7 +303,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                             operation_failure,
                             cancel,
                             root_registration,
-                            eager_filter)) {
+                            eager_filter,
+                            input.model_layouts.get())) {
                         return false;
                     }
                     this->allocated += gap->retained_bytes();
@@ -327,6 +328,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
         unit_fields.clear();
         unit_structures.clear();
+        unit_layouts.clear();
         unit_initializations.clear();
         unit_allocations = data.allocations.size();
         unit_assets = data.assets.size();
@@ -354,6 +356,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         if (capture_fields) {
             data.observed_fields = std::move(unit_fields);
             data.observed_structures = std::move(unit_structures);
+            data.observed_layouts = std::move(unit_layouts);
             data.observed_initializations = std::move(unit_initializations);
         }
         undo.clear();
@@ -363,6 +366,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         this->transaction = false;
         unit_fields.clear();
         unit_structures.clear();
+        unit_layouts.clear();
         unit_initializations.clear();
         for (auto it = undo.rbegin(); it != undo.rend(); ++it) {
             (*it)();
@@ -445,7 +449,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
 
     void Context::observe_root_identity(View root, std::uint32_t kind) {
         if (capture_fields && root.owner == data.owner) {
-            if (const auto offset = asset_identity_offset(kind)) {
+            if (const auto offset = asset_identity_offset(kind, root.size, input.model_layouts.get())) {
                 unit_fields.insert_or_assign({root.allocation, root.offset + *offset},
                     ObservedField{
                         .kind = ObservedField::Kind::unsigned_integer, .width = 8, .name = "registered_asset_key"});
@@ -453,14 +457,26 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         }
     }
 
-    void Context::observe_embedded(View parent, View child, std::string_view name) {
+    void Context::observe_layout(View record, std::span<const iw_fastfile::SourceWord> fields) {
+        if (capture_fields && asset_stack.size() == 1 && record.owner == data.owner && !fields.empty()) {
+            unit_layouts.insert_or_assign(record, fields);
+        }
+    }
+
+    void Context::observe_embedded(View parent,
+        View child,
+        std::string_view name,
+        std::size_t array_stride,
+        std::span<const iw_fastfile::SourceWord> parent_words) {
         if (!capture_fields || asset_stack.size() != 1 || parent.owner != data.owner || child.owner != parent.owner ||
-            child.allocation != parent.allocation || child.offset < parent.offset || child == parent) {
+            child.allocation != parent.allocation || child.offset < parent.offset ||
+            (!array_stride && child == parent)) {
             return;
         }
         const auto offset = child.offset - parent.offset;
         if (offset <= parent.size && child.size && child.size <= parent.size - offset) {
-            unit_structures[parent].insert_or_assign(offset, ObservedStructure{child, name});
+            unit_structures[parent].insert_or_assign(
+                offset, ObservedStructure{child, name, array_stride, parent_words});
         }
     }
 
@@ -674,7 +690,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         operation_output = std::pair{view, physical || size == 0};
         return true;
     }
-    bool Context::bytes(View view, ByteSpan &operation_output, diagnostics::Failure &operation_failure) const {
+    bool Context::bytes(View view,
+        ByteSpan &operation_output,
+        diagnostics::Failure &operation_failure,
+        const ModelLayouts **layout) const {
         if (view.owner != data.owner) {
             const auto found = std::ranges::find_if(previous, [&](const auto &s) {
                 return s->owns(view);
@@ -688,6 +707,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (!(*found)->bytes(view, source_value, operation_failure, cancel)) {
                 return false;
             }
+            if (layout) {
+                *layout = (*found)->wire_body().model_layouts.get();
+            }
             operation_output = source_value;
             return true;
         }
@@ -698,7 +720,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 operation_failure = {"invalid_view", "View exceeds its borrowed source allocation"};
                 return false;
             }
-            return input.read(start + view.offset, view.size, operation_output, operation_failure, cancel);
+            if (!input.read(start + view.offset, view.size, operation_output, operation_failure, cancel)) {
+                return false;
+            }
+            if (layout) {
+                *layout = input.model_layouts.get();
+            }
+            return true;
         } else {
             if (view.allocation >= data.allocations.size()) {
                 operation_failure = diagnostics::Failure{
@@ -711,6 +739,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             operation_failure = diagnostics::Failure{
                 "invalid_view", qcodex::localization::message("message.context.view_exceeds_allocation")};
             return false;
+        }
+        if (layout) {
+            *layout = input.model_layouts.get();
         }
         operation_output = result.subspan(view.offset, view.size);
         return true;
@@ -1484,7 +1515,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::size_t at,
         std::uint32_t target_kind,
         std::uint32_t rva,
-        ByteSpan &output,
+        AssetHeader &output,
         diagnostics::Failure &failure) const {
         std::optional<View> target;
         if (!asset_target(parent, at, target_kind, rva, target, failure)) {
@@ -1500,11 +1531,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 if (!asset_headers(target_kind, reference.key & name_mask, output, failure)) {
                     return false;
                 }
-                if (!output.empty()) {
+                if (!output.bytes.empty()) {
                     return true;
                 }
             }
-            return bytes(*target, output, failure);
+            return bytes(*target, output.bytes, failure, &output.layouts);
         }
         const auto reference = data.asset_references.find({parent.allocation, parent.offset + at});
         if (reference == data.asset_references.end()) {

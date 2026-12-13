@@ -8,6 +8,14 @@
 #include <qcodex/asset_readers/iw_fastfile/blocks.hpp>
 #include <qcodex/asset_readers/iw_fastfile/memory.hpp>
 
+namespace qcodex::asset {
+    struct DataBodyView;
+}
+
+namespace qcodex::asset_readers::ff25 {
+    struct ModelLayouts;
+}
+
 namespace qcodex::asset_readers::ff25::native::fastfile {
     using Bytes = std::vector<std::uint8_t>;
     using ByteSpan = std::span<const std::uint8_t>;
@@ -41,13 +49,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         std::size_t extent = 0;
         /// @brief 单次结构读取拥有的稀疏逻辑存储；原始范围仅在字段实际读取时物化。
         std::shared_ptr<SparseBody> sparse;
+        std::shared_ptr<const ModelLayouts> model_layouts;
         std::shared_ptr<const void> owner;
+        std::shared_ptr<iw_fastfile::Blocks> source_blocks;
         WireInput() = default;
         WireInput(ByteSpan bytes) : prefix(bytes), extent(bytes.size()) {}
         WireInput(const Bytes &bytes) : WireInput(ByteSpan(bytes)) {}
         std::size_t size() const {
             return extent;
         }
+        /// @brief 正文检查直接读原始页，不将浏览位置物化到原生解析器的稀疏页内。
+        std::shared_ptr<const asset::DataBodyView> body_view(std::optional<std::size_t> root) const;
         bool read(std::size_t at,
             std::size_t count,
             ByteSpan &output,

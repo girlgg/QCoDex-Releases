@@ -1,0 +1,34 @@
+# FF25 sound loader 01ebcf50. Offsets and extents are bytes.
+schema_version = 1
+storage_mask = 0x18
+inline_storage = 0x10
+backing_inline_mask = 0x80000000
+codec_mask = 0x0f
+opus_codec = 5
+
+[struct.SndAsset]
+size = 64
+child_stream = 15
+read_order = ["external_key_or_dataref_owner", "inline_token_or_resident_key"]
+
+[struct.SndAsset.fields]
+registered_asset_key = { at = 0, width = 8, encoding = "u64 LE", hexadecimal = true }
+external_key_or_dataref_owner = { at = 8, width = 8, encoding = "u64 LE", hexadecimal = true }
+inline_token_or_resident_key = { at = 0x10, width = 8, encoding = "u64 LE", hexadecimal = true, count = "inline_coded_bytes" }
+inline_coded_bytes = { at = 0x18, width = 4, encoding = "u32 LE" }
+cached_pcm_bytes = { at = 0x1c, width = 4, encoding = "u32 LE" }
+seek_table_bytes = { at = 0x20, width = 4, encoding = "u32 LE" }
+coded_audio_bytes = { at = 0x24, width = 4, encoding = "u32 LE" }
+sample_frames = { at = 0x28, width = 4, encoding = "u32 LE" }
+word_2c = { at = 0x2c, width = 4, encoding = "u32 LE", unknown_use = true }
+source_flags = { at = 0x30, width = 1, encoding = "u8", hexadecimal = true }
+codec_and_flags = { at = 0x31, width = 1, encoding = "u8", hexadecimal = true }
+sample_rate_hz = { at = 0x32, width = 2, encoding = "u16 LE" }
+word_34 = { at = 0x34, width = 2, encoding = "u16 LE", unknown_use = true }
+word_36 = { at = 0x36, width = 2, encoding = "u16 LE", unknown_use = true }
+word_38 = { at = 0x38, width = 4, encoding = "u32 LE", unknown_use = true }
+channel_count = { at = 0x3e, width = 1, encoding = "u8" }
+
+[struct.SndAsset.overlays]
+backing_size = { at = 0x10, width = 4, encoding = "u32 LE", replaces = ["inline_token_or_resident_key"] }
+backing_flags = { at = 0x14, width = 4, encoding = "u32 LE", hexadecimal = true, replaces = ["inline_token_or_resident_key"] }

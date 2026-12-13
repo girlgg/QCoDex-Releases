@@ -4,6 +4,24 @@
 #include <qcodex/database/temporary_set.hpp>
 
 namespace qcodex::database {
+    /** @brief 名称提取需要的嵌入对象与该单元的类型集合。 */
+    struct NameObject {
+        SourceObject object;
+        std::vector<std::string> types;
+    };
+    /** @brief 同一文件内的精确名称核验键，根单元使用空键，序号已含对象基址。 */
+    struct NameTargetKey {
+        std::string unit;
+        std::uint64_t ordinal = 0;
+    };
+    /** @brief 名称核验所需的原始字段，不加载已有显示名称或词库。 */
+    struct NameIdentity {
+        Id asset = 0;
+        std::string type;
+        std::optional<std::string> native_key;
+        std::vector<std::uint8_t> locator;
+    };
+
     /**
      * @brief 拥有同一只读事务和连接借用的查询会话，相关查询共享一个视图。
      * @note 会话仅允许独占串行使用；拥有连接及事务，析构结束读取，不借用前端对象。
@@ -52,6 +70,12 @@ namespace qcodex::database {
         bool object_count(Id version, std::uint64_t &, diagnostics::Failure &) const;
         bool object_counts(Id version, std::vector<std::pair<Id, std::uint64_t>> &, diagnostics::Failure &) const;
         bool objects(const SourceObjectQuery &, SourceObjectPage &, diagnostics::Failure &) const;
+        /// @brief 从指定对象序号之后读取最多 1024 个内容对象及类型，空游标从首项开始。
+        bool name_objects(
+            Id file, std::optional<std::uint64_t> after, std::vector<NameObject> &, diagnostics::Failure &) const;
+        /// @brief 同一冻结视图内按输入顺序核验最多 512 项；任一键缺失则失败。
+        bool name_identities(
+            Id file, std::span<const NameTargetKey>, std::vector<NameIdentity> &, diagnostics::Failure &) const;
         bool unit_types(Id file,
             const std::optional<std::string> &unit,
             std::vector<std::pair<std::string, std::uint64_t>> &,

@@ -29,6 +29,8 @@ namespace qcodex::preview {
         bool inspect_materials = false;
         /// @brief 按请求冻结的完整模型依赖选择；重读、缓存及文档保存均保留来源身份。
         std::vector<asset::AssetRef> dependency_selections;
+        /// @brief 显式打开只读原始资产会话，结构字段或已核验字节任一可用即可查看。
+        bool original_asset = false;
     };
     /**
      * @brief 保留实际来源所有者的强类型共享预览输入。

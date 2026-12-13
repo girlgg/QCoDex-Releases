@@ -905,7 +905,8 @@ namespace qcodex::assets {
         std::shared_ptr<const asset::SourceRecord> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const catalog::IReferences *references) const {
+        const catalog::IReferences *references,
+        bool include_body) const {
         ReadBinding binding;
         if (!prepare_read(installation, ref, binding, operation_failure, stop)) {
             return false;
@@ -913,7 +914,7 @@ namespace qcodex::assets {
         const auto &value = *binding.provider;
 
         std::shared_ptr<const qcodex::asset::SourceRecord> out;
-        if (!value.record_shared(*binding.context, ref, out, operation_failure, stop, references)) {
+        if (!value.record_shared(*binding.context, ref, out, operation_failure, stop, references, include_body)) {
             return false;
         }
         if ((stop).stop_requested()) {

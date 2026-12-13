@@ -1,5 +1,6 @@
 #include <qcodex/localization/message.hpp>
 #include "record.hpp"
+#include "../native/fastfile/zone/source_requests.hpp"
 #include "../native/world_transients.hpp"
 #include "../name_exchange_rules.hpp"
 #include <qcodex/io/path.hpp>
@@ -13,10 +14,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
         bool string(const PackageGraph &graph,
             View row,
+            std::size_t offset,
             std::string &operation_output,
             diagnostics::Failure &operation_failure) {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> view;
-            if (!graph.resolve(row, 0, view, operation_failure)) {
+            if (!graph.resolve(row, offset, view, operation_failure)) {
                 return false;
             }
             if (!view) {
@@ -94,27 +96,27 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         asset::RecordData &data,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        if (header.size != 0x90) {
-            operation_failure = diagnostics::Failure{"invalid_streaminginfo",
-                qcodex::localization::message("message.record-streaming.streaminginfo_header_must_be_144_bytes")};
+        const auto *root = native::streaming_header_layout(graph, header, operation_failure);
+        if (!root) {
             return false;
         }
+        const auto directory_slot = static_cast<std::uint32_t>(root->child("directory")->offset);
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan body;
         if (!graph.bytes(header, body, operation_failure)) {
             return false;
         }
         data.bytes.assign(body.begin(), body.end());
-        data.record_size = 0x90;
+        data.record_size = root->wire.size;
         std::size_t files = 0, asset_count = 0, without_file = 0;
         std::vector<native::TransientFile> declared_files;
         std::map<std::pair<std::uint32_t, std::uint64_t>, std::size_t> indexed;
         std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> metadata;
-        if (!graph.resolve(header, 0x80, metadata, operation_failure)) {
+        if (!graph.resolve(header, directory_slot, metadata, operation_failure)) {
             return false;
         }
         if (!metadata) {
             std::uint64_t read_1;
-            if (!u64(body, 0x80, read_1, operation_failure)) {
+            if (!u64(body, directory_slot, read_1, operation_failure)) {
                 return false;
             }
             if (read_1) {
@@ -129,17 +131,25 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             if (!graph.bytes(*metadata, bytes, operation_failure)) {
                 return false;
             }
-            qcodex::asset_readers::ff25::native::fastfile::zone::StreamingDirectoryLayout layout;
-            if (!zone::streaming_directory_layout(bytes.size(), layout, operation_failure)) {
+            const auto *layout = native::streaming_metadata_layout(graph, *metadata, operation_failure);
+            if (!layout) {
                 return false;
             }
+            const auto &file_field = *layout->child("file_rows");
+            const auto &asset_field = *layout->child("asset_rows");
+            const auto &row_layout = *asset_field.element;
+            const auto &type = row_layout.wire.fields.at("type");
+            const auto &file_index = row_layout.wire.fields.at("file_index");
+            const auto &name = *row_layout.child("name_or_key");
+            const auto &when = *name.condition;
+            const bool indexed_types = type.width == sizeof(std::uint16_t);
             std::uint32_t read_2;
-            if (!u32(bytes, layout.file_count, read_2, operation_failure)) {
+            if (!u32(bytes, file_field.count_offset, read_2, operation_failure)) {
                 return false;
             }
             files = read_2;
             std::uint32_t read_3;
-            if (!u32(bytes, layout.asset_count, read_3, operation_failure)) {
+            if (!u32(bytes, asset_field.count_offset, read_3, operation_failure)) {
                 return false;
             }
             asset_count = read_3;
@@ -153,7 +163,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 return false;
             }
             std::optional<View> read_4;
-            if (!array(graph, *metadata, layout.asset_rows, asset_count, 16, read_4, operation_failure)) {
+            if (!array(
+                    graph, *metadata, asset_field.offset, asset_count, asset_field.stride, read_4, operation_failure)) {
                 return false;
             }
             if (const auto rows = std::move(read_4)) {
@@ -164,7 +175,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                     }
 
                     qcodex::asset_readers::ff25::native::fastfile::zone::View row;
-                    if (!graph.subview(*rows, i * 16, 16, row, operation_failure)) {
+                    if (!graph.subview(*rows, i * asset_field.stride, asset_field.stride, row, operation_failure)) {
                         return false;
                     }
                     qcodex::asset_readers::ff25::native::fastfile::ByteSpan b;
@@ -172,14 +183,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         return false;
                     }
                     std::optional<std::uint32_t> kind;
-                    if (layout.indexed_types) {
-                        kind = zone::indexed_type_kind(zone::decode<std::uint16_t>(b.subspan(12, 2)));
+                    if (indexed_types) {
+                        kind = zone::indexed_type_kind(zone::decode<std::uint16_t>(b.subspan(type.offset, type.width)));
                     } else {
-                        std::uint32_t type;
-                        if (!u32(b, 8, type, operation_failure)) {
+                        std::uint32_t type_hash;
+                        if (!u32(b, type.offset, type_hash, operation_failure)) {
                             return false;
                         }
-                        kind = zone::type_kind(type);
+                        kind = zone::type_kind(type_hash);
                     }
                     if (!kind) {
                         operation_failure = diagnostics::Failure{"semantic_unknown",
@@ -188,16 +199,14 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         return false;
                     }
                     std::uint32_t file = 0;
-                    if (layout.indexed_types) {
-                        std::uint32_t index;
-                        if (!u32(b, 8, index, operation_failure)) {
+                    if (file_index.width == sizeof(std::uint32_t)) {
+                        if (!u32(b, file_index.offset, file, operation_failure)) {
                             return false;
                         }
-                        file = index;
                     } else {
-                        file = zone::decode<std::uint16_t>(b.subspan(12, 2));
+                        file = zone::decode<std::uint16_t>(b.subspan(file_index.offset, file_index.width));
                     }
-                    if (file == (layout.indexed_types ? UINT32_MAX : UINT16_MAX)) {
+                    if (file == row_layout.constants.at("absent_file")) {
                         ++without_file;
                         continue;
                     }
@@ -208,15 +217,16 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         return false;
                     }
                     std::uint64_t hash = 0;
-                    if (*kind == 8 || *kind == 56 || *kind == 57 || *kind == 114) {
-                        std::string name;
-                        if (!string(graph, row, name, operation_failure)) {
+                    const bool selected = std::ranges::find(when.values, *kind & when.mask) != when.values.end();
+                    if (selected != when.invert) {
+                        std::string logical_name;
+                        if (!string(graph, row, name.offset, logical_name, operation_failure)) {
                             return false;
                         }
-                        hash = name_exchange::asset_hash(name);
+                        hash = name_exchange::asset_hash(logical_name);
                     } else {
                         std::uint64_t key;
-                        if (!u64(b, 0, key, operation_failure)) {
+                        if (!u64(b, name.offset, key, operation_failure)) {
                             return false;
                         }
                         hash = key;
@@ -232,12 +242,11 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 }
             }
         }
-        // +0x80 指向已验证的目录。嵌套文件依赖按原生文件索引保留，
-        // 与普通 World 打开各分区所用的表一致。
+        // 嵌套文件依赖按原生文件索引保留，与 World 分区读取共用。
         for (const auto &file : declared_files) {
-            data.dependencies.push_back({0x80, "fastfile", file.name, "declared_transient_file"});
+            data.dependencies.push_back({directory_slot, "fastfile", file.name, "declared_transient_file"});
         }
-        data.fields.push_back({0x80,
+        data.fields.push_back({directory_slot,
             8,
             "resolved_transient_directory",
             std::format(

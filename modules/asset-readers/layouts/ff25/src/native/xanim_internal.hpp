@@ -185,6 +185,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         return c == 1 || c == 2 || c == 5 || c == 6;
     }
     bool walk(Reader,
+        const AnimationPayloadLayout &,
         const Header &,
         std::size_t,
         Diagnostics &,
@@ -192,6 +193,7 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool frames(Reader,
+        const AnimationPayloadLayout &,
         const Header &,
         const Walk &,
         Diagnostics &,
@@ -199,21 +201,29 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool pools(Reader,
+        const AnimationPayloadLayout &,
         std::span<const Input>,
         const Walk &,
         Diagnostics &,
         Pools &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
-    void check_frames(Reader, const Header &, const Walk &, const Frames &, Diagnostics &);
-    bool region(
-        Reader, const Header &, Diagnostics &, Region &operation_output, diagnostics::Failure &operation_failure);
+    void check_frames(
+        Reader, const AnimationPayloadLayout &, const Header &, const Walk &, const Frames &, Diagnostics &);
+    bool region(Reader,
+        const AnimationPayloadLayout &,
+        const Header &,
+        Diagnostics &,
+        Region &operation_output,
+        diagnostics::Failure &operation_failure);
     bool events(Reader,
+        const AnimationPayloadLayout &,
         const Header &,
         Diagnostics &,
         std::vector<a::AnimEvent> &operation_output,
         diagnostics::Failure &operation_failure);
     bool static_tail(Reader,
+        const AnimationPayloadLayout &,
         const Header &,
         const Walk &,
         const Region &,
@@ -221,13 +231,15 @@ namespace qcodex::asset_readers::ff25::native::xanim {
         std::vector<std::uint64_t> &operation_output,
         diagnostics::Failure &operation_failure);
     bool tracks(Reader,
+        const AnimationPayloadLayout &,
         const Header &,
         Diagnostics &,
         std::optional<Track> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool decode(std::string,
-        Span,
+        const Header &,
+        const AnimationPayloadLayout &,
         std::span<const Input>,
         a::AnimDocument &operation_output,
         diagnostics::Failure &operation_failure,

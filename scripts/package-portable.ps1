@@ -32,19 +32,24 @@ foreach ($name in @('QCoDex.exe', 'QCoDex-Cmd.exe')) {
     $payload.Add($name, (Get-Item -LiteralPath (Join-Path $bin $name)).FullName)
 }
 $payload.Add('QCoDex-Updater.exe', (Get-Item -LiteralPath (Join-Path $tools 'QCoDex-Updater.exe')).FullName)
+$payload.Add('layout-package.ps1', (Get-Item -LiteralPath (Join-Path $PSScriptRoot 'layout-package.ps1')).FullName)
 foreach ($file in (Get-ChildItem -LiteralPath $bin -File -Filter '*.dll')) {
-    if ($file.Name -ne 'dxil.dll' -and $crt.Name -notcontains $file.Name) {
+    if ($file.Name -notlike 'Qt6*.dll' -and $file.Name -ne 'dxil.dll' -and $crt.Name -notcontains $file.Name) {
         $payload.Add($file.Name, $file.FullName)
     }
 }
 foreach ($file in $crt) { $payload.Add($file.Name, $file.FullName) }
-foreach ($directory in @('diagnostics', 'generic', 'iconengines', 'imageformats', 'licenses',
-        'networkinformation', 'platforms', 'qml', 'tls')) {
+$languageResources = Join-Path $project 'app/resources/i18n/languages'
+foreach ($file in (Get-ChildItem -LiteralPath $languageResources -Recurse -File -Filter '*.json')) {
+    $relative = [IO.Path]::GetRelativePath($languageResources, $file.FullName).Replace('\', '/')
+    $payload.Add("languages/$relative", $file.FullName)
+}
+foreach ($directory in @('asset-layouts', 'diagnostics', 'licenses', 'python')) {
     $path = Join-Path $bin $directory
     foreach ($file in (Get-ChildItem -LiteralPath $path -Recurse -File)) {
         if ($file.Extension -notin @('.pdb', '.lib', '.exp', '.ilk', '.pyc')) {
             $relative = [IO.Path]::GetRelativePath($bin, $file.FullName).Replace('\', '/')
-            $payload.Add($relative, $file.FullName)
+            if ($relative -notlike 'licenses/qt/*') { $payload.Add($relative, $file.FullName) }
         }
     }
 }

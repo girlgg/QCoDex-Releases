@@ -1,4 +1,6 @@
 #pragma once
+
+#include <array>
 #include <qcodex/serialization/binary.hpp>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/diagnostics/failure.hpp>
@@ -48,11 +50,20 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         std::uint64_t offset = 0, stride = 0, count = 0;
         ByteString bytes;
     };
+    /// @brief 原技术记录中渲染状态与格式表的坐标。缺省值用于旧有持久快照。
+    struct TechniqueCoordinates {
+        std::size_t raster = 0x68, blend_low = 0x70, blend_high = 0x78;
+        std::size_t attachments = 0x9f, stage_mode = 0xa2, variant_count = 0xa0, variant_slot = 0x60;
+        std::size_t variant_stride = 8;
+        std::array<std::size_t, 5> variant_fields{0, 1, 2, 3, 4};
+        bool operator==(const TechniqueCoordinates &) const = default;
+    };
     struct Technique {
         std::uint32_t array_index = 0;
         ByteString header;
         std::vector<std::optional<Shader>> shaders;
         std::vector<TechniqueArray> arrays;
+        std::optional<TechniqueCoordinates> source_layout;
     };
     /// @brief 原生 techset 的完整 mask 和保留技术记录，null 技术位置不压缩。
     struct Techset {

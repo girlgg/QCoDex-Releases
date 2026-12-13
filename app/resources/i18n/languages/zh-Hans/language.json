@@ -1,0 +1,11 @@
+{
+  "id": "zh-Hans",
+  "name": "简体中文",
+  "windowsLocales": [
+    "zh-Hans",
+    "zh-CN",
+    "zh-SG",
+    "zh-Hans-CN",
+    "zh-Hans-SG"
+  ]
+}

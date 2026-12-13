@@ -1,0 +1,254 @@
+# IW FF24 registry 0x90B0FD0 / 0x90B3EB0. Source kind coordinates are stable.
+schema_version = 1
+
+[root]
+0 = { record = "PhysicsLibrary" } # physicslibrary
+1 = { record = "EventAsset" } # physicssfxeventasset
+2 = { record = "EventAsset" } # physicsvfxeventasset
+3 = { record = "PhysicsAsset" } # physicsasset
+4 = { record = "PhysicsFxPipeline" } # physicsfxpipeline
+5 = { record = "PhysicsFxShape" } # physicsfxshape
+6 = { record = "PhysicsDebugData" } # physicsdebugdata
+7 = { record = "XAnim" } # xanim
+8 = { record = "XModelSurfs" } # xmodelsurfs
+9 = { record = "XModel" } # xmodel
+10 = { record = "Mayhem" } # mayhem
+11 = { record = "Material" } # material
+12 = { record = "ComputeShader" } # computeshader
+13 = { size = 8, key_at = 0 } # tileshader
+14 = { record = "LibraryShader" } # libshader
+15 = { record = "Shader" } # vertexshader
+16 = { record = "Shader" } # hullshader
+17 = { record = "Shader" } # domainshader
+18 = { record = "Shader" } # pixelshader
+19 = { size = 8, key_at = 0 } # serializedshader
+20 = { record = "TechSet" } # techset
+21 = { record = "Image" } # image
+22 = { record = "VolumeModifiers", fixed_key = 0x0ea6a6eaed15195b } # soundglobalvolmod
+23 = { record = "EntityChannels", fixed_key = 0x0ea6a6eaed15195b } # soundglobalentchannel
+24 = { record = "SoundContexts", fixed_key = 0x0ea6a6eaed15195b } # soundglobalcontext
+25 = { record = "Whizby", fixed_key = 0x0ea6a6eaed15195b } # soundglobalwhizby
+26 = { record = "BulletCrack", fixed_key = 0x0ea6a6eaed15195b } # soundglobalbulletcrack
+27 = { record = "SoundPerks", fixed_key = 0x0ea6a6eaed15195b } # soundglobalperk
+28 = { record = "SoundOcclusion", fixed_key = 0x0ea6a6eaed15195b } # soundglobalocclusion
+29 = { record = "SurfaceInfo", fixed_key = 0x0ea6a6eaed15195b, fixed_body = true } # soundglobalsurfaceinfo
+30 = { record = "SoundCurves", fixed_key = 0x0ea6a6eaed15195b } # soundglobalcurve
+31 = { record = "SoundDoppler", fixed_key = 0x0ea6a6eaed15195b } # soundglobaldoppler
+32 = { record = "SoundShapeCones", fixed_key = 0x0ea6a6eaed15195b } # soundglobalshapecone
+33 = { record = "SoundFutz", fixed_key = 0x0ea6a6eaed15195b } # soundglobalfutz
+34 = { record = "SoundSendEffects", fixed_key = 0x0ea6a6eaed15195b } # soundglobalsendeffect
+35 = { record = "SoundNames", fixed_key = 0x0ea6a6eaed15195b } # soundglobalnametable
+36 = { record = "SoundFactions", fixed_key = 0x0ea6a6eaed15195b } # soundglobalfactiontable
+37 = { record = "SoundBank" } # soundbank
+38 = { size = 1, fixed_key = 0x0000000000000000 } # soundbank_merge
+39 = { record = "SoundBank" } # soundbanktransient
+40 = { record = "CollisionMap" } # col_map
+41 = { record = "CommonMap" } # com_map
+42 = { record = "GlassMap" } # glass_map
+43 = { record = "AIPaths" } # aipaths
+44 = { record = "NavigationMesh" } # navmesh
+45 = { record = "TacticalGraph" } # tacgraph
+46 = { record = "AIRegionGraphs" } # airegiongraphs
+47 = { record = "MapEntities" } # map_ents
+48 = { record = "MapEntityZone" } # map_ents_trzone
+49 = { record = "EffectMap" } # fx_map
+50 = { record = "GraphicsMap" } # gfx_map
+51 = { record = "GraphicsZone" } # gfx_map_trzone
+52 = { size = 48, key_at = 0, payload = { at = 24, count_at = 20, count_width = 4, stride = 1, alignment = 1 } } # iesprofile, loader 0x03aead70
+53 = { record = "LightDefinition" } # lightdef
+54 = { record = "GradingClut" } # gradingclut
+55 = { record = "FogSpline" } # fogspline
+56 = { record = "AnimClass" } # animclass
+57 = { record = "PlayerAnim" } # playeranim
+58 = { record = "Gesture" } # gesture
+59 = { record = "Localize" } # localize
+60 = { record = "Attachment", name_field = "name" } # attachment
+61 = { record = "Weapon", name_field = "name" } # weapon
+62 = { record = "Vfx" } # vfx
+63 = { size = 8, key_at = 0, fixed_body = true } # impactfx
+64 = { record = "SurfaceFx" } # surfacefx
+65 = { record = "AIType" } # aitype
+66 = { record = "Character" } # character
+67 = { size = 1, fixed_key = 0x0000000000000000 } # xmodelalias
+68 = { record = "RawFile" } # rawfile
+69 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 1, alignment = 8, stream = 10 } } # gscobj, loader 0x03aefd40
+70 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 1, alignment = 8, stream = 10 } } # gscgdb, loader 0x03aefb90
+71 = { record = "StringTable" } # stringtable
+72 = { record = "Ddl" } # ddl
+73 = { record = "Tracer" } # tracer
+74 = { record = "Vehicle" } # vehicle
+75 = { record = "NetConstStrings" } # netconststrings
+76 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 1, alignment = 16, signed_count = true } } # luafile, loader 0x03af2eb0
+77 = { record = "Scriptable" } # scriptable
+78 = { record = "VectorField" } # vectorfield
+79 = { record = "ParticleSimAnimation" } # particlesimanimation
+80 = { record = "StreamingInfo" } # streaminginfo
+81 = { record = "Laser" } # laser
+82 = { record = "GameProps" } # gameprops
+83 = { size = 112, key_at = 0, fixed_body = true } # materialstandard
+84 = { size = 8, key_at = 0, fixed_body = true } # beam
+85 = { size = 32, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 1, alignment = 1, signed_count = true, extra_count = 1 } } # ttf, loader 0x03b12b80
+86 = { record = "Suit" } # suit
+87 = { record = "SuitAnimPackage" } # suitanimpackage
+88 = { record = "Camera" } # camera
+89 = { size = 144, key_at = 0, fixed_body = true } # hudoutline
+90 = { record = "Rumble" } # rumble
+91 = { size = 144, key_at = 0, fixed_body = true } # rumblegraph
+92 = { record = "AnimPackage" } # animpkg
+93 = { record = "SfxPackage" } # sfxpkg
+94 = { record = "VfxPackage" } # vfxpkg
+95 = { record = "FootstepVfx" } # footstepvfx
+96 = { record = "BehaviorTree" } # behaviortree
+97 = { record = "BehaviorSequencer" } # behaviorsequencer
+98 = { record = "SightConfig" } # sightconfig
+99 = { record = "SightConfigTemplate" } # sightconfigtemplate
+100 = { record = "AIAnimSet" } # aianimset
+101 = { record = "AIAsm" } # aiasm
+102 = { record = "ProceduralBones" } # proceduralbones
+103 = { record = "DynamicBones" } # dynamicbones
+104 = { size = 8, key_at = 0 } # proceduralblendweights
+105 = { record = "Reticle" } # reticle
+106 = { record = "AnimationCurve" } # xanimcurve
+107 = { size = 144, key_at = 0, fixed_body = true } # coverselector
+108 = { size = 144, key_at = 0, fixed_body = true } # enemyselector
+109 = { record = "ClientCharacter" } # clientcharacter
+110 = { record = "ClothAsset" } # clothasset
+111 = { record = "CinematicMotion" } # cinematicmotion
+112 = { record = "Accessory" } # accessory
+113 = { size = 96, key_at = 0, fixed_body = true } # locdmgtable
+114 = { size = 1544, key_at = 0, fixed_body = true } # bulletpenetration
+115 = { record = "ScriptBundle" } # scriptbundle
+116 = { record = "BlendSpace2D" } # blendspace2d
+117 = { record = "XCam" } # xcam
+118 = { record = "Camo" } # camo
+119 = { record = "XCompositeModel", name_field = "name" } # xcompositemodel
+120 = { record = "ModelDetailCollision" } # xmodeldetailcollision
+121 = { record = "StreamTreeOverride" } # streamtreeoverride
+122 = { record = "KeyValuePairs" } # keyvaluepairs
+123 = { record = "Terrain" } # stterrain
+124 = { record = "VhmData" } # vhmdata
+125 = { record = "VtmSurfaceMaps" } # vtm_surfacemapsdata
+126 = { record = "CollisionTile" } # collisiontile
+127 = { record = "Execution" } # execution
+128 = { record = "CarryObject" } # carryobject
+129 = { record = "SoundBankList" } # soundbanklist
+130 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 2, stride = 8, alignment = 4 } } # weaponaccuracy, loader 0x03b16bd0
+131 = { record = "DecalVolumeMaterial" } # decalvolumematerial
+132 = { record = "DecalVolumeMask" } # decalvolumemask
+133 = { record = "DynamicEntityList" } # dynentitylist
+134 = { record = "EffectMapZone" } # fx_map_trzone
+135 = { record = "VolumetricHeightMap" } # volumetricheightmap
+136 = { record = "DlogSchema" } # dlogschema
+137 = { record = "EdgeList" } # edgelist
+138 = { size = 8, key_at = 0 } # standaloneumbratome
+139 = { record = "BoneSet" } # xboneset
+140 = { record = "RagdollAsset" } # ragdollasset
+141 = { record = "PhysicsBoneGraph" } # physicsbonegraph
+142 = { record = "Curve" } # curve
+143 = { size = 24, key_at = 0, payload = { at = 8, count_at = 16, count_width = 4, stride = 108, alignment = 4 } } # skeletonconstraints, loader 0x03b22320
+144 = { size = 24, key_at = 0, fixed_body = true } # triggereffect
+145 = { record = "WeaponTrigger" } # weapontrigger
+146 = { record = "VolumetricCloud" } # volumetriccloud
+147 = { record = "CodcasterData" } # codcasterdata
+148 = { record = "WaterSystem" } # watersystem
+149 = { record = "WaterBuoyancy" } # waterbuoyancy
+150 = { record = "KeyBindings" } # keybinds
+151 = { record = "CalloutPing" } # calloutmarkerping
+152 = { record = "LightState" } # lightstate
+153 = { record = "RadiantTelemetry" } # radianttelemetry
+154 = { record = "AIMarkup" } # aimarkup
+155 = { record = "GeneratedAIMarkup" } # aimarkup_generated
+156 = { record = "Scenario" } # scenario
+157 = { record = "AiInteraction" } # ai_interaction
+158 = { record = "MapVoxelizedState" } # mapvoxelizedstateformat
+159 = { record = "WaterVisibility" } # watervis
+160 = { record = "GameType" } # gametype
+161 = { record = "GameTypeTable" } # gametypetable
+162 = { record = "SoundModifier" } # sndmodifier
+163 = { record = "WeaponBlueprint" } # weaponblueprint
+164 = { record = "AttachmentBlueprint" } # attachmentblueprint
+165 = { record = "MovingPlatform" } # movingplatform
+166 = { record = "HardwareConfig" } # hwconfig
+167 = { record = "TimeLapseSky" } # timelapsesky
+168 = { record = "HardwareConfiguratorInfo" } # hwconfiguratorinfo
+169 = { record = "ObjectiveData" } # objectivedata
+170 = { record = "Font" } # font
+171 = { record = "MotionMatchingFeatures" } # motionmatchingfeatures
+172 = { record = "MotionMatchingSet" } # motionmatchingset
+173 = { record = "GameTypeStatData" } # gametypestatdata
+174 = { size = 24, key_at = 0, fixed_body = true } # fonticon
+175 = { record = "CalloutPingWheel" } # calloutmarkerpingwheel
+176 = { record = "HardwareConfigVariable" } # hwconfigvar
+177 = { size = 8, key_at = 0, fixed_body = true } # zivart
+178 = { record = "Movie" } # movie
+179 = { record = "MapInfo" } # mapinfo
+180 = { record = "MapTable" } # maptable
+181 = { record = "Achievement" } # achievement
+182 = { record = "AchievementList" } # achievementlist
+183 = { record = "MaterialDebugData" } # materialdebugdata
+184 = { record = "ScriptableVariant" } # scriptablevariant
+185 = { record = "LeaguePlaySeasons" } # leagueplayseasons
+186 = { record = "SettingContext" } # settingcontext
+187 = { size = 24, key_at = 0, payload = { at = 8, count_at = 16, count_width = 4, stride = 64, alignment = 8, signed_count = true } } # ai_eventlist, loader 0x03ad99c0
+188 = { record = "SoundEvent", fixed_body = true } # soundevent
+189 = { record = "CalloutPingMetadata" } # calloutmarkerpingmetadata
+190 = { record = "Project" } # project
+191 = { record = "ProjectTable" } # projecttable
+192 = { record = "GameMode" } # gamemode
+193 = { record = "SndAsset" } # sndasset
+194 = { record = "GfxUmbraTome" } # gfxumbratome
+195 = { record = "AudioVisualizer" } # audiovisualizer
+196 = { size = 192, key_at = 0, fixed_body = true } # materialanimationparams
+197 = { size = 216, key_at = 0, fixed_body = true } # nameplatesettings
+198 = { record = "ReactiveAudioParams" } # reactiveaudioparams
+199 = { record = "ReactiveVfxPackage" } # reactivevfxpackage
+200 = { record = "MaterialSfxTable", fixed_body = true } # materialsfxtable
+201 = { record = "FootstepsFxTable" } # footstepsfxtable
+202 = { size = 672, key_at = 0, fixed_body = true } # reactivestageset
+203 = { record = "FoliageSfxTable" } # foliagesfxtable
+204 = { record = "ImpactSfxTable" } # impactsfxtable
+205 = { record = "AiImpactVfxTable" } # aiimpactvfxtable
+206 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 16, alignment = 8 } } # typeinfo, loader 0x03addcc0
+207 = { record = "HandplantSfxTable" } # handplantsfxtable
+208 = { record = "SoundTableRoot" } # sndtable
+209 = { record = "EquipmentSfx" } # equipmentsfx
+210 = { record = "SoundSubmix" } # soundsubmix
+211 = { size = 192, key_at = 0, fixed_body = true } # shock
+212 = { record = "StorageFile" } # storagefile
+213 = { record = "EcsAsset" } # ecsasset
+214 = { record = "TrackerFootstepFx" } # trackerfootstepfx
+215 = { size = 144, key_at = 0, fixed_body = true } # playerspawnsettings
+216 = { size = 16, key_at = 0, fixed_body = true } # playerspawninfluencer
+217 = { record = "SpeakerMap", fixed_body = true } # soundspeakermap
+218 = { record = "ReverbPreset" } # reverbpreset
+219 = { record = "AiShootStylesList" } # aishootstyleslist
+220 = { record = "OperatorList" } # operatorlist
+221 = { record = "Operator" } # operator
+222 = { record = "OperatorSkin" } # operatorskin
+223 = { record = "Dismemberment" } # dismemberment
+224 = { record = "Conversation" } # conversation
+225 = { record = "XAnimNode" } # xanimnode
+226 = { size = 16, key_at = 0, fixed_body = true } # sndmodifierset
+227 = { record = "SoundCurve" } # sndcurve
+228 = { size = 24, key_at = 0, payload = { at = 16, count_at = 8, count_width = 4, stride = 1, alignment = 1, extra_count = 1 } } # ttlos, loader 0x03b12d20
+229 = { record = "MaterialTintAnimationParams" } # materialtintanimationparams
+230 = { record = "MaterialUvAnimationParams" } # materialuvanimationparams
+231 = { record = "MaterialCamoAnimationParams" } # materialcamoanimationparams
+232 = { record = "MaterialAnimation" } # materialanimation
+233 = { record = "ImpactFxTable" } # impactfxtable
+234 = { record = "ImpactTypeToImpactFxTable" } # impacttypetoimpactfxtable
+235 = { record = "ReactiveOperator" } # reactiveoperator
+236 = { record = "WeatherVolume" } # weathervolume
+237 = { record = "VehicleTrick" } # vehicletrick
+238 = { record = "ReactiveAudioPackage" } # reactiveaudiopackage
+239 = { size = 16, key_at = 0, fixed_body = true } # ambientsfxpackage
+240 = { record = "ObjectStoreProject" } # objectstoreproject
+241 = { record = "ObjectStoreGameMode" } # objectstoregamemode
+242 = { size = 16, key_at = 0, fixed_body = true } # proceduralbonelodsettings
+243 = { record = "HardwareConfigVariableGroup" } # hwconfigvargroup
+244 = { size = 32, key_at = 0, payload = { at = 24, count_at = 16, count_width = 4, stride = 8, alignment = 8 } } # hwconfigtieredgroup, loader 0x03af0790
+245 = { record = "SoundMasterPreset", fixed_body = true } # sndmasterpreset
+246 = { record = "MaterialFlipbookParams" } # materialflipbookparams
+247 = { record = "MaterialUvDistortionParams" } # materialuvdistortionparams
+248 = { record = "GenericBlueprint" } # genericblueprint
+249 = { record = "DownloadGroupSet" } # downloadgroupset

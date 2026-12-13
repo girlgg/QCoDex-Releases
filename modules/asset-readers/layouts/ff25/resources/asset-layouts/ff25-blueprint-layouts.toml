@@ -1,0 +1,274 @@
+# 蓝图的直接部件槽、内嵌属性和成对引用表。
+schema_version = 1
+
+[struct.BlueprintAttachmentSlotLegacy]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintAttachmentSlotLegacy.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1dd9270 }
+
+[struct.BlueprintOverrideSlotLegacy]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintOverrideSlotLegacy.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 158, rva = 0x1de4bf0 }
+
+[struct.BlueprintImageSlotLegacy]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintImageSlotLegacy.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+
+[struct.BlueprintAttachmentSlotCurrent]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintAttachmentSlotCurrent.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1e40f40 }
+
+[struct.BlueprintOverrideSlotCurrent]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintOverrideSlotCurrent.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 158, rva = 0x1e4d770 }
+
+[struct.BlueprintImageSlotCurrent]
+size = 8
+read_order = ["asset_00"]
+[struct.BlueprintImageSlotCurrent.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+
+[struct.WeaponBlueprintAttachmentPair]
+size = 16
+read_order = ["asset_00", "asset_08"]
+[struct.WeaponBlueprintAttachmentPair.fields]
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 56, rva = 0x1c502b0 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 158, rva = 0x1c5ca30 }
+
+[struct.WeaponBlueprintAttachmentPairTable]
+size = 208
+read_order = ["pairs_00", "pairs_01", "pairs_02", "pairs_03", "pairs_04", "pairs_05", "pairs_06", "pairs_07", "pairs_08", "pairs_09", "pairs_10", "pairs_11", "pairs_12", "pairs_13", "pairs_14", "pairs_15"]
+[struct.WeaponBlueprintAttachmentPairTable.fields]
+count_8c = { at = 0x8c, width = 4, encoding = "u32 LE" }
+pairs_00 = { at = 0x8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_8c", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_90 = { at = 0x90, width = 4, encoding = "u32 LE" }
+pairs_01 = { at = 0x10, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_90", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_94 = { at = 0x94, width = 4, encoding = "u32 LE" }
+pairs_02 = { at = 0x18, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_94", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_98 = { at = 0x98, width = 4, encoding = "u32 LE" }
+pairs_03 = { at = 0x20, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_98", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_9c = { at = 0x9c, width = 4, encoding = "u32 LE" }
+pairs_04 = { at = 0x28, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_9c", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_a0 = { at = 0xa0, width = 4, encoding = "u32 LE" }
+pairs_05 = { at = 0x30, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_a0", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_a4 = { at = 0xa4, width = 4, encoding = "u32 LE" }
+pairs_06 = { at = 0x38, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_a4", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_a8 = { at = 0xa8, width = 4, encoding = "u32 LE" }
+pairs_07 = { at = 0x40, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_a8", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_ac = { at = 0xac, width = 4, encoding = "u32 LE" }
+pairs_08 = { at = 0x48, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_ac", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_b0 = { at = 0xb0, width = 4, encoding = "u32 LE" }
+pairs_09 = { at = 0x50, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_b0", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_b4 = { at = 0xb4, width = 4, encoding = "u32 LE" }
+pairs_10 = { at = 0x58, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_b4", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_b8 = { at = 0xb8, width = 4, encoding = "u32 LE" }
+pairs_11 = { at = 0x60, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_b8", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_bc = { at = 0xbc, width = 4, encoding = "u32 LE" }
+pairs_12 = { at = 0x68, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_bc", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_c0 = { at = 0xc0, width = 4, encoding = "u32 LE" }
+pairs_13 = { at = 0x70, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_c0", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_c4 = { at = 0xc4, width = 4, encoding = "u32 LE" }
+pairs_14 = { at = 0x78, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_c4", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+count_c8 = { at = 0xc8, width = 4, encoding = "u32 LE" }
+pairs_15 = { at = 0x80, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d877a0, alignment = 1, gated = false, count = "count_c8", count_width = 4, element = "WeaponBlueprintAttachmentPair" }
+
+[struct.WeaponBlueprint]
+size = 512
+child_stream = 15
+read_order = ["model", "attachments", "overrides", "images", "text_198", "text_190", "extra_guard", "properties", "extra_attachments"]
+[struct.WeaponBlueprint.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+model = { at = 0x38, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+attachments = { at = 0x40, encoding = "inline array", action = "inline_array", record = "BlueprintAttachmentSlotLegacy", fixed_count = 17, owner_asset_slots = true, rva = 0x1dd9270 }
+overrides = { at = 0xc8, encoding = "inline array", action = "inline_array", record = "BlueprintOverrideSlotLegacy", fixed_count = 17, owner_asset_slots = true, rva = 0x1de4bf0 }
+images = { at = 0x150, encoding = "inline array", action = "inline_array", record = "BlueprintImageSlotLegacy", fixed_count = 8, owner_asset_slots = true, rva = 0x1dc1680 }
+text_198 = { at = 0x198, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efc210 }
+text_190 = { at = 0x190, width = 8, encoding = "CString token", action = "cstring", rva = 0x1efc210 }
+extra_guard = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 113, rva = 0x1df9d40 }
+properties = { at = 0x1b0, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1efc210 }
+count_1d8 = { at = 0x1d8, width = 4, encoding = "u32 LE" }
+extra_attachments = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1efc210, alignment = 1, gated = true, count = "count_1d8", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+
+[struct.WeaponBlueprintArrays]
+size = 528
+child_stream = 15
+read_order = ["attachments", "overrides", "images", "text_198", "text_190", "extra_guard", "properties", "extra_attachments", "second_extra_attachments"]
+[struct.WeaponBlueprintArrays.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+model = { at = 56, width = 8, encoding = "FastFile token", unknown_use = true }
+attachments = { at = 0x40, encoding = "inline array", action = "inline_array", record = "BlueprintAttachmentSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e40f40 }
+overrides = { at = 0xc8, encoding = "inline array", action = "inline_array", record = "BlueprintOverrideSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e4d770 }
+images = { at = 0x150, encoding = "inline array", action = "inline_array", record = "BlueprintImageSlotCurrent", fixed_count = 8, owner_asset_slots = true, rva = 0x1e29540 }
+text_198 = { at = 0x198, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+text_190 = { at = 0x190, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+extra_guard = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 113, rva = 0x1e63cb0 }
+properties = { at = 0x1b8, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1f75720 }
+count_1e0 = { at = 0x1e0, width = 4, encoding = "u32 LE" }
+extra_attachments = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1e0", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+count_1e4 = { at = 0x1e4, width = 4, encoding = "u32 LE" }
+second_extra_attachments = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1e4", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+
+[struct.WeaponBlueprintPairTable]
+size = 536
+child_stream = 15
+read_order = ["attachments", "overrides", "images", "text_198", "text_190", "extra_guard", "properties", "extra_attachments", "second_extra_attachments", "pair_table"]
+[struct.WeaponBlueprintPairTable.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+model = { at = 56, width = 8, encoding = "FastFile token", unknown_use = true }
+attachments = { at = 0x40, encoding = "inline array", action = "inline_array", record = "BlueprintAttachmentSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e40f40 }
+overrides = { at = 0xc8, encoding = "inline array", action = "inline_array", record = "BlueprintOverrideSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e4d770 }
+images = { at = 0x150, encoding = "inline array", action = "inline_array", record = "BlueprintImageSlotCurrent", fixed_count = 8, owner_asset_slots = true, rva = 0x1e29540 }
+text_198 = { at = 0x198, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+text_190 = { at = 0x190, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+extra_guard = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 113, rva = 0x1e63cb0 }
+properties = { at = 0x1c0, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1f75720 }
+count_1e8 = { at = 0x1e8, width = 4, encoding = "u32 LE" }
+extra_attachments = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1e8", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+count_1ec = { at = 0x1ec, width = 4, encoding = "u32 LE" }
+second_extra_attachments = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1ec", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+pair_table = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponBlueprintAttachmentPairTable", alignment = 1, gated = false, rva = 0x1d88f13 }
+
+[struct.WeaponBlueprintExpanded]
+size = 560
+child_stream = 15
+read_order = ["attachments", "overrides", "images", "text_198", "text_190", "extra_guard", "asset_1a8", "properties", "extra_attachments", "second_extra_attachments", "pair_table"]
+[struct.WeaponBlueprintExpanded.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+model = { at = 56, width = 8, encoding = "FastFile token", unknown_use = true }
+attachments = { at = 0x40, encoding = "inline array", action = "inline_array", record = "BlueprintAttachmentSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e40f40 }
+overrides = { at = 0xc8, encoding = "inline array", action = "inline_array", record = "BlueprintOverrideSlotCurrent", fixed_count = 17, owner_asset_slots = true, rva = 0x1e4d770 }
+images = { at = 0x150, encoding = "inline array", action = "inline_array", record = "BlueprintImageSlotCurrent", fixed_count = 8, owner_asset_slots = true, rva = 0x1e29540 }
+text_198 = { at = 0x198, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+text_190 = { at = 0x190, width = 8, encoding = "CString token", action = "cstring", rva = 0x1f75720 }
+extra_guard = { at = 0x1a0, width = 8, encoding = "FastFile token", action = "asset", kind = 113, rva = 0x1e63cb0 }
+asset_1a8 = { at = 0x1a8, width = 8, encoding = "FastFile token", action = "asset", kind = 113, rva = 0x1ca1f90 }
+properties = { at = 0x1c8, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1f75720 }
+count_1f0 = { at = 0x1f0, width = 4, encoding = "u32 LE" }
+extra_attachments = { at = 0x1b0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1f0", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+count_1f4 = { at = 0x1f4, width = 4, encoding = "u32 LE" }
+second_extra_attachments = { at = 0x1b8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1f75720, alignment = 1, gated = true, count = "count_1f4", count_width = 4, element = "BlueprintAttachmentSlotLegacy" }
+pair_table = { at = 0x1c0, width = 8, encoding = "FastFile token", action = "array", fixed_count = 1, element = "WeaponBlueprintAttachmentPairTable", alignment = 1, gated = false, rva = 0x1d88f13 }
+
+[root."157"]
+record = "WeaponBlueprint"
+alternatives = [{ wire = "blueprint_attachment_arrays", also = ["blueprint_root560"], record = "WeaponBlueprintExpanded" }, { wire = "blueprint_attachment_arrays", also = ["blueprint_root536"], record = "WeaponBlueprintPairTable" }, { wire = "blueprint_attachment_arrays", record = "WeaponBlueprintArrays" }]
+
+[struct.AttachmentBlueprintVariant]
+size = 16
+read_order = ["asset_08"]
+[struct.AttachmentBlueprintVariant.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 279, rva = 0x1df2840 }
+
+[struct.AttachmentBlueprintVariantExpanded]
+size = 16
+read_order = ["asset_08"]
+[struct.AttachmentBlueprintVariantExpanded.fields]
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 279, rva = 0x1e5beb0 }
+
+[struct.AttachmentBlueprint]
+size = 424
+child_stream = 15
+read_order = ["asset_80", "asset_88", "asset_90", "asset_138", "asset_140", "asset_148", "asset_150", "asset_158", "asset_160", "asset_168", "asset_b0", "asset_b8", "asset_c0", "asset_00", "asset_08", "asset_10", "asset_98", "asset_a0", "asset_68", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "asset_110", "text_118", "text_120", "text_128", "text_130", "script_170", "asset_c8", "properties", "asset_d0", "variants"]
+[struct.AttachmentBlueprint.fields]
+registered_asset_key = { at = 0x40, width = 8, encoding = "u64 LE" }
+asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_90 = { at = 0x90, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_138 = { at = 0x138, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_140 = { at = 0x140, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1dc1680 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x1dda930 }
+asset_b0 = { at = 0xb0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1ddd540 }
+asset_b8 = { at = 0xb8, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1ddd540 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 88, rva = 0x1de5400 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1de6910 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1de6b70 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1de6b70 }
+asset_98 = { at = 0x98, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_a0 = { at = 0xa0, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1ddf480 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1de5720 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1de5980 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1de5980 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1dddbe0 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x1dc18e0 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x1dc18e0 }
+text_118 = { at = 0x118, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de4e50 }
+text_120 = { at = 0x120, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de4e50 }
+text_128 = { at = 0x128, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de4e50 }
+text_130 = { at = 0x130, width = 8, encoding = "CString token", action = "cstring", rva = 0x1de4e50 }
+script_170 = { at = 0x170, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1dc3710 }
+properties = { at = 0x20, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1de4e50 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1de5be0 }
+count_191 = { at = 0x191, width = 1, encoding = "u8 LE" }
+variants = { at = 0xa8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de4e50, alignment = 1, gated = true, count = "count_191", count_width = 1, element = "AttachmentBlueprintVariant" }
+
+[struct.AttachmentBlueprintExpanded]
+size = 440
+child_stream = 15
+read_order = ["asset_148", "asset_150", "asset_158", "asset_160", "asset_168", "asset_170", "asset_178", "asset_c0", "asset_c8", "asset_d0", "asset_00", "asset_08", "asset_10", "asset_68", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "asset_110", "asset_118", "asset_120", "text_128", "text_130", "text_138", "text_140", "script_180", "asset_d8", "properties", "asset_e0", "variants"]
+[struct.AttachmentBlueprintExpanded.fields]
+registered_asset_key = { at = 0x40, width = 8, encoding = "u64 LE" }
+asset_148 = { at = 0x148, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_150 = { at = 0x150, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_158 = { at = 0x158, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_160 = { at = 0x160, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_168 = { at = 0x168, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_170 = { at = 0x170, width = 8, encoding = "FastFile token", action = "asset", kind = 14, rva = 0x1e29540 }
+asset_178 = { at = 0x178, width = 8, encoding = "FastFile token", action = "asset", kind = 68, rva = 0x1e42730 }
+asset_c0 = { at = 0xc0, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1e456f0 }
+asset_c8 = { at = 0xc8, width = 8, encoding = "FastFile token", action = "asset", kind = 222, rva = 0x1e456f0 }
+asset_d0 = { at = 0xd0, width = 8, encoding = "FastFile token", action = "asset", kind = 88, rva = 0x1e4df60 }
+asset_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "asset", kind = 323, rva = 0x1e4f530 }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_10 = { at = 0x10, width = 8, encoding = "FastFile token", action = "asset", kind = 27, rva = 0x1e4f7a0 }
+asset_68 = { at = 0x68, width = 8, encoding = "FastFile token", action = "asset", kind = 399, rva = 0x1e4e2a0 }
+asset_e8 = { at = 0xe8, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1e4e510 }
+asset_f0 = { at = 0xf0, width = 8, encoding = "FastFile token", action = "asset", kind = 98, rva = 0x1e4e510 }
+asset_f8 = { at = 0xf8, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1e45e00 }
+asset_100 = { at = 0x100, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1e45e00 }
+asset_108 = { at = 0x108, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1e45e00 }
+asset_110 = { at = 0x110, width = 8, encoding = "FastFile token", action = "asset", kind = 77, rva = 0x1e45e00 }
+asset_118 = { at = 0x118, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x1e297b0 }
+asset_120 = { at = 0x120, width = 8, encoding = "FastFile token", action = "asset", kind = 53, rva = 0x1e297b0 }
+text_128 = { at = 0x128, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4d9e0 }
+text_130 = { at = 0x130, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4d9e0 }
+text_138 = { at = 0x138, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4d9e0 }
+text_140 = { at = 0x140, width = 8, encoding = "CString token", action = "cstring", rva = 0x1e4d9e0 }
+script_180 = { at = 0x180, width = 4, encoding = "script string", action = "script_string", rva = 0x24da830 }
+asset_d8 = { at = 0xd8, width = 8, encoding = "FastFile token", action = "asset", kind = 110, rva = 0x1e2b270 }
+properties = { at = 0x20, encoding = "embedded record", action = "tagged_properties", record = "DataArray", rva = 0x1f15040 }
+asset_e0 = { at = 0xe0, width = 8, encoding = "FastFile token", action = "asset", kind = 246, rva = 0x1e4e780 }
+count_1a1 = { at = 0x1a1, width = 1, encoding = "u8 LE" }
+variants = { at = 0xb8, width = 8, encoding = "FastFile token", action = "array", rva = 0x1e4d9e0, alignment = 1, gated = true, count = "count_1a1", count_width = 1, element = "AttachmentBlueprintVariantExpanded" }
+
+[root."158"]
+record = "AttachmentBlueprint"
+alternatives = [{ wire = "attachment_blueprint", record = "AttachmentBlueprintExpanded" }]
+
+[root."246"]
+record = "WorldModelAttachment"
+
+[struct.WorldModelAttachment]
+size = 56
+child_stream = 15
+root_read_rva = 0x1f88fb0
+read_order = ["asset_08"]
+[struct.WorldModelAttachment.fields]
+registered_asset_key = { at = 0x0, width = 8, encoding = "u64 LE" }
+asset_08 = { at = 0x8, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x1e47990 }

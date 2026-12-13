@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/asset_readers/source.hpp>
 #include <qcodex/composition/definitions.hpp>
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/composition/characters.hpp>
@@ -18,14 +19,16 @@ namespace qcodex::asset_readers {
     std::unique_ptr<composition::ICharacters> make_characters(const catalog::Service &,
         const assets::SourceService &,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory);
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts>);
     /**
      * @brief 创建提供方武器组装实现；由装配端保持注入依赖存活。
      */
     std::unique_ptr<composition::IWeapons> make_weapons(const catalog::Service &,
         const assets::SourceService &,
         std::filesystem::path cache,
-        std::shared_ptr<cache::ICache> memory);
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts>);
     /**
      * @brief 创建提供方离线序列求值实现，借用目录读取能力。
      */
@@ -38,7 +41,8 @@ namespace qcodex::asset_readers {
         const composition::IWeapons &,
         std::shared_ptr<cache::ICache>);
     /** @brief 创建串行来源定义读取能力，原生准备的寿命只覆盖当前来源。 */
-    std::unique_ptr<composition::IDefinitions> make_definitions(
-        const catalog::Service &, const assets::SourceService &, std::shared_ptr<cache::ICache> memory);
-
+    std::unique_ptr<composition::IDefinitions> make_definitions(const catalog::Service &,
+        const assets::SourceService &,
+        std::shared_ptr<cache::ICache> memory,
+        std::shared_ptr<const ff25::ModelLayouts>);
 }

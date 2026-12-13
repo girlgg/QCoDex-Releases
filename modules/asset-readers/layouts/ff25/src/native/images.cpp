@@ -2,6 +2,7 @@
 #include <qcodex/localization/message.hpp>
 // Native image bytes from frozen native/images.rs; preview resizing is separate.
 #include "images.hpp"
+#include "model_record.hpp"
 #include <qcodex/image/pixels.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
@@ -13,6 +14,35 @@
 namespace qcodex::asset_readers::ff25::native {
     namespace {
         using namespace fastfile;
+
+        bool valid_image_coordinates(const ImageCoordinates &layout, ByteSpan bytes) {
+            if (layout.root_size != bytes.size() || layout.root_size > 65536 || !layout.stream_stride ||
+                layout.stream_stride > 65536 || !layout.direct.valid() || !layout.compact.valid()) {
+                return false;
+            }
+            const auto fits = [](std::size_t offset, std::size_t width, std::size_t size) {
+                return offset <= size && width <= size - offset;
+            };
+            const std::pair<std::size_t, std::size_t> fields[] = {{layout.asset_key, 8},
+                {layout.flags, 4},
+                {layout.resident_bytes, 4},
+                {layout.width, 2},
+                {layout.height, 2},
+                {layout.depth, 2},
+                {layout.array_layers, 2},
+                {layout.internal_format, 1},
+                {layout.variant_word, 1},
+                {layout.mip_count, 1},
+                {layout.stream_count, 1}};
+            for (const auto &[offset, width] : fields) {
+                if (!fits(offset, width, bytes.size())) {
+                    return false;
+                }
+            }
+            return fits(layout.stream_key, 8, layout.stream_stride) &&
+                fits(layout.stream_auxiliary, 8, layout.stream_stride) &&
+                fits(layout.packed_word, 8, layout.stream_stride);
+        }
         diagnostics::Failure invalid(localization::Text message) {
             return {"invalid_image", std::move(message)};
         }
@@ -134,15 +164,26 @@ namespace qcodex::asset_readers::ff25::native {
             std::size_t size;
         };
         enum class StreamPacking {
-            dimensions15,
-            dimensions14_minus_one
+            direct,
+            compact
         };
+        std::uint64_t mask(unsigned bits) {
+            return (std::uint64_t{1} << bits) - 1;
+        }
+
+        std::pair<std::uint32_t, std::uint32_t> dimensions(std::uint64_t packed, const ImageStreamPacking &packing) {
+            const auto bits = packing.dimension_bits;
+            return {static_cast<std::uint32_t>(packed & mask(bits)) + packing.dimension_bias,
+                static_cast<std::uint32_t>((packed >> bits) & mask(bits)) + packing.dimension_bias};
+        }
+
         bool layout(ByteSpan bytes,
+            const ImageCoordinates &wire,
             std::vector<StreamMip> &operation_output,
             diagnostics::Failure &operation_failure,
-            StreamPacking packing = StreamPacking::dimensions15,
+            StreamPacking packing = StreamPacking::direct,
             bool independent_mip_counts = false) {
-            if (bytes.size() % 24) {
+            if (bytes.size() % wire.stream_stride) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.image_stream_descriptors_are_truncated"));
                 return false;
@@ -150,26 +191,25 @@ namespace qcodex::asset_readers::ff25::native {
             std::size_t size = 0;
             std::uint32_t mips = 0;
             std::vector<StreamMip> rows;
-            const bool compact = packing == StreamPacking::dimensions14_minus_one;
-            for (std::size_t at = 0; at < bytes.size(); at += 24) {
+            const auto &encoding = packing == StreamPacking::compact ? wire.compact : wire.direct;
+            for (std::size_t at = 0; at < bytes.size(); at += wire.stream_stride) {
                 std::uint64_t packed;
-                if (!u64(bytes, at + 16, packed, operation_failure)) {
+                if (!u64(bytes, at + wire.packed_word, packed, operation_failure)) {
                     return false;
                 }
-                const auto next_size = static_cast<std::size_t>((packed >> (compact ? 26 : 28)) & 0x1ffffffc);
-                const auto mip_word = static_cast<std::uint32_t>((packed >> (compact ? 55 : 57)) & 15);
+                const auto next_size = static_cast<std::size_t>(
+                    ((packed >> encoding.extent_shift) & mask(encoding.extent_width)) * encoding.extent_scale);
+                const auto mip_word =
+                    static_cast<std::uint32_t>((packed >> encoding.mip_shift) & mask(encoding.mip_width));
                 const auto next_mips = independent_mip_counts ? mips + mip_word : mip_word;
-                const auto w = static_cast<std::uint32_t>(packed & (compact ? 0x3fff : 0x7fff)) + (compact ? 1u : 0u);
-                const auto h =
-                    static_cast<std::uint32_t>((packed >> (compact ? 14 : 15)) & (compact ? 0x3fff : 0x7fff)) +
-                    (compact ? 1u : 0u);
+                const auto [w, h] = dimensions(packed, encoding);
                 if (!w || !h || next_size <= size || next_mips <= mips) {
                     operation_failure =
                         invalid(qcodex::localization::message("message.images.image_stream_ranges_are_invalid"));
                     return false;
                 }
                 std::uint64_t read_1;
-                if (!u64(bytes, at, read_1, operation_failure)) {
+                if (!u64(bytes, at + wire.stream_key, read_1, operation_failure)) {
                     return false;
                 }
                 rows.push_back({read_1, w, h, next_mips, next_mips - mips, next_size - size});
@@ -182,50 +222,42 @@ namespace qcodex::asset_readers::ff25::native {
         bool describe(
             const ImageInput &input, asset::ImageData &operation_output, diagnostics::Failure &operation_failure) {
             const auto &h = input.header;
-            if (h.size() != 64) {
+            const auto &wire = input.layout();
+            if (!valid_image_coordinates(wire, h)) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.image_header_length_differs"));
                 return false;
             }
             asset::ImageData out;
-            out.internal_format = h[42];
-            out.dxgi_format = image_dxgi_format(h[42]);
+            out.internal_format = h[wire.internal_format];
+            out.dxgi_format = image_dxgi_format(h[wire.internal_format]);
             if (!out.dxgi_format) {
                 operation_failure = unsupported(qcodex::localization::message(
                     "message.images.internal_image_format_has_no_established_dxgi_mapping"));
                 return false;
             }
             std::uint64_t read_1;
-            if (!u64(h, 0, read_1, operation_failure)) {
+            if (!u64(h, wire.asset_key, read_1, operation_failure)) {
                 return false;
             }
             out.logical_key = std::format("{:016x}", read_1);
-            out.width = small(h, 32);
-            out.height = small(h, 34);
-            out.depth = small(h, 36);
-            out.array_layers = small(h, 38);
-            out.mip_count = h[44];
+            out.width = small(h, wire.width);
+            out.height = small(h, wire.height);
+            out.depth = small(h, wire.depth);
+            out.array_layers = small(h, wire.array_layers);
+            out.mip_count = h[wire.mip_count];
             std::uint32_t read_2;
-            if (!u32(h, 20, read_2, operation_failure)) {
+            if (!u32(h, wire.flags, read_2, operation_failure)) {
                 return false;
             }
-            switch (read_2 & 0x3800) {
-            case 0x1000: {
+            const auto dimension = read_2 & wire.dimension_mask;
+            if (dimension == wire.volume_dimension) {
                 out.dimension = asset::ImageDimension::d3;
-                break;
-            }
-            case 0x1800: {
+            } else if (dimension == wire.cube_dimension) {
                 out.dimension = asset::ImageDimension::cube;
                 out.array_layers = 6;
-                break;
-            }
-            case 0x2000: {
+            } else if (dimension == wire.array_dimension) {
                 out.dimension = asset::ImageDimension::d2_array;
-                break;
-            }
-            default: {
-                break;
-            }
             }
 
             const auto f = out.dxgi_format;
@@ -346,27 +378,33 @@ namespace qcodex::asset_readers::ff25::native {
             }
             out.mip_selectable = false;
             const auto &h = input.header;
+            const auto &wire = input.layout();
             const bool cube = out.dimension == asset::ImageDimension::cube;
             std::uint32_t flags;
-            if (!u32(h, 20, flags, operation_failure)) {
+            if (!u32(h, wire.flags, flags, operation_failure)) {
                 return false;
             }
             std::uint32_t declared;
-            if (!u32(h, 24, declared, operation_failure)) {
+            if (!u32(h, wire.resident_bytes, declared, operation_failure)) {
                 return false;
             }
             if (out.dxgi_format != 95 || out.srgb || out.depth != 1 || out.array_layers != (cube ? 6u : 1u) ||
-                (cube && out.width != out.height) || (flags & 0x3800) != (cube ? 0x1800u : 0x2000u) ||
-                (flags & 0x10003804) != (cube ? 0x1804u : 0x10002004u) || h[43] != 0x31 || !(h[46] & 15) ||
-                input.streams.size() != (h[46] & 15) * 24 || !input.resident.empty()) {
+                (cube && out.width != out.height) ||
+                (flags & wire.dimension_mask) != (cube ? wire.cube_dimension : wire.array_dimension) ||
+                (flags & (0x10000000u | wire.dimension_mask | wire.streamed_mask)) !=
+                    ((cube ? wire.cube_dimension : 0x10000000u | wire.array_dimension) | wire.streamed_mask) ||
+                h[wire.variant_word] != 0x31 || !(h[wire.stream_count] & wire.stream_count_mask) ||
+                input.streams.size() !=
+                    std::size_t(h[wire.stream_count] & wire.stream_count_mask) * wire.stream_stride ||
+                !input.resident.empty()) {
                 operation_failure = unsupported(qcodex::localization::message(
                     "message.images.unsupported_bc6h_native_array_cube_storage_contract"));
                 return false;
             }
             std::set<std::uint64_t> keys;
-            for (std::size_t at = 0; at < input.streams.size(); at += 24) {
+            for (std::size_t at = 0; at < input.streams.size(); at += wire.stream_stride) {
                 std::uint64_t key;
-                if (!u64(input.streams, at, key, operation_failure)) {
+                if (!u64(input.streams, at + wire.stream_key, key, operation_failure)) {
                     return false;
                 }
                 if (!key) {
@@ -375,7 +413,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 std::uint64_t aux;
-                if (!u64(input.streams, at + 8, aux, operation_failure)) {
+                if (!u64(input.streams, at + wire.stream_auxiliary, aux, operation_failure)) {
                     return false;
                 }
                 if (aux || !keys.insert(key).second) {
@@ -385,7 +423,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
             }
             std::vector<StreamMip> rows;
-            if (!layout(input.streams, rows, operation_failure)) {
+            if (!layout(input.streams, wire, rows, operation_failure)) {
                 return false;
             }
             std::size_t total = 0;
@@ -501,6 +539,48 @@ namespace qcodex::asset_readers::ff25::native {
         return native_format < std::size(dxgi) ? dxgi[native_format] : 0u;
     }
 
+    const ImageCoordinates &ImageInput::layout() const {
+        static constexpr ImageCoordinates legacy{
+            .root_size = 64,
+            .stream_stride = 24,
+            .asset_key = 0,
+            .flags = 20,
+            .resident_bytes = 24,
+            .width = 32,
+            .height = 34,
+            .depth = 36,
+            .array_layers = 38,
+            .internal_format = 42,
+            .variant_word = 43,
+            .mip_count = 44,
+            .stream_count = 46,
+            .stream_key = 0,
+            .stream_auxiliary = 8,
+            .packed_word = 16,
+            .source_slots = {8, 48, 56},
+            .stream_count_mask = 15,
+            .streamed_mask = 4,
+            .independent_mips_mask = 8,
+            .dimension_mask = 0x3800,
+            .volume_dimension = 0x1000,
+            .cube_dimension = 0x1800,
+            .array_dimension = 0x2000,
+            .direct = {15, 0, 30, 27, 4, 57, 4},
+            .compact = {14, 1, 28, 27, 4, 55, 4},
+        };
+        return source_layout ? *source_layout : legacy;
+    }
+
+    bool ImageInput::source_slots_are_clear() const {
+        const auto bytes = fastfile::ByteSpan(header);
+        return valid_image_coordinates(layout(), bytes) && std::ranges::all_of(layout().source_slots, [&](auto offset) {
+            return offset <= bytes.size() && 8 <= bytes.size() - offset &&
+                std::ranges::none_of(bytes.subspan(offset, 8), [](auto value) {
+                return value != 0;
+            });
+        });
+    }
+
     bool image_input(const fastfile::PackageGraph &graph,
         fastfile::zone::View view,
         ImageInput &operation_output,
@@ -512,15 +592,22 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan h;
-        if (!graph.bytes(view, h, operation_failure)) {
+        const fastfile::LoadedZone *owner;
+        if (!graph.origin(view, owner, operation_failure) || !graph.bytes(view, h, operation_failure)) {
             return false;
         }
-        if (h.size() != 64) {
-            operation_failure =
-                invalid(qcodex::localization::message("message.images.native_image_header_must_have_64_bytes"));
+        const auto &layouts = *owner->session->wire_body().model_layouts;
+        if (!layouts.image_failure.code.empty()) {
+            operation_failure = layouts.image_failure;
+            return false;
+        }
+        const auto &wire = layouts.image.coordinates;
+        if (h.size() != wire.root_size) {
+            operation_failure = invalid(qcodex::localization::message("message.images.image_header_length_differs"));
             return false;
         }
         ImageInput input;
+        input.source_layout = wire;
         input.header.assign(h.begin(), h.end());
         const auto bytes = [&](std::size_t slot,
                                std::size_t size,
@@ -554,17 +641,20 @@ namespace qcodex::asset_readers::ff25::native {
             return true;
         };
         Bytes streams;
-        if (!bytes(0x30, (h[46] & 15) * 24, streams, operation_failure)) {
+        if (!bytes(wire.source_slots[1],
+                std::size_t(h[wire.stream_count] & wire.stream_count_mask) * wire.stream_stride,
+                streams,
+                operation_failure)) {
             return false;
         }
         input.streams = std::move(streams);
-        if (!(h[20] & 4)) {
+        if (!(h[wire.flags] & wire.streamed_mask)) {
             std::uint32_t size;
-            if (!u32(h, 24, size, operation_failure)) {
+            if (!u32(h, wire.resident_bytes, size, operation_failure)) {
                 return false;
             }
             Bytes resident;
-            if (!bytes(0x38, size, resident, operation_failure)) {
+            if (!bytes(wire.source_slots[2], size, resident, operation_failure)) {
                 return false;
             }
             input.resident = std::move(resident);
@@ -605,13 +695,14 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         const auto &h = input.header;
+        const auto &wire = input.layout();
         const auto dim = out.dimension;
         std::uint32_t flags;
-        if (!u32(h, 20, flags, operation_failure)) {
+        if (!u32(h, wire.flags, flags, operation_failure)) {
             return false;
         }
         std::uint32_t declared;
-        if (!u32(h, 24, declared, operation_failure)) {
+        if (!u32(h, wire.resident_bytes, declared, operation_failure)) {
             return false;
         }
         if (!out.width || !out.height || !out.depth || !out.array_layers ||
@@ -626,9 +717,9 @@ namespace qcodex::asset_readers::ff25::native {
         }
         const bool bc6h_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 95;
         // World 直属反射探针为单层驻留 BC6H，六级连续紧凑块。原帧逐级复制层 0。
-        const bool resident_probe_array = bc6h_array && flags == 0x2000 && h[42] == 0x32 && h[43] == 0x2b &&
-            out.width == 256 && out.height == 256 && out.array_layers == 1 && out.mip_count == 6 &&
-            input.streams.empty() && declared == 87360;
+        const bool resident_probe_array = bc6h_array && flags == 0x2000 && h[wire.internal_format] == 0x32 &&
+            h[wire.variant_word] == 0x2b && out.width == 256 && out.height == 256 && out.array_layers == 1 &&
+            out.mip_count == 6 && input.streams.empty() && declared == 87360;
         const bool bc4_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 80;
         const bool bc5_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 83;
         const bool r16_array = dim == asset::ImageDimension::d2_array && out.dxgi_format == 56;
@@ -640,8 +731,8 @@ namespace qcodex::asset_readers::ff25::native {
         const bool padded_array_rows = compact_array && (flags & 0x10000000) != 0;
         // 原 CloudVolume 的 R8 距离场和 BC7 噪声可使用一个紧凑流描述符，深度以原图头为准。
         const bool compact_volume = dim == asset::ImageDimension::d3 &&
-            (out.dxgi_format == 61 || out.dxgi_format == 98) && (flags & 0x10003807) == 0x1007 &&
-            out.mip_count == 1 && input.streams.size() == 24;
+            (out.dxgi_format == 61 || out.dxgi_format == 98) && (flags & 0x10003807) == 0x1007 && out.mip_count == 1 &&
+            input.streams.size() == wire.stream_stride;
         // 风纹调度使用的原始备用体积为单个 RGBA8 纹素，驻留级按 16 B 对齐。
         const bool resident_rgba8_texel = out.dxgi_format == 28 && flags == 0x1003 && out.width == 1 &&
             out.height == 1 && out.depth == 1 && out.mip_count == 1 && declared == 16;
@@ -662,7 +753,7 @@ namespace qcodex::asset_readers::ff25::native {
             ((out.dxgi_format != 10 && out.dxgi_format != 11 && out.dxgi_format != 24 && out.dxgi_format != 54 &&
                  out.dxgi_format != 61 && !resident_rgba8_texel && !resident_bc4_volume && !resident_bc6h_volume &&
                  !resident_packed_float_volume && !resident_weather_lookup) ||
-                (flags & 4) || !input.streams.empty())) {
+                (flags & wire.streamed_mask) || !input.streams.empty())) {
             operation_failure = unsupported(
                 qcodex::localization::message("message.images.unsupported_resident_native_volume_format_or_layout"));
             return false;
@@ -676,7 +767,7 @@ namespace qcodex::asset_readers::ff25::native {
             flags == 0x2003 && out.mip_count == 1 && input.streams.empty();
         if (dim == asset::ImageDimension::d2_array && !bc6h_array && !compact_array && !resident_rgba8_array_texel &&
             !resident_half_array &&
-            (out.dxgi_format != 61 || out.mip_count != 1 || (flags & 4) || !input.streams.empty())) {
+            (out.dxgi_format != 61 || out.mip_count != 1 || (flags & wire.streamed_mask) || !input.streams.empty())) {
             operation_failure = unsupported(std::format(
                 "FF25 image array layout is unsupported (DXGI {}, {}x{}, {} layers, {} mips, flags 0x{:08x}, "
                 "declared {} B, resident {} B, stream descriptors {} B)",
@@ -716,44 +807,48 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         crypto::Sha256 digest = std::move(read_2);
-        if (flags & 4) {
+        if (flags & wire.streamed_mask) {
             if (!compact_array && !compact_volume && (flags & 0x10003804) != 0x10000804) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.unsupported_image_stream_row_layout"));
                 return false;
             }
 
-            auto packing = StreamPacking::dimensions15;
-            if (!input.streams.empty() && input.streams.size() % 24 == 0) {
+            auto packing = StreamPacking::direct;
+            if (!input.streams.empty() && input.streams.size() % wire.stream_stride == 0) {
                 // The complete image extent selects one packing for every stream.
                 // A direct 15-bit width and a 14-bit width plus one cannot coincide.
                 std::uint64_t last;
-                if (!u64(input.streams, input.streams.size() - 8, last, operation_failure)) {
+                if (!u64(input.streams,
+                        input.streams.size() - wire.stream_stride + wire.packed_word,
+                        last,
+                        operation_failure)) {
                     return false;
                 }
-                const bool direct = (last & 0x7fff) == out.width && ((last >> 15) & 0x7fff) == out.height;
-                const bool minus_one = (last & 0x3fff) + 1 == out.width && ((last >> 14) & 0x3fff) + 1 == out.height;
+                const auto dimensions_expected = std::pair{out.width, out.height};
+                const bool direct = dimensions(last, wire.direct) == dimensions_expected;
+                const bool minus_one = dimensions(last, wire.compact) == dimensions_expected;
                 if (direct == minus_one) {
                     operation_failure =
                         invalid(qcodex::localization::message("message.images.image_header_and_stream_ranges_differ"));
                     return false;
                 }
                 if (minus_one) {
-                    packing = StreamPacking::dimensions14_minus_one;
+                    packing = StreamPacking::compact;
                 }
             }
             std::vector<StreamMip> rows;
             // MP/SP 紧凑 BC6H 逐段描述符：0x8 分支的每段 mip 请求独立，字节量仍为累计端点。
             const bool independent_mip_counts =
-                packing == StreamPacking::dimensions14_minus_one && out.dxgi_format == 95 && (flags & 8) != 0;
-            if (!layout(input.streams, rows, operation_failure, packing, independent_mip_counts)) {
+                packing == StreamPacking::compact && out.dxgi_format == 95 && (flags & wire.independent_mips_mask) != 0;
+            if (!layout(input.streams, wire, rows, operation_failure, packing, independent_mip_counts)) {
                 return false;
             }
-            if (compact_array && packing != StreamPacking::dimensions14_minus_one) {
+            if (compact_array && packing != StreamPacking::compact) {
                 operation_failure = unsupported("FF25 compact image array has no compact stream descriptors");
                 return false;
             }
-            if (compact_volume && packing != StreamPacking::dimensions14_minus_one) {
+            if (compact_volume && packing != StreamPacking::compact) {
                 operation_failure = unsupported("FF25 volume has no compact stream descriptor");
                 return false;
             }
@@ -771,8 +866,8 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 total = read_4;
             }
-            if (rows.size() != (h[46] & 15) || last.width != out.width || last.height != out.height ||
-                last.mips != out.mip_count || total != declared) {
+            if (rows.size() != (h[wire.stream_count] & wire.stream_count_mask) || last.width != out.width ||
+                last.height != out.height || last.mips != out.mip_count || total != declared) {
                 operation_failure =
                     invalid(qcodex::localization::message("message.images.image_header_and_stream_ranges_differ"));
                 return false;

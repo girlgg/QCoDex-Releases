@@ -2,16 +2,11 @@ cmake_minimum_required(VERSION 3.28)
 
 project(QCoDex VERSION 0.5.6 LANGUAGES C CXX)
 
-
-set(QT_QML_GENERATE_AOTSTATS OFF)
-
 include(cmake/ProjectOptions.cmake)
 include(cmake/UnpackDependency.cmake)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/dependencies.json")
 
 add_subdirectory(libraries/vulkan/headers)
-include(cmake/DesktopDependencies.cmake)
-find_package(Qt6 6.12.0 EXACT REQUIRED COMPONENTS Quick QuickControls2)
 
 add_subdirectory(libraries/localization)
 add_subdirectory(libraries/diagnostics)
@@ -46,25 +41,19 @@ add_subdirectory(modules/material-library)
 add_subdirectory(modules/asset-readers)
 
 
-    add_subdirectory(libraries/instance)
-    get_target_property(qcodex_qt_disabled_features Qt6::Gui QT_DISABLED_PUBLIC_FEATURES)
-    if("vulkan" IN_LIST qcodex_qt_disabled_features)
-        message(FATAL_ERROR "This Qt kit was built without Vulkan. Select a Vulkan-enabled Qt 6.12.0 kit with QCODEX_QT_ROOT.")
-    endif()
-    get_filename_component(qcodex_qt_root "${Qt6_DIR}/../../.." ABSOLUTE)
-    if(NOT EXISTS "${qcodex_qt_root}/licenses/qt/sources.json")
-        message(FATAL_ERROR "The Qt toolchain has no dependency notices. Use scripts/prepare-qt.ps1 -ArchiveRoot <fixed-Qt-archives> -Configuration ${CMAKE_BUILD_TYPE}, or prepare notices for the selected kit with scripts/qt/prepare-notices.ps1.")
-    endif()
-    qt_standard_project_setup(REQUIRES 6.12)
-    add_subdirectory(libraries/vulkan)
-    add_subdirectory(libraries/renderdoc)
-    add_subdirectory(libraries/shader-compiler)
-    add_subdirectory(libraries/render)
+add_subdirectory(libraries/instance)
+add_subdirectory(libraries/vulkan)
+add_subdirectory(libraries/renderdoc)
+add_subdirectory(libraries/shader-compiler)
+add_subdirectory(libraries/render)
 
 add_subdirectory(modules/materials)
 add_subdirectory(app/update)
-    add_subdirectory(app/operations)
-    add_subdirectory(app/cli)
-    add_subdirectory(app/desktop)
+add_subdirectory(app/operations)
+add_subdirectory(app/automation)
+add_subdirectory(app/mcp)
+add_subdirectory(app/python)
+add_subdirectory(app/cli)
+add_subdirectory(app/desktop)
 
 add_subdirectory(app)

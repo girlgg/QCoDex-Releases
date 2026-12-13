@@ -157,7 +157,8 @@ namespace qcodex::assets {
             std::shared_ptr<const asset::SourceRecord> &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token cancel = {},
-            const catalog::IReferences *references = nullptr) const;
+            const catalog::IReferences *references = nullptr,
+            bool include_body = false) const;
         bool text(const source::SourceContext &,
             const asset::AssetRef &,
             asset::SourceText &operation_output,

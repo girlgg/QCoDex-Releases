@@ -135,6 +135,8 @@ namespace qcodex::vulkan {
         Context(const Context &) = delete;
         Context &operator=(const Context &) = delete;
         VkInstance instance() const;
+        /** @brief 借用本 Context 的实例加载器；函数地址在 Context 存活期间有效。 */
+        PFN_vkGetInstanceProcAddr instance_loader() const;
         VkPhysicalDevice physical_device() const;
         VkDevice device() const;
         VkQueue queue() const;

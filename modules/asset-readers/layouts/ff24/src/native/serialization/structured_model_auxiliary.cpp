@@ -1,140 +1,163 @@
 #include "structured_model_auxiliary.hpp"
-#include "source_state.hpp"
+#include <algorithm>
+#include <array>
 
 namespace qcodex::asset_readers::ff24::native::serialization {
     namespace {
-        bool array(SourceState &source,
-            std::uint64_t slot,
-            std::size_t count,
-            std::size_t element_bytes,
-            std::size_t alignment_mask,
-            bool presence,
-            diagnostics::Failure &failure) {
-            std::optional<std::uint64_t> payload;
-            return source.read_array(slot, count, element_bytes, alignment_mask, presence, payload, failure);
+        constexpr std::string_view parameter_records[] = {"ProceduralPositionMix",
+            "ProceduralRotationMix",
+            "ProceduralAim",
+            "ProceduralDistancePosition",
+            "ProceduralDistanceRotation",
+            "ProceduralResponse"};
+    }
+
+    ProceduralParameter procedural_parameter(const StructuredRecord *record) {
+        const auto kind = record ? std::ranges::find(parameter_records, record->name) : std::end(parameter_records);
+        return static_cast<ProceduralParameter>(kind - std::begin(parameter_records));
+    }
+
+    namespace {
+        bool width(const StructuredRecord &record, std::string_view name, std::size_t bytes) {
+            const auto field = record.layout.fields.find(name);
+            return field != record.layout.fields.end() && !field->second.padding && field->second.width == bytes;
         }
 
-        /** @brief 03b14360：每80B子行压入原始stream13，三维数量先按u32连乘回绕再扩宽乘16。 */
-        bool vector_row(SourceState &source, std::uint64_t row, diagnostics::Failure &failure) {
-            if (!source.push_stream(13, failure)) {
-                return false;
+        bool valid_parameters(const StructuredRecord &record, ProceduralParameter kind) {
+            const auto fields = [&](std::initializer_list<std::pair<std::string_view, std::size_t>> expected) {
+                return std::ranges::all_of(expected, [&](const auto &field) {
+                    return width(record, field.first, field.second);
+                });
+            };
+            const auto distance = [&]() {
+                return fields({{"point_a", 12}, {"point_b", 12}, {"scale", 4}, {"bias", 4}, {"smoothing", 1}});
+            };
+            switch (kind) {
+            case ProceduralParameter::position_mix:
+                return fields(
+                    {{"weight", 4}, {"reference_addend", 12}, {"point_a", 12}, {"point_b", 12}, {"preserve", 12}});
+            case ProceduralParameter::rotation_mix:
+                return fields({{"post_rotation", 16}, {"preserve", 12}, {"weight", 4}});
+            case ProceduralParameter::aim:
+                return fields({{"point", 12},
+                    {"alignment_axis", 12},
+                    {"reference_axis", 12},
+                    {"preserve", 12},
+                    {"auxiliary_direction", 12},
+                    {"direction_mode", 4}});
+            case ProceduralParameter::distance_position:
+                return fields({{"offset_a", 12}, {"offset_b", 12}}) && distance();
+            case ProceduralParameter::distance_rotation:
+                return fields({{"rotation_a", 16}, {"rotation_b", 16}}) && distance();
+            case ProceduralParameter::response:
+                return std::ranges::all_of(procedural_response_slots, [&](auto name) {
+                    const auto *field = record.child(name);
+                    return field && field->action == StructuredAction::array && field->eager_count &&
+                        field->count_width == 8 && !field->element;
+                });
+            case ProceduralParameter::opaque:
+                return true;
             }
-            std::uint64_t first, second, third;
-            if (!source.value(row + 48, 4, first, failure) || !source.value(row + 52, 4, second, failure) ||
-                !source.value(row + 56, 4, third, failure)) {
-                return false;
-            }
-            const auto count = static_cast<std::uint32_t>(third) * static_cast<std::uint32_t>(first) *
-                static_cast<std::uint32_t>(second);
-            return array(source, row, count, 16, 3, false, failure) && source.pop_stream(failure);
+            return false;
         }
 
-        /** @brief 03b1f7f0：已在232B父行内的200B记录，六个qword数量控制presence本地点数组。
-         * @note count×8按原生64位回绕；这些点不是typed106引用，不取游戏运行缓存。
-         */
-        bool response_points(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < 6; ++index) {
-                const auto count_at = header + 24 + index * 32;
-                std::uint64_t count;
-                if (!source.value(count_at, 8, count, failure) ||
-                    !array(source, count_at + 8, count << 3, 1, 3, true, failure)) {
+        bool valid_procedural(const StructuredRecord &root) {
+            for (const auto name : procedural_bone_arrays) {
+                const auto *field = root.child(name);
+                const auto expected = name == "rules" ? StructuredAction::array : StructuredAction::payload;
+                if (!field || field->action != expected || field->signed_count) {
                     return false;
                 }
             }
-            return true;
-        }
-
-        /** @brief 440B行的两组三个24B单元只处理各单元首个typed106槽，不再取固定单元字节。 */
-        bool dynamic_record(SourceState &source, std::uint64_t record, diagnostics::Failure &failure) {
-            for (const auto first_offset : {272u, 352u}) {
-                for (std::size_t index = 0; index < 3; ++index) {
-                    if (!source.read_asset(record + first_offset + index * 24, 106, failure)) {
+            const auto *rules = root.child("rules")->element;
+            const auto *identifiers = root.child("identifiers")->element;
+            if (!identifiers || !width(*identifiers, "value", 4) || !rules || !width(*rules, "target", 2) ||
+                !width(*rules, "source_flag5", 1) || !width(*rules, "input_identifiers", 24)) {
+                return false;
+            }
+            const auto *parameters = rules->child("parameters");
+            if (!parameters || parameters->action != StructuredAction::variant || parameters->selector_width != 1) {
+                return false;
+            }
+            std::array<bool, std::size(parameter_records)> known{};
+            for (const auto &[tag, branch] : parameters->alternatives) {
+                const auto kind = procedural_parameter(branch);
+                if (kind != ProceduralParameter::opaque) {
+                    if (!valid_parameters(*branch, kind)) {
                         return false;
                     }
+                    known[static_cast<std::size_t>(kind)] = true;
                 }
             }
-            return true;
+            return std::ranges::all_of(known, [](bool present) {
+                return present;
+            });
         }
-    }
 
-    bool read_vector_field(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        std::uint64_t count;
-        if (!source.value(header + 52, 4, count, failure)) {
-            return false;
-        }
-        return source.read_fields(
-            header + 8, count, 80, 15, false, [&](std::uint64_t rows, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < count; ++index) {
-                if (!vector_row(source, rows + index * 80, failure)) {
+        bool valid_cloth(const StructuredRecord &root) {
+            for (const auto name : cloth_arrays) {
+                const auto *field = root.child(name);
+                const auto action = name == "tag0" ? StructuredAction::payload : StructuredAction::array;
+                if (!field || field->action != action || field->signed_count) {
                     return false;
                 }
             }
-            return true;
-        }, failure);
+            const auto *name = root.child("root_text");
+            const auto *text_rows = root.child("text_rows")->element;
+            const auto *binding_sets = root.child("binding_sets")->element;
+            const auto *text = text_rows ? text_rows->child("text") : nullptr;
+            const auto *bindings = binding_sets ? binding_sets->child("bindings") : nullptr;
+            const auto *values = bindings && bindings->element ? bindings->element->child("values") : nullptr;
+            return name && name->action == StructuredAction::cstring && text &&
+                text->action == StructuredAction::cstring && bindings && bindings->action == StructuredAction::array &&
+                !bindings->signed_count && values && values->action == StructuredAction::array && !values->signed_count;
+        }
     }
 
-    bool read_particle_simulation(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        if (!source.read_asset(header + 8, 11, failure) ||
-            !source.read_counted_payload(header, 80, 64, 4, 32, 31, failure)) {
+    bool validate_model_auxiliary_layouts(const StructuredRecord *procedural,
+        const StructuredRecord *bones,
+        const StructuredRecord *curve,
+        const StructuredRecord *cloth,
+        diagnostics::Failure &failure) {
+        const auto invalid = [&]() {
+            failure = {"invalid_ff24_structured_layout", "FF24 model auxiliary or curve fields are incomplete"};
             return false;
+        };
+        if (!procedural || !bones || !curve || !cloth || !valid_procedural(*procedural) || !valid_cloth(*cloth)) {
+            return invalid();
         }
-        std::uint64_t count, first_flag, second_flag;
-        if (!source.value(header + 64, 4, count, failure) || !source.value(header + 74, 1, first_flag, failure) ||
-            !array(source, header + 88, first_flag ? count : 0, 8, 7, true, failure) ||
-            !source.value(header + 75, 1, second_flag, failure) ||
-            !array(source, header + 96, second_flag ? count : 0, 2, 0, true, failure)) {
-            return false;
-        }
-        return source.read_counted_payload(header, 104, 24, 4, 8, 3, failure) &&
-            source.read_counted_payload(header, 112, 60, 4, 16, 3, failure);
-    }
-
-    bool read_procedural_bones(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        std::uint64_t count;
-        if (!source.value(header + 24, 2, count, failure) ||
-            !source.read_fields(
-                header + 8, count, 232, 7, true, [&](std::uint64_t rows, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < count; ++index) {
-                const auto record = rows + index * 232;
-                std::uint64_t selector;
-                if (!source.check_cancel(failure) || !source.value(record, 1, selector, failure)) {
-                    return false;
-                }
-                if (selector == 5 && !response_points(source, record + 32, failure)) {
-                    return false;
-                }
+        for (const auto name : dynamic_bone_arrays) {
+            const auto *field = bones->child(name);
+            const auto action = name == "rows" ? StructuredAction::array : StructuredAction::payload;
+            if (!field || field->action != action || field->signed_count) {
+                return invalid();
             }
-            return true;
-        }, failure)) {
-            return false;
         }
-        return source.read_counted_payload(header, 16, 32, 1, 108, 3, failure) &&
-            source.read_counted_payload(header, 40, 30, 2, 4, 3, failure) &&
-            source.read_counted_payload(header, 48, 36, 1, 4, 3, failure);
-    }
-
-    bool read_dynamic_bones(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        std::uint64_t count;
-        if (!source.value(header + 8, 4, count, failure) ||
-            !source.read_fields(
-                header + 16, count, 440, 7, true, [&](std::uint64_t rows, diagnostics::Failure &failure) {
-            for (std::size_t index = 0; index < count; ++index) {
-                if (!dynamic_record(source, rows + index * 440, failure)) {
-                    return false;
-                }
+        const auto *rows = bones->child("rows")->element;
+        if (!rows || !width(*rows, "bone_identifier", 4)) {
+            return invalid();
+        }
+        for (const auto name : dynamic_bone_curve_slots) {
+            const auto *field = rows->child(name);
+            if (!field || field->action != StructuredAction::asset || field->kind != 106) {
+                return invalid();
             }
-            return true;
-        }, failure)) {
-            return false;
         }
-        return source.read_counted_payload(header, 32, 24, 4, 12, 3, failure) &&
-            source.read_counted_payload(header, 48, 44, 4, 36, 3, failure) &&
-            source.read_counted_payload(header, 64, 56, 4, 44, 3, failure) &&
-            source.read_counted_payload(header, 80, 72, 4, 4, 3, failure);
-    }
-
-    bool read_model_detail_collision(SourceState &source, std::uint64_t header, diagnostics::Failure &failure) {
-        return source.read_counted_payload(header, 16, 8, 4, 1, 15, failure) &&
-            source.read_counted_payload(header, 32, 24, 4, 4, 3, failure);
+        for (const auto &[name, field] : rows->layout.fields) {
+            if (name.starts_with("source_byte_") && (field.width != 1 || field.padding)) {
+                return invalid();
+            }
+        }
+        const auto *points = curve->child("points");
+        if (!points || points->action != StructuredAction::payload || points->count_width != 4 ||
+            !points->signed_count || !points->element || !width(*curve, "interpolation", 1)) {
+            return invalid();
+        }
+        for (const auto name : {"x", "y", "factor"}) {
+            if (!width(*points->element, name, 4)) {
+                return invalid();
+            }
+        }
+        return true;
     }
 }

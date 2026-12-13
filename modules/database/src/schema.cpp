@@ -28,17 +28,51 @@ WHERE NOT EXISTS (
         ready = count == 4;
         return true;
     }
-    bool ensure_asset_indexes(Connection &db, diagnostics::Failure &failure) {
+    bool ensure_asset_indexes(Connection &db, diagnostics::Failure &failure, const IndexObserver &observe) {
         QCODEX_MEASURE_SCOPE(Database::BuildCatalogIndexes);
-        return db.execute("CREATE INDEX IF NOT EXISTS assets_type ON assets(type_id,unit_id,ordinal);"
-                          "CREATE INDEX IF NOT EXISTS assets_name_key ON assets(name_key,key_domain);"
-                          "CREATE INDEX IF NOT EXISTS assets_native_key ON assets(native_key COLLATE NOCASE);"
-                          "CREATE INDEX IF NOT EXISTS asset_locator_identity ON assets(substr(locator,1,32));",
-            failure);
+        {
+            QCODEX_MEASURE_SCOPE(Database::BuildTypeIndex);
+            if (observe) {
+                observe(IndexStep::type);
+            }
+            if (!db.execute("CREATE INDEX IF NOT EXISTS assets_type ON assets(type_id,unit_id,ordinal);", failure)) {
+                return false;
+            }
+        }
+        {
+            QCODEX_MEASURE_SCOPE(Database::BuildNameKeyIndex);
+            if (observe) {
+                observe(IndexStep::name);
+            }
+            if (!db.execute("CREATE INDEX IF NOT EXISTS assets_name_key ON assets(name_key,key_domain);", failure)) {
+                return false;
+            }
+        }
+        {
+            QCODEX_MEASURE_SCOPE(Database::BuildNativeKeyIndex);
+            if (observe) {
+                observe(IndexStep::native_key);
+            }
+            if (!db.execute(
+                    "CREATE INDEX IF NOT EXISTS assets_native_key ON assets(native_key COLLATE NOCASE);", failure)) {
+                return false;
+            }
+        }
+        {
+            QCODEX_MEASURE_SCOPE(Database::BuildLocatorIndex);
+            if (observe) {
+                observe(IndexStep::locator);
+            }
+            if (!db.execute(
+                    "CREATE INDEX IF NOT EXISTS asset_locator_identity ON assets(substr(locator,1,32));", failure)) {
+                return false;
+            }
+        }
+        return true;
     }
-    /** @brief 创建或核验业务库；v4 补充引用诊断，v6 一次性登记内置词库来源。 */
+    /** @brief 创建或核验业务库；v7 保留目录读取的布局修订。 */
     bool initialize_schema(Connection &db, diagnostics::Failure &failure) {
-        constexpr std::int64_t schema_version = 6;
+        constexpr std::int64_t schema_version = 7;
         constexpr std::int64_t application_id = 0x51434442;
         std::int64_t version;
         if (!sqlite::read_scalar(db, "PRAGMA user_version", version, failure)) {
@@ -48,7 +82,7 @@ WHERE NOT EXISTS (
         if (!sqlite::read_scalar(db, "PRAGMA application_id", id, failure)) {
             return false;
         }
-        const bool upgrade = id == application_id && (version == 4 || version == 5);
+        const bool upgrade = id == application_id && version >= 4 && version < schema_version;
         if ((version != schema_version && !upgrade) || id != application_id) {
             std::int64_t tables;
             if (!sqlite::read_scalar(
@@ -73,7 +107,7 @@ CREATE TABLE version_files(id INTEGER PRIMARY KEY,version_id INTEGER NOT NULL RE
 CREATE TABLE file_dependencies(file_id INTEGER NOT NULL REFERENCES version_files(id) ON DELETE CASCADE,dependency_file_id INTEGER NOT NULL REFERENCES version_files(id) ON DELETE CASCADE,input_slot INTEGER NOT NULL,PRIMARY KEY(file_id,dependency_file_id),UNIQUE(file_id,input_slot),CHECK(file_id<>dependency_file_id)) WITHOUT ROWID;
 CREATE TABLE file_name_indices(file_id INTEGER NOT NULL REFERENCES version_files(id) ON DELETE CASCADE,reader_revision TEXT NOT NULL,revision TEXT NOT NULL,PRIMARY KEY(file_id)) WITHOUT ROWID;
 CREATE TABLE index_units(id INTEGER PRIMARY KEY,file_id INTEGER NOT NULL REFERENCES version_files(id) ON DELETE CASCADE,source_key TEXT NOT NULL,provider TEXT NOT NULL,family TEXT NOT NULL,format_version TEXT NOT NULL,adapter_revision TEXT NOT NULL,reader_revision TEXT NOT NULL,revision TEXT NOT NULL,format TEXT NOT NULL,object_revision TEXT,native_ordinal INTEGER,UNIQUE(file_id,source_key));
-CREATE TABLE source_summaries(file_id INTEGER PRIMARY KEY REFERENCES version_files(id) ON DELETE CASCADE,assets INTEGER NOT NULL,objects INTEGER NOT NULL,named INTEGER NOT NULL);
+CREATE TABLE source_summaries(file_id INTEGER PRIMARY KEY REFERENCES version_files(id) ON DELETE CASCADE,assets INTEGER NOT NULL,objects INTEGER NOT NULL,named INTEGER NOT NULL,layout_revision TEXT NOT NULL DEFAULT '');
 CREATE TABLE unit_type_counts(unit_id INTEGER NOT NULL REFERENCES index_units(id) ON DELETE CASCADE,type_id TEXT NOT NULL REFERENCES asset_types(type_id),assets INTEGER NOT NULL,PRIMARY KEY(unit_id,type_id)) WITHOUT ROWID;
 CREATE INDEX unit_types_type ON unit_type_counts(type_id,unit_id);
 CREATE TABLE source_objects(file_id INTEGER NOT NULL REFERENCES version_files(id) ON DELETE CASCADE,object_key TEXT NOT NULL,ordinal INTEGER NOT NULL,format TEXT NOT NULL,offset INTEGER NOT NULL,size INTEGER NOT NULL,remote_only INTEGER NOT NULL CHECK(remote_only IN (0,1)),ordinal_base INTEGER,PRIMARY KEY(file_id,object_key),UNIQUE(file_id,ordinal)) WITHOUT ROWID;
@@ -111,12 +145,6 @@ CREATE INDEX asset_locator_identity ON assets(substr(locator,1,32));
                 return false;
             }
 
-            const auto view = "CREATE VIEW resolved_dictionary AS SELECT source_id,key_domain,name_key," +
-                std::string(resolved_name_expression) +
-                " AS name,COUNT(*) AS candidate_count FROM dictionary_entries GROUP BY source_id,key_domain,name_key";
-            if (!db.execute(view.c_str(), failure)) {
-                return false;
-            }
             const auto metadata = "PRAGMA application_id=" + std::to_string(application_id) +
                 ";PRAGMA user_version=" + std::to_string(schema_version);
             if (!seed_dictionary_source(db, failure) || !db.execute(metadata.c_str(), failure)) {
@@ -132,9 +160,7 @@ CREATE INDEX asset_locator_identity ON assets(substr(locator,1,32));
                 failure)) {
             return false;
         }
-        // 派生映射只借用原始词库候选；删除来源或候选时级联撤销，不影响文件证据。
-        // 多个进程可同时打开同库；持久视图的删除和重建必须原子发布，
-        // 避免另一连接在两条 DDL 之间固定到缺少视图的读取快照。
+        // 新库和已有库共用名称视图。原子刷新，避免其他连接观察到缺少视图的中间状态。
         storage::Transaction dictionary_schema;
         if (!dictionary_schema.begin(db, true, failure)) {
             return false;
@@ -144,12 +170,17 @@ CREATE TABLE IF NOT EXISTS dictionary_variants(source_id INTEGER NOT NULL,key_do
 CREATE TABLE IF NOT EXISTS dictionary_variant_states(source_id INTEGER PRIMARY KEY REFERENCES dictionary_sources(id) ON DELETE CASCADE,content_revision TEXT NOT NULL,rules TEXT NOT NULL);
 DROP VIEW IF EXISTS effective_dictionary;
 CREATE VIEW effective_dictionary AS
- SELECT source_id,key_domain,name_key,name,selected FROM dictionary_entries
+ SELECT source_id,key_domain,name_key,name,selected,0 AS derived FROM dictionary_entries
  UNION ALL
- SELECT v.source_id,v.key_domain,v.name_key,v.name,0 FROM dictionary_variants v
+ SELECT v.source_id,v.key_domain,v.name_key,v.name,0,1 FROM dictionary_variants v
  WHERE (NOT EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=v.source_id AND e.key_domain=v.parent_domain AND e.name_key=v.parent_key AND e.selected=1)
  OR EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=v.source_id AND e.key_domain=v.parent_domain AND e.name_key=v.parent_key AND e.name=v.parent_name AND e.selected=1))
  AND NOT EXISTS(SELECT 1 FROM dictionary_entries e WHERE e.source_id=v.source_id AND e.key_domain=v.key_domain AND e.name_key=v.name_key AND e.name=v.name);
+DROP VIEW IF EXISTS resolved_dictionary;
+CREATE VIEW resolved_dictionary AS
+ SELECT source_id,key_domain,name_key,COALESCE(MAX(CASE WHEN selected=1 THEN name END),MIN(name)) AS name,
+        COUNT(*) AS candidate_count,MIN(name) AS default_name,MAX(selected) AS manual
+ FROM dictionary_entries GROUP BY source_id,key_domain,name_key;
 )sql",
                 failure)) {
             return false;
@@ -163,23 +194,26 @@ CREATE VIEW effective_dictionary AS
                 !sqlite::read_scalar(db, "PRAGMA user_version", version, failure)) {
                 return false;
             }
-            if (version != 4 && version != 5 && version != schema_version) {
+            if (version < 4 || version > schema_version) {
                 failure = {"unsupported_database", "Business database version changed before upgrade"};
                 return false;
             }
         }
         const bool upgrade_references = upgrade && version == 4;
+        const bool upgrade_layout_revision = upgrade && version < 7;
         const std::array<std::pair<const char *, const char *>, 28> layout = {
             {{"dictionary_variants", "source_id,key_domain,name_key,name,parent_domain,parent_key,parent_name"},
                 {"dictionary_variant_states", "source_id,content_revision,rules"},
-                {"effective_dictionary", "source_id,key_domain,name_key,name,selected"},
+                {"effective_dictionary", "source_id,key_domain,name_key,name,selected,derived"},
                 {"versions", "id,root_path,catalog_revision,names_revision"},
                 {"version_files", "id,version_id,relative_path,size,modified_time"},
                 {"file_dependencies", "file_id,dependency_file_id,input_slot"},
                 {"file_name_indices", "file_id,reader_revision,revision"},
                 {"index_units",
                     "id,file_id,source_key,provider,family,format_version,adapter_revision,reader_revision,revision,format,object_revision,native_ordinal"},
-                {"source_summaries", "file_id,assets,objects,named"},
+                {"source_summaries",
+                    upgrade_layout_revision ? "file_id,assets,objects,named"
+                                            : "file_id,assets,objects,named,layout_revision"},
                 {"unit_type_counts", "unit_id,type_id,assets"},
                 {"source_objects", "file_id,object_key,ordinal,format,offset,size,remote_only,ordinal_base"},
                 {"asset_types", "type_id,display_name"},
@@ -202,7 +236,7 @@ CREATE VIEW effective_dictionary AS
                     upgrade_references ? "graph_id,node_key,asset_id,label,kind"
                                        : "graph_id,node_key,asset_id,label,kind,diagnostic"},
                 {"reference_edges", "graph_id,from_key,to_key,field,kind"},
-                {"resolved_dictionary", "source_id,key_domain,name_key,name,candidate_count"}}};
+                {"resolved_dictionary", "source_id,key_domain,name_key,name,candidate_count,default_name,manual"}}};
         std::int64_t objects;
         // 搜索投影及固定 FTS5 影子表在 initialize_asset_search 中按独立格式维护。
         if (!sqlite::read_scalar(db,
@@ -244,9 +278,14 @@ CREATE VIEW effective_dictionary AS
             if (upgrade_references && !db.execute("ALTER TABLE reference_nodes ADD COLUMN diagnostic TEXT;", failure)) {
                 return false;
             }
+            if (upgrade_layout_revision &&
+                !db.execute(
+                    "ALTER TABLE source_summaries ADD COLUMN layout_revision TEXT NOT NULL DEFAULT '';", failure)) {
+                return false;
+            }
             if (version != schema_version) {
                 const auto metadata = "PRAGMA user_version=" + std::to_string(schema_version);
-                if (!seed_dictionary_source(db, failure) || !db.execute(metadata.c_str(), failure)) {
+                if ((version < 6 && !seed_dictionary_source(db, failure)) || !db.execute(metadata.c_str(), failure)) {
                     return false;
                 }
             }

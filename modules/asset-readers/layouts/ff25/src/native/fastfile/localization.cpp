@@ -1,9 +1,11 @@
 #include <qcodex/localization/message.hpp>
 #include "localization.hpp"
 #include "localized_strings.hpp"
+#include "../model_record.hpp"
 
 namespace qcodex::asset_readers::ff25::native::fastfile {
     bool localization_record(const zone::Session &session,
+        const ModelLayouts &layouts,
         std::size_t ordinal,
         asset::LocalizedEntry &operation_output,
         diagnostics::Failure &operation_failure,
@@ -34,8 +36,14 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return false;
         }
         const auto header = *record.header;
+        const auto *configured = layouts.features.root_for_extent(record.kind, header.size);
+        if (!configured) {
+            operation_failure = {"unsupported_layout", "FF25 localized string has no matching record declaration"};
+            return false;
+        }
+        const auto &layout = configured->wire;
         qcodex::asset_readers::ff25::native::fastfile::zone::View read_2;
-        if (!session.subview(header, 0, 16, read_2, operation_failure)) {
+        if (!session.subview(header, 0, layout.size, read_2, operation_failure)) {
             return false;
         }
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan bytes;
@@ -44,11 +52,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
         asset::LocalizedEntry entry;
         entry.ordinal = record.ordinal;
-        entry.key = zone::decode<std::uint64_t>(bytes.first(8));
+        entry.key =
+            zone::decode<std::uint64_t>(bytes.subspan(layout.at("registered_asset_key"), sizeof(std::uint64_t)));
         entry.registered_key = record.name_key;
         if (diagnostics::Failure decoded_failure; ![&]() -> bool {
             std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> read_1;
-            if (!session.resolve(header, 8, read_1, decoded_failure, cancel)) {
+            if (!session.resolve(header, layout.at("value"), read_1, decoded_failure, cancel)) {
                 return false;
             }
             if (const auto text = read_1) {
