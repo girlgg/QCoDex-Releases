@@ -90,6 +90,24 @@ namespace qcodex::asset {
         std::optional<DataDiagnostic> diagnostic;
     };
     using MaterialInstancePreparations = std::vector<MaterialInstancePreparation>;
+    /// @brief 投影实际使用的遮罩运算，与相机混合模式无关。
+    enum class SunCoverage : std::uint8_t {
+        solid,
+        threshold,
+        footprint,
+        dimension_gain,
+        /// @brief 在片元插值之后、计算细导数和采样之前限制 UV 到单位区间。
+        clamped_dimension_gain
+    };
+
+    /// @brief 网格的方向光投影输入。遮罩与主 UV 变换由同一材质实例提供。
+    struct SunDepth {
+        bool two_sided = false;
+        SunCoverage coverage = SunCoverage::solid;
+        /// @brief 为真时读取原始顶点颜色的高字节，否则静态权重为一。
+        bool vertex_weight = false;
+    };
+
     /** @brief 与选定不透明表面共用几何的原生相机深度准备。 */
     struct CameraDepthPrepass {
         material::CameraDepthBias bias;
@@ -110,6 +128,8 @@ namespace qcodex::asset {
         bool selected = false;
         /// @brief 提供方已核验相机深度 technique 与表面使用同一组位置及实例变换。
         std::optional<CameraDepthPrepass> camera_depth_prepass;
+        /// @brief 方向光深度的已核验输入。空值表示不参与该投影。
+        std::optional<asset::SunDepth> sun_depth;
 
         /// @brief 借用有序实例输入，视图有效至实例输入所有权释放。
         std::span<const MaterialInstancePreparation> instance_preparations() const {

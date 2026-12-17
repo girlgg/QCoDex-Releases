@@ -80,10 +80,18 @@ namespace qcodex::render {
         const auto &values() const {
             return instance_values;
         }
+        /// @brief 已应用放置矩阵的来源空间包围盒，顺序与 values 相同。
+        std::span<const SpatialBounds> placement_bounds() const {
+            return bounds;
+        }
         std::uint32_t positive_count() const {
             return positive;
         }
         void visible_ranges(const VisibilityView &, InstanceVisibility &) const;
+        /// @brief 脱离相机视锥绘制时，手选级或首个可用级只取一份实例。
+        std::size_t reference_level(const VisibilityView &view) const {
+            return lod ? lod->available_level(view.manual_lod.value_or(0)) : 0;
+        }
         /** @brief 来源坐标中的最近可见实例范围，用于估算资源的屏幕需求。 */
         std::optional<std::pair<float, std::uint32_t>> closest_visible(const VisibilityView &) const;
 
@@ -119,8 +127,12 @@ namespace qcodex::render {
      * @brief 当前视图每个绘制的活动状态及可见实例范围。
      */
     struct DrawVisibility {
-        std::vector<std::vector<InstanceRange>> ranges;
+        using Ranges = std::vector<std::vector<InstanceRange>>;
+        Ranges ranges;
+        /// @brief 额外视图按原绑定号保存范围，固定视图裁剪计划时尚未产生。
+        std::vector<Ranges> projections;
         std::vector<bool> active;
+        std::vector<bool> reference_active;
         bool contains(std::uint32_t key, std::uint32_t instance) const;
     };
     /**
@@ -133,6 +145,8 @@ namespace qcodex::render {
             const DrawVisibility *&operation_output,
             diagnostics::Failure &operation_failure,
             std::span<const MeshViewState> states = {});
+        /// @brief 相机更新成功后，对同一批绑定按独立投影重新查询，手动级别与相机保持一致。
+        void project(std::span<const InstanceBinding>, std::span<const Matrix> clips, const Matrix &model);
         /// @brief 最近一次成功重算的代次，供依赖可见范围的绘制排序复用。
         std::uint64_t revision() const {
             return generation;

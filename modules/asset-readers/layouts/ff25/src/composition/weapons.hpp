@@ -88,9 +88,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         const ModelReference *&operation_output,
         diagnostics::Failure &operation_failure,
         bool viewmodel = false);
-    bool supported_slots(const WeaponRecord &,
-        std::span<const SlotReference> &operation_output,
-        diagnostics::Failure &operation_failure);
+    bool supported_slots(
+        const WeaponRecord &, std::vector<SlotReference> &operation_output, diagnostics::Failure &operation_failure);
     bool roster(const Snapshot &,
         const catalog::ReadSession &,
         const roster_names::Tables &labels,

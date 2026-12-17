@@ -490,16 +490,6 @@ namespace qcodex::asset {
          * @note 由支持该能力的提供方保留每槽诊断；不用于原生字段读取。
          */
         bool allow_unresolved_preview_materials = false;
-        /** @brief 读取作者参考材质，不请求场景逐实例的材质覆盖。
-         * @note 默认关闭；仅真实参考模型调用方显式请求，由提供方解释和保存来源上下文。
-         * 此选项不代表已观察原生实例记录，也不改变 native_fields 导出。
-         */
-        bool authored_reference_materials = false;
-        /** @brief 明确请求提供方已核验的参考顶点材质缺流默认分支。
-         * @note 默认关闭；默认值及缺席条件由提供方分别核验，不推断原生运行期流发布状态。
-         * 与作者材质实例覆盖策略分开；native_fields 导出不创建该预览上下文。
-         */
-        bool reference_vertex_material_defaults = false;
         /** @brief 实际调用方给出的附加参考材质请求，私有格式仅由所属提供方解释。
          * @note 默认空；不从其他参考选项推断其能力，native_fields 导出不创建该预览上下文。
          */

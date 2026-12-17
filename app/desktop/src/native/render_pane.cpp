@@ -29,19 +29,55 @@ namespace qcodex::desktop {
         options.frames_per_second = fps;
         failure = {};
         options.filename = filename;
+        if (!io::decode_path(destination, options.output, failure)) {
+            return;
+        }
+        start(view, std::move(options));
+    }
+    bool RenderPane::submit_frame(const SceneView &view,
+        std::string_view output,
+        VkExtent2D extent,
+        const render::DenoiseOptions &denoise,
+        diagnostics::Failure &error) {
+        if (task.valid() || folder) {
+            error = {"render_busy", "Wait for the current offline render or directory selection"};
+            return false;
+        }
+        application::RenderRequest options;
+        if (output.empty() || !extent.width || !extent.height) {
+            error = {"invalid_parameters", "Specify output, width and height"};
+            return false;
+        }
+        if (!io::decode_path(output, options.output, error)) {
+            return false;
+        }
+        options.settings.width = extent.width;
+        options.settings.height = extent.height;
+        options.settings.denoise = denoise;
+        options.filename = "frame_{frame}";
+        start(view, std::move(options));
+        if (!failure.code.empty()) {
+            error = failure;
+            return false;
+        }
+        return true;
+    }
+    void RenderPane::start(const SceneView &view, application::RenderRequest options) {
+        failure = {};
         preview::RenderInput frozen;
-        if (!io::decode_path(destination, options.output, failure) ||
-            !application::validate_render_request(options, failure) ||
-            !view.freeze_render({capture.width, capture.height}, frozen, failure)) {
+        auto &capture = options.settings;
+        if (!view.freeze_render({capture.width, capture.height}, frozen, failure)) {
+            return;
+        }
+        options.backend = frozen.geometry.scene->pipeline;
+        capture.pipeline_kind = options.backend->kind();
+        if (!application::validate_render_request(options, failure)) {
             return;
         }
         options.source = std::move(frozen);
         if (!renderer) {
-            renderer = std::make_unique<application::OfflineRendering>(services.jobs,
-                services.workspace.exports,
-                services.workspace.catalog,
-                *services.materials.compiler,
-                services.materials.shaders);
+            renderer = std::make_unique<application::OfflineRendering>(
+                services.jobs, services.workspace.exports, services.workspace.catalog, services.materials.shaders);
         }
         report.reset();
         notice = application::NotificationCenter::begin(localization::message("ui.Workspace.offline_render"));

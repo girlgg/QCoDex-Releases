@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/material/program_inputs.hpp>
 #include <qcodex/cache/contracts.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include "models.hpp"
@@ -21,6 +22,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token,
         const catalog::IReferences *,
+        const material::IProgramInputsResolver &inputs,
         const native::CdnStore &,
         const std::optional<asset::ProviderPayload> &reference_material_request = {});
 } // namespace qcodex::asset_readers::ff24::catalog_detail

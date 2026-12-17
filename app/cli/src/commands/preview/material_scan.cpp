@@ -41,7 +41,8 @@ namespace qcodex::cli {
                 }
                 scan.output_directory = std::move(read_2);
             } else if (key == "--scope" && !scope_seen &&
-                (value == "materials" || value == "maps" || value == "characters" || value == "models")) {
+                (value == "materials" || value == "maps" || value == "characters" || value == "weapons" ||
+                    value == "models")) {
                 scan.scope = value;
                 scope_seen = true;
             } else if (key == "--compare" && scan.compare_directory.empty()) {
@@ -98,6 +99,9 @@ namespace qcodex::cli {
         if ((!scan.source_id.empty() || parallelism_seen || scan.validate_programs) &&
             (scan.scope != "models" || !scan.preview_assets.empty() || !scan.documents.empty())) {
             return CommandLine{Command::invalid, "Source batch options require model census scope"};
+        }
+        if (scan.scope == "weapons" && scan.preview_lod.value_or(0) != 0) {
+            return CommandLine{Command::invalid, "Weapon composition uses the default model LOD"};
         }
         if (scan.scope == "models" && scan.preview_assets.empty() && scan.preview_lod) {
             return CommandLine{Command::invalid, "Model census includes all declared LOD material slots"};

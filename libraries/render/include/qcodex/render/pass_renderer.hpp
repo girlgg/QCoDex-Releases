@@ -58,6 +58,8 @@ namespace qcodex::render {
     struct PassImage {
         vulkan::ImageDescription description;
         std::vector<PassImageUpload> uploads;
+        /// @brief 由实际采样与附件用途要求的最优平铺格式能力。
+        VkFormatFeatureFlags2 required_features = 0;
     };
     /**
      * @brief BLAS 三角形输入的缓冲区键、字节跨度和元素数量。
@@ -139,6 +141,8 @@ namespace qcodex::render {
     struct PassBinding {
         std::uint32_t group = 0, binding = 0;
         std::string resource;
+        /// @brief 此入口在有效范围内先写后用，不依赖上一份内容。仅对可写存储绑定有效。
+        bool initializes = false;
     };
     /**
      * @brief 颜色附件及 resolve、load/store 与清除值。
@@ -172,6 +176,10 @@ namespace qcodex::render {
         /// @brief 来源已冻结的顶点或索引起点；索引绘制另保留原始有符号 BaseVertex。
         std::uint32_t first_vertex = 0, first_index = 0;
         std::int32_t vertex_offset = 0;
+        /// @brief 使用 activity_key 对应的手选或首个可用级，独立于相机实例可见范围。
+        std::optional<std::uint32_t> projection_index;
+        /// @brief 从当前槽的紧密实例上传长度计算数量。分别指定缓冲名和记录字节数，instances 为上限。
+        std::optional<std::pair<std::string, std::uint32_t>> uploaded_instances;
     };
     /**
      * @brief graphics pass 的入口、pipeline 状态、附件与绘制列表。
@@ -236,6 +244,7 @@ namespace qcodex::render {
         opaque_depth,
         opaque_samples,
         opaque_visibility,
+        view_clear,
         display_composite
     };
     /** @brief 一种明确原生操作及其活动键和显示条件，不建立动态业务任务协议。 */
@@ -251,6 +260,10 @@ namespace qcodex::render {
         std::optional<std::uint32_t> path_sample;
         /// @brief 帧依赖用途；name 仅用于诊断，不参与执行判定。
         PassPurpose purpose = PassPurpose::general;
+        /// @brief 可排序绘制在本次计划中的稳定序号，供组装结束后定位。
+        std::optional<std::size_t> sort_key;
+        /// @brief 非零时，仅允许本组连续绘制互换位置。
+        std::uint32_t sort_group = 0;
     };
     /// @brief 使用已核验的实例范围判断当前 pass 是否有必要执行，保留无可见绘制时的附件清除。
     bool pass_has_visible_work(const RenderPass &, const DrawVisibility &);
@@ -275,6 +288,8 @@ namespace qcodex::render {
      * @brief 实际录制的绘制、三角形、compute dispatch 和采样数量。
      */
     struct PassStatistics {
+        /// @brief 本次实际录入命令缓冲区的最后一个显示绘制，空表示未录制。
+        std::string recorded_display;
         std::uint64_t draw_calls = 0, triangles = 0, compute_dispatches = 0, recorded_samples = 0;
         DenoiseReport denoise;
         /// @brief 视图在当前相机位置还需录制的水面矩纹理更新次数，空值表示本帧没有该路径。

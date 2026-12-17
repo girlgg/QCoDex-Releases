@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/probe_field.hpp>
 #include "records.hpp"
 #include "dependencies.hpp"
 #include "sound.hpp"
@@ -34,6 +35,7 @@
 #include <climits>
 #include <cmath>
 #include <format>
+#include <map>
 #include <set>
 #include <unordered_map>
 
@@ -3487,11 +3489,125 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 报告 FF24 状态体和供原采样着色器读取的十个缓冲范围。 */
+        /** @brief 部分 FF24 区域只保存探针格点。由对角点还原完整根表，并核验每个半区的连续编号。 */
+        bool prepare_probe_indices(asset::ProviderPayload &frozen, const std::array<native::ByteSpan, 10> &buffers) {
+            const auto nonzero = [](auto byte) {
+                return byte != 0;
+            };
+            if (buffers[1].size() <= 4 || std::ranges::any_of(buffers[0], nonzero) ||
+                std::ranges::any_of(buffers[1], nonzero)) {
+                return true;
+            }
+            iw_fastfile::ProbeField field;
+            std::memcpy(&field, frozen.bytes.data(), sizeof(field));
+            const auto [nx, ny, nz] = field.cells;
+            const auto columns = std::uint64_t(nx) * ny;
+            const auto count = buffers[3].size() / 4;
+            if (!columns || !nz || columns != buffers[0].size() / 16 || columns * nz != buffers[1].size() / 4 ||
+                field.cell_shift > 29 || !count || buffers[2].size() != 16 * count || buffers[4].size() != 4 * count) {
+                return false;
+            }
+            const auto top = 1u << field.cell_shift;
+            for (unsigned axis = 0; axis < 3; ++axis) {
+                if (double(field.maximum[axis]) - field.minimum[axis] != double(top) * field.cells[axis]) {
+                    return false;
+                }
+            }
+            const auto word = [&](unsigned slot, std::size_t index) {
+                std::uint32_t value;
+                std::memcpy(&value, buffers[slot].data() + index * 4, 4);
+                return value;
+            };
+            using Row = std::array<std::uint32_t, 4>;
+            std::vector<Row> ranges(columns), links(count);
+            std::vector<std::uint32_t> roots(columns * nz, UINT32_MAX);
+            std::map<Row, std::uint32_t> nodes;
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const auto level = word(3, i);
+                const auto base = word(4, i);
+                if (level > 2) {
+                    return false;
+                }
+                const auto side = (1u << level) + 1;
+                const auto end = std::size_t(base) + side * side * side - 1;
+                if (end >= buffers[5].size() / 4) {
+                    return false;
+                }
+                const auto first = word(5, base);
+                const auto last = word(5, end);
+                if (std::max(first, last) >= buffers[6].size() / 16) {
+                    return false;
+                }
+                Row key{};
+                for (unsigned axis = 0; axis < 3; ++axis) {
+                    const double lo = std::bit_cast<float>(word(6, 4 * first + axis));
+                    const double hi = std::bit_cast<float>(word(6, 4 * last + axis));
+                    const auto origin = lo - field.minimum[axis];
+                    const auto width = hi - lo;
+                    if (!(origin >= 0 && origin <= UINT32_MAX && width >= 1 && width <= top &&
+                            hi <= field.maximum[axis]) ||
+                        width != std::floor(width) || origin != std::floor(origin) || (axis && key[3] != width)) {
+                        return false;
+                    }
+                    key[3] = static_cast<std::uint32_t>(width);
+                    key[axis] = static_cast<std::uint32_t>(origin);
+                    if (key[axis] % key[3]) {
+                        return false;
+                    }
+                }
+                if (!nodes.emplace(key, i).second) {
+                    return false;
+                }
+                if (key[3] == top) {
+                    const auto col = key[0] / top + nx * (key[1] / top);
+                    ranges[col] = {0, nz - 1, col * nz, 0};
+                    roots[col * nz + key[2] / top] = i;
+                }
+            }
+            if (std::ranges::find(roots, UINT32_MAX) != roots.end()) {
+                return false;
+            }
+            // 两遍分别生成占用掩码并校验 rank，避免依赖容器遍历次序。
+            for (bool verify : {false, true}) {
+                for (const auto &[key, id] : nodes) {
+                    const auto [x, y, z, width] = key;
+                    if (width == top) {
+                        continue;
+                    }
+                    const auto parent = width * 4;
+                    const auto it = nodes.find({x - x % parent, y - y % parent, z - z % parent, parent});
+                    if (it == nodes.end()) {
+                        return false;
+                    }
+                    auto &link = links[it->second];
+                    const auto index = (x / width % 4) + 4 * (y / width % 4) + 16 * (z / width % 4);
+                    const auto half = index / 32;
+                    const auto bit = 1u << (index % 32);
+                    if (verify) {
+                        if (id != link[half + 2] + std::popcount(link[half] & (bit - 1))) {
+                            return false;
+                        }
+                    } else {
+                        if (!link[half] || link[half + 2] > id) {
+                            link[half + 2] = id;
+                        }
+                        link[half] |= bit;
+                    }
+                }
+            }
+            std::memcpy(frozen.bytes.data() + field.ranges[0].offset, ranges.data(), ranges.size() * 16);
+            std::memcpy(frozen.bytes.data() + field.ranges[1].offset, roots.data(), roots.size() * 4);
+            std::memcpy(frozen.bytes.data() + field.ranges[2].offset, links.data(), links.size() * 16);
+            return true;
+        }
+
         bool world_zone_neural_light_grid(const DataAccess &access,
             std::size_t zone,
             asset::RecordData &record,
             diagnostics::Failure &failure,
-            std::stop_token stop) {
+            std::stop_token stop,
+            std::vector<asset::ProviderPayload> *output = nullptr,
+            std::uint32_t partition = 0) {
             const auto &group = *access.memory.configuration_record("GraphicsZone").child("geometry_group");
             const auto &neural = *group.element->child("neural");
             const auto slot = static_cast<std::uint32_t>(group.offset + neural.offset);
@@ -3580,7 +3696,22 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         word(state_layout.layout.at("cell_shift")),
                         number(state_layout.layout.at("cb4_reg4_x")))});
                 // 05482a1f–05482ace 选择原组的九个描述，05481f6f 绑定独立的 t9。
+                // 05481d90–05481dfe 将两端、范围倒数及单元数分别送到 b4。
+                iw_fastfile::ProbeField field;
+                field.state = index;
+                field.cell_shift = word(state_layout.layout.at("cell_shift"));
+                field.partition = partition;
+                for (unsigned axis = 0; axis < 3; ++axis) {
+                    field.minimum[axis] = number(4 * axis);
+                    field.maximum[axis] = number(12 + 4 * axis);
+                    field.cells[axis] = word(state_layout.layout.at("probe_dimension_x") + 4 * axis);
+                }
+                std::array<native::ByteSpan, 10> buffers{};
                 const auto descriptor_count = state_layout.constants.at("readable_gpu_descriptors");
+                if (descriptor_count != 9) {
+                    failure = {"unsupported_layout", "FF24 probe field requires nine primary descriptors"};
+                    return false;
+                }
                 const auto descriptor_bytes = descriptor_count * tables.stride;
                 const auto payload_size = word(data.offset + payload_rule.count_offset);
                 const auto points = word(point_rows.count_offset);
@@ -3613,6 +3744,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         failure = {"invalid_content", "FF24 neural light grid buffer exceeds its source allocation"};
                         return false;
                     }
+                    if (output && size && !access.bytes(*payload, offset, size, buffers[binding], failure)) {
+                        return false;
+                    }
                     record.fields.push_back({offset,
                         static_cast<std::uint32_t>(size),
                         "zone_neural_light_grid_buffer",
@@ -3622,6 +3756,21 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             stride,
                             elements,
                             word(begin + ranges.at("word_00")))});
+                }
+                if (output && points) {
+                    if (!access.bytes(*probes, 0, point_bytes, buffers[9], failure)) {
+                        return false;
+                    }
+                    auto frozen = field.freeze(buffers);
+                    if (frozen.bytes.empty()) {
+                        failure = {"invalid_content", "FF24 probe field exceeds addressable buffer range"};
+                        return false;
+                    }
+                    if (!prepare_probe_indices(frozen, buffers)) {
+                        failure = {"invalid_content", "FF24 probe lattice cannot establish a complete node index"};
+                        return false;
+                    }
+                    output->push_back(std::move(frozen));
                 }
                 record.fields.push_back({0,
                     point_bytes,
@@ -4378,6 +4527,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             {200, true, project_data_record<200>}};
     }
 
+    bool zone_probe_fields(const native::serialization::Memory &memory,
+        std::size_t zone,
+        std::uint32_t partition,
+        std::vector<asset::ProviderPayload> &fields,
+        diagnostics::Failure &failure,
+        std::stop_token stop) {
+        asset::RecordData details;
+        return world_zone_neural_light_grid(DataAccess{memory}, zone, details, failure, stop, &fields, partition);
+    }
     bool data_record_type(std::uint32_t kind) {
         return observed_record_type(kind) || std::ranges::find(rules, kind, &DataRule::kind) != std::end(rules);
     }

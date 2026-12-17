@@ -2,14 +2,10 @@
 #include <qcodex/materials/programs.hpp>
 
 namespace qcodex::materials::declarations {
-    /** @brief 具体本机程序的原生输入注册，不含家族继承或缺省程序投影。 */
-    struct InputMapping {
-        std::string algorithm, program, variant, schema, source;
-    };
-    /** @brief 所属提供方发布的完整具体程序输入注册表。 */
-    struct InputRegistry {
-        std::vector<InputMapping> inputs;
-    };
-    bool read_input_registry(
-        std::string_view text, std::string_view origin, InputRegistry &output, diagnostics::Failure &failure);
+    /// @brief 装载领域声明并按入口容量展开字段，同时保存各选择项拥有的字段名。
+    bool load_assembly(const std::map<std::string, std::string_view, std::less<>> &files,
+        Declaration &manifest,
+        diagnostics::Failure &failure);
+    /// @brief 按规范变体裁剪未使用的字段；目录读取时保留完整声明。
+    bool specialize(Declaration &manifest, std::string_view variant, diagnostics::Failure &failure);
 }

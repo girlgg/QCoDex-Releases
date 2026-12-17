@@ -40,6 +40,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
          * 缺省表示旧记录或此表面未保留该来源，不能据此补零或放宽权重输入准入。
          */
         std::optional<NativeChannel<std::uint32_t>> packed_mayhem_index_words;
+        /// @brief 静态引用的实例缓冲原字。低 18 位方向与两个 7 位系数共用，保留零哨兵。
+        std::optional<NativeChannel<std::uint32_t>> packed_self_visibility;
         NativeChannel<std::uint32_t> primary_uv_words, packed_primary_qtangents, packed_colors;
         NativeChannel<asset::Vec2> secondary_uvs;
         NativeChannel<std::uint32_t> packed_secondary_normal;
@@ -99,7 +101,8 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         std::size_t flags = 0, vertex_count = 0, triangle_count = 0, meshlet_count = 0, index_byte_count = 0;
         std::size_t position_offset = 0, remap_offset = 0, meshlet_offset = 0, index_bits_offset = 0;
         std::size_t shared_size = 0, resident_slot = 0, stream_key = 0, buffer_byte_count = 0;
-        std::size_t uv_offset = 0, frame_offset = 0, color_offset = 0, secondary_uv_offset = 0;
+        std::size_t uv_offset = 0, frame_offset = 0, self_visibility_offset = 0, color_offset = 0,
+                    secondary_uv_offset = 0;
         std::size_t secondary_frame_offset = 0, normal_transform_0_offset = 0, normal_transform_1_offset = 0;
         std::size_t uv_set_count = 0;
         std::size_t rigid_count = 0;
@@ -206,7 +209,7 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::MeshS
 template<> struct glz::meta<qcodex::asset_readers::ff25::native::geometry::NativeVertexInputs> {
     // 新增来源字段可在旧ff25.mesh/1中缺省；其它既有字段仍遵守严格读取。
     static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "packed_positions" && key != "packed_mayhem_index_words";
+        return key != "packed_self_visibility" && key != "packed_positions" && key != "packed_mayhem_index_words";
     }
 };
 

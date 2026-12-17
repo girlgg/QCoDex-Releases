@@ -290,11 +290,6 @@ namespace qcodex::preview::document_detail {
     class Decoder {
     public:
         static constexpr bool reading = true;
-        std::uint32_t document_version = 14;
-        /// @brief 重读共享版本号时采用历史地图归档的字段次序。
-        bool legacy_map_layout = false;
-        /// @brief Frostbite 早期 v17 归档在几何末尾保存源轴，未写入同期的场景天空字段。
-        bool frostbite_v17_source_axis = false;
 
         Decoder(const io::ReadOnlyFile &file, std::shared_ptr<const asset::ISourceLease> lease, std::stop_token stop)
             : file(file), source_lease(std::move(lease)), stop(stop) {}
@@ -306,26 +301,6 @@ namespace qcodex::preview::document_detail {
             }
             end = size - 64;
             return crypto::Sha256::open(hash, failure);
-        }
-        /// @brief 两条独立归档线均使用过这些版本号，须核验实际载荷。
-        static bool has_overlapping_layouts(std::uint32_t version) {
-            return (version >= 40 && version <= 50) || (version >= 116 && version <= 117);
-        }
-        /// @brief 地图环境字段按实际归档布局使用最后一个已保存的地图版本。
-        std::uint32_t map_document_version() const {
-            if (has_overlapping_layouts(document_version) && !legacy_map_layout) {
-                return document_version <= 50 ? 39 : 115;
-            }
-            return document_version;
-        }
-        /// @brief 独立地图归档 v116–v152 尚未保存同期的相机预绘制和方向光圆盘字段。
-        bool uses_premerge_map_layout() const {
-            return document_version >= 116 && document_version <= 152 && (legacy_map_layout || document_version >= 118);
-        }
-        /** @brief 源轴、全景天空及附加光源的实际版本。 */
-        std::uint32_t geometry_document_version() const {
-            return document_version >= 40 && document_version < 83 && (legacy_map_layout || document_version > 50)
-                ? 39 : document_version;
         }
         template<class... T> bool operator()(diagnostics::Failure &operation_failure, T &...value) {
             return (read(value, operation_failure) && ...);
@@ -524,15 +499,6 @@ namespace qcodex::preview::document_detail {
                 value.resize(n);
                 if (!raw(std::as_writable_bytes(std::span(value)), operation_failure)) {
                     return false;
-                }
-            } else if (has_overlapping_layouts(document_version)) {
-                // 在重用版本号的旧归档中，验证元素后再增长容器，避免把另一布局的值当成整表容量。
-                value.clear();
-                value.reserve((std::min)(n, std::size_t(4096)));
-                for (std::size_t i = 0; i < n; ++i) {
-                    if (!read(value.emplace_back(), operation_failure)) {
-                        return false;
-                    }
                 }
             } else {
                 value.resize(n);

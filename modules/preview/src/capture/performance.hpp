@@ -24,7 +24,7 @@ namespace qcodex::preview::performance {
     };
     bool read(std::string_view, Configuration &, diagnostics::Failure &);
     struct TransitionMaterials {
-        std::shared_ptr<const preview::SceneGeometry> geometry;
+        std::shared_ptr<const pipeline::SceneGeometry> geometry;
         std::shared_ptr<const materials::PreparedImageUploads> images;
         std::string projection_json;
     };
@@ -33,7 +33,7 @@ namespace qcodex::preview::performance {
         jobs::Executor &,
         const TransitionMaterials &baseline,
         const std::optional<TransitionMaterials> &changed,
-        preview::SceneView,
+        pipeline::SceneView,
         std::shared_ptr<render::StagingBudget>,
         const Configuration &,
         const render::Matrix &,
@@ -49,7 +49,7 @@ namespace qcodex::preview::performance {
         const Configuration &,
         const preview::Snapshot &,
         std::shared_ptr<const asset::SourceAnimation>,
-        const preview::SceneGeometry &,
+        const pipeline::SceneGeometry &,
         const render::Matrix &view_projection,
         const render::Matrix &inverse,
         const std::array<float, 3> &eye,

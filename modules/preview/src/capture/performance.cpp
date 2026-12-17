@@ -102,6 +102,7 @@ namespace qcodex::preview::performance {
             return diagnostics::Failure{"invalid_performance_settings", text};
         }
         struct Measurements {
+            std::uint64_t continuous = 0, transformed = 0;
             std::vector<std::uint64_t> cpu, record, submit, wait, gpu, pose, submissions, gpu_submissions;
             std::uint64_t completed = 0, requested = 0, draws = 0, triangles = 0, dispatches = 0, updates = 0,
                           changed = 0;
@@ -112,7 +113,7 @@ namespace qcodex::preview::performance {
             animation::Binding binding;
             asset::AnimPlaybackMode mode;
             std::vector<asset::BoneTransform> reference;
-            std::optional<preview::GeometryPose> previous;
+            std::optional<pipeline::GeometryPose> previous;
             records::Playback metadata;
             Playback(
                 const asset::SourceModel &model, const asset::SourceAnimation &source, asset::AnimPlaybackMode mode)
@@ -185,7 +186,7 @@ namespace qcodex::preview::performance {
                 return true;
             }
             bool frame(std::uint64_t index,
-                preview::GeometryPose &operation_output,
+                pipeline::GeometryPose &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) {
                 const auto &document = source.data.animation;
@@ -344,7 +345,7 @@ namespace qcodex::preview::performance {
         const Configuration &config,
         const preview::Snapshot &snapshot,
         std::shared_ptr<const asset::SourceAnimation> animation,
-        const preview::SceneGeometry &geometry,
+        const pipeline::SceneGeometry &geometry,
         const render::Matrix &view,
         const render::Matrix &inverse,
         const std::array<float, 3> &eye,
@@ -432,12 +433,12 @@ namespace qcodex::preview::performance {
                         slot.timestamps->reset(commands);
                         slot.timestamps->begin(commands, 0);
                     }
-                    std::optional<preview::GeometryPose> pose;
-                    const preview::GeometryPose *current =
+                    std::optional<pipeline::GeometryPose> pose;
+                    const pipeline::GeometryPose *current =
                         playback && playback->previous ? &*playback->previous : nullptr;
                     if (playback && measured) {
                         const auto posing = Clock::now();
-                        preview::GeometryPose read_1;
+                        pipeline::GeometryPose read_1;
                         if (!playback->frame(
                                 std::uint64_t(repeat) * config.frames + index, read_1, operation_failure, stop)) {
                             return false;
@@ -461,12 +462,11 @@ namespace qcodex::preview::performance {
                         model = &rotation;
                     }
                     qcodex::render::PassStatistics stats;
-                    if (!renderers[viewport]->record(commands,
-                            std::uint32_t((sequences[viewport] - 1) % 3),
-                            render::FrameSnapshot{
-                                view, inverse, eye, {}, {}, render::SurfaceMode::lit, lighting, flags, current, model},
-                            stats,
-                            operation_failure)) {
+                    const auto render_slot = std::uint32_t((sequences[viewport] - 1) % 3);
+                    render::FrameSnapshot snapshot{
+                        view, inverse, eye, {}, {}, render::SurfaceMode::lit, lighting, flags, current, model};
+                    snapshot.continuity = {static_cast<std::uint32_t>(sequences[viewport]), 0};
+                    if (!renderers[viewport]->record(commands, render_slot, snapshot, stats, operation_failure)) {
                         return false;
                     }
                     if (slot.timestamps) {
@@ -474,12 +474,17 @@ namespace qcodex::preview::performance {
                     }
                     const auto record_ns = ns(begin);
                     const auto submit_ns = slot.batch->submit();
+                    renderers[viewport]->submitted(render_slot);
                     pending.push_back({&slot, viewport, measured, ++submission});
                     if (measured) {
                         m.cpu.push_back(ns(begin));
                         m.record.push_back(record_ns);
                         m.submit.push_back(submit_ns);
                         m.requested += bool(slot.timestamps);
+                        if (const auto changed = renderers[viewport]->observations().transforms_changed) {
+                            ++m.continuous;
+                            m.transformed += *changed;
+                        }
                         m.draws += stats.draw_calls;
                         m.triangles += stats.triangles;
                         m.dispatches += stats.compute_dispatches;
@@ -537,6 +542,8 @@ namespace qcodex::preview::performance {
                 view_result.cpu_record = distribution(m.record);
                 view_result.cpu_submit = distribution(m.submit);
                 view_result.queue_wait = distribution(m.wait);
+                view_result.continuous_frames = m.continuous;
+                view_result.changed_transforms = m.transformed;
                 view_result.draw_calls = m.draws;
                 view_result.submitted_triangles = m.triangles;
                 view_result.compute_dispatches = m.dispatches;

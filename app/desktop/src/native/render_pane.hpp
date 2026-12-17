@@ -15,11 +15,24 @@ namespace qcodex::desktop {
             const render::DenoiseOptions &,
             std::string_view language);
         void poll();
+        /// @brief 从已发布视图启动单帧离线作业，沿用面板队列及发布流程。
+        bool submit_frame(
+            const SceneView &, std::string_view, VkExtent2D, const render::DenoiseOptions &, diagnostics::Failure &);
+        bool busy_rendering() const {
+            return task.valid();
+        }
+        const auto &last_report() const {
+            return report;
+        }
+        const auto &error() const {
+            return failure;
+        }
         void set_sequence(bool value) {
             from_sequence = value;
         }
 
     private:
+        void start(const SceneView &, application::RenderRequest);
         void submit(const SceneView &, std::shared_ptr<const sequence::Playback>, const render::DenoiseOptions &);
 
         Services services;

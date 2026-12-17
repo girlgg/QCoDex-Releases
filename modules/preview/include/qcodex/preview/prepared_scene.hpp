@@ -1,6 +1,6 @@
 #pragma once
 #include <qcodex/diagnostics/failure.hpp>
-#include <qcodex/preview/scene_plan.hpp>
+#include <qcodex/pipeline/scene_plan.hpp>
 
 namespace qcodex::preview {
     /**
@@ -17,9 +17,9 @@ namespace qcodex::preview {
         /** @brief 一次预览准备的完整所有权输入；previous 仅用于实际可共享的不可变资源。 */
         struct OpenRequest {
             std::shared_ptr<vulkan::Context> context;
-            std::shared_ptr<const SceneGeometry> geometry;
+            std::shared_ptr<const pipeline::SceneGeometry> geometry;
             std::shared_ptr<const materials::PreparedImageUploads> images;
-            SceneView frame;
+            pipeline::SceneView frame;
             std::uint32_t frame_slots = 1;
             std::shared_ptr<render::StagingBudget> staging;
             std::shared_ptr<const PreparedScene> previous;
@@ -35,6 +35,19 @@ namespace qcodex::preview {
         render::Renderer &execution() const {
             return *renderer;
         }
+        /// @brief 确认显示批次已提交，不替代设备 fence 退休。
+        void submitted(std::uint32_t slot) {
+            renderer->submitted(slot);
+            updates->submitted();
+        }
+        /// @brief 序列切帧重置本视图的历史身份。
+        void reset_history(std::uint32_t seed) {
+            updates->reset_history(seed);
+        }
+        /// @brief 最近一次录制得到的场景观测。
+        const auto &observations() const {
+            return updates->observations;
+        }
         const auto &geometry() const {
             return scene_geometry;
         }
@@ -47,7 +60,7 @@ namespace qcodex::preview {
             return material_issues;
         }
         /** @brief 当前执行计划实际选择了显式几何检查材质。 */
-        MaterialDisplay material_display() const {
+        pipeline::MaterialDisplay material_display() const {
             return display;
         }
         PreparationStatistics preparation_statistics() const {
@@ -76,15 +89,16 @@ namespace qcodex::preview {
             jobs::Executor &,
             diagnostics::Failure &,
             std::stop_token,
-            std::optional<ScenePlan> prepared = {});
+            std::optional<pipeline::ScenePlan> prepared = {});
         PreparationStatistics preparation_stats;
-        std::vector<MaterialExecutionIssue> material_issues;
-        MaterialDisplay display = MaterialDisplay::native;
-        std::shared_ptr<const preview::SceneGeometry> scene_geometry;
+        std::vector<pipeline::MaterialExecutionIssue> material_issues;
+        pipeline::MaterialDisplay display = pipeline::MaterialDisplay::native;
+        std::shared_ptr<const pipeline::SceneGeometry> scene_geometry;
         std::optional<std::uint32_t> prepared_weather_row;
-        std::shared_ptr<const preview::SceneGeometryRecipe> recipe;
-        std::optional<preview::SceneOutputPlan> raw_outputs;
-        std::vector<MeshSourceBufferObservation> source_buffers;
+        std::shared_ptr<const pipeline::SceneGeometryRecipe> recipe;
+        std::optional<pipeline::SceneOutputPlan> raw_outputs;
+        std::vector<pipeline::MeshSourceBufferObservation> source_buffers;
+        std::unique_ptr<pipeline::PreparedView> updates;
         std::shared_ptr<render::Renderer> renderer;
     };
 } // namespace qcodex::preview

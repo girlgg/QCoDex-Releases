@@ -3,7 +3,7 @@
 #include "fastfile/package.hpp"
 #include "shaders.hpp"
 #include "images.hpp"
-#include "cod_material_system.hpp"
+#include "material_packet.hpp"
 #include "material_evidence.hpp"
 #include <qcodex/asset/material.hpp>
 #include <qcodex/asset/model.hpp>
@@ -11,6 +11,8 @@
 #include <qcodex/asset/scene.hpp>
 #include <qcodex/material/program_inputs.hpp>
 #include <set>
+#include <map>
+#include <qcodex/asset_readers/model/material_preview.hpp>
 
 namespace qcodex::asset_readers::ff25::native {
     // Values are document-local indices; only this provider interprets native fields.
@@ -23,9 +25,8 @@ namespace qcodex::asset_readers::ff25::native {
             ShaderReader *shaders = nullptr,
             std::vector<asset::MaterialSourceData> *export_materials = nullptr)
             : graph(graph), stop(stop), programs(programs), shaders(shaders), export_materials(export_materials) {}
-        bool material(fastfile::zone::View, std::uint32_t &operation_output, diagnostics::Failure &operation_failure);
-        /** @brief 天空材质的原始采样输入。序列路径从对象绑定读取图像。 */
-        struct SkyProgram {
+        /// @brief 天空的原生资源绑定。图像视图仅借用本次包图。
+        struct SkyInputs {
             /** @brief 从原包材质槽引用主层位移与过渡图像，以及原常量。 */
             struct Distortion {
                 fastfile::zone::View vectors, blend;
@@ -38,8 +39,9 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<fastfile::zone::View> blend_color, blend_mask;
             std::optional<Distortion> distortion;
         };
-        /// @brief 按已验证原生着色器核验天空图像、倍率与投影。
-        bool sky_program(fastfile::zone::View, bool sequence, std::optional<SkyProgram> &, diagnostics::Failure &);
+        /// @brief 按环境行语义和完整布局解码图集，未匹配时输出空值。
+        bool sky_inputs(fastfile::zone::View, bool sequence, std::optional<SkyInputs> &, diagnostics::Failure &);
+        bool material(fastfile::zone::View, std::uint32_t &operation_output, diagnostics::Failure &operation_failure);
         /// @brief 为独立材质预览固定经核验的普通表面请求；须在图像和程序准备前调用。
         bool set_instance_preview_request(std::uint32_t index, diagnostics::Failure &failure);
         /** @brief 在任何材质准备前消费调用方的私有参考策略；缺席保持旧 ordinary 域。 */
@@ -48,19 +50,6 @@ namespace qcodex::asset_readers::ff25::native {
          * @note 普通 scene、原始导出及独立材质读取不调用此入口。
          */
         void request_reference_world_surface();
-        /** @brief 实际 World geometry_preview 另行冻结曲线帧参考权限及完整原根；静态World权限不隐含该能力。 */
-        void request_reference_world_spline(const asset::AssetRef &);
-        /** @brief 只在已声明 World 预览的自身 F835 完整程序槽上准备独立 spline 帧；不改变原槽。
-         * @param[out] eligible 成功核验实际 colour/pre 身份后为真，未匹配保持旧曲线来源门。
-         */
-        bool spline_frame_requested(std::uint32_t slot, bool &eligible, diagnostics::Failure &failure) const;
-        /** @brief 将已生成曲线绑定至独立预览材质槽，完整保留原引用、raw 字段、图像编号与 leases。
-         * @note 同一 Appearance 内按原材质/槽复用；不按 logical_key 合并不同参考上下文。
-         */
-        bool bind_spline_reference(asset::MeshData &,
-            const asset::AssetRef &world,
-            std::vector<std::optional<std::string>> &scene_keys,
-            diagnostics::Failure &);
         bool model(fastfile::zone::View,
             const asset::ModelGeometry &,
             diagnostics::Failure &operation_failure,
@@ -70,8 +59,8 @@ namespace qcodex::asset_readers::ff25::native {
             std::vector<std::optional<std::string>> &operation_output,
             diagnostics::Failure &operation_failure,
             const asset::GeometryReadProgressSink &progress = {});
-        bool world_auxiliary_only(
-            std::uint32_t slot, bool &operation_output, diagnostics::Failure &operation_failure) const;
+        /// @brief 按已解析的原生声明组装普查候选，不读取贴图或顶点。
+        bool prepare_declarations(MaterialError &);
         bool take(asset::AppearanceData &operation_output, MaterialError &operation_failure, bool inspect = false);
         bool references(const asset::AssetRef &,
             std::uint64_t ordinal_base,
@@ -96,17 +85,8 @@ namespace qcodex::asset_readers::ff25::native {
         asset::AppearanceData take_native() {
             return std::move(this->result);
         }
-        bool prepare_preview_geometry(const asset::ModelGeometry *, MaterialError &operation_failure);
-        /// @brief 准备模型的选中顶点与实例输入；显式检查时准备全部候选。
-        bool prepare_vertices(
-            const asset::ModelGeometry &model, bool inspect_candidates, MaterialError &operation_failure) {
-            return prepare_vertices(model.meshes, nullptr, inspect_candidates, operation_failure);
-        }
-        /// @brief 使用场景放置准备选中输入；显式检查时准备全部候选。
-        bool prepare_vertices(
-            const asset::SceneGeometry &scene, bool inspect_candidates, MaterialError &operation_failure) {
-            return prepare_vertices(scene.meshes, &scene, inspect_candidates, operation_failure);
-        }
+        /// @brief 为选中基础材质准备网格顶点输入。
+        bool prepare_vertices(std::span<const asset::MeshData>, MaterialError &operation_failure);
 
     private:
         using View = fastfile::zone::View;
@@ -147,12 +127,9 @@ namespace qcodex::asset_readers::ff25::native {
         bool techset(std::optional<View>,
             std::optional<material_evidence::Techset> &operation_output,
             diagnostics::Failure &operation_failure);
+        /// @brief 逐材质准备真实输入请求，读图与声明普查共享规则。
+        bool prepare_slot_input(std::uint32_t, std::optional<model::BasicMaterialInput> &, MaterialError &);
         bool fetch_shaders(std::optional<material_evidence::Techset> &, diagnostics::Failure &operation_failure);
-        bool evaluate(std::uint32_t, MaterialProgramEvaluation *&operation_output, MaterialError &operation_failure);
-        bool prepare_vertices(std::span<const asset::MeshData>,
-            const asset::SceneGeometry *,
-            bool inspect_candidates,
-            MaterialError &operation_failure);
         const fastfile::PackageGraph &graph;
         std::stop_token stop;
         const qcodex::material::IProgramInputsResolver &programs;
@@ -165,16 +142,16 @@ namespace qcodex::asset_readers::ff25::native {
         std::set<std::uint32_t> ordinary_model_materials;
         /// @brief 实际 World 参考预览声明及其真实材质槽，不由原始材质字段推断。
         bool world_surface_requested = false;
-        std::optional<asset::AssetRef> spline_world_reference;
         std::set<std::uint32_t> reference_world_materials;
         /// @brief 此 reader 的显式武器参考策略；不由 model 槽存在或原生字段推断。
         std::optional<std::string> camo_reference_policy;
-        /// @brief 调用方明确冻结的工作台发光倍率，缺席不从材质或原生当前帧推断。
-        std::optional<material_evidence::PreviewReferenceEmission> reference_emission;
-        /// @brief 调用方明确冻结的工作台光学深度参考；原始读取与其它调用不自动授予。
-        std::optional<material_evidence::PreviewOpticalReference> optical_reference;
-        std::map<std::uint32_t, std::uint32_t> spline_materials, spline_slots;
-        std::map<std::uint32_t, MaterialProgramEvaluation> evaluations;
+        /// @brief 普通模型的顶点通道和深度配对分别由层需求和实际 pass 决定。
+        struct VertexRequest {
+            bool paired_depth;
+            std::optional<asset::SunDepth> sun_depth;
+            qcodex::asset_readers::model::VertexInputsReader read;
+        };
+        std::map<std::uint32_t, VertexRequest> vertex_requests;
         std::map<std::uint32_t, asset::MaterialResolution> basic_previews;
         std::map<std::uint32_t, asset::DataDiagnostic> basic_preview_failures;
         std::map<View, std::optional<material_evidence::Techset>> techsets;

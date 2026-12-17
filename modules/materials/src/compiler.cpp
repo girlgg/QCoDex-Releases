@@ -15,6 +15,46 @@
 namespace qcodex::materials {
     using namespace detail;
     namespace {
+        /// @brief 只允许入口按已声明的纹理能力裁剪代码，检查器仍核对两侧声明。
+        bool check_entry(
+            std::string_view source, const Declaration &manifest, std::string &checked, diagnostics::Failure &failure) {
+            checked = source;
+            bool branch = false;
+            bool alternate = false;
+            for (std::size_t at = 0; at < source.size();) {
+                const auto end = source.find('\n', at);
+                auto line = source.substr(at, end - at);
+                if (line.ends_with('\r')) {
+                    line.remove_suffix(1);
+                }
+                constexpr std::string_view prefix = "#ifdef QCODEX_TEXTURE_";
+                if (line.starts_with(prefix) && !branch) {
+                    const auto name = line.substr(prefix.size());
+                    if (std::ranges::none_of(declaration_array(manifest, "texture"), [&](const auto &field) {
+                        return field.at("name").get_string() == name;
+                    })) {
+                        failure = {"material_config_invalid", "Unknown texture condition " + std::string(name)};
+                        return false;
+                    }
+                    branch = true;
+                } else if (line == "#else" && branch && !alternate) {
+                    alternate = true;
+                } else if (line == "#endif" && branch) {
+                    branch = false;
+                    alternate = false;
+                } else {
+                    at += line.size() + 1;
+                    continue;
+                }
+                std::fill_n(checked.begin() + at, line.size(), ' ');
+                at += line.size() + 1;
+            }
+            if (branch) {
+                failure = {"material_config_invalid", "Unclosed texture condition"};
+                return false;
+            }
+            return true;
+        }
         struct Composer {
             Source source;
             std::set<std::string> libraries;
@@ -392,7 +432,12 @@ namespace qcodex::materials {
             (void)deps;
             reserved.push_back(lib.substr(0, lib.find('_') + 1));
         }
-        check_hlsl_source(owner.read(algorithm_source_path), algorithm_source_path, reserved);
+        const auto source_text = owner.read(algorithm_source_path);
+        std::string checked;
+        if (d.manifest->contains("assembly") && !check_entry(source_text, *d.manifest, checked, operation_failure)) {
+            return false;
+        }
+        check_hlsl_source(checked.empty() ? source_text : std::string_view(checked), algorithm_source_path, reserved);
         // 显式声明使用原有 VertexOutput 的程序保留自己的顶点变换，并共用表面求值和覆盖。
         const bool deferred_surface = declarations::builtin_optional(m, "deferred_surface", false);
         const bool default_geometry = !m.contains("vertex_entry") &&
@@ -464,6 +509,10 @@ namespace qcodex::materials {
         result.compilation = owner.compilation;
         result.description = d.description;
         result.description.key = key;
+        if (d.manifest->contains("assembly")) {
+            validate(m, false);
+            result.description.parameters = parameters(m);
+        }
         result.description.source = m.at("source").get_string();
         result.instance_schema = detail::instance_schema(m);
         const bool primary_dual = declarations::builtin_optional(m, "dual_sample_inputs", false),
@@ -498,6 +547,7 @@ namespace qcodex::materials {
             main.push(std::string("render/common_scene_dual") + extension, render::scene_shader_source(true));
         }
         const auto surface = std::string("engine/surface") + extension;
+        main.push("<shared surface input>", material::surface_input_source());
         main.push(surface, owner.read(surface));
         if (dual) {
             const auto path = std::string("engine/surface_dual") + extension;
@@ -709,9 +759,10 @@ namespace qcodex::materials {
             std::vector<float>{blend == "masked" ? declarations::builtin_optional(m, "alpha_cutoff", .5f) : -1.f};
         const auto flags =
             static_cast<std::uint32_t>(blend == "translucent" || blend == "premultiplied" || blend == "additive") |
+            (static_cast<std::uint32_t>(blend == "premultiplied") << 3) |
             (static_cast<std::uint32_t>(blend == "scene_composite") << 1);
         result.defaults["engine_material_flags"] = std::vector<std::uint32_t>{flags};
-        for (const auto &p : d.description.parameters) {
+        for (const auto &p : result.description.parameters) {
             ps.emplace_back(p.name, p.type);
             result.defaults[p.name] = p.default_value;
         }
@@ -725,6 +776,7 @@ namespace qcodex::materials {
         auto base = [&] {
             Composer c;
             c.push(std::string("render/common_scene") + extension, render::scene_shader_source(false));
+            c.push("<shared surface input>", material::surface_input_source());
             c.push(surface, owner.read(surface));
             return c;
         };
@@ -1002,8 +1054,19 @@ namespace qcodex::materials {
             operation_failure = invalid(localization::message("message.compiler.unknown_material_program"));
             return false;
         }
+        const auto &definition = found->second;
+        if (definition.manifest->contains("assembly")) {
+            diagnostics::Failure failure;
+            Declaration effective;
+            if (!select(desc.algorithm, desc.program, desc.params, key, failure) ||
+                !effective_program_manifest(*definition.manifest, key.variant, effective, failure)) {
+                operation_failure = invalid(failure.message);
+                return false;
+            }
+            return detail::apply_overrides(parameters(effective), desc, values, operation_output, operation_failure);
+        }
         return detail::apply_overrides(
-            found->second.description.parameters, desc, values, operation_output, operation_failure);
+            definition.description.parameters, desc, values, operation_output, operation_failure);
     }
     bool Compiler::render_instance(const material::InstanceDesc &desc,
         const TextureResolver &resolve,

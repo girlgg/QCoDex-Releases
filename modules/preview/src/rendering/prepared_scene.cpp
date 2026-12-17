@@ -1,4 +1,5 @@
 #include <qcodex/preview/prepared_scene.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <algorithm>
 #include <atomic>
 
@@ -33,22 +34,25 @@ namespace qcodex::preview {
         jobs::Executor &jobs,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel,
-        std::optional<ScenePlan> prepared) {
+        std::optional<pipeline::ScenePlan> prepared) {
         auto &[context, geometry, images, frame, frame_slots, staging, previous] = request;
-        if (!context || !geometry || !images || !frame_slots) {
+        if (!context || !geometry || !geometry->pipeline || !images || !frame_slots) {
             operation_failure =
                 diagnostics::Failure{"invalid_render_input", "A material scene needs geometry, images and frame slots"};
             return false;
         }
-        scene_geometry = std::move(geometry);
+        scene_geometry = geometry;
         display = frame.material_display;
         prepared_weather_row = frame.map_weather_row;
+        if (previous && previous->scene_geometry->pipeline != geometry->pipeline) {
+            previous.reset();
+        }
         frame.ray_capable = context->info().rays.ray_query;
         const bool shared_scene = frame.share_scene_resources_only;
-        qcodex::preview::ScenePlan plan;
+        qcodex::pipeline::ScenePlan plan;
         if (prepared) {
             plan = std::move(*prepared);
-        } else if (!preview::plan_scene(scene_geometry,
+        } else if (!scene_geometry->pipeline->plan_scene(scene_geometry,
                        *images,
                        std::move(frame),
                        "scene-view",
@@ -58,13 +62,18 @@ namespace qcodex::preview {
                        previous ? previous->recipe : nullptr)) {
             return false;
         }
+        updates = std::move(plan.updates);
+        if (!updates) {
+            operation_failure = {"invalid_render_input", "Missing prepared pipeline view"};
+            return false;
+        }
         preparation_stats.plan_ms = plan.cpu_plan_ms;
         preparation_stats.shader_wait_ms = plan.shader_wait_ms;
         material_issues = std::move(plan.material_issues);
         recipe = std::move(plan.geometry);
         raw_outputs = std::move(plan.raw_outputs);
         source_buffers = std::move(plan.source_buffers);
-        auto view = std::move(static_cast<render::RenderViewPlan &>(plan));
+        auto view = std::move(plan.execution);
         render::Renderer::OpenRequest render_request{std::move(context),
             std::move(plan.render_scene),
             std::move(view),
@@ -84,12 +93,15 @@ namespace qcodex::preview {
     jobs::Work<std::shared_ptr<PreparedScene>> PreparedScene::prepare_async(
         OpenRequest request, jobs::Executor &executor, std::stop_token stop) {
         auto &[context, geometry, images, frame, frame_slots, staging, previous] = request;
-        if (!context || !geometry || !images || !frame_slots) {
+        if (!context || !geometry || !geometry->pipeline || !images || !frame_slots) {
             co_return diagnostics::Failure{
                 "invalid_render_input", "Background scene needs device, geometry, images and slots"};
         }
+        if (previous && previous->scene_geometry->pipeline != geometry->pipeline) {
+            previous.reset();
+        }
         frame.ray_capable = context->info().rays.ray_query;
-        auto plan = co_await prepare_scene_async(
+        auto plan = co_await geometry->pipeline->prepare_scene_async(
             geometry, images, frame, "scene-view", stop, previous ? previous->recipe : nullptr);
         if (!plan) {
             co_return plan.error();
@@ -104,7 +116,7 @@ namespace qcodex::preview {
     bool PreparedScene::matches_weather_resources(std::optional<std::uint32_t> row) const {
         return prepared_weather_row == row ||
             (scene_geometry->classified_weather_for_row(prepared_weather_row) ==
-                scene_geometry->classified_weather_for_row(row) &&
+                    scene_geometry->classified_weather_for_row(row) &&
                 scene_geometry->weather_regions_for_row(prepared_weather_row) ==
                     scene_geometry->weather_regions_for_row(row));
     }
@@ -125,26 +137,11 @@ namespace qcodex::preview {
         render::PassStatistics &operation_output,
         diagnostics::Failure &operation_failure) {
         render::PassStatistics stats;
-        auto execution_snapshot = snapshot;
-        if (display == MaterialDisplay::native && renderer->technique() == render::Technique::forward &&
-            snapshot.mode == render::SurfaceMode::lit) {
-            execution_snapshot.map_cloud_directional_gain =
-                scene_geometry->cloud_directional_gain(snapshot.eye, snapshot.inverse);
-        }
-        if (display != MaterialDisplay::native) {
-            if (execution_snapshot.denoise) {
-                execution_snapshot.denoise->enabled = false;
-            }
-            if (display == MaterialDisplay::wire && renderer->technique() != render::Technique::path_tracing) {
-                execution_snapshot.mode = render::SurfaceMode::wire;
-            } else {
-                execution_snapshot.mode = render::SurfaceMode::lit;
-            }
-            execution_snapshot.display_flags &= ~render::display_facing;
-        }
-        if (!renderer->record(commands, slot, execution_snapshot, stats, operation_failure)) {
+        const auto execution_snapshot = updates->select(snapshot);
+        if (!renderer->record(commands, slot, execution_snapshot, *updates, stats, operation_failure)) {
             return false;
         }
+        stats.water_sun_history_updates_remaining = updates->water_updates_remaining;
         if (!this->raw_outputs) {
             operation_output = std::move(stats);
             return true;

@@ -121,6 +121,16 @@ namespace qcodex::preview {
                     0};
             }
         }
+        // 参考灯架仅在方向光唯一时指定主光，多个候选不按顺序猜测。
+        for (std::uint32_t i = 0; i < out.count; ++i) {
+            if (out.lights[i].source[3] == 0) {
+                if (out.sun_light) {
+                    out.sun_light.reset();
+                    break;
+                }
+                out.sun_light = i;
+            }
+        }
         output = out;
         return true;
     }

@@ -34,7 +34,7 @@ namespace qcodex::preview::performance {
         jobs::Executor &jobs,
         const TransitionMaterials &baseline,
         const std::optional<TransitionMaterials> &changed,
-        preview::SceneView source,
+        pipeline::SceneView source,
         std::shared_ptr<render::StagingBudget> staging,
         const Configuration &config,
         const render::Matrix &initial_view,
@@ -118,6 +118,7 @@ namespace qcodex::preview::performance {
                 slot.timestamps->end(commands, 0);
             }
             slot.batch.submit();
+            visible->submitted(std::uint32_t(submission % 3));
             pending.push_back({&slot, ++submission, visible_generation});
             return true;
         };
@@ -205,7 +206,7 @@ namespace qcodex::preview::performance {
                     backend_ns = elapsed(start);
                 }
 
-                if (candidate && candidate->execution().ready()) {
+                if (!interrupt && candidate && candidate->execution().ready()) {
                     drain();
                     if (preparation.ticket() != ticket) {
                         operation_failure = diagnostics::Failure{"performance_transition_failed",
@@ -228,12 +229,6 @@ namespace qcodex::preview::performance {
                 previous = now;
                 if (visible_generation == ticket) {
                     ++new_frames;
-                    if (interrupt) {
-                        operation_failure = diagnostics::Failure{"performance_transition_failed",
-                            qcodex::localization::message(
-                                "message.performance-transitions.cancellation_input_was_published_before_its_first_upload_could_be_interrupted")};
-                        return false;
-                    }
                     first_visible_ns = elapsed(start);
                     break;
                 }
@@ -246,7 +241,11 @@ namespace qcodex::preview::performance {
                 ++old_frames;
                 if (candidate) {
                     uploads = candidate->execution().upload_statistics();
-                    if (interrupt && uploads.chunks) {
+                    // 缓存命中时可能没有新的上传块。仍在发布前取消，并如实标记实际边界。
+                    if (interrupt && (uploads.chunks || candidate->execution().ready())) {
+                        if (!uploads.chunks) {
+                            event = "cancel_before_publish";
+                        }
                         preparation.cancel();
                         candidate->execution().cancel_upload_preparation();
                         ++cancelled;

@@ -1,5 +1,9 @@
 #pragma once
 #include <memory>
+#include <qcodex/pipeline/kind.hpp>
+namespace qcodex::pipeline {
+    class Pipeline;
+}
 namespace qcodex::materials {
     class Compiler;
 }
@@ -14,5 +18,11 @@ namespace qcodex::application {
     struct MaterialServices {
         std::shared_ptr<shader::CompilerCache> shaders;
         std::shared_ptr<const materials::Compiler> compiler;
+        /// @brief 应用选择的管线，桌面、捕获与离线准备共享其只读实现。
+        std::shared_ptr<const pipeline::Pipeline> workbench, ff;
+        /// @brief 按本次请求复制句柄，其他视图和后台作业的选择保持独立。
+        std::shared_ptr<const pipeline::Pipeline> select(pipeline::Kind kind) const {
+            return kind == pipeline::Kind::ff ? ff : workbench;
+        }
     };
 }

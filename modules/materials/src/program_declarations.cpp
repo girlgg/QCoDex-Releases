@@ -1,23 +1,10 @@
 #include "program_declarations.hpp"
 #include <qcodex/materials/declaration_values.hpp>
 #include <qcodex/serialization/json.hpp>
-#include <qcodex/toml/document.hpp>
 #include <qcodex/localization/message.hpp>
 #include <algorithm>
 #include <set>
 
-namespace qcodex::materials::declarations {
-    bool read_input_registry(
-        std::string_view text, std::string_view origin, InputRegistry &output, diagnostics::Failure &failure) {
-        InputRegistry candidate;
-        if (const auto error = glz::read<serialization::JsonReadOptions{}>(candidate, text); error) {
-            failure = {"material_config_invalid", std::string(origin) + ": " + glz::format_error(error, text)};
-            return false;
-        }
-        output = std::move(candidate);
-        return true;
-    }
-}
 namespace qcodex::materials {
     bool declaration_text(const Declaration &value, localization::Text &output, diagnostics::Failure &failure) {
         if (value.is_string()) {
@@ -73,8 +60,7 @@ namespace qcodex::materials {
     bool load_program_specification(const std::map<std::string, std::string_view, std::less<>> &files,
         std::string_view origin,
         ProgramDeclaration &output,
-        diagnostics::Failure &failure,
-        std::string_view input_schema) {
+        diagnostics::Failure &failure) {
         const auto found = files.find(origin);
         if (found == files.end()) {
             failure = {"material_config_invalid", "Missing program specification: " + std::string(origin)};
@@ -89,51 +75,9 @@ namespace qcodex::materials {
             failure = {"material_config_invalid", "Program identity is absent: " + std::string(origin)};
             return false;
         }
-        if (!input_schema.empty()) {
-            const auto registry = files.find("native-program-inputs.json");
-            if (registry != files.end()) {
-                declarations::InputRegistry registrations;
-                if (!declarations::read_input_registry(registry->second, registry->first, registrations, failure)) {
-                    return false;
-                }
-                std::set<std::string> registered_variants;
-                for (const auto &registration : registrations.inputs) {
-                    if (registration.schema != input_schema || registration.program != candidate.program ||
-                        registration.algorithm != candidate.manifest.at("id").get_string()) {
-                        continue;
-                    }
-                    if (!registered_variants.insert(registration.variant).second) {
-                        failure = {"material_config_invalid", "Duplicate concrete program input registration"};
-                        return false;
-                    }
-                    const auto resource = files.find(registration.source);
-                    if (resource == files.end() || !registration.source.starts_with("inputs/")) {
-                        failure = {"material_config_invalid", "Missing native input resource: " + registration.source};
-                        return false;
-                    }
-                    Declaration inputs;
-                    if (!toml::parse_declaration(resource->second, registration.source, inputs, failure)) {
-                        return false;
-                    }
-                    if (registration.variant.empty()) {
-                        candidate.manifest["provider_inputs"] = std::move(inputs);
-                    } else {
-                        if (!candidate.manifest.contains("program_variants")) {
-                            failure = {"material_config_invalid", "Native inputs reference an absent program variant"};
-                            return false;
-                        }
-                        auto &variants = candidate.manifest.at("program_variants").get_array();
-                        auto variant = std::ranges::find_if(variants, [&](const auto &value) {
-                            return value.at("key").get_string() == registration.variant;
-                        });
-                        if (variant == variants.end()) {
-                            failure = {"material_config_invalid", "Native inputs reference an unknown program variant"};
-                            return false;
-                        }
-                        (*variant)["provider_inputs"] = std::move(inputs);
-                    }
-                }
-            }
+        if (candidate.manifest.contains("assembly") &&
+            !declarations::load_assembly(files, candidate.manifest, failure)) {
+            return false;
         }
         output = std::move(candidate);
         return true;
@@ -142,6 +86,13 @@ namespace qcodex::materials {
         std::string_view variant,
         Declaration &operation_output,
         diagnostics::Failure &operation_failure) {
+        if (m.contains("assembly")) {
+            if (!declarations::specialize(m, variant, operation_failure)) {
+                return false;
+            }
+            operation_output = std::move(m);
+            return true;
+        }
         if (variant.empty()) {
             operation_output = m;
             return true;

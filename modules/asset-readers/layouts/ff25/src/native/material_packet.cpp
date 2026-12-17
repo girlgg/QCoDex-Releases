@@ -113,34 +113,27 @@ namespace qcodex::asset_readers::ff25::native {
             }) == 1;
         };
         const auto world_layers = layout->layer_count;
-        if (is_reference_world_surface_draw_request(*raw.preview_request) && textures == 88u && first_layer == 100u &&
-            layout->layer_stride == 204u && (world_layers == 2u || world_layers == 3u) &&
+        if (raw.preview_request->geometry == material_evidence::PreviewGeometry::world && textures == 88u &&
+            first_layer == 100u && layout->layer_stride == 204u && (world_layers == 2u || world_layers == 3u) &&
             raw.gpu.layer_count == world_layers && raw.gpu.constant_binding_count == 3u + 10u * world_layers &&
             raw.gpu.texture_binding_count == 3u + 11u * world_layers && has_constant(8u, 40u) &&
             has_constant(36u, 56u) && has_constant(84u, 72u)) {
-            const material_evidence::Technique *colour = nullptr;
-            std::optional<std::string> pixel;
-            MaterialError source_failure;
-            if (material_technique(raw, 4u, colour, source_failure) &&
-                material_shader_key(colour, "ps", pixel, source_failure) &&
-                pixel == (world_layers == 2u ? "59362b94313f47fa" : "195c3ae805550e50")) {
-                // PS5936 %316–319 和 PS195C 均从 100 + 204 * layer 读取层控制字。
-                // PS5936 %484–490 读取两个 half 缩放，%494–498 读取独立角度。
-                constexpr std::array layer_ids{0u, 1u, 2u};
-                constexpr std::array rows{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
-                const auto layers = std::span(layer_ids).first(world_layers);
-                packet.relocated_world_layer_constants = std::ranges::all_of(layers, [&](auto layer) {
-                    const auto resource = 86u + 11u * layer;
-                    const auto offset = first_layer + 204u * layer;
-                    // 角度行在编号上留有一位间隔，物理位置紧跟前九行。
-                    return has_constant(static_cast<std::uint8_t>(resource + 10u), offset + 144u) &&
-                        std::ranges::all_of(rows, [&](auto row) {
-                            return has_constant(static_cast<std::uint8_t>(resource + row), offset + 16u * row);
-                        });
+            // PS5936 %316–319 和 PS195C 均从 100 + 204 * layer 读取层控制字。
+            // PS5936 %484–490 读取两个 half 缩放，%494–498 读取独立角度。
+            constexpr std::array layer_ids{0u, 1u, 2u};
+            constexpr std::array rows{0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u};
+            const auto layers = std::span(layer_ids).first(world_layers);
+            packet.relocated_world_layer_constants = std::ranges::all_of(layers, [&](auto layer) {
+                const auto resource = 86u + 11u * layer;
+                const auto offset = first_layer + 204u * layer;
+                // 角度行在编号上留有一位间隔，物理位置紧跟前九行。
+                return has_constant(static_cast<std::uint8_t>(resource + 10u), offset + 144u) &&
+                    std::ranges::all_of(rows, [&](auto row) {
+                    return has_constant(static_cast<std::uint8_t>(resource + row), offset + 16u * row);
                 });
-            }
+            });
         }
-        if (!is_ordinary_model_draw_request(*raw.preview_request)) {
+        if (raw.preview_request->geometry != material_evidence::PreviewGeometry::model) {
             return packet;
         }
         // 眼部的原生短层只保留两个常量。封包在 +0xac 和 +0xbc 分别登记 R86 与 R88。
@@ -399,7 +392,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         if (!chosen) {
-            failure = storage(subject,
+            failure = storage(is_constant ? subject : "texture_operand",
                 localization::message("message.material-packet.no_operand_in_the_current_packet_section"),
                 "absent");
             return false;
@@ -424,203 +417,6 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         return texture(resource, output, failure, offset);
-    }
-    bool MaterialPacket::find_constant(std::uint8_t resource,
-        std::optional<ByteSpan> &output,
-        MaterialError &failure,
-        std::optional<std::uint32_t> offset) const {
-        resource = native_constant(resource);
-        const auto &bindings = raw.constant_bindings;
-        std::optional<std::size_t> index;
-        if (offset) {
-            if (raw.gpu_layout) {
-                for (const auto &field : raw.gpu_layout->binding_offsets) {
-                    if (field.kind == "constant" && field.resource == resource && field.offset == *offset &&
-                        !field.lane3_override) {
-                        index = field.binding_index;
-                        break;
-                    }
-                }
-            }
-        } else {
-            for (std::size_t n = 0; n < bindings.size(); ++n) {
-                if (bindings[n].resource == resource) {
-                    index = n;
-                    break;
-                }
-            }
-        }
-        if (!index || *index >= bindings.size()) {
-            output.reset();
-            return true;
-        }
-        const auto &item = bindings[*index];
-        const auto slot = item.value_slot;
-        if (item.resource != resource || item.diagnostic || item.value != slot || slot >= raw.constant_values.size()) {
-            output.reset();
-            return true;
-        }
-        const auto &value = raw.constant_values[slot];
-        if (value.index != slot || value.bytes.bytes.size() != 16) {
-            output.reset();
-            return true;
-        }
-        output = ByteSpan(value.bytes.bytes);
-        return true;
-    }
-    bool MaterialPacket::find_texture(std::uint8_t resource,
-        std::optional<std::uint32_t> &output,
-        MaterialError &failure,
-        std::optional<std::uint32_t> offset) const {
-        const auto &bindings = raw.texture_bindings;
-        std::optional<std::size_t> index;
-        if (offset) {
-            if (raw.gpu_layout) {
-                for (const auto &field : raw.gpu_layout->binding_offsets) {
-                    if (field.kind == "texture" && field.resource == resource && field.offset == *offset) {
-                        index = field.binding_index;
-                        break;
-                    }
-                }
-            }
-        } else {
-            for (std::size_t n = 0; n < bindings.size(); ++n) {
-                if (bindings[n].resource == resource) {
-                    index = n;
-                    break;
-                }
-            }
-        }
-        if (!index || *index >= bindings.size()) {
-            output.reset();
-            return true;
-        }
-        const auto &item = bindings[*index];
-        if (item.resource != resource || item.diagnostic || !item.image) {
-            output.reset();
-            return true;
-        }
-        output = *item.image < image_count ? item.image : std::nullopt;
-        return true;
-    }
-    bool MaterialPacket::validate_record(MaterialError &failure) const {
-        const auto invalid_record = [&](const char *message) {
-            failure = invalid("native_packet", localization::message(message));
-            return false;
-        };
-        if (!raw.gpu_layout) {
-            failure = unresolved("native_packet",
-                localization::message("message.material-packet.native_gpu_record_header_agreement_is_unavailable"));
-            return false;
-        }
-        const auto &gpu = raw.gpu;
-        const auto &layout = *raw.gpu_layout;
-        const auto &constants = raw.constant_bindings;
-        const auto &textures = raw.texture_bindings;
-        const auto &values = raw.constant_values;
-        const auto &slots = raw.slots;
-        if (layout.layer_count != gpu.layer_count || constants.size() != gpu.constant_binding_count ||
-            textures.size() != gpu.texture_binding_count || values.size() != gpu.constant_value_count ||
-            slots.size() != gpu.image_count) {
-            return invalid_record("message.material-packet.native_packet_counts_layout_or_header_are_inconsistent");
-        }
-        for (const auto &slot : slots) {
-            if ((slot.source_state == "resolved" && (!slot.image || *slot.image >= image_count)) ||
-                ((slot.source_state == "known_null" || slot.source_state == "unresolved") && slot.image)) {
-                return invalid_record(
-                    "message.material-packet.native_image_source_state_contradicts_its_resolved_reference");
-            }
-        }
-        for (std::size_t n = 0; n < values.size(); ++n) {
-            if (values[n].index != n || values[n].bytes.bytes.size() != 16) {
-                return invalid_record("message.material-packet.constant_values_are_not_consecutive_16_byte_records");
-            }
-        }
-        for (const auto &item : constants) {
-            const auto slot = item.value_slot;
-            if ((slot >= values.size() && (!item.diagnostic || item.value)) ||
-                (item.value && (*item.value >= values.size() || *item.value != slot))) {
-                return invalid_record(
-                    "message.material-packet.native_constant_binding_has_an_inconsistent_value_reference");
-            }
-        }
-        for (const auto &item : textures) {
-            const auto slot = item.image_slot;
-            if (slot >= slots.size()) {
-                if (!item.diagnostic || item.image) {
-                    return invalid_record("message.material-packet.native_image_slot_is_invalid");
-                }
-                continue;
-            }
-            if ((item.image && *item.image >= image_count) || (!item.diagnostic && item.image != slots[slot].image)) {
-                return invalid_record("message.material-packet.native_texture_binding_and_image_slot_disagree");
-            }
-        }
-        const auto c = constants.size(), t = textures.size();
-        const std::uint64_t layers = gpu.layer_count, cl = gpu.layer_constant_binding_count,
-                            tl = gpu.layer_texture_binding_count;
-        if (layers * cl > c || layers * tl > t) {
-            return invalid_record("message.material-packet.negative_packet_prefix_count");
-        }
-        const auto pc = c - layers * cl, pt = t - layers * tl;
-        const auto first = 40 + 16 * pc + 4 * pt, stride = 16 * cl + 4 * tl;
-        if (layout.total_bytes != 40 + 16 * c + 4 * t || layout.layer_count != layers ||
-            layout.prefix_constants_offset != 40 || layout.prefix_textures_offset != 40 + 16 * pc ||
-            layout.first_layer_offset != first || layout.layer_stride != stride) {
-            return invalid_record("message.material-packet.native_packet_layout_differs_from_its_binding_counts");
-        }
-        const auto &fields = layout.binding_offsets;
-        if (fields.size() != c + t) {
-            return invalid_record("message.material-packet.native_binding_offset_count_differs_from_its_arrays");
-        }
-        std::set<std::pair<std::string, std::size_t>> seen;
-        for (const auto &field : fields) {
-            const auto &kind = field.kind;
-            const auto index = field.binding_index;
-            if (!seen.emplace(kind, index).second) {
-                failure = storage("native_binding_offsets",
-                    localization::message("message.material-packet.duplicate_physical_binding_address"),
-                    "ambiguous");
-                return false;
-            }
-            std::uint64_t expected = 0;
-            if (kind == "constant") {
-                if (index >= c || constants[index].resource != field.resource ||
-                    bool(field.lane3_override) != (index < pc && field.resource == 37)) {
-                    return invalid_record(
-                        "message.material-packet.constant_offset_resource_or_lane_override_scope_is_inconsistent");
-                }
-                if (index < pc) {
-                    expected = 40 + 16 * index;
-                } else {
-                    if (!cl) {
-                        return invalid_record("message.material-packet.zero_layer_constant_stride");
-                    }
-                    const auto within = index - pc;
-                    expected = first + within / cl * stride + 16 * (within % cl);
-                }
-            } else if (kind == "texture") {
-                if (index >= t || textures[index].resource != field.resource || field.lane3_override) {
-                    return invalid_record(
-                        "message.material-packet.texture_offset_resource_or_lane_override_scope_is_inconsistent");
-                }
-                if (index < pt) {
-                    expected = 40 + 16 * pc + 4 * index;
-                } else {
-                    if (!tl) {
-                        return invalid_record("message.material-packet.zero_layer_texture_stride");
-                    }
-                    const auto within = index - pt;
-                    expected = first + within / tl * stride + 16 * cl + 4 * (within % tl);
-                }
-            } else {
-                return invalid_record("message.material-packet.unknown_native_binding_kind");
-            }
-            if (field.offset != expected) {
-                return invalid_record("message.material-packet.native_binding_offset_differs_from_current_pack_order");
-            }
-        }
-        return true;
     }
     bool MaterialPacket::inspect(PacketInspection &output, MaterialError &failure) const {
         PacketInspection result;
@@ -795,9 +591,9 @@ namespace qcodex::asset_readers::ff25::native {
                 adst{1, 2, 5, 6, 5, 6, 7, 8, 7, 8, 18, 19, 18, 19, 1, 3};
             constexpr std::array<std::uint32_t, 8> op{1, 2, 3, 4, 5, 0, 0, 0};
             constexpr std::array<std::uint32_t, 4> cull{1, 3, 2, 0};
-            // 当前原生 PSO owner08304EA0 的 CAE9450/CAE9460/CAE9480 表。
+            // 085d4f9c / 08319c2f 的原生 D3D 比较表均为 8/4/3/7。此处保留原生方向。
             constexpr std::array depth_comparison{material::Compare::always,
-                material::Compare::greater,
+                material::Compare::less_equal,
                 material::Compare::equal,
                 material::Compare::greater_equal};
             constexpr std::array stencil_comparison{material::Compare::always,
@@ -817,7 +613,7 @@ namespace qcodex::asset_readers::ff25::native {
                 material::StencilOp::increment_wrap,
                 material::StencilOp::decrement_wrap};
             const ByteSpan header = technique.header.bytes;
-            const auto layout = technique.source_layout.value_or(material_evidence::TechniqueCoordinates{});
+            const auto &layout = technique.source_layout;
             if (header.size() < sizeof(std::uint64_t) ||
                 std::max({layout.raster, layout.blend_low, layout.blend_high}) >
                     header.size() - sizeof(std::uint64_t)) {
@@ -862,6 +658,7 @@ namespace qcodex::asset_readers::ff25::native {
                         .report());
             }
             result.depth_write = bool(raster & 0x100);
+            result.sun_bias = (raster & 0x30u) == 0x20u;
             result.depth_test = bool(raster & 0x700);
             result.depth_stencil = {result.depth_test, result.depth_write, depth_comparison[(raster >> 9) & 3], {}};
             if ((raster & 0x7fffff800ull) != 0) {
@@ -882,7 +679,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         bool arguments(const Technique &technique, NativePassArguments &output, MaterialError &failure) {
             const ByteSpan header = technique.header.bytes;
-            if (header.size() < 0x9f) {
+            if (header.size() != 168 && header.size() != 200) {
                 failure = unresolved("native_packet",
                     localization::message("message.material-packet.native_argument_groups_are_unavailable"));
                 return false;
@@ -906,8 +703,10 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const auto count = table->count;
             const ByteSpan data = table->bytes.bytes;
-            if (table->stride != 8 || count != header[0x9e] ||
-                std::accumulate(header.begin() + 0x99, header.begin() + 0x9e, std::size_t{}) != count ||
+            // ff25-techset 的两种 Technique 均在 secondary_count 之前保存五组行数。
+            const auto total = header.size() == 200 ? 0xbe : 0x9e;
+            if (table->stride != 8 || count != header[total] ||
+                std::accumulate(header.begin() + total - 5, header.begin() + total, std::size_t{}) != count ||
                 data.size() != count * 8) {
                 failure = invalid("native_packet",
                     localization::message(
@@ -991,65 +790,9 @@ namespace qcodex::asset_readers::ff25::native {
         output = std::move(result);
         return true;
     }
-    bool valid_optical_reference(const material_evidence::PreviewOpticalReference &reference) {
-        return reference.policy == "ff25.qcodex.file-optical-reference/1" &&
-            std::isfinite(reference.depth_units_scale) && reference.depth_units_scale > 0 &&
-            std::ranges::all_of(reference.log_depth_abc,
-                [](float value) {
-            return std::isfinite(value);
-        }) &&
-            reference.log_depth_abc[0] >= 0 && reference.log_depth_abc[1] > 0 && reference.log_depth_abc[2] > 0;
-    }
-    namespace {
-        /// @brief 工作台普通模型与武器使用同一份参考深度编码；只由实际请求调用方发布。
-        material_evidence::PreviewOpticalReference model_optical_reference() {
-            return {"ff25.qcodex.file-optical-reference/1", 1.0f, {1.0f, 1.0f, 0.125f}};
-        }
-    }
-    bool model_reference_material_request(asset::ProviderPayload &output, diagnostics::Failure &failure) {
-        const material_evidence::ModelReferenceMaterialRequest request{
-            {"ff25.qcodex.reference-emission-gains/1", 1.0f, 1.0f}, model_optical_reference()};
-        std::string bytes;
-        constexpr glz::opts options{.format = glz::CBOR, .skip_null_members = false};
-        if (const auto error = glz::write<options>(request, bytes)) {
-            failure = {"invalid_content", glz::format_error(error, bytes)};
-            return false;
-        }
-        output = {"native",
-            "ff25.model-reference-material-request",
-            1,
-            std::vector<std::uint8_t>(bytes.begin(), bytes.end())};
-        return true;
-    }
-    bool read_model_reference_material_request(const asset::ProviderPayload &payload,
-        material_evidence::ModelReferenceMaterialRequest &output,
-        diagnostics::Failure &failure) {
-        if (payload.provider_id != "native" || payload.format != "ff25.model-reference-material-request" ||
-            payload.version != 1u) {
-            failure = {"invalid_arguments", "Unsupported FF25 model reference material request"};
-            return false;
-        }
-        material_evidence::ModelReferenceMaterialRequest request;
-        constexpr glz::opts options{.format = glz::CBOR,
-            .error_on_unknown_keys = true,
-            .skip_null_members = false,
-            .error_on_missing_keys = true};
-        const auto error = glz::read<options>(request, payload.bytes);
-        const auto &emission = request.reference_emission;
-        if (error || error.count != payload.bytes.size() ||
-            emission.policy != "ff25.qcodex.reference-emission-gains/1" || !std::isfinite(emission.frame_scale) ||
-            emission.frame_scale < 0 || !std::isfinite(emission.emission_scale) || emission.emission_scale < 0 ||
-            !valid_optical_reference(request.optical_reference)) {
-            failure = {"invalid_content", "Invalid FF25 model workbench material reference request"};
-            return false;
-        }
-        output = std::move(request);
-        return true;
-    }
     bool weapon_reference_material_request(asset::ProviderPayload &output, diagnostics::Failure &failure) {
-        const material_evidence::WeaponReferenceMaterialRequest request{"ff25.qcodex.null-material-context-reference/1",
-            material_evidence::PreviewReferenceEmission{"ff25.qcodex.reference-emission-gains/1", 1.0f, 1.0f},
-            model_optical_reference()};
+        const material_evidence::WeaponReferenceMaterialRequest request{
+            "ff25.qcodex.null-material-context-reference/1"};
         std::string bytes;
         constexpr glz::opts options{.format = glz::CBOR, .skip_null_members = false};
         if (const auto error = glz::write<options>(request, bytes)) {
@@ -1058,7 +801,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         output = {"native",
             "ff25.weapon-reference-material-request",
-            2,
+            3,
             std::vector<std::uint8_t>(bytes.begin(), bytes.end())};
         return true;
     }
@@ -1066,7 +809,7 @@ namespace qcodex::asset_readers::ff25::native {
         material_evidence::WeaponReferenceMaterialRequest &output,
         diagnostics::Failure &failure) {
         if (payload.provider_id != "native" || payload.format != "ff25.weapon-reference-material-request" ||
-            (payload.version != 1u && payload.version != 2u)) {
+            payload.version != 3u) {
             failure = {"invalid_arguments", "Unsupported FF25 weapon reference material request"};
             return false;
         }
@@ -1081,183 +824,7 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {"invalid_content", "Invalid FF25 null material context reference request"};
             return false;
         }
-        if (request.reference_emission &&
-            (request.reference_emission->policy != "ff25.qcodex.reference-emission-gains/1" ||
-                !std::isfinite(request.reference_emission->frame_scale) ||
-                request.reference_emission->frame_scale < 0 ||
-                !std::isfinite(request.reference_emission->emission_scale) ||
-                request.reference_emission->emission_scale < 0)) {
-            failure = {"invalid_content", "Invalid FF25 workbench reference emission gains"};
-            return false;
-        }
-        if ((payload.version == 1u && request.optical_reference) ||
-            (payload.version == 2u &&
-                (!request.optical_reference || !valid_optical_reference(*request.optical_reference)))) {
-            failure = {"invalid_content", "Invalid FF25 weapon workbench optical reference"};
-            return false;
-        }
         output = std::move(request);
-        return true;
-    }
-    material_evidence::PreviewDrawRequest ordinary_model_draw_request() {
-        // MP086AE840→7EBB540→7EBB600→7EBBBF0、SP088FE6C0→8026E10→8026ED0→80274D0
-        // 均有实际 phase2 producer，base request9。这里显式选此表面合同，不称原游戏人物帧已观测。
-        // QCoDex 的常规模型三角形不提交 native kind1/5 的扩展几何路由，也不伪造一个 packed key。
-        return {"ff25.qcodex.ordinary-model-surface/1",
-            2,
-            0,
-            9,
-            false,
-            material_evidence::PreviewRetroView{
-                "ff25.qcodex.unscoped-model-view/1", material_evidence::PreviewRetroSelection::inactive, false},
-            std::string{"ff25.qcodex.source-local-material/1"},
-            material_evidence::PreviewMfpView{
-                "ff25.qcodex.source-local-screen-diffusion/1", {8.0f, 0.5f, 0.05f, 4.0f}, 1}};
-    }
-    bool is_ordinary_model_draw_request(const material_evidence::PreviewDrawRequest &request) {
-        const auto expected = ordinary_model_draw_request();
-        return request.policy == expected.policy && request.phase == expected.phase && request.bank == expected.bank &&
-            request.base_request == expected.base_request && request.alternate_geometry == expected.alternate_geometry;
-    }
-    material_evidence::PreviewDrawRequest reference_world_surface_draw_request() {
-        // 选择 MP86AE840→7EBB540→7EBB600 的通用 phase2 入口及原 request9 重写。
-        // 工作台使用已读取的文件参考三角形；不提交原生 callback、packed geometry key 或帧值。
-        material_evidence::PreviewDrawRequest request;
-        request.policy = "ff25.qcodex.reference-world-surface/1";
-        request.phase = 2;
-        request.bank = 0;
-        request.base_request = 9;
-        return request;
-    }
-    bool is_reference_world_surface_draw_request(const material_evidence::PreviewDrawRequest &request) {
-        return request == reference_world_surface_draw_request();
-    }
-    material_evidence::PreviewDrawRequest reference_world_spline_draw_request() {
-        auto request = reference_world_surface_draw_request();
-        request.policy = "ff25.qcodex.file-spline-material-reference/1";
-        request.material_policy = "ff25.qcodex.source-local-material/1";
-        request.retro_view = material_evidence::PreviewRetroView{
-            "ff25.qcodex.unscoped-model-view/1", material_evidence::PreviewRetroSelection::inactive, false};
-        return request;
-    }
-    bool is_reference_world_spline_draw_request(const material_evidence::PreviewDrawRequest &request) {
-        return request == reference_world_spline_draw_request();
-    }
-    bool prepare_material_draw_request(const MaterialSnapshot &raw, ColourTechniques &output, MaterialError &failure) {
-        ColourTechniques result;
-        result.policy = "ff25.qcodex.ordinary-model-surface/1";
-        result.native_selection = "request_not_declared";
-        result.request_context = raw.preview_request;
-        const auto unavailable = [&](std::string detail) {
-            result.request_failure =
-                MaterialInputError{MaterialFailure::unresolved_source, "native_draw_request", std::move(detail)}
-                    .report();
-            output = std::move(result);
-            return true;
-        };
-        if (!raw.preview_request) {
-            return unavailable("No provider draw request was declared; source inspection does not request rendering");
-        }
-        if (!is_ordinary_model_draw_request(*raw.preview_request) &&
-            !is_reference_world_surface_draw_request(*raw.preview_request) &&
-            !is_reference_world_spline_draw_request(*raw.preview_request)) {
-            return unavailable(
-                "The retained draw context is outside the declared model or reference-world surface policy");
-        }
-        result.policy = raw.preview_request->policy;
-        result.native_selection = "reconstructed_native_default_policy";
-        const auto *snapshot = verified_snapshot(raw);
-        if (!snapshot || snapshot->header.bytes.size() <= 0x19 || snapshot->masks.size() != 4) {
-            return unavailable("The requested native techset flags and complete mask are unavailable");
-        }
-        // 普通 base9 不进入 r>17、phase34..50 或 depth 模板分支；不能借未填的场景门值选择别的路径。
-        // MP7EBD8B0/SP8029330: techset+19.bit1 置位保留9，否则改18；前者 source flag3=true。
-        const bool flag = (snapshot->header.bytes[0x19] & 2) != 0;
-        const std::uint32_t request = flag ? 9 : 18;
-        result.draw_request = request;
-        result.source_flag3 = flag;
-        // MP/SP 各自的枚举注册均有默认0；原生 availability producer 必含该配置的 class0+class2。
-        // 不以本机算法、Vulkan能力或编译成功集合切换bank。当前合同明确bank0，缺位fallback仍是同request。
-        const auto index = technique_index(*snapshot, request);
-        if (!index) {
-            return unavailable("The native request mask bit is absent; no alternate technique is selected");
-        }
-        if (!technique(*snapshot, index)) {
-            return unavailable("The native selected mask bit has no technique pointer; native null does not fall back");
-        }
-        ColourCandidate candidate;
-        if (!inspect_colour_candidate(*snapshot, request, *index, candidate, failure)) {
-            return false;
-        }
-        result.candidates.push_back(std::move(candidate));
-        output = std::move(result);
-        return true;
-    }
-    bool verify_material_draw_request(
-        const MaterialSnapshot &raw, std::optional<std::uint32_t> selected, MaterialError &failure) {
-        ColourTechniques request;
-        if (!prepare_material_draw_request(raw, request, failure)) {
-            return false;
-        }
-        if (request.request_failure) {
-            failure = MaterialInputError{
-                MaterialFailure::unresolved_source, "native_draw_request", request.request_failure->detail};
-            return false;
-        }
-        if (request.candidates.size() != 1 || selected != request.candidates.front().compact_index) {
-            failure = MaterialInputError{MaterialFailure::invalid_operand,
-                "native_draw_request",
-                "The retained compact technique differs from the same reconstructed draw request"};
-            return false;
-        }
-        return true;
-    }
-    bool material_technique(
-        const MaterialSnapshot &raw, std::optional<std::uint32_t> index, const Technique *&output, MaterialError &) {
-        const auto *snapshot = verified_snapshot(raw);
-        output = snapshot ? technique(*snapshot, index) : nullptr;
-        return true;
-    }
-    bool material_prepass(const MaterialSnapshot &raw, const Technique *&output, MaterialError &) {
-        const auto *snapshot = verified_snapshot(raw);
-        output = snapshot ? technique(*snapshot, technique_index(*snapshot, 0)) : nullptr;
-        return true;
-    }
-    bool material_shader_key(
-        const Technique *selected, const char *stage, std::optional<std::string> &output, MaterialError &) {
-        output = shader_native_key(selected, stage);
-        return true;
-    }
-    bool require_material_code_image(const Technique &selected, std::uint32_t resource, MaterialError &failure) {
-        NativePassArguments rows;
-        if (!arguments(selected, rows, failure)) {
-            return false;
-        }
-        const NativePassArgument *found = nullptr;
-        for (const auto &row : rows) {
-            // kind4 是 CodeImage；kind6 的同编号 ByteAddressBuffer 位于独立的 space1。
-            if (row.kind == 4 && (row.stage_mask & 2) && row.destination == resource) {
-                if (found) {
-                    failure = storage("native_code_image",
-                        localization::message("message.material-packet.multiple_ps_code_image_destination_rows"),
-                        "ambiguous");
-                    return false;
-                }
-                found = &row;
-            }
-        }
-        if (!found) {
-            failure = storage("native_code_image",
-                localization::message("message.material-packet.ps_code_image_destination_is_absent"),
-                "absent");
-            return false;
-        }
-        if (found->source != resource) {
-            failure = invalid("native_code_image",
-                localization::message(
-                    "message.material-packet.ps_code_image_destination_has_contradictory_kind_source"));
-            return false;
-        }
         return true;
     }
     bool require_material_pass(
@@ -1294,35 +861,36 @@ namespace qcodex::asset_readers::ff25::native {
         output = selected;
         return true;
     }
-    bool material_pass_id(const MaterialSnapshot &raw,
-        std::optional<std::uint32_t> compact,
-        std::optional<std::uint32_t> &output,
-        MaterialError &) {
-        if (!compact || !raw.techset_snapshot) {
-            output.reset();
-            return true;
+    std::optional<LayerBuffers> layer_buffers(const Technique &selected) {
+        NativePassArguments rows;
+        MaterialError issue;
+        if (!arguments(selected, rows, issue)) {
+            return {};
         }
-        auto remaining = *compact;
-        const auto &masks = raw.techset_snapshot->masks;
-        for (std::size_t n = 0; n < masks.size(); ++n) {
-            auto mask = masks[n];
-            const auto count = static_cast<std::uint32_t>(std::popcount(mask));
-            if (remaining >= count) {
-                remaining -= count;
+        // 以 PS 的 materialData 行确认参数编码。其他 kind 可复用相同寄存器号。
+        bool material_data = false;
+        LayerBuffers result;
+        for (const auto &row : rows) {
+            if (row.kind != 6 || !(row.stage_mask & 2u) ||
+                (row.destination != 42 && row.destination != 8 && row.destination != 76)) {
                 continue;
             }
-            while (remaining) {
-                mask &= mask - 1;
-                --remaining;
+            if (row.source != row.destination || row.metadata[1] != 1 ||
+                row.metadata[0] != (row.destination == 42 ? 7 : 5)) {
+                return {};
             }
-            output = static_cast<std::uint32_t>(n * 64 + std::countr_zero(mask));
-            return true;
+            auto &bound = row.destination == 42 ? material_data
+                : row.destination == 8          ? result.entity
+                                                : result.external;
+            if (bound) {
+                return {};
+            }
+            bound = true;
         }
-        output.reset();
-        return true;
-    }
-    bool material_pass_arguments(const Technique &selected, NativePassArguments &output, MaterialError &failure) {
-        return arguments(selected, output, failure);
+        if (!material_data || (result.external && !result.entity)) {
+            return {};
+        }
+        return result;
     }
     bool material_pass_state(const Technique &selected, NativePassState &output, MaterialError &failure) {
         NativePassState result;
@@ -1337,35 +905,4 @@ namespace qcodex::asset_readers::ff25::native {
         output = std::move(result);
         return true;
     }
-    bool material_vertex_bindings(
-        const Technique &selected, std::span<const std::uint8_t> sources, bool &output, MaterialError &failure) {
-        NativePassArguments rows;
-        MaterialError read_failure;
-        if (!arguments(selected, rows, read_failure)) {
-            if (std::holds_alternative<MaterialInputError>(read_failure)) {
-                output = false;
-                return true;
-            }
-            failure = std::get<diagnostics::Failure>(read_failure);
-            return false;
-        }
-        for (std::size_t slot = 0; slot < sources.size(); ++slot) {
-            const NativePassArgument *found = nullptr;
-            for (const auto &row : rows) {
-                if (row.kind == 5 && (row.stage_mask & 1) && row.destination == slot) {
-                    if (found) {
-                        output = false;
-                        return true;
-                    }
-                    found = &row;
-                }
-            }
-            if (!found || found->source != sources[slot] || found->metadata != std::array<std::uint8_t, 2>{7, 1}) {
-                output = false;
-                return true;
-            }
-        }
-        output = true;
-        return true;
-    }
-} // namespace qcodex::asset_readers::ff25::native
+}

@@ -51,6 +51,7 @@ add_subdirectory(libraries/shader-compiler)
 add_subdirectory(libraries/render)
 
 add_subdirectory(modules/materials)
+add_subdirectory(modules/render-pipelines)
 add_subdirectory(app/update)
 add_subdirectory(app/operations)
 add_subdirectory(app/automation)

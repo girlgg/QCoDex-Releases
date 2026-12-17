@@ -363,6 +363,33 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
 
             break;
         }
+        case 113: {
+            // Camo1296 打包器从 -7 起计，实际读取 +0x158 和 +0x174 两列，首个零结束。
+            // 只列出单源提交的行。实体合并后的数量与当前武器选择由运行时决定。
+            if (!layout || layout->wire.size != 1296 || data.bytes.size() != layout->wire.size) {
+                break;
+            }
+            std::uint32_t rows = 0;
+            for (; rows < 7u; ++rows) {
+                const auto offset = 0x158u + 4u * rows;
+                std::uint64_t control = 0;
+                if (!f.number(offset, 4, control, operation_failure)) {
+                    return false;
+                }
+                if (!control) {
+                    break;
+                }
+                f.field(offset, 4, std::format("camo_layer_control[{}]", rows), std::format("0x{:08x}", control));
+                const auto word_offset = 0x174u + 4u * rows;
+                std::uint64_t word = 0;
+                if (!f.number(word_offset, 4, word, operation_failure)) {
+                    return false;
+                }
+                f.field(word_offset, 4, std::format("camo_layer_word_58[{}]", rows), std::format("0x{:08x}", word));
+            }
+            f.field(0x158, 28, "camo_source_layer_count", std::to_string(rows));
+            break;
+        }
         case 115: {
             if (!collision(f, operation_failure)) {
                 return false;

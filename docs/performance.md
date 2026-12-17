@@ -121,7 +121,9 @@ QCoDex-Cmd.exe preview-audit --resource <安装ID> --asset <资产ID> --lod 0 --
 | playback | 另需 animation_asset、animation_mode 和已核对骨架 |
 | transitions | 可选 resize_extents；material_change 只消费完整身份下的 material_overrides |
 
-transitions 测量重准备、取消和最新请求发布，不使用稳态帧数；其他负载在暖机后采样。报告分开保存 CPU、GPU、完成吞吐与分位数，最后 PNG 不计入采样。输入和配置固定在 audit manifest。
+每个视图的 `continuous_frames` 统计有上次提交的有效变换可比较的采样帧，`changed_transforms` 统计其中裁剪变换或骨骼姿态发生变化的帧。当前由 FF 提供，其他管线为零。暖机帧可以成为首个采样帧的历史。
+
+transitions 测量重准备、取消和最新请求发布。有上传块时记录 `cancel_after_first_upload`，无新块即已就绪时记录 `cancel_before_publish`。后者只验证发布前取消。两种情况均检查旧视图保持可用和最新请求接管。此负载不使用稳态帧数。其他负载在暖机后采样。报告分开保存 CPU、GPU、完成吞吐与分位数，最后 PNG 不计入采样。输入和配置固定在 audit manifest。
 
 缓存说明见[设备程序缓存](device-program-cache.md)。
 

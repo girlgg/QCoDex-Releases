@@ -1,0 +1,231 @@
+{
+  "features": {
+    "base": {
+      "texture": [
+        {
+          "name": "color",
+          "base_color": true,
+          "view": "native",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "required": true
+        }
+      ]
+    },
+    "diffusion": {
+      "texture": [
+        { "name": "diffusion", "view": "linear", "default": [0, 0, 0, 0], "required": true }
+      ],
+      "param": [
+        { "name": "thickness_gain", "type": "f32", "default": 0, "required": true },
+        { "name": "diffusion_gain", "type": "f32", "default": 0, "required": true },
+        { "name": "diffusion_rgb", "type": "u32", "default": 0, "required": true }
+      ]
+    },
+    "transmission": {
+      "texture": [
+        {
+          "name": "transmission",
+          "view": "native",
+          "default": [1, 1, 1, 1],
+          "required": true
+        }
+      ],
+      "param": [
+        {
+          "name": "transmission_tint",
+          "type": "vec3f",
+          "default": [1, 1, 1],
+          "required": true
+        }
+      ]
+    },
+    "coverage": {
+      "texture": [
+        {
+          "name": "coverage",
+          "view": "linear",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "required": true
+        }
+      ]
+    },
+    "nog": {
+      "texture": [
+        {
+          "name": "normal",
+          "view": "linear",
+          "default": [
+            0,
+            0.5,
+            1,
+            0.5
+          ],
+          "inspection": {
+            "codec": "cod_nog",
+            "coefficients": "normal_word"
+          }
+        }
+      ],
+      "param": [
+        {
+          "name": "normal_word",
+          "type": "u32",
+          "default": 0,
+          "required": true
+        }
+      ],
+      "libs": [
+        "cod_nog"
+      ]
+    },
+    "tint_mask": {
+      "texture": [
+        {
+          "name": "tint_mask",
+          "view": "linear",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    "layer": {
+      "param": [
+        {
+          "name": "transform",
+          "type": "vec4f",
+          "default": [
+            1,
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "angle",
+          "type": "f32",
+          "default": 0
+        },
+        {
+          "name": "view_response", "type": "vec3f", "default": [0, 0, 1]
+        },
+        {
+          "name": "operations",
+          "type": "u32",
+          "default": 0
+        }
+      ]
+    },
+    "layer_color": {
+      "texture": [
+        {
+          "name": "color",
+          "view": "native",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "required": true
+        }
+      ],
+      "param": [
+        {
+          "name": "tint",
+          "type": "vec3f",
+          "default": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "name": "reflectance_word",
+          "type": "u32",
+          "default": 0
+        },
+        {
+          "name": "tint_bias",
+          "type": "vec4f",
+          "default": [
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "transition": {
+      "texture": [
+        {"name":"transition", "view":"linear", "required":true, "default":[0,0,0,0]}
+      ],
+      "param": [
+        {"name":"transition_curve", "type":"vec3f", "default":[1,1,1]},
+        {"name":"transition_amount", "type":"f32", "default":0}
+      ]
+    },
+    "detail_mask": {
+      "texture": [
+        {"name":"detail_mask", "view":"linear", "required":true, "default":[1,1,1,1]}
+      ],
+      "param": [
+        {"name":"detail_transform", "type":"vec4f", "default":[1,1,0,0]},
+        {"name":"detail_angle", "type":"f32", "default":0},
+        {"name":"detail_curve", "type":"vec2f", "default":[1,1]}
+      ]
+    },
+    "emission": {
+      "texture": [
+        {"name":"emission", "view":"native", "required":true, "default":[0,0,0,0]}
+      ],
+      "param": [
+        {"name":"emission_gain", "type":"vec3f", "default":[1,1,1]}
+      ]
+    },
+    "weight": {
+      "texture": [
+        {
+          "name": "weight",
+          "view": "linear",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "required": true
+        }
+      ]
+    },
+    "mask": {
+      "texture": [
+        {
+          "name": "mask",
+          "view": "linear",
+          "default": [
+            1,
+            1,
+            1,
+            1
+          ],
+          "required": true
+        }
+      ]
+    }
+  }
+}

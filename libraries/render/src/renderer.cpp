@@ -4,7 +4,6 @@
 #include <qcodex/vulkan/command_batch.hpp>
 #include "denoiser.hpp"
 #include <qcodex/render/device_cache.hpp>
-#include <qcodex/render/scene_techniques.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <algorithm>
 #include <cmath>
@@ -14,94 +13,6 @@
 
 namespace qcodex::render {
     namespace {
-        /** @brief 按原根视区逆序进行严格包含测试，使用来源相机坐标。 */
-        std::optional<std::uint32_t> sky_fallback_view_region(
-            const MapSkyIrradiance::ViewFallback &fallback, const Point3 &eye) {
-            // MP 086ae4cd–086ae549 / SP 0852cf5d–0852cfd9。重叠时先取较高的运行时索引。
-            for (std::size_t index = fallback.regions.size(); index > 0; --index) {
-                const auto &region = fallback.regions[index - 1];
-                if (region && std::abs(eye[0] - region->center[0]) < region->half_extent[0] &&
-                    std::abs(eye[1] - region->center[1]) < region->half_extent[1] &&
-                    std::abs(eye[2] - region->center[2]) < region->half_extent[2]) {
-                    return static_cast<std::uint32_t>(index - 1);
-                }
-            }
-            // MP 086ae55b、086ae679、086ae717 / SP 0852cfeb、0852d109、0852d1a7。
-            // 根 World 原标志开启时取第 0 行。普通单根只有一行时，两种原选区规则都取该行。
-            if (!fallback.regions.empty() && (fallback.first_on_miss || fallback.regions.size() == 1)) {
-                return 0;
-            }
-            return std::nullopt;
-        }
-
-        /** @brief 从当前原回退球谐重建两组地图边界系数。 */
-        MapSkyIrradiance::BoundaryCoefficients reproject_sky_boundary(
-            const std::array<Point3, 3> &weights, const MapSkyIrradiance::FallbackCoefficients &coefficients) {
-            // MP 086e2e59–086e3085 / SP 0855c6ad–0855c8d2：一阶球谐按 2/3 展开。
-            const auto project = [&](std::size_t group, std::size_t lane) {
-                const float scale = lane == 0 ? 1.f : 2.f / 3.f;
-                const auto &weight = weights[group];
-                const float red = MapSkyIrradiance::decode_probe_half(coefficients[0][lane]) * scale;
-                const float green = MapSkyIrradiance::decode_probe_half(coefficients[1][lane]) * scale;
-                const float blue = MapSkyIrradiance::decode_probe_half(coefficients[2][lane]) * scale;
-                return (red * weight[0] + green * weight[1]) + blue * weight[2];
-            };
-            // MP 086e32de–086e34a7 / SP 0855cb26–0855ccef：后两组只取原球谐的 0、2 项。
-            return {{{project(0, 0), project(0, 1), project(0, 2), project(0, 3)},
-                {project(1, 0), project(1, 2), project(2, 0), project(2, 2)}}};
-        }
-
-        /** @brief 普通原优先级和近视平面顺序，按前向视锥选取最多 96 个候选。 */
-        auto reflection_frame(
-            std::span<const MapReflectionProbe> probes, const VisibilityView &view, bool has_receiver_irradiance) {
-            std::array<MapReflectionProbe, max_map_reflection_probes> selected{};
-            const auto &clip = view.source_clip;
-            std::array<std::array<float, 4>, 6> planes{};
-            for (std::size_t i = 0; i < 4; ++i) {
-                planes[0][i] = clip[i * 4 + 3] + clip[i * 4];
-                planes[1][i] = clip[i * 4 + 3] - clip[i * 4];
-                planes[2][i] = clip[i * 4 + 3] + clip[i * 4 + 1];
-                planes[3][i] = clip[i * 4 + 3] - clip[i * 4 + 1];
-                planes[4][i] = clip[i * 4 + 2];
-                planes[5][i] = clip[i * 4 + 3] - clip[i * 4 + 2];
-            }
-            const auto dot = [](const auto &a, const auto &b) {
-                return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-            };
-            const auto radius = [&](const MapReflectionProbe &probe, const auto &direction) {
-                return std::abs(dot(probe.axes[0], direction) * probe.axes[0][3]) +
-                    std::abs(dot(probe.axes[1], direction) * probe.axes[1][3]) +
-                    std::abs(dot(probe.axes[2], direction) * probe.axes[2][3]);
-            };
-            struct VisibleProbe {
-                const MapReflectionProbe *probe;
-                float depth;
-            };
-            std::vector<VisibleProbe> visible;
-            visible.reserve(probes.size());
-            const std::array<float, 3> forward{clip[3], clip[7], clip[11]};
-            for (const auto &probe : probes) {
-                if (!has_receiver_irradiance && probe.inverse_fade_negative[3] != 0.f) {
-                    continue;
-                }
-                if (std::ranges::any_of(planes, [&](const auto &plane) {
-                    return dot(probe.center_radiance, plane) + plane[3] + radius(probe, plane) < 0.f;
-                })) {
-                    continue;
-                }
-                visible.push_back({&probe, dot(probe.center_radiance, forward) - radius(probe, forward)});
-            }
-            std::stable_sort(visible.begin(), visible.end(), [](const VisibleProbe &a, const VisibleProbe &b) {
-                const auto a_priority = a.probe->indices[1], b_priority = b.probe->indices[1];
-                return a_priority != b_priority ? a_priority > b_priority : a.depth < b.depth;
-            });
-            const auto count = std::min(visible.size(), selected.size());
-            for (std::size_t i = 0; i < count; ++i) {
-                selected[i] = *visible[i].probe;
-            }
-            selected.front().indices[3] = static_cast<std::uint32_t>(count);
-            return selected;
-        }
 
         /** @brief 保留固定单帧的实际 pass 边和外部读写，不改原始场景的来源或实例范围。 */
         bool restrict_fixed_frame(RenderViewPlan &plan,
@@ -113,21 +24,17 @@ namespace qcodex::render {
             resource_ids.reserve(plan.passes.resources.size());
             for (const auto &resource : plan.passes.resources) {
                 if (resource.id.empty() || !resource_ids.insert(resource.id).second) {
-                    failure = {"invalid_render_input", "Duplicate or empty pass resource identity"};
+                    failure = {"invalid_render_input", "Duplicate or empty pass resource identity " + resource.id};
                     return false;
                 }
             }
             std::unordered_set<std::string> used{plan.output,
                 plan.frame_uniform,
-                plan.lights_buffer,
-                plan.map_reflection_buffer,
-                plan.map_regional_rain_buffer,
-                plan.map_sky_irradiance_parameters,
-                plan.exposure_buffer,
                 plan.joints_buffer,
                 plan.skeleton_joints_buffer,
                 plan.skeleton_bones_buffer,
                 plan.camera_composition_frame_uniform};
+            used.insert(plan.frame_inputs.begin(), plan.frame_inputs.end());
             auto &passes = plan.passes.passes;
             constexpr auto excluded = UINT32_MAX;
             std::vector<std::uint32_t> remap(passes.size(), excluded);
@@ -355,29 +262,39 @@ namespace qcodex::render {
         view.path_batch_samples = plan.path_batch_samples;
         view.recorded_samples.resize(frame_slots);
         view.frame = plan.frame;
-        result->prepared_surface_weather =
-            {plan.frame.map_weather[0], plan.frame.map_weather[1], plan.frame.map_time[1]};
         view.extent = plan.extent;
         view.technique = plan.technique;
-        view.has_environment = plan.has_environment;
-        view.has_water_sun_history = plan.has_water_sun_history;
         view.output = std::move(plan.output);
         view.frame_uniform = std::move(plan.frame_uniform);
         view.camera_composition_frame_uniform = std::move(plan.camera_composition_frame_uniform);
-        view.lights_buffer = std::move(plan.lights_buffer);
-        view.map_reflection_lighting = std::move(plan.map_reflection_lighting);
-        view.map_reflection_buffer = std::move(plan.map_reflection_buffer);
-        view.map_regional_rain_buffer = std::move(plan.map_regional_rain_buffer);
-        view.map_regional_rain_upload.resize(plan.map_regional_rain_capacity * sizeof(MapRegionalRainVolume));
-        view.map_sky_irradiance = std::move(plan.map_sky_irradiance);
-        view.map_sky_irradiance_parameters = std::move(plan.map_sky_irradiance_parameters);
-        view.exposure_buffer = std::move(plan.exposure_buffer);
         view.joints_buffer = std::move(plan.joints_buffer);
         view.skin_frame_control = std::move(plan.skin_frame_control);
         view.skeleton_joints_buffer = std::move(plan.skeleton_joints_buffer);
         view.skeleton_bones_buffer = std::move(plan.skeleton_bones_buffer);
         view.draw_uniforms = std::move(plan.draw_uniforms);
         view.draw_highlights.resize(frame_slots);
+        // 在固定视锥裁剪及索引重映射后，冻结允许局部重排的范围。
+        std::uint32_t group = 0;
+        for (const auto &range : plan.sort_ranges) {
+            if (range.empty()) {
+                continue;
+            }
+            ++group;
+            std::size_t first = plan.passes.passes.size(), last = 0;
+            for (const auto &entry : range) {
+                if (entry.pass >= plan.passes.passes.size() || plan.passes.passes[entry.pass].sort_group) {
+                    operation_failure = {"invalid_render_input", "Invalid or overlapping graph sort range"};
+                    return false;
+                }
+                plan.passes.passes[entry.pass].sort_group = group;
+                first = std::min(first, std::size_t(entry.pass));
+                last = std::max(last, std::size_t(entry.pass));
+            }
+            if (last - first + 1 != range.size()) {
+                operation_failure = {"invalid_render_input", "Graph sort range crosses a fixed pass"};
+                return false;
+            }
+        }
         view.sort_ranges = std::move(plan.sort_ranges);
         view.recorded_frames.resize(frame_slots);
         view.recorded_commands.resize(frame_slots, VK_NULL_HANDLE);
@@ -544,8 +461,14 @@ namespace qcodex::render {
     bool Renderer::record(VkCommandBuffer commands,
         std::uint32_t slot,
         const FrameSnapshot &snapshot,
+        FrameUpdate &update,
         PassStatistics &operation_output,
         diagnostics::Failure &operation_failure) {
+        if (pending_slot) {
+            operation_failure = {
+                "invalid_render_input", "Previous recording was not submitted. Prepare a new view before reuse"};
+            return false;
+        }
         const auto &view_projection = snapshot.view_projection;
         const auto &inverse = snapshot.inverse;
         const auto &eye = snapshot.eye;
@@ -650,6 +573,9 @@ namespace qcodex::render {
         if (!denoise) {
             gpu_frame.emplace(*context, commands, "Render::Frame");
         }
+        // 此后 barrier、上传和加速结构可能已改变录制状态。未提交时整份候选失效。
+        pending_slot = slot;
+        pending_samples = 0;
         if (!record_uploads(sampling_commands, slot, operation_failure)) {
             return false;
         }
@@ -727,81 +653,6 @@ namespace qcodex::render {
                 return false;
             }
         }
-        std::copy(eye.begin(), eye.end(), view.frame.camera_exposure.begin());
-        view.frame.camera_exposure[3] = lighting.exposure;
-        view.frame.light_count[0] = lighting.count;
-        view.frame.water_sunlight = {};
-        if (view.technique == Technique::forward) {
-            view.frame.light_count[3] = lighting.map_directional_lighting ? 1u : 0u;
-            if (mode == SurfaceMode::lit && lighting.material_view == 0 && lighting.map_directional_lighting &&
-                lighting.water_sunlight) {
-                const auto &sun = *lighting.water_sunlight;
-                if (sun.radius_radians) {
-                    const float radius = *sun.radius_radians;
-                    view.frame.water_sunlight =
-                        {std::sin(radius), std::cos(radius), std::tan(radius), sun.smoothness_scale};
-                } else {
-                    view.frame.water_sunlight = {-1.0f, 0.0f, 0.0f, sun.smoothness_scale};
-                }
-            }
-        }
-        view.frame.map_environment[1] = lighting.map_spot_lighting ? 1.0f : 0.0f;
-        view.frame.map_environment[3] = lighting.map_baked_lighting
-            ? float((lighting.map_baked_volumes ? 1u : 0u) | (lighting.map_surface_lightmap ? 2u : 0u))
-            : 0.0f;
-        view.frame.environment[0] = lighting.environment_rotation;
-        view.frame.environment[1] =
-            view.has_environment && lighting.environment_enabled ? lighting.environment_strength : 0;
-        view.frame.environment[2] =
-            view.has_environment && lighting.environment_enabled && lighting.environment_background ? 1.f : 0.f;
-        view.frame.viewport[3] = static_cast<std::uint32_t>(mode) | (lighting.environment_illumination ? 0u : 256u);
-        const auto frame_ordinal =
-            std::accumulate(view.recorded_frames.begin(), view.recorded_frames.end(), std::uint64_t{});
-        const auto *sky_region = select_sky_region(scene->sky_regions, scene->display_model, eye);
-        // 当前 pass 录制完整视口，原点为实际 (0,0)；序号只统计本视图已成功的 record 调用。
-        view.frame.frame_sequence = {static_cast<std::uint32_t>(frame_ordinal),
-            static_cast<std::uint32_t>(frame_ordinal >> 32),
-            snapshot.collision_selection,
-            snapshot.map_sky_atlas_override.value_or(sky_region ? sky_region->atlas.value_or(UINT32_MAX) : 0)};
-        if (snapshot.map_sky_sample) {
-            view.frame.map_environment[0] = *snapshot.map_sky_sample;
-        }
-        const auto map_weather = snapshot.map_surface_weather.value_or(prepared_surface_weather);
-        if (view.technique == Technique::forward) {
-            view.frame.map_weather[0] = map_weather[0];
-            view.frame.map_weather[1] = map_weather[1];
-            view.frame.map_time[1] = map_weather[2];
-        }
-        view.frame.map_weather[2] =
-            view.technique == Technique::forward && std::isfinite(snapshot.map_time_seconds)
-            ? static_cast<float>(std::fmod(snapshot.map_time_seconds, 43200.0))
-            : 0.f;
-        view.frame.map_environment_gain[0] = snapshot.map_cloud_directional_gain.value_or(-1.f);
-        view.frame.map_environment_gain[1] = lighting.map_surface_lightmap_scale.value_or(1.f);
-        view.frame.map_environment_gain[2] = view.map_sky_irradiance && lighting.map_sky_irradiance &&
-                lighting.map_baked_lighting && mode == SurfaceMode::lit
-            ? 1.f
-            : 0.f;
-        view.frame.map_environment_gain[3] = view.frame.map_environment_gain[2] > 0.f &&
-                view.map_sky_irradiance->blocks && lighting.map_sky_irradiance_blocks
-            ? 1.f
-            : 0.f;
-        const auto map_time = static_cast<float>(snapshot.map_time_seconds);
-        const auto material_time = static_cast<float>(snapshot.material_time_seconds);
-        view.frame.map_time[0] = std::isfinite(map_time) ? map_time : 0.0f;
-        view.frame.map_time[2] = std::isfinite(material_time) ? material_time : 0.0f;
-        view.frame.environment[3] = mode == render::SurfaceMode::wire ? 7.f
-            : mode == render::SurfaceMode::unlit                      ? 1.f
-                                                                      : float(lighting.material_view);
-        if (!execution.write_buffer(view.lights_buffer, std::as_bytes(std::span(lighting.lights)), operation_failure)) {
-            return false;
-        }
-
-        const std::array<float, 4> exposure{lighting.exposure, mode == render::SurfaceMode::lit ? 1.f : 0.f, 0, 0};
-        if (!execution.write_buffer(view.exposure_buffer, std::as_bytes(std::span(exposure)), operation_failure)) {
-            return false;
-        }
-
         qcodex::render::VisibilityView visibility_view_value_input_value;
         if (!render::visibility_view(view_projection,
                 view.frame.model,
@@ -812,78 +663,6 @@ namespace qcodex::render {
             return false;
         }
         auto visibility_view_value = std::move(visibility_view_value_input_value);
-        view.map_sky_fallback_region.reset();
-        view.map_sky_projected_boundary.reset();
-        if (view.frame.map_environment_gain[2] > 0.f && !view.map_sky_irradiance_parameters.empty()) {
-            const auto &sky = *view.map_sky_irradiance;
-            auto params = sky.parameters;
-            std::optional<std::uint32_t> region;
-            if (sky.view_fallback) {
-                const auto &fallback = *sky.view_fallback;
-                region = sky_fallback_view_region(fallback, visibility_view_value.source_eye);
-                if (region || sky.boundary_projection) {
-                    // MP 086e2e27–086e2e46 / SP 0855c67b–0855c69a。原视区超出变体表时读取内联探针。
-                    params.fallback = fallback.inline_probe;
-                    if (region && sky.uses_state_fallback(*region)) {
-                        params.fallback = sky.state_fallback->coefficients;
-                    } else if (region && *region < fallback.variants.size()) {
-                        params.fallback = fallback.variants[*region];
-                    }
-                    if (!sky.fallback_dc) {
-                        params.depth_and_normal[3] = 1.f;
-                    }
-                }
-            }
-            if (sky.boundary_projection) {
-                params.boundary = reproject_sky_boundary(*sky.boundary_projection, params.fallback);
-            }
-            if (!execution.write_buffer(
-                    view.map_sky_irradiance_parameters, std::as_bytes(std::span(&params, 1)), operation_failure)) {
-                return false;
-            }
-            view.map_sky_fallback_region = region;
-            if (sky.boundary_projection) {
-                view.map_sky_projected_boundary = params.boundary;
-            }
-        }
-        if (!view.map_regional_rain_buffer.empty() && snapshot.map_regional_rain) {
-            const auto source = std::as_bytes(*snapshot.map_regional_rain);
-            auto &upload = view.map_regional_rain_upload;
-            if (source.size() > upload.size()) {
-                operation_failure = {"invalid_render_input", "Regional rain input exceeds the prepared view capacity"};
-                return false;
-            }
-            const auto tail = std::copy(source.begin(), source.end(), upload.begin());
-            std::fill(tail, upload.end(), std::byte{});
-            if (!execution.write_buffer(view.map_regional_rain_buffer, upload, operation_failure)) {
-                return false;
-            }
-        }
-        if (view.map_reflection_lighting) {
-            const bool enabled = lighting.map_reflection_probes && mode == SurfaceMode::lit;
-            const auto probes = enabled ? std::span<const MapReflectionProbe>(view.map_reflection_lighting->probes)
-                                        : std::span<const MapReflectionProbe>();
-            const bool linear_sampling = !view.map_reflection_lighting->surface_ggx;
-            const auto baked_modes = static_cast<unsigned>(view.frame.map_environment[3]);
-            const bool has_direct_sky = view.frame.map_environment_gain[2] > 0.f &&
-                view.map_sky_irradiance->parameters.direct_world != 0;
-            const bool has_receiver_irradiance =
-                linear_sampling ? (baked_modes & 1u) != 0 || has_direct_sky : baked_modes != 0;
-            auto selected = reflection_frame(probes, visibility_view_value, has_receiver_irradiance);
-            view.map_reflection_selected = selected.front().indices[3];
-            if (linear_sampling) {
-                selected.front().indices[3] |= map_reflection_linear_sampling;
-            }
-            if (!execution.write_buffer(
-                    view.map_reflection_buffer, std::as_bytes(std::span(selected)), operation_failure)) {
-                return false;
-            }
-            const auto active = std::span<const MapReflectionProbe>(selected).first(view.map_reflection_selected);
-            view.map_reflection_irradiance_limited_selected =
-                static_cast<std::uint32_t>(std::ranges::count_if(active, [](const MapReflectionProbe &probe) {
-                    return probe.inverse_fade_negative[3] != 0.f;
-                }));
-        }
         if (view.fixed_visibility &&
             (*view.fixed_visibility != visibility_view_value || !states.empty() || mode != SurfaceMode::lit ||
                 display_flags)) {
@@ -950,7 +729,7 @@ namespace qcodex::render {
         auto &highlights = view.draw_highlights[slot];
         highlights.resize(view.draw_uniforms.size());
         for (std::size_t i = 0; i < view.draw_uniforms.size(); ++i) {
-            const auto &[id, key, projected_weather] = view.draw_uniforms[i];
+            const auto &[id, key, projected_weather, illumination_sample] = view.draw_uniforms[i];
             const bool highlighted = key < states.size() && states[key].highlighted;
             if (highlights[i] == highlighted) {
                 continue;
@@ -959,38 +738,32 @@ namespace qcodex::render {
             draw.state[0] = highlighted ? 1u : 0u;
             draw.state[1] = key + 1;
             draw.state[2] = projected_weather ? 1u : 0u;
+            draw.state[3] = illumination_sample;
             if (!execution.write_buffer(id, std::as_bytes(std::span(&draw, 1)), operation_failure)) {
                 return false;
             }
             highlights[i] = highlighted;
         }
+        bool reset = false;
+        const auto &joints = pose ? pose->joints : scene->reference_joints;
+        if (!update.write(execution,
+                view.frame,
+                snapshot,
+                visibility_view_value,
+                states,
+                joints,
+                display_flags,
+                reset,
+                operation_failure)) {
+            return false;
+        }
+        view.visibility.project(placements, update.projection_clips(), view.frame.model);
         if (view.path_batch_samples) {
-            auto frame = view.frame;
-            frame.viewport[2] = 0;
-            // 屏幕处理的录制相位不改变路径追踪的线性辐射度历史身份。
-            frame.frame_sequence = {};
-            // 曝光只参与显示合成，不属于原始线性辐射度历史的身份。
-            frame.camera_exposure[3] = 0;
-            const auto &joints = pose ? pose->joints : scene->reference_joints;
-            const auto equal_bytes = [](const auto &a, const auto &b) {
-                return std::ranges::equal(std::as_bytes(std::span(&a, 1)), std::as_bytes(std::span(&b, 1)));
-            };
-            if (!view.history_valid || view.history_mode != mode || view.history_display_flags != display_flags ||
-                view.history_visibility != visibility_view_value || !equal_bytes(frame, view.history_frame) ||
-                !equal_bytes(lighting.lights, view.history_lights) || joints != view.history_joints ||
-                !std::ranges::equal(states, view.history_states)) {
+            if (reset) {
                 std::fill(view.recorded_samples.begin(), view.recorded_samples.end(), 0);
                 if (denoise_execution) {
                     ++denoise_execution->generation;
                 }
-                view.history_frame = frame;
-                view.history_lights = lighting.lights;
-                view.history_joints = joints;
-                view.history_states.assign(states.begin(), states.end());
-                view.history_valid = true;
-                view.history_mode = mode;
-                view.history_display_flags = display_flags;
-                view.history_visibility = visibility_view_value;
             }
             view.frame.viewport[2] = view.recorded_samples[slot];
         }
@@ -1097,6 +870,9 @@ namespace qcodex::render {
                     processed)) {
                 return false;
             }
+            if (!display.recorded_display.empty()) {
+                stats.recorded_display = std::move(display.recorded_display);
+            }
             stats.draw_calls += display.draw_calls;
             stats.triangles += display.triangles;
             stats.compute_dispatches += display.compute_dispatches;
@@ -1121,23 +897,19 @@ namespace qcodex::render {
 
         if (view.path_batch_samples && !(display_flags & display_facing) &&
             (mode == SurfaceMode::lit || mode == SurfaceMode::unlit)) {
-            view.recorded_samples[slot] += batch_samples;
-            stats.recorded_samples = view.recorded_samples[slot];
-        }
-        if (view.has_water_sun_history) {
-            if (view.water_sun_history_eye != eye) {
-                view.water_sun_history_eye = eye;
-                // 原默认档最远层每次更新 2×2 子格中的一个样本，移动后新进入的组需要四次更新。
-                view.water_sun_history_updates_remaining = 4;
-            }
-            if (view.water_sun_history_updates_remaining) {
-                --view.water_sun_history_updates_remaining;
-            }
-            stats.water_sun_history_updates_remaining = view.water_sun_history_updates_remaining;
+            pending_samples = batch_samples;
+            stats.recorded_samples = view.recorded_samples[slot] + pending_samples;
         }
         ++view.recorded_frames[slot];
         view.recorded_commands[slot] = commands;
         operation_output = std::move(stats);
         return true;
+    }
+    void Renderer::submitted(std::uint32_t slot) {
+        if (pending_slot != slot) {
+            throw std::logic_error("Submission does not match the recorded view slot");
+        }
+        view.recorded_samples[slot] += pending_samples;
+        pending_slot.reset();
     }
 } // namespace qcodex::render

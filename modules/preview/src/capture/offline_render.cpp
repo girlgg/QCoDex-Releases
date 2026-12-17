@@ -23,7 +23,7 @@ namespace qcodex::preview {
         }
     } // namespace
     bool RenderInput::verify_sources(diagnostics::Failure &operation_failure) const {
-        if (!environment.verify(operation_failure)) {
+        if (!geometry.verify_scene_sources(operation_failure) || !environment.verify(operation_failure)) {
             return false;
         }
 
@@ -52,7 +52,7 @@ namespace qcodex::preview {
     bool prepare_render_input(std::shared_ptr<const Snapshot> snapshot,
         const CaptureSettings &options,
         const catalog::Service &catalog,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         RenderInput &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -76,10 +76,11 @@ namespace qcodex::preview {
         CaptureMaterialReport description;
         PreparedGeometry prepared;
         if (!prepare_capture_geometry(
-                *snapshot, compiler, options, &catalog, description, prepared, operation_failure, stop)) {
+                *snapshot, backend, options, &catalog, description, prepared, operation_failure, stop)) {
             return false;
         }
         RenderInput result;
+        result.mesh_states = scene_object_states(prepared);
         result.geometry = std::move(prepared);
         result.snapshot = std::move(snapshot);
         operation_output = std::move(result);
@@ -88,7 +89,7 @@ namespace qcodex::preview {
     bool prepare_render_input(const material::InstanceDesc &material,
         int shape,
         const CaptureSettings &options,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         RenderInput &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -102,7 +103,7 @@ namespace qcodex::preview {
             return false;
         }
         PreparedGeometry prepared;
-        if (!prepare_authored_geometry(material, shape, options, compiler, prepared, operation_failure, stop)) {
+        if (!prepare_authored_geometry(material, shape, options, backend, prepared, operation_failure, stop)) {
             return false;
         }
         RenderInput result;
@@ -122,7 +123,7 @@ namespace qcodex::preview {
         std::shared_ptr<vulkan::Context> context;
         render::EnvironmentInput environment;
         render::SceneLighting lighting;
-        std::optional<SceneEnvironmentReplay> map_environment_replay;
+        std::optional<pipeline::SceneEnvironmentReplay> map_environment_replay;
         std::shared_ptr<const render::MapSkyIrradiance> map_sky_irradiance_fallback_override;
         std::shared_ptr<render::DeviceCache> programs;
         std::shared_ptr<preview::PreparedScene> renderer;
@@ -137,10 +138,11 @@ namespace qcodex::preview {
         std::uint32_t sample_budget = 1;
         std::int64_t number = 0;
         double time = 0;
+        std::string recorded_display;
         std::uint32_t recorded_samples = 0;
         bool active = false;
         render::FrameMeasurements measurements;
-        preview::SceneView prepared_view;
+        pipeline::SceneView prepared_view;
     };
     OfflineRenderer::OfflineRenderer() : impl(std::make_shared<Impl>()) {}
     OfflineRenderer::~OfflineRenderer() = default;
@@ -163,6 +165,10 @@ namespace qcodex::preview {
         });
         QCODEX_MEASURE_SCOPE(Preview::PrepareOfflineRenderer);
         if (!validate_capture_settings(options, operation_failure)) {
+            return false;
+        }
+        if (options.temporal_frames) {
+            operation_failure = {"invalid_render_input", "Use preview-capture for fixed-camera temporal accumulation"};
             return false;
         }
         if (options.raw_outputs) {
@@ -224,9 +230,9 @@ namespace qcodex::preview {
         if (!capture_clipping(options, *geometry.scene, *geometry.geometry, self.eye, clipping, operation_failure)) {
             return false;
         }
-        self.vp = render::multiply(render::preview_projection(float(extent.width) / float(extent.height),
-                                       clipping,
-                                       options.lens.vertical_fov_degrees),
+        self.vp = render::multiply(
+            render::preview_projection(
+                float(extent.width) / float(extent.height), clipping, options.lens.vertical_fov_degrees),
             render::look_at(self.eye, center.values, up));
         const auto inverted = render::inverse(self.vp);
         if (!inverted) {
@@ -250,12 +256,10 @@ namespace qcodex::preview {
             }
         }
         const auto state_a = environment_state.value_or(0);
-        SkyIrradianceTransitionReplay sky_transition;
+        pipeline::SkyIrradianceTransitionReplay sky_transition;
         if (options.map_sky_irradiance_fallback_transition &&
-            !geometry.scene->replay_sky_irradiance_transition(state_a,
-                *options.map_sky_irradiance_fallback_transition,
-                sky_transition,
-                operation_failure)) {
+            !geometry.scene->replay_sky_irradiance_transition(
+                state_a, *options.map_sky_irradiance_fallback_transition, sky_transition, operation_failure)) {
             return false;
         }
         self.map_sky_irradiance_fallback_override = std::move(sky_transition.resources);
@@ -277,6 +281,7 @@ namespace qcodex::preview {
         self.lighting.material_view = options.view;
         if (options.lights) {
             self.lighting.lights = {};
+            self.lighting.sun_light = options.sun_light;
             self.lighting.count = static_cast<std::uint32_t>(options.lights->size());
             std::copy(options.lights->begin(), options.lights->end(), self.lighting.lights.begin());
         } else if (options.map_directional_lighting) {
@@ -304,21 +309,21 @@ namespace qcodex::preview {
         }
         self.context = std::make_shared<vulkan::Context>(native);
         self.programs = std::make_shared<render::DeviceCache>(self.context);
-        preview::SceneView frame;
+        pipeline::SceneView frame;
         frame.preparation_priority = jobs::Priority::background;
         frame.technique = options.technique;
         frame.material_display = options.material_display;
-        if (frame.material_display == MaterialDisplay::native) {
+        if (frame.material_display == pipeline::MaterialDisplay::native) {
             if (input.surface_mode == render::SurfaceMode::normals) {
-                frame.material_display = MaterialDisplay::geometry;
+                frame.material_display = pipeline::MaterialDisplay::geometry;
             } else if (input.surface_mode == render::SurfaceMode::wire) {
-                frame.material_display = MaterialDisplay::wire;
+                frame.material_display = pipeline::MaterialDisplay::wire;
             }
         }
         if (options.flags & render::display_facing) {
-            frame.material_display = MaterialDisplay::face_orientation;
+            frame.material_display = pipeline::MaterialDisplay::face_orientation;
         }
-        if (frame.material_display != MaterialDisplay::native) {
+        if (frame.material_display != pipeline::MaterialDisplay::native) {
             self.options.denoise.enabled = false;
         }
         frame.denoise = options.denoise;
@@ -336,6 +341,7 @@ namespace qcodex::preview {
         frame.map_sky = options.map_sky;
         frame.map_color_grade = options.map_color_grade;
         frame.map_veil = options.map_veil;
+        frame.auto_exposure = options.auto_exposure;
         frame.map_local_exposure = options.map_local_exposure;
         frame.map_atmospheric_fog = options.map_atmospheric_fog;
         frame.map_atmospheric_fog_state = fog_state;
@@ -350,6 +356,12 @@ namespace qcodex::preview {
         frame.map_water_thin_film = options.map_water_thin_film;
         frame.map_water_direct_lighting = options.map_water_direct_lighting && options.view == 0;
         frame.map_water_static_sun_shadow = options.map_water_static_sun_shadow;
+        frame.shadow_sample_phase = options.shadow_sample_phase;
+        frame.shadow_dither = options.shadow_dither;
+        frame.spot_shadow_lights = options.spot_shadow_lights;
+        frame.screen_occlusion = options.screen_occlusion;
+        frame.sun_cascades = options.sun_cascades;
+        frame.sun_contact_shadows = options.sun_contact_shadows;
         frame.map_water_moment_sun_shadow = options.map_water_moment_sun_shadow;
         frame.map_water_moment_sun_edge = options.map_water_moment_sun_edge;
         frame.map_water_moment_sun_blend = options.map_water_moment_sun_blend;
@@ -397,7 +409,6 @@ namespace qcodex::preview {
     bool OfflineRenderer::open(RenderInput input,
         const CaptureSettings &options,
         std::uint64_t maximum_bytes,
-        const materials::Compiler &,
         std::shared_ptr<shader::CompilerCache> compilation,
         jobs::Executor &executor,
         bool validation,
@@ -496,10 +507,11 @@ namespace qcodex::preview {
             self.pose = std::move(pose);
         }
         self.measurements.pose_ns = elapsed(evaluating);
-        self.renderer->execution().reset_history(
+        self.renderer->reset_history(
             static_cast<std::uint32_t>(number) ^ static_cast<std::uint32_t>(static_cast<std::uint64_t>(number) >> 32));
         self.number = number;
         self.time = time;
+        self.recorded_display.clear();
         self.recorded_samples = 0;
         self.active = true;
         return true;
@@ -637,6 +649,7 @@ namespace qcodex::preview {
                     operation_failure)) {
                 return false;
             }
+            self.recorded_display = std::move(statistics.recorded_display);
             self.pending_samples = static_cast<std::uint32_t>(statistics.recorded_samples);
             if (self.capturing) {
                 if (timestamps) {
@@ -653,6 +666,9 @@ namespace qcodex::preview {
         }
         self.measurements.record_ns += elapsed(recording);
         self.measurements.submit_ns += batch->submit();
+        if (!uploading) {
+            self.renderer->submitted(0);
+        }
         self.pending_upload = uploading;
         self.timestamps = std::move(timestamps);
         self.pending = std::move(batch);
@@ -699,6 +715,9 @@ namespace qcodex::preview {
             }
         });
         return task;
+    }
+    std::string_view OfflineRenderer::recorded_display() const {
+        return impl->recorded_display;
     }
     std::uint32_t OfflineRenderer::samples() const {
         return impl->recorded_samples;

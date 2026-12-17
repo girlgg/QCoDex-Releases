@@ -676,8 +676,9 @@ namespace qcodex::asset_readers::ff25::native {
         }
     };
 
-    /// @brief 按同一表面描述选择驻留或外流几何。返回字节供当前表面同步消费。
+    /// @brief 按表面与父集合选择驻留或外流的几何、实例数据。返回字节供当前表面同步消费。
     static bool read_surface_buffer(const PackageGraph &graph,
+        std::string_view field,
         View surface_set,
         View surface_view,
         const ModelStreamReader &read_stream,
@@ -689,7 +690,7 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         std::optional<View> shared_source;
-        if (!graph.resolve(surface_view, profile->surface.at("geometry_buffer"), shared_source, failure)) {
+        if (!graph.resolve(surface_view, profile->surface.at(field), shared_source, failure)) {
             return false;
         }
         const bool own_shared = shared_source.has_value();
@@ -701,7 +702,7 @@ namespace qcodex::asset_readers::ff25::native {
             View parent_shared;
             if (!required(graph,
                     surface_set,
-                    set_profile->surface_set.at("geometry_buffer"),
+                    set_profile->surface_set.at(field),
                     set_profile->shared_buffer.size,
                     parent_shared,
                     failure)) {
@@ -796,6 +797,7 @@ namespace qcodex::asset_readers::ff25::native {
         }
         preview.scene.logical_key = std::format("{:016x}", key);
         preview.scene.source_units_per_meter = 1.f / .0254f;
+        preview.scene.source_up_axis = asset::SourceUpAxis::positive_z;
         SurfaceStreams buffers;
         const auto meshlet = index_layout(layouts).meshlet;
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -811,7 +813,8 @@ namespace qcodex::asset_readers::ff25::native {
             if (graph.subview(
                     array, std::size_t(i) * layouts.surface.size, layouts.surface.size, view, surface_failure) &&
                 graph.bytes(view, surface, surface_failure) &&
-                read_surface_buffer(graph, header, view, read_stream, buffers, buffer, surface_failure) &&
+                read_surface_buffer(
+                    graph, "geometry_buffer", header, view, read_stream, buffers, buffer, surface_failure) &&
                 decode_surface(surface, layouts.surface, meshlet, buffer.bytes, i, 0, mesh, surface_failure, stop)) {
                 assembly::append_surface_preview(preview, i, std::move(mesh));
             } else if (asset::isolatable_content_error(surface_failure.code)) {
@@ -888,6 +891,7 @@ namespace qcodex::asset_readers::ff25::native {
         asset::ModelGeometry result;
         // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
         result.source_units_per_meter = 1.f / .0254f;
+        result.source_up_axis = asset::SourceUpAxis::positive_z;
         result.logical_key = std::format("{:016x}", model_key);
         if (diagnostics::Failure name_failure; ![&]() -> bool {
             std::optional<std::string> model_name;
@@ -1159,8 +1163,14 @@ namespace qcodex::asset_readers::ff25::native {
                     return false;
                 }
                 SurfaceBuffer buffer;
-                if (!read_surface_buffer(
-                        graph, surface_set, surface_view, read_stream, buffers, buffer, surface_failure)) {
+                if (!read_surface_buffer(graph,
+                        "geometry_buffer",
+                        surface_set,
+                        surface_view,
+                        read_stream,
+                        buffers,
+                        buffer,
+                        surface_failure)) {
                     return false;
                 }
                 const auto &[geometry_buffer, shared_header, stream_key, resident, own_shared] = buffer;
@@ -1307,6 +1317,35 @@ namespace qcodex::asset_readers::ff25::native {
                             stop)) {
                         return false;
                     }
+                    // 实例流的 +0x58 与几何流不共址。先消费几何，防止额外读取使借用的外流字节失效。
+                    if (purpose == ModelAssemblyPurpose::static_reference && (surface_flags & 0x20u)) {
+                        std::uint32_t offset;
+                        if (!u32(surface,
+                                surface_profile->surface.at("self_visibility_offset"),
+                                offset,
+                                decode_failure)) {
+                            return false;
+                        }
+                        if (offset != UINT32_MAX) {
+                            SurfaceBuffer instance;
+                            if (!read_surface_buffer(graph,
+                                    "instance_buffer",
+                                    surface_set,
+                                    surface_view,
+                                    read_stream,
+                                    buffers,
+                                    instance,
+                                    decode_failure) ||
+                                !instance_visibility(surface,
+                                    surface_profile->surface,
+                                    instance.bytes,
+                                    mesh.positions.size(),
+                                    native_vertices,
+                                    decode_failure)) {
+                                return false;
+                            }
+                        }
+                    }
                     const MeshSnapshot snapshot{binary(surface),
                         binary(shared_header),
                         binary(rigid_records),
@@ -1407,6 +1446,7 @@ namespace qcodex::asset_readers::ff25::native {
         asset::ModelGeometry result;
         // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
         result.source_units_per_meter = 1.f / .0254f;
+        result.source_up_axis = asset::SourceUpAxis::positive_z;
         if (!assembly::read_lods(declarations, count, true, result.lods, failure)) {
             return false;
         }

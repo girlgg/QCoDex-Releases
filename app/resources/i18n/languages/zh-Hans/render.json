@@ -269,7 +269,6 @@
   "message.pass-planner.resolve_availability_size_differs": "resolve 可用性大小不同",
   "message.pass-planner.resolve_input_binding_missing": "resolve 输入绑定缺失",
   "message.pass-planner.resolve_material_binding_missing": "resolve 材质绑定缺失",
-  "message.pass-planner.scene_plan_has_been_transferred": "场景计划已转移",
   "message.pass-planner.surface_processing_requires_opaque_cutout_read_write_depth": "表面处理需要不透明或裁切的读写深度",
   "message.pass-planner.unknown_accumulation_format": "未知累积格式",
   "message.pass-planner.unknown_preparation_format": "未知准备格式",

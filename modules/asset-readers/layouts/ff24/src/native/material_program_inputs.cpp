@@ -1,13 +1,51 @@
+#include <qcodex/asset_readers/iw_fastfile/lighting_signature.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/asset_readers/model/encoding.hpp>
 #include "material_program_inputs.hpp"
+#include "packed_geometry.hpp"
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
 #include <format>
-namespace qcodex::asset_readers::ff24::native::rules {
+namespace qcodex::asset_readers::ff24::native::preview_inputs {
     namespace {
+        // 预通道取高八位，第二层线性混合取低八位。
+        bool unpack_colors(ByteSpan colors, std::size_t vertices, material::VertexMaterialInputs &inputs) {
+            if (colors.empty()) {
+                return true;
+            }
+            if (colors.size() != vertices * 4) {
+                return false;
+            }
+            std::vector<asset::Vec4> values;
+            values.reserve(vertices);
+            for (std::size_t i = 3; i < colors.size(); i += 4) {
+                values.push_back({colors[i - 3] / 255.f, 1, 1, colors[i] / 255.f});
+            }
+            inputs.colors = std::move(values);
+            return true;
+        }
+
+        bool read_vertex_inputs(const asset::MeshData &mesh, material::VertexMaterialInputs &inputs) {
+            diagnostics::Failure failure;
+            if (mesh.payload.format == "ff24.world_mesh") {
+                WorldMeshSnapshot world;
+                WorldMeshLayout layout;
+                std::uint32_t offset;
+                if (!read_world_mesh_snapshot(mesh.payload, world, layout) ||
+                    world.material_policy != world_material_reference_policy || !world.layer_source ||
+                    !world.ugb52_colour || !u32(world.ugb, layout.colour, offset, failure) ||
+                    (offset == 0) != world.ugb52_colour->empty()) {
+                    return false;
+                }
+                return unpack_colors(*world.ugb52_colour, mesh.positions.size(), inputs);
+            }
+            model_geometry::SurfaceSnapshot surface;
+            return model_geometry::mesh_record(mesh, surface, failure) &&
+                unpack_colors(surface.colors, mesh.positions.size(), inputs);
+        }
+
         /// @brief 读取低字节声明的资源对应的高字节下标；同一资源存在不同下标时无唯一绑定。
         std::optional<std::uint8_t> binding_index(std::span<const std::uint16_t> bindings, std::uint8_t resource) {
             std::optional<std::uint8_t> result;
@@ -25,11 +63,15 @@ namespace qcodex::asset_readers::ff24::native::rules {
         }
     }
 
-    std::optional<model::BasicMaterialInput> basic_model_preview_input(
-        const MaterialSnapshot &fields, const asset::MaterialData &source, std::size_t image_count) {
+    std::optional<model::BasicMaterialInput> basic_preview_input(const MaterialSnapshot &fields,
+        const asset::MaterialData &source,
+        std::size_t image_count,
+        bool world,
+        asset::DataDiagnostic &diagnostic) {
         Input native_input{fields};
         diagnostics::Failure failure;
         if (!native_input.initialize(failure)) {
+            diagnostic = {failure.code, failure.message};
             return {};
         }
         const auto constant = [&](std::uint8_t resource) -> const Block * {
@@ -45,16 +87,63 @@ namespace qcodex::asset_readers::ff24::native::rules {
             return index && *index < image_count ? index : std::nullopt;
         };
 
+        const auto *color = native_input.technique(22u);
+        const auto *depth = native_input.technique(0u);
+        if (!color && !world) {
+            color = native_input.technique(24u);
+        }
+        State draw_state, prepass;
+        diagnostics::Failure issue;
+        const bool color_state = color && state(*color, draw_state, issue);
+        const bool paired = color_state && draw_state.blend == "opaque" && !draw_state.depth_write &&
+            draw_state.depth_function == 2 && depth && state(*depth, prepass, issue) && prepass.depth_write &&
+            prepass.depth_function == 3 && prepass.two_sided == draw_state.two_sided;
+        if (world) {
+            if (!color_state) {
+                diagnostic = {"native_world_color", "Missing or unsupported FF24 world request 22"};
+                return {};
+            }
+            if (draw_state.blend != "opaque") {
+                diagnostic = draw_state.blend == "scene_composite"
+                    ? asset::DataDiagnostic{"native_world_dual_source", "World surface needs dual-source blending"}
+                    : asset::DataDiagnostic{"native_world_blend", "World surface needs a separate blend pass"};
+                return {};
+            }
+            // FF24 03732a5d 与附件行。主色只读 Equal，预通道写 GE。RT2 可声明但禁止写入。
+            const auto stages = [](const MaterialTechnique &pass) {
+                return pass.shaders.size() == 4 && pass.shaders[0] && pass.shaders[0]->stage == "vs" &&
+                    !pass.shaders[1] && !pass.shaders[2] && pass.shaders[3] && pass.shaders[3]->stage == "ps";
+            };
+            constexpr std::array<std::uint8_t, 5> hdr{0x18, 0x23, 0x23, 0, 0};
+            const auto depth_targets = [](const MaterialTechnique &pass) {
+                const auto &rows = pass.table_78;
+                for (std::size_t i = 0; i + 5 <= rows.size(); i += 5) {
+                    if (rows[i] == 0x18 && rows[i + 1] == 0x1b && rows[i + 2] == 0x1a &&
+                        (rows[i + 3] == 6 || rows[i + 3] == 0x12) && rows[i + 4] == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            if (!paired || !depth_targets(*depth) || !stages(*color) || !stages(*depth) ||
+                !std::ranges::equal(color->table_78, hdr) || draw_state.color_mask != 15 || prepass.color_mask != 1 ||
+                fields.techset->header.size() < 10) {
+                diagnostic = {"native_world_depth_pair", "Expected matching FF24 depth and dual HDR world passes"};
+                return {};
+            }
+        }
+
         // 与层解析相同：C0 控制首层的 R0 基础色（位4）和 R4 NOG（位5）。
         constexpr std::uint32_t base_color_enabled = 1u << 4u, packed_normal_enabled = 1u << 5u;
-        RuleFailure issue;
         std::array<std::uint32_t, 4> control{};
         const auto *base = constant(0u);
         if (!base || !words(*base, control, issue) || (control[0] & base_color_enabled) == 0u) {
+            diagnostic = {"native_slot_unavailable", "No enabled FF24 base colour input"};
             return {};
         }
         const auto base_color = image(0u);
         if (!base_color) {
+            diagnostic = {"native_slot_unavailable", "No unique FF24 R0 base colour image"};
             return {};
         }
 
@@ -63,18 +152,18 @@ namespace qcodex::asset_readers::ff24::native::rules {
         const auto warning = [&](const char *code, const char *behavior, const char *message) {
             result.issues.push_back({material::IssueSeverity::warning, "algorithm", code, behavior, message});
         };
-        for (std::uint8_t layer = 1u; layer < 4u; ++layer) {
-            const auto *block = constant(layer);
-            std::array<std::uint32_t, 4> later{};
-            if (block && words(*block, later, issue) && (later[0] | later[1]) != 0u) {
-                warning("native_slot_layers_omitted", "layer_composition", "The preview draws only the first native layer");
-                break;
+        if (color_state) {
+            std::string_view vs, ps;
+            for (const auto &shader : color->shaders) {
+                if (shader && shader->program.program) {
+                    if (shader->stage == "vs") {
+                        vs = shader->program.program->lighting_signature;
+                    } else if (shader->stage == "ps") {
+                        ps = shader->program.program->lighting_signature;
+                    }
+                }
             }
-        }
-
-        const auto *color = native_input.technique(24u);
-        State draw_state;
-        if (color && state(*color, draw_state, issue)) {
+            result.irradiance_interface = iw_fastfile::irradiance_interface(vs, ps);
             result.two_sided = draw_state.two_sided;
             if (draw_state.blend == "additive") {
                 result.blend = material::BlendMode::additive;
@@ -83,30 +172,123 @@ namespace qcodex::asset_readers::ff24::native::rules {
             } else if (draw_state.blend == "premultiplied") {
                 result.blend = material::BlendMode::premultiplied;
             } else if (draw_state.blend != "opaque") {
-                warning("native_slot_draw_state_approximated", "blend_and_depth",
+                warning("native_slot_draw_state_approximated",
+                    "blend_and_depth",
                     "The preview uses opaque draw state for native scene composition");
             }
             if (result.blend) {
                 result.depth = !draw_state.depth_test ? material::DepthMode::disabled
-                    : draw_state.depth_write        ? material::DepthMode::read_write
-                                                    : material::DepthMode::read_only;
-                warning("native_slot_opacity_approximated", "opacity",
+                    : draw_state.depth_write          ? material::DepthMode::read_write
+                                                      : material::DepthMode::read_only;
+                warning("native_slot_opacity_approximated",
+                    "opacity",
                     "The preview retains the native blend mode with unit opacity and local lighting");
             }
         } else {
-            warning("native_slot_draw_state_approximated", "blend_and_depth",
+            warning("native_slot_draw_state_approximated",
+                "blend_and_depth",
                 "The native color pass state is unavailable; the preview uses opaque draw state");
         }
-        if (native_input.technique(0u)) {
-            warning("native_slot_depth_coverage_omitted", "depth_coverage",
-                "The preview omits native depth-pass coverage outside the local surface implementation");
+        if (depth) {
+            result.paired_depth = paired;
+            // 首层 R12 位于 R0 后 12 个纹理索引。C36.x bit28 令权重固定为一。
+            // 世界请求 0 的裁剪程序由技术集 +8 位 5 区分，不能仅用 C0 位 7。
+            const bool masked = world ? (fields.techset->header[8] & 0x20u) != 0 : (control[0] & 0x80u) != 0;
+            if (masked && result.paired_depth) {
+                std::array<std::uint32_t, 4> flags{};
+                const auto *block = constant(36u);
+                if (block && words(*block, flags, issue)) {
+                    result.coverage = image(12u);
+                    result.camera_coverage = result.coverage.has_value();
+                    // 世界 bit24 的 PS 先二值化。其余已核实的 PS 直接以红通道乘顶点权重。
+                    if (world && !(control[0] & (1u << 24u))) {
+                        result.coverage_response = 3u;
+                    }
+                    if ((flags[0] & (1u << 28u)) == 0) {
+                        result.read_vertex_inputs = read_vertex_inputs;
+                    }
+                }
+                warning("native_slot_coverage_partial",
+                    "depth_coverage",
+                    "Only static first-layer coverage is available without environmental or temporal modulation");
+            }
         }
 
+        // 请求 14 可以复用其他请求的阶段声明，但按自己的状态选择投影。
+        const auto prepare_sun = [&]() -> std::optional<asset::SunDepth> {
+            const auto *sun = native_input.technique(14u);
+            State depth;
+            if (!sun || !state(*sun, depth, issue) || !depth.depth_write || depth.depth_function != 3 ||
+                !depth.sun_bias || !fields.techset || fields.techset->header.size() < 10 || sun->shaders.size() != 4 ||
+                !sun->shaders[0] || sun->shaders[0]->stage != "vs" || !sun->shaders[3] ||
+                sun->shaders[3]->stage != "ps") {
+                warning("native_sun_depth_unavailable", "sun_depth", "Missing directional depth stages or state");
+                return {};
+            }
+            const auto &header = fields.techset->header;
+            if (header[9] & 0x40u) {
+                warning(
+                    "native_sun_explicit_depth", "sun_depth", "Explicit fragment depth needs projection parameters");
+                return {};
+            }
+            asset::SunDepth result_depth{depth.two_sided};
+            if (!(header[8] & 0x20u)) {
+                return result_depth;
+            }
+            if (control[0] & (1u << 29u)) {
+                warning("native_sun_auxiliary", "sun_depth", "Auxiliary alpha modulation is unavailable");
+                return {};
+            }
+            std::array<std::uint32_t, 4> flags{};
+            const auto *block = constant(36u);
+            const auto mask = image(12u);
+            if (!mask || !block || !words(*block, flags, issue) || (header[8] & 2u) || (flags[0] & (1u << 20u))) {
+                warning("native_sun_mask", "sun_depth", "Unverified shadow mask or vertex weight");
+                return {};
+            }
+            result_depth.coverage = asset::SunCoverage::threshold;
+            result_depth.vertex_weight = !(flags[0] & (1u << 28u));
+            if (result_depth.vertex_weight) {
+                result.read_vertex_inputs = read_vertex_inputs;
+            }
+            result.coverage = mask;
+            return result_depth;
+        };
+        if (world && (control[0] & 0x40u)) {
+            warning("native_world_emission", "emission", "FF24 world layer emission is not evaluated");
+        }
+        if (draw_state.blend == "opaque") {
+            result.sun_depth = prepare_sun();
+        }
         const auto *coefficients_block = constant(4u);
         std::array<std::uint32_t, 4> coefficients{};
         const bool has_coefficients = coefficients_block && words(*coefficients_block, coefficients, issue);
+        // 紧凑纹理表在常量表后。32 和 37 项布局的同一 R38 分别落在 +656 和 +736。
+        const auto diffusion = [&](std::uint8_t layer, std::uint32_t flags, std::uint32_t packed) {
+            model::BasicMaterialInput::Diffusion profile;
+            const auto gain = (packed >> 16u) & 255u;
+            if (!result.blend && (flags & 0x2000u) && gain != 0u) {
+                profile.image = image(static_cast<std::uint8_t>(38u + layer));
+                profile.gain = 2.f * float(gain) / 255.f;
+                profile.rgb = (flags & 0x200000u) != 0u;
+                const auto *block = constant(static_cast<std::uint8_t>(8u + layer));
+                std::array<std::uint32_t, 4> thickness{};
+                if (profile.image && result.camera_coverage && (flags & 0x800u) && block &&
+                    words(*block, thickness, issue)) {
+                    const float scale = model::half_float(static_cast<std::uint16_t>((thickness[2] << 4u) & 32752u));
+                    if (std::isfinite(scale) && scale > 0.f) {
+                        profile.thickness_gain = scale;
+                    }
+                }
+                if (!profile.image) {
+                    warning("native_diffusion_unavailable", "diffusion", "Missing FF24 layer diffusion image");
+                }
+            }
+            return profile;
+        };
         result.normal_expected = (control[0] & packed_normal_enabled) != 0u;
         if (has_coefficients) {
+            result.diffusion = diffusion(0, control[0], coefficients[2]);
             result.reflectance_word = coefficients[0];
             result.normal_word = coefficients[1];
             if (result.normal_expected) {
@@ -115,6 +297,51 @@ namespace qcodex::asset_readers::ff24::native::rules {
         }
         if (const auto *tint = constant(12u)) {
             result.tint = squared_rgb(*tint);
+        }
+
+        // C36.x bit11 开启第二层。只组装直取主 UV、无高度或环境遮罩、完整线性混合的分支。
+        const auto read_row = [&](std::uint8_t id, auto &row) {
+            const auto *block = constant(id);
+            return block && words(*block, row, issue);
+        };
+        std::array<std::uint32_t, 4> flags{};
+        if (read_row(36u, flags)) {
+            result.tint_distance = (flags[0] & 0x40u) != 0u;
+            if (result.two_sided && result.diffusion.thickness_gain > 0.f) {
+                result.backface_normal = decltype(result.backface_normal)::geometric;
+            }
+            for (std::uint8_t layer = 1; layer < 4; ++layer) {
+                std::array<std::uint32_t, 4> later{};
+                if (!(flags[0] & (1u << (10u + layer))) || !read_row(layer, later) || !(later[0] | later[1])) {
+                    continue;
+                }
+                constexpr auto channels = 0x01c00000u | base_color_enabled | packed_normal_enabled;
+                // bit13 和 bit21 只切换散射贡献与取样通道。
+                constexpr auto allowed = channels | 0x00202800u;
+                std::array<std::uint32_t, 4> response{}, tile{}, transform{};
+                const auto color_image = image(1u), normal_image = image(5u);
+                const auto *tint = constant(13u);
+                if (!world && layer == 1 && result.normal && (flags[0] & 0x80u) == 0u &&
+                    (later[0] & channels) == channels && (later[0] & ~allowed) == 0u && later[1] == 4u &&
+                    later[2] == 0x001e03c0u && later[3] == 0u && read_row(5u, response) &&
+                    (response[0] >> 16u) == 0x101u && read_row(17u, tile) && !(tile[1] >> 16u) && !tile[2] &&
+                    tile[3] == 0x3c003c00u && read_row(25u, transform) && transform[2] == 0x3c003c00u && tint &&
+                    color_image && normal_image) {
+                    auto &detail = result.layers.emplace_back();
+                    detail.diffusion = diffusion(layer, later[0], response[2]);
+                    detail.color = color_image;
+                    detail.normal = normal_image;
+                    detail.reflectance_word = response[0];
+                    detail.normal_word = response[1];
+                    detail.tint = squared_rgb(*tint);
+                    result.read_vertex_inputs = read_vertex_inputs;
+                    continue;
+                }
+                warning("native_slot_layers_omitted",
+                    "layer_composition",
+                    "An active layer requires unsupported UV, mask or component mixing");
+                break;
+            }
         }
 
         // 仅在原首层静态主 UV 与单格图集下应用文件变换。未知坐标分支仍可用网格 UV 检视基础色。
@@ -136,7 +363,15 @@ namespace qcodex::asset_readers::ff24::native::rules {
                 return result;
             }
         }
-        warning("native_slot_uv_approximated", "uv",
+        if (result.sun_depth && result.sun_depth->coverage != asset::SunCoverage::solid) {
+            result.sun_depth.reset();
+            if (!result.camera_coverage) {
+                result.coverage.reset();
+            }
+            warning("native_sun_uv", "sun_depth", "No verified shadow coordinates");
+        }
+        warning("native_slot_uv_approximated",
+            "uv",
             "The preview uses primary mesh UV without unsupported or invalid native UV controls");
         return result;
     }
@@ -183,57 +418,6 @@ namespace qcodex::asset_readers::ff24::native::rules {
         return true;
     }
 
-    bool Input::constant(
-        std::uint8_t resource, std::size_t offset, Block &operation_output, RuleFailure &operation_failure) const {
-        if (offset < 36 || (offset - 36) % 16) {
-            operation_failure = Issue{
-                "layout", qcodex::localization::message("message.material-rule-inputs.constant_offset_is_not_aligned")};
-            return false;
-        }
-        const auto index = (offset - 36) / 16;
-        if (index >= table38.size() || std::uint8_t(table38[index]) != resource) {
-            operation_failure = Issue{"layout",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.constant_resource_is_not_at", {resource, offset})};
-            return false;
-        }
-        const auto value = table38[index] >> 8;
-        if (value >= values.size()) {
-            operation_failure = Issue{"constant",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.constant_resource_has_no_value", {resource})};
-            return false;
-        }
-        operation_output = values[value];
-        return true;
-    }
-    bool Input::texture(std::uint8_t resource,
-        std::size_t offset,
-        std::uint32_t &operation_output,
-        RuleFailure &operation_failure) const {
-        const auto start = 36 + table38.size() * 16;
-        if (offset < start || (offset - start) % 4) {
-            operation_failure = Issue{"layout",
-                qcodex::localization::message("message.material-rule-inputs.texture_descriptor_offset_is_not_aligned")};
-            return false;
-        }
-        const auto index = (offset - start) / 4;
-        if (index >= table28.size() || std::uint8_t(table28[index]) != resource) {
-            operation_failure = Issue{"layout",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.texture_resource_is_not_at", {resource, offset})};
-            return false;
-        }
-        const auto slot = std::uint32_t(table28[index] >> 8);
-        if (slot >= fields.images.size()) {
-            operation_failure = Issue{"texture",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.texture_binding_exceeds_native_image_array")};
-            return false;
-        }
-        operation_output = slot;
-        return true;
-    }
     const MaterialTechnique *Input::technique(std::uint32_t kind) const {
         if (fields.techset) {
             for (const auto &technique : fields.techset->techniques) {
@@ -244,36 +428,10 @@ namespace qcodex::asset_readers::ff24::native::rules {
         }
         return nullptr;
     }
-    std::uint64_t shader_native_key(const MaterialShader &shader) {
-        const auto &layout = shader.coordinates();
-        std::uint64_t key;
-        diagnostics::Failure failure;
-        return shader.header.size() == layout.size && u64(shader.header, layout.key, key, failure) ? key : 0;
-    }
-    std::uint64_t native_stage_key(const MaterialTechnique &technique, std::string_view stage) {
-        const MaterialShader *match = nullptr;
-        for (const auto &shader : technique.shaders) {
-            if (!shader || shader->stage != stage) {
-                continue;
-            }
-            if (match) {
-                return 0;
-            }
-            match = &*shader;
-        }
-        return match ? shader_native_key(*match) : 0;
-    }
-    bool stage_matches(const MaterialTechnique &technique, std::string_view name, std::string_view program) {
-        const auto &declared = name == "vs" ? technique.program_vertex : technique.program_pixel;
-        return !declared.empty() && declared == program &&
-            std::ranges::any_of(technique.shaders, [&](const auto &shader) {
-                return shader && shader->stage == name;
-            });
-    }
-    bool state(const MaterialTechnique &technique, State &operation_output, RuleFailure &operation_failure) {
+    bool state(const MaterialTechnique &technique, State &operation_output, diagnostics::Failure &operation_failure) {
         const auto &header = technique.header;
         if (!technique.has_header()) {
-            operation_failure = Issue{"state",
+            operation_failure = {"unsupported_layout",
                 qcodex::localization::message(
                     "message.material-rule-inputs.technique_header_size_differs_from_iw_ff24_layout")};
             return false;
@@ -309,7 +467,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
             } else if (operation == 1 && source == 2 && destination == 17) {
                 value.blend = "scene_composite";
             } else {
-                operation_failure = Issue{"state",
+                operation_failure = {"unsupported_layout",
                     qcodex::localization::message(
                         "message.material-rule-inputs.native_blend_field_exceeds_original_preview_states",
                         {std::format("{:016x}", field)})};
@@ -320,7 +478,7 @@ namespace qcodex::asset_readers::ff24::native::rules {
         constexpr std::array cull = {1, 3, 2, 0};
         const auto mode = cull[raster & 3];
         if (mode != 1 && mode != 3) {
-            operation_failure = Issue{"state",
+            operation_failure = {"unsupported_layout",
                 qcodex::localization::message(
                     "message.material-rule-inputs.native_cull_mode_exceeds_original_preview_states")};
             return false;
@@ -328,57 +486,21 @@ namespace qcodex::asset_readers::ff24::native::rules {
         value.two_sided = mode == 1;
         value.depth_test = (raster & 0xe00) != 0;
         value.depth_write = (raster & 0x200) != 0;
+        // 03732a3e–6c 从 +88h 取 bit 9 与 bit 10–11，090868a0 为 8/4/3/7。
+        value.depth_function = (raster >> 10) & 3u;
+        value.sun_bias = (raster & 0x30u) == 0x20u;
         operation_output = std::move(value);
         return true;
     }
-    bool positive_half(std::uint32_t half, float &operation_output, RuleFailure &operation_failure) {
-        if (half & 0x8000) {
-            operation_failure = Issue{"coefficient",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.native_coefficient_requires_a_nonnegative_half")};
-            return false;
+    bool words(
+        const Block &value, std::array<std::uint32_t, 4> &operation_output, diagnostics::Failure &operation_failure) {
+        std::array<std::uint32_t, 4> words{};
+        for (std::size_t i = 0; i < words.size(); ++i) {
+            if (!u32(value, i * 4, words[i], operation_failure)) {
+                return false;
+            }
         }
-        const auto exponent = (half >> 10) & 31;
-        const auto fraction = half & 1023;
-        if (exponent == 31) {
-            operation_failure = Issue{"transmission_factor",
-                qcodex::localization::message("message.material-rule-inputs.native_half_coefficient_is_not_finite")};
-            return false;
-        }
-        operation_output = exponent ? std::ldexp(1.f + float(fraction) / 1024.f, int(exponent) - 15)
-                                    : std::ldexp(float(fraction), -24);
-        return true;
-    }
-    bool finite_half(std::uint32_t half, float &operation_output, RuleFailure &operation_failure) {
-        float value;
-        if (!positive_half(half & 0x7fff, value, operation_failure)) {
-            return false;
-        }
-        operation_output = half & 0x8000 ? -value : value;
-        return true;
-    }
-    bool words(const Block &value, std::array<std::uint32_t, 4> &operation_output, RuleFailure &operation_failure) {
-        std::uint32_t read_1;
-        if (diagnostics::Failure read_1_failure; !u32(value, 0, read_1, read_1_failure)) {
-            operation_failure = read_1_failure;
-            return false;
-        }
-        std::uint32_t read_2;
-        if (diagnostics::Failure read_2_failure; !u32(value, 4, read_2, read_2_failure)) {
-            operation_failure = read_2_failure;
-            return false;
-        }
-        std::uint32_t read_3;
-        if (diagnostics::Failure read_3_failure; !u32(value, 8, read_3, read_3_failure)) {
-            operation_failure = read_3_failure;
-            return false;
-        }
-        std::uint32_t read_4;
-        if (diagnostics::Failure read_4_failure; !u32(value, 12, read_4, read_4_failure)) {
-            operation_failure = read_4_failure;
-            return false;
-        }
-        operation_output = std::array<std::uint32_t, 4>{read_1, read_2, read_3, read_4};
+        operation_output = words;
         return true;
     }
     std::array<float, 3> squared_rgb(const Block &value) {
@@ -389,388 +511,4 @@ namespace qcodex::asset_readers::ff24::native::rules {
         }
         return rgb;
     }
-    bool projection(const Input &native, std::optional<std::string> &output, RuleFailure &) {
-        if (!native.fields.techset || !native.fields.techset->appearance_projection) {
-            output.reset();
-            return true;
-        }
-        const auto &issue = native.fields.techset->appearance_projection->complete_graph_diagnostic;
-        output = localization::render(
-            localization::message(
-                "message.material-rule-inputs.only_fully_compared_color_depth_techniques_0_24_participate_complete_techset_conflict",
-                {issue.code, issue.message}),
-            "en");
-        return true;
-    }
-    bool emission(const Input &native,
-        std::uint8_t layer,
-        std::uint32_t word,
-        std::optional<MaterialEmission> &operation_output,
-        RuleFailure &operation_failure) {
-        if (!(word & 64)) {
-            operation_output.reset();
-            return true;
-        }
-        Block read_1;
-        if (!native.constant(8 + layer, 164 + std::size_t(layer) * 16, read_1, operation_failure)) {
-            return false;
-        }
-        const auto &value = std::move(read_1);
-        std::uint32_t packed;
-        if (diagnostics::Failure packed_failure; !u32(value, 4, packed, packed_failure)) {
-            operation_failure = packed_failure;
-            return false;
-        }
-        std::uint32_t read_2;
-        if (!native.texture(
-                8 + layer, 36 + native.table38.size() * 16 + 32 + std::size_t(layer) * 4, read_2, operation_failure)) {
-            return false;
-        }
-        float read_3;
-        if (!positive_half((packed << 4) & 32752, read_3, operation_failure)) {
-            return false;
-        }
-        float read_4;
-        if (!positive_half((packed >> 7) & 32752, read_4, operation_failure)) {
-            return false;
-        }
-        float read_5;
-        if (!positive_half((packed >> 22) << 5, read_5, operation_failure)) {
-            return false;
-        }
-        operation_output = MaterialEmission{read_2, {read_3, read_4, read_5}, (word & 131072) != 0};
-        return true;
-    }
-    bool distortion(
-        const Input &native, std::optional<MaterialDistortion> &operation_output, RuleFailure &operation_failure) {
-        Block read_1;
-        if (!native.constant(36, 484, read_1, operation_failure)) {
-            return false;
-        }
-        const auto &flags = std::move(read_1);
-        std::uint32_t read_2;
-        if (diagnostics::Failure read_2_failure; !u32(flags, 4, read_2, read_2_failure)) {
-            operation_failure = read_2_failure;
-            return false;
-        }
-        if (read_2 & 0x04000000) {
-            operation_failure = Issue{"distortion_uv",
-                qcodex::localization::message(
-                    "message.material-rule-inputs.uv_disturbance_uses_an_unavailable_second_vertex_uv")};
-            return false;
-        }
-
-        Block read_3;
-        if (!native.constant(52, 500, read_3, operation_failure)) {
-            return false;
-        }
-        const auto &control = std::move(read_3);
-        Block read_4;
-        if (!native.constant(53, 516, read_4, operation_failure)) {
-            return false;
-        }
-        const auto &strength = std::move(read_4);
-        std::array<float, 4> a{}, b{};
-        for (std::size_t n = 0; n < 4; ++n) {
-            std::uint32_t read_5;
-            if (diagnostics::Failure read_5_failure; !u32(control, n * 4, read_5, read_5_failure)) {
-                operation_failure = read_5_failure;
-                return false;
-            }
-            a[n] = std::bit_cast<float>(read_5);
-            std::uint32_t read_6;
-            if (diagnostics::Failure read_6_failure; !u32(strength, n * 4, read_6, read_6_failure)) {
-                operation_failure = read_6_failure;
-                return false;
-            }
-            b[n] = std::bit_cast<float>(read_6);
-            if (!std::isfinite(a[n]) || !std::isfinite(b[n])) {
-                operation_failure = Issue{"distortion_uv",
-                    qcodex::localization::message(
-                        "message.material-rule-inputs.uv_disturbance_parameters_are_not_finite")};
-                return false;
-            }
-        }
-        std::uint32_t read_7;
-        if (!native.texture(20, 36 + native.table38.size() * 16 + 80, read_7, operation_failure)) {
-            return false;
-        }
-        operation_output = MaterialDistortion{read_7, material_evidence_floats(a), material_evidence_floats(b)};
-        return true;
-    }
-    bool height_weights(const Input &native,
-        bool view,
-        std::size_t image_offset,
-        std::optional<MaterialHeightWeights> &operation_output,
-        RuleFailure &operation_failure) {
-        std::array<std::array<std::uint32_t, 4>, 4> flags{}, coefficients{};
-        std::array<std::array<std::uint32_t, 4>, 3> controls{};
-        for (std::uint8_t i = 0; i < 4; ++i) {
-            Block read_1;
-            if (!native.constant(i, 36 + 16 * i, read_1, operation_failure)) {
-                return false;
-            }
-            std::array<std::uint32_t, 4> read_2;
-            if (!words(std::move(read_1), read_2, operation_failure)) {
-                return false;
-            }
-            flags[i] = std::move(read_2);
-            Block read_3;
-            if (!native.constant(4 + i, 100 + 16 * i, read_3, operation_failure)) {
-                return false;
-            }
-            std::array<std::uint32_t, 4> read_4;
-            if (!words(std::move(read_3), read_4, operation_failure)) {
-                return false;
-            }
-            coefficients[i] = std::move(read_4);
-            const auto packed = coefficients[i][3];
-            if (float validated_value; !positive_half((packed << 4) & 32752, validated_value, operation_failure)) {
-                return false;
-            }
-            if (float validated_value; !positive_half((packed >> 7) & 32752, validated_value, operation_failure)) {
-                return false;
-            }
-        }
-        for (std::uint8_t i = 0; i < 3; ++i) {
-            Block read_5;
-            if (!native.constant(25 + i, 436 + 16 * i, read_5, operation_failure)) {
-                return false;
-            }
-            std::array<std::uint32_t, 4> read_6;
-            if (!words(std::move(read_5), read_6, operation_failure)) {
-                return false;
-            }
-            controls[i] = std::move(read_6);
-            for (std::size_t j = 0; j < 3; ++j) {
-                for (const auto bits : {controls[i][j] & 0xffff, controls[i][j] >> 16}) {
-                    if ((bits & 0x7c00) == 0x7c00) {
-                        operation_failure = Issue{"height_weight",
-                            qcodex::localization::message(
-                                "message.material-rule-inputs.layer_weight_contains_a_non_finite_half_control")};
-                        return false;
-                    }
-                }
-            }
-        }
-        Block read_7;
-        if (!native.constant(8, 164, read_7, operation_failure)) {
-            return false;
-        }
-        std::uint32_t packed;
-        if (diagnostics::Failure packed_failure; !u32(std::move(read_7), 4, packed, packed_failure)) {
-            operation_failure = packed_failure;
-            return false;
-        }
-        std::uint32_t read_8;
-        if (!native.texture(51, 36 + native.table38.size() * 16 + image_offset, read_8, operation_failure)) {
-            return false;
-        }
-        float read_9;
-        if (!positive_half((packed << 4) & 32752, read_9, operation_failure)) {
-            return false;
-        }
-        operation_output = MaterialHeightWeights{read_8, flags, coefficients, controls, read_9, view};
-        return true;
-    }
-    namespace {
-        bool layer_transmission(const Input &native,
-            std::uint8_t layer,
-            std::uint32_t word,
-            std::optional<MaterialLayerTransmission> &operation_output,
-            RuleFailure &operation_failure) {
-            const auto start = 36 + 16 * native.table38.size();
-            Block read_1;
-            if (!native.constant(8 + layer, 164 + 16 * layer, read_1, operation_failure)) {
-                return false;
-            }
-            const auto &value = std::move(read_1);
-            std::uint32_t packed;
-            if (diagnostics::Failure packed_failure; !u32(value, 8, packed, packed_failure)) {
-                operation_failure = packed_failure;
-                return false;
-            }
-            std::optional<std::uint32_t> absorption, thickness;
-            if (word & 1024) {
-                std::uint32_t read_2;
-                if (!native.texture(34 + layer, start + 108 + 4 * layer, read_2, operation_failure)) {
-                    return false;
-                }
-                absorption = read_2;
-            }
-            if (word & 2048) {
-                std::uint32_t read_3;
-                if (!native.texture(38 + layer, start + 124 + 4 * layer, read_3, operation_failure)) {
-                    return false;
-                }
-                thickness = read_3;
-            }
-            const auto rgb = squared_rgb(value);
-            float read_4;
-            if (!positive_half((packed >> 7) & 32752, read_4, operation_failure)) {
-                return false;
-            }
-            float read_5;
-            if (!positive_half((packed << 4) & 32752, read_5, operation_failure)) {
-                return false;
-            }
-            operation_output =
-                MaterialLayerTransmission{absorption, thickness, {rgb[0], rgb[1], rgb[2], read_4}, read_5};
-            return true;
-        }
-    } // namespace
-    bool layers(const Input &native,
-        std::size_t mask_offset,
-        bool height,
-        std::optional<MaterialLayers> &operation_output,
-        RuleFailure &operation_failure,
-        bool transmission) {
-        const auto start = 36 + native.table38.size() * 16;
-        Block read_1;
-        if (!native.constant(36, 484, read_1, operation_failure)) {
-            return false;
-        }
-        const auto &controls = std::move(read_1);
-        std::optional<std::uint32_t> mask;
-        std::uint32_t read_3;
-        if (diagnostics::Failure read_3_failure; !u32(controls, 0, read_3, read_3_failure)) {
-            operation_failure = read_3_failure;
-            return false;
-        }
-        if (read_3 & 128) {
-            std::uint32_t read_2;
-            if (!native.texture(50, start + mask_offset, read_2, operation_failure)) {
-                return false;
-            }
-            mask = read_2;
-        }
-
-        std::vector<std::optional<MaterialLayer>> fields;
-        for (std::uint8_t i = 1; i <= 3; ++i) {
-            Block read_4;
-            if (!native.constant(i, 36 + 16 * i, read_4, operation_failure)) {
-                return false;
-            }
-            std::array<std::uint32_t, 4> flags;
-            if (!words(std::move(read_4), flags, operation_failure)) {
-                return false;
-            }
-            if (!(flags[0] | flags[1])) {
-                fields.push_back(std::nullopt);
-                continue;
-            }
-            if ((flags[0] & (0x100 | 0x200 | 0x4000000 | 0x8000000 | 0x10000000)) ||
-                (flags[1] & ~std::uint32_t(height ? 0x1c7 : 4))) {
-                operation_failure = Issue{"layers_formula",
-                    qcodex::localization::message(
-                        "message.material-rule-inputs.layer_has_unrecovered_weight_tint_or_uv_branches", {i})};
-                return false;
-            }
-            Block read_5;
-            if (!native.constant(4 + i, 100 + 16 * i, read_5, operation_failure)) {
-                return false;
-            }
-            const auto &coefficients = std::move(read_5);
-            if (!coefficients[2] || !coefficients[3]) {
-                operation_failure = Issue{"layers_uv",
-                    qcodex::localization::message(
-                        "message.material-rule-inputs.layer_texture_sequence_grid_is_zero", {i})};
-                return false;
-            }
-            Block read_6;
-            if (!native.constant(12 + i, 228 + 16 * i, read_6, operation_failure)) {
-                return false;
-            }
-            const auto &tint = std::move(read_6);
-            Block read_7;
-            if (!native.constant(16 + i, 292 + 16 * i, read_7, operation_failure)) {
-                return false;
-            }
-            std::array<std::uint32_t, 4> uv;
-            if (!words(std::move(read_7), uv, operation_failure)) {
-                return false;
-            }
-            for (const auto bits : std::array<std::uint16_t, 10>{std::uint16_t((flags[2] << 4) & 32752),
-                     std::uint16_t((flags[2] >> 7) & 32752),
-                     std::uint16_t((flags[2] >> 22) << 5),
-                     std::uint16_t(flags[3]),
-                     std::uint16_t(flags[3] >> 16),
-                     std::uint16_t(uv[1] >> 16),
-                     std::uint16_t(uv[2]),
-                     std::uint16_t(uv[2] >> 16),
-                     std::uint16_t(uv[3]),
-                     std::uint16_t(uv[3] >> 16)}) {
-                if ((bits & 0x7c00) == 0x7c00) {
-                    operation_failure = Issue{"layers_uv",
-                        qcodex::localization::message(
-                            "message.material-rule-inputs.native_layer_uv_contains_a_non_finite_half")};
-                    return false;
-                }
-            }
-            const bool has_normal = (flags[0] & 32) != 0;
-            std::optional<std::uint32_t> color, normal, opacity;
-            if (flags[0] & 16) {
-                std::uint32_t read_8;
-                if (!native.texture(i, start + 4 * i, read_8, operation_failure)) {
-                    return false;
-                }
-                color = read_8;
-            }
-            if (has_normal) {
-                std::uint32_t read_9;
-                if (!native.texture(4 + i, start + 16 + 4 * i, read_9, operation_failure)) {
-                    return false;
-                }
-                normal = read_9;
-            }
-            if (flags[0] & 128) {
-                std::uint32_t read_10;
-                if (!native.texture(12 + i, start + 48 + 4 * i, read_10, operation_failure)) {
-                    return false;
-                }
-                opacity = read_10;
-            }
-            std::array<float, 3> rgb{};
-            for (std::size_t n = 0; n < 3; ++n) {
-                const float c = float(tint[n]) / 255.f;
-                rgb[n] = c * c;
-            }
-            std::optional<MaterialLayerTransmission> transmission_fields;
-            if (transmission) {
-                std::optional<MaterialLayerTransmission> value;
-                if (!layer_transmission(native, i, flags[0], value, operation_failure)) {
-                    return false;
-                }
-                transmission_fields = std::move(value);
-            }
-            std::optional<MaterialEmission> read_11;
-            if (!emission(native, i, flags[0], read_11, operation_failure)) {
-                return false;
-            }
-            std::uint32_t read_12;
-            if (diagnostics::Failure read_12_failure; !u32(tint, 12, read_12, read_12_failure)) {
-                operation_failure = read_12_failure;
-                return false;
-            }
-            float read_13;
-            if (!finite_half(read_12 >> 16, read_13, operation_failure)) {
-                return false;
-            }
-            fields.emplace_back(MaterialLayer{color,
-                normal,
-                opacity,
-                std::move(read_11),
-                std::move(transmission_fields),
-                flags,
-                {float(coefficients[0]) / 255.f,
-                    float(coefficients[1]) / 255.f,
-                    has_normal ? float(coefficients[4]) / 255.f : 0.f,
-                    has_normal ? float(coefficients[5]) / 255.f : 0.35f},
-                {float(coefficients[6]) / 255.f, read_13, float(coefficients[2]), float(coefficients[3])},
-                material_evidence_floats(rgb),
-                uv});
-        }
-        operation_output = MaterialLayers{std::move(mask), std::move(fields)};
-        return true;
-    }
-} // namespace qcodex::asset_readers::ff24::native::rules
+}

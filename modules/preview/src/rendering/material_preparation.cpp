@@ -31,7 +31,7 @@ namespace qcodex::preview {
 
     bool prepare_material_primitive_source(const MaterialPrimitiveRequest &request,
         const catalog::Service *catalog,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         MaterialPrimitivePreparation &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
@@ -72,7 +72,7 @@ namespace qcodex::preview {
             if (!request.edited && request.overrides) {
                 material::InstanceDesc edited;
                 materials::InstanceFailure override_failure;
-                if (!compiler.apply_overrides(authored, *request.overrides, edited, override_failure)) {
+                if (!backend.compiler().apply_overrides(authored, *request.overrides, edited, override_failure)) {
                     failure = materials::instance_failure(override_failure);
                     return false;
                 }
@@ -115,7 +115,7 @@ namespace qcodex::preview {
                     if (request.overrides) {
                         materials::InstanceFailure override_failure;
                         material::InstanceDesc edited;
-                        if (!compiler.apply_overrides(native, *request.overrides, edited, override_failure)) {
+                        if (!backend.compiler().apply_overrides(native, *request.overrides, edited, override_failure)) {
                             failure = materials::instance_failure(override_failure);
                             return false;
                         }
@@ -171,12 +171,12 @@ namespace qcodex::preview {
             }
             materials::Instance value;
             materials::InstanceFailure instance_failure;
-            if (!compiler.instantiate(prepared, resolve, value, instance_failure, stop)) {
+            if (!backend.compiler().instantiate(prepared, resolve, value, instance_failure, stop)) {
                 failure = materials::instance_failure(instance_failure);
                 return false;
             }
             instance = std::make_shared<const materials::Instance>(std::move(value));
-            return material_primitive_compatible(*instance->program, failure);
+            return backend.supports_primitive(*instance->program, failure);
         };
         if (!prepare()) {
             const bool missing_channels =
@@ -199,14 +199,14 @@ namespace qcodex::preview {
             }
             materials::Instance fallback;
             materials::InstanceFailure fallback_failure;
-            if (!compiler.instantiate(replacement, resolve, fallback, fallback_failure, stop)) {
+            if (!backend.compiler().instantiate(replacement, resolve, fallback, fallback_failure, stop)) {
                 failure = materials::instance_failure(fallback_failure);
                 return false;
             }
             instance = std::make_shared<const materials::Instance>(std::move(fallback));
         }
         auto inputs = std::make_shared<materials::PreparedMaterials>();
-        if (!materials::prepare_execution_materials(compiler, *inputs, failure, stop)) {
+        if (!materials::prepare_execution_materials(backend.compiler(), *inputs, failure, stop)) {
             return false;
         }
         inputs->appearance = request.appearance;
@@ -220,9 +220,9 @@ namespace qcodex::preview {
         mesh.placements.push_back({});
         inputs->meshes.push_back(std::move(mesh));
         materials::PreparedImageUploads images;
-        SceneGeometry scene;
+        pipeline::SceneGeometry scene;
         if (!materials::prepare_images(*inputs, "material-primitive", images, failure, stop) ||
-            !prepare_material_primitive(instance, request.shape, scene, failure, stop)) {
+            !backend.primitive(instance, request.shape, scene, failure, stop)) {
             return false;
         }
         scene.diagnostic_material = inputs->diagnostic_material;
@@ -261,7 +261,7 @@ namespace qcodex::preview {
         result.geometry.source = request.receipt;
         result.geometry.materials = std::move(inputs);
         result.geometry.images = std::make_shared<const materials::PreparedImageUploads>(std::move(images));
-        result.geometry.scene = std::make_shared<const SceneGeometry>(std::move(scene));
+        result.geometry.scene = std::make_shared<const pipeline::SceneGeometry>(std::move(scene));
         result.geometry.geometry = std::move(geometry);
         output = std::move(result);
         return true;
@@ -296,11 +296,15 @@ namespace qcodex::preview {
         std::shared_ptr<const asset::AppearanceData> appearance,
         const MaterialOverrides &overrides,
         const catalog::Service &catalog,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         MaterialPreparation &output,
         diagnostics::Failure &failure,
         std::stop_token stop) {
         if (!verify_source(source, failure)) {
+            return false;
+        }
+        if (base.scene && base.scene->pipeline.get() != &backend) {
+            failure = {"invalid_preview", "Material edit belongs to a different pipeline"};
             return false;
         }
         MaterialPreparation result;
@@ -335,7 +339,7 @@ namespace qcodex::preview {
                                 parts[n].materials->appearance,
                                 local,
                                 catalog,
-                                compiler,
+                                backend,
                                 updated,
                                 failure,
                                 stop);
@@ -411,8 +415,8 @@ namespace qcodex::preview {
                         return false;
                     }
                     material::InstanceDesc authored;
-                    if (materials::InstanceFailure instance_failure;
-                        !compiler.apply_overrides(*data.adaptation->candidates[data.adaptation->selected].instance,
+                    if (materials::InstanceFailure instance_failure; !backend.compiler().apply_overrides(
+                            *data.adaptation->candidates[data.adaptation->selected].instance,
                             values,
                             authored,
                             instance_failure)) {
@@ -435,7 +439,7 @@ namespace qcodex::preview {
                     if (current) {
                         materials::PreparedMaterials prepared;
                         if (!materials::apply_material_preview(
-                                compiler, *current, meshes, preview, prepared, failure, stop)) {
+                                backend.compiler(), *current, meshes, preview, prepared, failure, stop)) {
                             return false;
                         }
                         current = std::make_shared<const materials::PreparedMaterials>(std::move(prepared));
@@ -452,31 +456,17 @@ namespace qcodex::preview {
                         return false;
                     }
                     if (!overrides.empty()) {
-                        SceneGeometry scene;
-                        if constexpr (std::is_same_v<T, const asset::SourceModel>) {
-                            if (!prepare_model_geometry(input->model, *current, scene, failure, stop, input)) {
-                                return false;
-                            }
-                        } else if constexpr (std::is_same_v<T, const asset::SourceScene>) {
-                            if (!prepare_scene_geometry(
-                                    input->scene, *current, base.scene->display_model, scene, failure, stop, input)) {
-                                return false;
-                            }
-                        } else if constexpr (std::is_same_v<T, const asset::SourceGeometryPreview>) {
-                            if (!prepare_geometry_preview(input->scene,
-                                    input->skeleton ? &*input->skeleton : nullptr,
+                        pipeline::SceneGeometry scene;
+                        if constexpr (!std::is_same_v<T, const asset::SourceMaterial>) {
+                            if (!backend.project(asset::GeometryPreviewSource{input},
                                     *current,
                                     base.scene->display_model,
                                     scene,
                                     failure,
-                                    stop,
-                                    input)) {
+                                    stop)) {
                                 return false;
                             }
-                        }
-                        if constexpr (!std::is_same_v<T, const asset::SourceMaterial>) {
-                            scene.map_scene = base.scene->map_scene;
-                            result.geometry.scene = std::make_shared<const SceneGeometry>(std::move(scene));
+                            result.geometry.scene = std::make_shared<const pipeline::SceneGeometry>(std::move(scene));
                         }
                     }
                 }

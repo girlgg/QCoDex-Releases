@@ -1,0 +1,29 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.view_atlas",
+    "version": 1,
+    "name": "Directional contour atlas",
+    "description": "Reconstruct a distant surface from its view-dependent contour and directional textures",
+    "shading_model": "standard",
+    "blend": "masked",
+    "alpha_cutoff": 0.5,
+    "two_sided": true,
+    "source": "view_atlas.hlsl",
+    "vertex_entry": "atlas_vertex",
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "param": [
+      {"name": "extent", "type": "vec4f", "required": true, "default": [1,1,1,2]},
+      {"name": "center", "type": "vec4f", "required": true, "default": [0,0,0,0]}
+    ],
+    "texture": [
+      {"name": "color", "required": true, "view": "native", "default": [0,0,0,0], "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "direction", "required": true, "view": "linear", "default": [0,0,0,0], "sampler_share_with": "color", "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "reflectance", "required": true, "view": "linear", "default": [0,0,0,0], "sampler_share_with": "color", "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "distance_field", "required": true, "view": "linear", "default": [0,0,0,0], "sampler_share_with": "color", "sampler": {"address_u": "clamp", "address_v": "clamp", "filter": "linear"}},
+      {"name": "contour", "required": false, "view": "linear", "default": [0,0,0,0], "load_only": true}
+    ]
+  }
+}

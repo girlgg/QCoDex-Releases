@@ -3,6 +3,12 @@
 #include "feature_layouts.hpp"
 
 namespace qcodex::asset_readers::ff25::native {
+    namespace geometry {
+        struct MeshSnapshot;
+    }
+    /// @brief 核对派生网格与原始有序拓扑，仅读取不参与曲线变形的材质属性。
+    bool curve_material_source(const asset::MeshData &mesh, geometry::MeshSnapshot &output);
+
     namespace spline_source {
         /** @brief 仅实际 World 曲线预览拥有的原槽到派生槽映射；原完整来源不改写。 */
         struct MaterialReference {

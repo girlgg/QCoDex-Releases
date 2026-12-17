@@ -1,7 +1,7 @@
 #pragma once
 #include <qcodex/serialization/json.hpp>
 #include <map>
-#include <qcodex/composition/characters.hpp>
+#include <qcodex/composition/weapons.hpp>
 #include <qcodex/catalog/service.hpp>
 #include <qcodex/materials/compiler.hpp>
 #include <qcodex/preview/service.hpp>
@@ -119,7 +119,8 @@ namespace qcodex::application {
         ScanReport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token,
-        const composition::ICharacters *characters = nullptr);
+        const composition::ICharacters &characters,
+        const composition::IWeapons &weapons);
 } // namespace qcodex::application
 
 template<> struct glz::meta<qcodex::application::MaterialScanGeometry> {

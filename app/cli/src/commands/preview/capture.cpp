@@ -11,8 +11,7 @@ namespace qcodex::cli {
     int capture_preview_command(std::ostream &errors,
         std::ostream &output,
         Services &runtime,
-        const materials::Compiler &compiler,
-        std::shared_ptr<shader::CompilerCache> compilation,
+        const application::MaterialServices &materials,
         const cli::CommandLine &args,
         std::stop_token stop) {
         std::unique_ptr<io::ReadOnlyFile> file;
@@ -42,12 +41,17 @@ namespace qcodex::cli {
                 return report_failure(errors, checked_failure);
             }
         }
+        preview::CaptureSettings options;
+        if (diagnostics::Failure settings_failure; !preview::read_capture_settings(
+                settings, options, settings_failure, runtime.settings.initial().rendering)) {
+            return report_failure(errors, settings_failure);
+        }
+        auto selected = materials.select(options.pipeline_kind);
+        const auto &backend = *selected;
         if (args.preview().operation == PreviewOperation::render) {
             application::RenderRequest request;
-            if (diagnostics::Failure settings_failure; !preview::read_capture_settings(
-                    settings, request.settings, settings_failure, runtime.settings.initial().rendering)) {
-                return report_failure(errors, settings_failure);
-            }
+            request.backend = selected;
+            request.settings = std::move(options);
             request.output = args.output;
             request.first_frame = args.preview().first_frame;
             request.last_frame = args.preview().last_frame;
@@ -121,8 +125,7 @@ namespace qcodex::cli {
                     return report_failure(errors, checked_failure);
                 }
             }
-            application::OfflineRendering rendering(
-                runtime.jobs, runtime.exports, runtime.catalog, compiler, compilation);
+            application::OfflineRendering rendering(runtime.jobs, runtime.exports, runtime.catalog, materials.shaders);
             auto task = rendering.start_async(std::move(request));
             std::stop_callback cancel(stop, [task] {
                 task.cancel();
@@ -163,15 +166,14 @@ namespace qcodex::cli {
                     args.preview().primitive_shape,
                     args.output,
                     publisher,
-                    settings,
-                    compiler,
-                    compilation,
+                    options,
+                    backend,
+                    materials.shaders,
                     runtime.jobs,
                     args.preview().validation,
                     result,
                     failure,
-                    stop,
-                    runtime.settings.initial().rendering)) {
+                    stop)) {
                 return report_failure(errors, failure);
             }
         } else {
@@ -180,10 +182,10 @@ namespace qcodex::cli {
                 !preview::capture_preview(*document.snapshot,
                     args.output,
                     publisher,
-                    settings,
+                    options,
                     runtime.catalog,
-                    compiler,
-                    compilation,
+                    backend,
+                    materials.shaders,
                     runtime.jobs,
                     args.preview().validation,
                     result,
@@ -192,8 +194,7 @@ namespace qcodex::cli {
                     {},
                     {},
                     {},
-                    {},
-                    runtime.settings.initial().rendering)) {
+                    {})) {
                 return report_failure(errors, failure);
             }
         }

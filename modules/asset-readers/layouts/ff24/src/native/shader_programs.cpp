@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/lighting_signature.hpp>
 #include <qcodex/localization/message.hpp>
 #include "shader_programs.hpp"
 #include <qcodex/crypto/sha256.hpp>
@@ -154,9 +155,14 @@ namespace qcodex::asset_readers::ff24::native {
             if (!digest(dxbc, read_6, decoded_failure, this->cancel)) {
                 return false;
             }
-            decoded_value = {
-                ShaderProgram{
-                    source, std::move(read_5), std::move(read_6), size, std::move(chunks), {std::move(bytes)}},
+            auto signature = iw_fastfile::lighting_signature(dxbc);
+            decoded_value = {ShaderProgram{source,
+                                 std::move(read_5),
+                                 std::move(read_6),
+                                 size,
+                                 std::move(chunks),
+                                 {std::move(bytes)},
+                                 std::move(signature)},
                 std::nullopt};
             return true;
         }();

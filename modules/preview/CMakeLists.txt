@@ -12,7 +12,7 @@ target_link_libraries(qcodex_preview PUBLIC QCoDex::AssetContracts QCoDex::Compo
 target_link_libraries(qcodex_preview PRIVATE QCoDex::Localization QCoDex::Diagnostics QCoDex::Assets QCoDex::Image)
 
 target_sources(qcodex_preview PRIVATE src/rendering/material_preparation.cpp src/rendering/geometry.cpp src/rendering/scene.cpp src/rendering/composition.cpp)
-target_link_libraries(qcodex_preview PUBLIC QCoDex::Materials QCoDex::Sequences)
+target_link_libraries(qcodex_preview PUBLIC QCoDex::PipelineContracts QCoDex::Sequences PRIVATE QCoDex::PipelineGeometry)
 
 target_sources(qcodex_preview PRIVATE
     src/capture/headless_submission.cpp src/capture/preview_capture.cpp src/capture/offline_render.cpp src/capture/capture_settings.cpp src/capture/capture_geometry.cpp
@@ -39,12 +39,5 @@ target_link_libraries(qcodex_preview PRIVATE QCoDex::Localization)
 target_link_libraries(qcodex_preview PUBLIC QCoDex::Serialization)
 
 target_sources(qcodex_preview PRIVATE
-    src/rendering/scene_geometry.cpp
-    src/rendering/scene_decals.cpp
-    src/rendering/primitive_geometry.cpp
-    src/rendering/display_geometry.cpp
-    src/rendering/display_passes.cpp
-    src/rendering/scene_plan.cpp
-    src/rendering/scene_capture.cpp
     src/rendering/prepared_scene.cpp
     src/rendering/scene_preparation.cpp)

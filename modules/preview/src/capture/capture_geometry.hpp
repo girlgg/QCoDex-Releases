@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/serialization/json.hpp>
 #include "capture_settings.hpp"
@@ -51,8 +52,10 @@ namespace qcodex::preview {
         std::optional<std::vector<glz::raw_json>> prepared_sources, isolated_geometry;
         std::optional<std::vector<CaptureMaterialSources>> render_materials;
     };
+    /// @brief 用实际绘制槽号建立选择状态。没有高亮时保持空状态，允许固定视图裁剪。
+    std::vector<render::MeshViewState> scene_object_states(const PreparedGeometry &);
     bool prepare_capture_geometry(const preview::Snapshot &,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         const CaptureSettings &,
         const catalog::Service *,
         CaptureMaterialReport &material_report,

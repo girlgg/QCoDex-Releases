@@ -25,9 +25,14 @@ namespace qcodex::render {
         return sources().at("path_common.hlsl");
     }
     std::string_view frame_shader_source(FrameShader shader) {
+        if (shader == FrameShader::projected_sun) {
+            return sources().at("projected_sun.hlsl");
+        }
         if (shader == FrameShader::map_water) {
             static const auto text = std::string(sources().at("common_scene.hlsl")) + "\n" +
                 std::string(sources().at("scene_lights.hlsl")) + "\n" +
+                "#ifdef QCODEX_WATER_STATIC_SUN_DEPTH\n#define QCODEX_PROJECTED_SUN QCODEX_WATER_STATIC_SUN_DEPTH\n#endif\n" +
+                std::string(sources().at("projected_sun.hlsl")) + "\n" +
                 std::string(sources().at("map-water-sun-shadow.hlsl")) + "\n" +
                 std::string(sources().at("map-water.hlsl"));
             return text;
@@ -35,6 +40,8 @@ namespace qcodex::render {
         if (shader == FrameShader::map_water_sun_moments) {
             static const auto text = std::string("#define QCODEX_WATER_STATIC_SUN_DEPTH 10\n") +
                 std::string(sources().at("common_scene.hlsl")) + "\n" +
+                "#ifdef QCODEX_WATER_STATIC_SUN_DEPTH\n#define QCODEX_PROJECTED_SUN QCODEX_WATER_STATIC_SUN_DEPTH\n#endif\n" +
+                std::string(sources().at("projected_sun.hlsl")) + "\n" +
                 std::string(sources().at("map-water-sun-shadow.hlsl")) + "\n" +
                 std::string(sources().at("map-water-sun-moments.hlsl"));
             return text;
@@ -54,8 +61,8 @@ namespace qcodex::render {
             return text;
         }
         if (shader == FrameShader::map_weather_depth) {
-            static const auto text =
-                std::string(sources().at("common_scene.hlsl")) + "\n" + std::string(sources().at("map-weather-depth.hlsl"));
+            static const auto text = std::string(sources().at("common_scene.hlsl")) + "\n" +
+                std::string(sources().at("map-weather-depth.hlsl"));
             return text;
         }
         if (shader == FrameShader::camera_composition) {
@@ -75,8 +82,8 @@ namespace qcodex::render {
         if (shader == FrameShader::deferred_lighting) {
             static const auto text = std::string(scene_shader_source()) + "\n" +
                 std::string(material::surface_response_source()) + "\n" + std::string(surface_lighting_source()) +
-                "\n" + std::string(material::receiver_normal_overlay_source()) +
-                "\n" + std::string(sources().at("deferred_lighting.hlsl"));
+                "\n" + std::string(material::receiver_normal_overlay_source()) + "\n" +
+                std::string(sources().at("deferred_lighting.hlsl"));
             return text;
         }
         if (shader == FrameShader::ray_deform) {

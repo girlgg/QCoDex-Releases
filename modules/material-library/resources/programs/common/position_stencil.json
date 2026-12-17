@@ -1,0 +1,19 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.position_stencil",
+    "version": 1,
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "name": "Stencil geometry",
+    "description": "Mark visible source positions without writing depth or color",
+    "shading_model": "unlit",
+    "blend": "opaque",
+    "depth_only": {
+      "bias_constant": 0,
+      "bias_slope": 0
+    },
+    "source": "position_depth.hlsl"
+  }
+}

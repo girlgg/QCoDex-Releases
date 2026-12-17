@@ -1,4 +1,6 @@
 #pragma once
+#include <qcodex/application/material_services.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include "model_materials.hpp"
 #include "scene_view.hpp"
 #include <qcodex/application/notification.hpp>
@@ -18,7 +20,7 @@ namespace qcodex::desktop {
     /** @brief 在指定任务域准备已冻结来源的渲染输入，供资源和工程视口共用。 */
     jobs::Task<std::shared_ptr<const preview::RenderInput>> start_preview_geometry(jobs::TaskScope &,
         const catalog::Service &,
-        const materials::Compiler &,
+        std::shared_ptr<const pipeline::Pipeline>,
         std::shared_ptr<const preview::Snapshot>,
         std::optional<std::uint32_t> material = {},
         std::optional<material::Values> overrides = {});
@@ -47,13 +49,19 @@ namespace qcodex::desktop {
             const SceneView::Services &,
             jobs::TaskScope &,
             const catalog::Service &,
-            const materials::Compiler &,
+            const application::MaterialServices &,
             std::string language,
             OpenBoundMaterial = {},
             std::optional<ModelMaterials::Binding> = {},
             std::shared_ptr<const source::SourceContext> = {},
             bool original_asset = false);
         ~PreviewTab();
+        /// @brief 从当前快照重建指定管线，不替换正在显示的输入。
+        bool request_pipeline(pipeline::Kind, diagnostics::Failure &);
+        bool switching_pipeline() const {
+            return switching.valid() || bool(staged_pipeline);
+        }
+        diagnostics::Failure pipeline_failure;
         void poll(const preview::Service &, bool automatic_images);
         void draw(
             Inspection &, std::span<const std::unique_ptr<PreviewTab>>, const std::function<void()> &render_options);
@@ -101,7 +109,7 @@ namespace qcodex::desktop {
         ui::ViewportFeedback load_feedback() const;
         void draw_details(Inspection &, std::span<const std::unique_ptr<PreviewTab>>);
         void draw_skeleton(const asset::SkeletonData &);
-        void draw_physics(Inspection &, const preview::CollisionDisplay &, bool reveal);
+        void draw_physics(Inspection &, const pipeline::CollisionDisplay &, bool reveal);
         /// @brief 依据原始父索引投影可见行，搜索临时展开命中项的父级路径。
         void update_skeleton_rows(const asset::SkeletonData &);
         void draw_timeline();
@@ -114,7 +122,12 @@ namespace qcodex::desktop {
         SceneView::Services graphics;
         jobs::TaskScope &jobs;
         const catalog::Service &catalog;
-        const materials::Compiler &compiler;
+        application::MaterialServices pipelines;
+        pipeline::Kind requested_pipeline = pipeline::Kind::qcodex;
+        jobs::Task<std::shared_ptr<const preview::RenderInput>> switching;
+        std::shared_ptr<const preview::RenderInput> staged_pipeline;
+        void cancel_switch();
+        void poll_switch();
         std::string language;
         PreviewLayout layout;
         SkeletonTree skeleton_tree;
@@ -143,7 +156,6 @@ namespace qcodex::desktop {
         delegates::Connection events;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> geometry;
         jobs::Task<std::shared_ptr<const render::ScenePose>> pose_task;
-        std::shared_ptr<const preview::RenderInput> prepared;
         std::shared_ptr<const asset::SourceModel> animation_model;
         std::optional<animation::Binding> binding;
         std::string binding_name;

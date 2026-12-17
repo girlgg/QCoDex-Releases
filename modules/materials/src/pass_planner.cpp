@@ -213,24 +213,21 @@ namespace qcodex::materials {
             std::vector<PassColor> initial_targets;
             std::vector<PassBinding> resolve;
         };
-        PassPlan plan;
+        explicit Impl(PassPlan &target) : plan(target) {}
+        PassPlan &plan;
         ProcessingContext context;
         std::vector<SceneMaterial> materials;
         std::stop_token cancel;
         std::vector<ProcessingGroup> descriptions;
         std::vector<Group> groups;
         std::map<std::uint64_t, Prepared> inputs;
-        bool inputs_appended = false, opaque_appended = false, additive_appended = false, taken = false;
+        bool inputs_appended = false, opaque_appended = false, additive_appended = false;
         bool check(diagnostics::Failure &operation_failure) const {
             if ((cancel).stop_requested()) {
                 operation_failure = diagnostics::cancellation_failure();
                 return false;
             }
 
-            if (taken) {
-                diagnostics::fatal(localization::render(
-                    qcodex::localization::message("message.pass-planner.scene_plan_has_been_transferred")));
-            }
             return true;
         }
         bool resource(PassResource r, diagnostics::Failure &operation_failure) {
@@ -395,7 +392,8 @@ namespace qcodex::materials {
             operation_output = std::move(result);
             return true;
         }
-        bool compute(const std::string &name,
+        bool compute(std::vector<RenderPass> &passes,
+            const std::string &name,
             const Instance &i,
             const Prepared &p,
             const ComputePhase &phase,
@@ -420,7 +418,7 @@ namespace qcodex::materials {
             if (!divide(p.grid.height, phase.workgroup[1], read_2, operation_failure)) {
                 return false;
             }
-            plan.passes.push_back({name,
+            passes.push_back({name,
                 PassCompute{
                     source(i, phase.phase, context.samples), phase.entry, {read_1, read_2, 1}, std::move(bindings)}});
 
@@ -989,7 +987,8 @@ namespace qcodex::materials {
                     const auto start = plan.passes.size();
                     const auto &p = *m.instance->program->execution.input_preparation;
                     const auto &prepared = found->second;
-                    if (!compute("material inputs/" + std::to_string(m.id),
+                    if (!compute(plan.passes,
+                            "material inputs/" + std::to_string(m.id),
                             *m.instance,
                             prepared,
                             p.compute,
@@ -1032,7 +1031,8 @@ namespace qcodex::materials {
                 const auto &p = m.instance->program->execution.accumulation->preparation;
                 const auto start = plan.passes.size();
                 if (descriptions[n].visible_owner && p && p->surface_inputs) {
-                    if (!compute("material surface inputs/" + descriptions[n].group,
+                    if (!compute(plan.passes,
+                            "material surface inputs/" + descriptions[n].group,
                             *m.instance,
                             g.prepared,
                             *p->surface_inputs,
@@ -1185,7 +1185,7 @@ namespace qcodex::materials {
                         PassImageClear{prepared.resources.at(clear.resource), clear.value}});
                 }
                 if (!p.clear.entry.empty()) {
-                    if (!compute(name + "/clear", *owner.instance, prepared, p.clear, operation_failure)) {
+                    if (!compute(plan.passes, name + "/clear", *owner.instance, prepared, p.clear, operation_failure)) {
                         return false;
                     }
                 }
@@ -1245,7 +1245,7 @@ namespace qcodex::materials {
                         }
                     }
                 }
-                if (!compute(name + "/prefix", *owner.instance, prepared, p.prefix, operation_failure)) {
+                if (!compute(plan.passes, name + "/prefix", *owner.instance, prepared, p.prefix, operation_failure)) {
                     return false;
                 }
 
@@ -1391,7 +1391,8 @@ namespace qcodex::materials {
                 }
             }
             if (a.preparation && a.preparation->resolve_compute) {
-                if (!compute(name + "/resolve compute",
+                if (!compute(plan.passes,
+                        name + "/resolve compute",
                         *owner.instance,
                         prepared,
                         *a.preparation->resolve_compute,
@@ -1487,16 +1488,15 @@ namespace qcodex::materials {
             return true;
         }
     };
-    MaterialPassPlanner::MaterialPassPlanner() : impl(std::make_unique<Impl>()) {}
-    bool MaterialPassPlanner::open(PassPlan plan,
+    MaterialPassPlanner::MaterialPassPlanner(PassPlan &target) : impl(std::make_unique<Impl>(target)) {}
+    bool MaterialPassPlanner::open(PassPlan &plan,
         ProcessingContext context,
         std::vector<SceneMaterial> materials,
         std::unique_ptr<MaterialPassPlanner> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token cancel) {
-        auto result = std::unique_ptr<MaterialPassPlanner>(new MaterialPassPlanner);
+        auto result = std::unique_ptr<MaterialPassPlanner>(new MaterialPassPlanner(plan));
         auto &impl = *result->impl;
-        impl.plan = std::move(plan);
         impl.context = std::move(context);
         impl.materials = std::move(materials);
         impl.cancel = cancel;
@@ -1516,14 +1516,6 @@ namespace qcodex::materials {
     }
     bool MaterialPassPlanner::append_additive_groups(diagnostics::Failure &operation_failure) {
         return this->impl->append_groups(false, operation_failure);
-    }
-    bool MaterialPassPlanner::append_scene_pass(RenderPass pass, diagnostics::Failure &operation_failure) {
-        if (!this->impl->check(operation_failure)) {
-            return false;
-        }
-
-        this->impl->plan.passes.push_back(std::move(pass));
-        return true;
     }
     bool MaterialPassPlanner::surface_bindings(std::uint64_t material,
         std::vector<PassBinding> &operation_output,
@@ -1646,7 +1638,6 @@ namespace qcodex::materials {
                     return false;
                 }
             }
-            const auto first = state.plan.passes.size();
             PassGraphics publish;
             publish.source = source(*owner.instance, "path_publish", state.context.samples);
             publish.vertex = a.path_screen->vertex;
@@ -1667,9 +1658,11 @@ namespace qcodex::materials {
             }
             merge(publish.bindings, {{3, 17, processing.samples}});
             publish.draws = {{}};
-            state.plan.passes.push_back({prefix + "/publish", std::move(publish), {}, 3});
-            if (!state.compute(prefix + "/depth", *owner.instance, g.prepared, p.prefix, operation_failure) ||
-                !state.compute(prefix + "/resolve",
+            processing.complete.push_back({prefix + "/publish", std::move(publish), {}, 3});
+            if (!state.compute(
+                    processing.complete, prefix + "/depth", *owner.instance, g.prepared, p.prefix, operation_failure) ||
+                !state.compute(processing.complete,
+                    prefix + "/resolve",
                     *owner.instance,
                     g.prepared,
                     *p.resolve_compute,
@@ -1677,28 +1670,14 @@ namespace qcodex::materials {
                     g.resolve)) {
                 return false;
             }
-            for (auto pass = state.plan.passes.begin() + static_cast<std::ptrdiff_t>(first);
-                pass != state.plan.passes.end();
-                ++pass) {
-                if (auto *compute = std::get_if<PassCompute>(&pass->value)) {
+            for (auto &pass : processing.complete) {
+                if (auto *compute = std::get_if<PassCompute>(&pass.value)) {
                     merge(compute->bindings, {{0, 8, processing.depth}});
                 }
-                processing.complete.push_back(std::move(*pass));
             }
-            state.plan.passes.erase(
-                state.plan.passes.begin() + static_cast<std::ptrdiff_t>(first), state.plan.passes.end());
             output = std::move(processing);
         }
         operation_output = std::move(output);
-        return true;
-    }
-    bool MaterialPassPlanner::take_plan(PassPlan &operation_output, diagnostics::Failure &operation_failure) {
-        if (!this->impl->check(operation_failure)) {
-            return false;
-        }
-
-        this->impl->taken = true;
-        operation_output = std::move(this->impl->plan);
         return true;
     }
 } // namespace qcodex::materials

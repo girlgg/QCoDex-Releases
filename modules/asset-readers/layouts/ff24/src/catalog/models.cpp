@@ -47,223 +47,20 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         std::uint64_t dependency_loads = 0, dependency_reused = 0;
         double dependency_query_ms = 0, dependency_load_ms = 0, appearance_ms = 0, verification_ms = 0, total_ms = 0;
     };
-    /// @brief ff24.reference-material-request/1 的两个明确请求值，不携带原生 row 或帧字节。
-    struct ReferenceMaterialRequest {
-        std::string scope, screen_materials;
-    };
-    /// @brief v2 独立声明不请求外部逐绘制材质替换；不把旧屏幕请求解释为该授权。
-    struct SourceLocalMaterialRequest {
-        std::string scope, screen_materials, external_materials;
-    };
-    /// @brief v3 单独请求原生无实例参考材质标量；不携带或生成运行期 row 字节。
-    struct UninstancedMaterialRequest {
-        std::string scope, screen_materials, external_materials, instance_materials;
-    };
-    /// @brief v4 独立携带调用方明确指定的 shader-time 秒值，不读取或模拟原生当前时钟。
-    struct WorkbenchMaterialRequest {
-        std::string scope, screen_materials, external_materials, instance_materials;
-        float material_time = 0;
-    };
-    /// @brief v5 单独请求已证的第二 UV / 法线缺流分支，不携带原生流发布状态。
-    struct SecondaryVertexMaterialRequest {
-        std::string scope, screen_materials, external_materials, instance_materials;
-        float material_time = 0;
-        std::string secondary_vertex_materials;
-    };
-    /// @brief v6 为实际武器参考单独请求已证的初始 +4 flags，不升级旧 height 标量合同。
-    struct InitialFlagsMaterialRequest {
-        std::string scope, screen_materials, external_materials, instance_materials;
-        float material_time = 0;
-        std::string secondary_vertex_materials, instance_material_flags;
-    };
     namespace {
         using namespace native::model_geometry;
         using Bytes = native::Bytes;
         using Memory = native::serialization::Memory;
         using Clock = std::chrono::steady_clock;
-        /** @brief 严格解码实际模型请求的独立材质策略；不从旧版本或其它策略补充授权。
-         * @note native_fields 不创建上下文；原生 row、默认字节及帧服务均不由此函数生成。
-         */
-        bool reference_material_policies(const asset::ModelReadOptions &options,
-            std::optional<std::string> &screen_material,
-            std::optional<std::string> &external_material,
-            std::optional<std::string> &instance_material,
-            std::optional<float> &material_time,
-            std::optional<std::string> &secondary_vertex_material,
-            std::optional<std::string> &instance_material_flags,
-            diagnostics::Failure &failure) {
-            screen_material.reset();
-            external_material.reset();
-            instance_material.reset();
-            material_time.reset();
-            secondary_vertex_material.reset();
-            instance_material_flags.reset();
-            if (options.native_fields || !options.reference_material_request) {
-                return true;
-            }
-            const auto &payload = *options.reference_material_request;
-            if (!options.authored_reference_materials || payload.provider_id != "native" ||
-                payload.format != "ff24.reference-material-request" ||
-                (payload.version != 1 && payload.version != 2 && payload.version != 3 && payload.version != 4 &&
-                    payload.version != 5 && payload.version != 6)) {
-                failure = {"invalid_arguments", "Unsupported FF24 reference material request"};
-                return false;
-            }
-            constexpr glz::opts read_options{.format = glz::CBOR,
-                .error_on_unknown_keys = true,
-                .skip_null_members = false,
-                .error_on_missing_keys = true};
-            if (payload.version == 1) {
-                ReferenceMaterialRequest request;
-                const auto error = glz::read<read_options>(request, payload.bytes);
-                if (error) {
-                    failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                    return false;
-                }
-                if (error.count != payload.bytes.size() || request.scope != "source_local" ||
-                    request.screen_materials != "no_external_screen_materials") {
-                    failure = {"invalid_arguments", "Invalid FF24 source-local screen material request"};
-                    return false;
-                }
-                screen_material = "source_local_no_external_screen_materials";
-                return true;
-            }
-            if (payload.version == 2) {
-                SourceLocalMaterialRequest request;
-                const auto error = glz::read<read_options>(request, payload.bytes);
-                if (error) {
-                    failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                    return false;
-                }
-                if (error.count != payload.bytes.size() || request.scope != "source_local" ||
-                    request.screen_materials != "no_external_screen_materials" ||
-                    request.external_materials != "authored_no_external_material_overrides") {
-                    failure = {"invalid_arguments", "Invalid FF24 source-local external material request"};
-                    return false;
-                }
-                screen_material = "source_local_no_external_screen_materials";
-                external_material = "authored_no_external_material_overrides";
-                return true;
-            }
-            if (payload.version == 6) {
-                InitialFlagsMaterialRequest request;
-                const auto error = glz::read<read_options>(request, payload.bytes);
-                if (error) {
-                    failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                    return false;
-                }
-                if (error.count != payload.bytes.size() || !options.reference_vertex_material_defaults ||
-                    request.scope != "source_local" || request.screen_materials != "no_external_screen_materials" ||
-                    request.external_materials != "authored_no_external_material_overrides" ||
-                    request.instance_materials != "native_uninstanced_reference_defaults" ||
-                    !std::isfinite(request.material_time) ||
-                    request.secondary_vertex_materials != "source_absent_secondary_uv_frame_default" ||
-                    request.instance_material_flags != "ff24.qcodex.source9-initial-flags-reference/1") {
-                    failure = {"invalid_arguments", "Invalid FF24 initial material flags reference request"};
-                    return false;
-                }
-                screen_material = "source_local_no_external_screen_materials";
-                external_material = "authored_no_external_material_overrides";
-                instance_material = "native_uninstanced_reference_defaults";
-                material_time = request.material_time;
-                secondary_vertex_material = request.secondary_vertex_materials;
-                instance_material_flags = request.instance_material_flags;
-                return true;
-            }
-            if (payload.version == 5) {
-                SecondaryVertexMaterialRequest request;
-                const auto error = glz::read<read_options>(request, payload.bytes);
-                if (error) {
-                    failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                    return false;
-                }
-                if (error.count != payload.bytes.size() || !options.reference_vertex_material_defaults ||
-                    request.scope != "source_local" || request.screen_materials != "no_external_screen_materials" ||
-                    request.external_materials != "authored_no_external_material_overrides" ||
-                    request.instance_materials != "native_uninstanced_reference_defaults" ||
-                    !std::isfinite(request.material_time) ||
-                    request.secondary_vertex_materials != "source_absent_secondary_uv_frame_default") {
-                    failure = {"invalid_arguments", "Invalid FF24 secondary vertex reference request"};
-                    return false;
-                }
-                screen_material = "source_local_no_external_screen_materials";
-                external_material = "authored_no_external_material_overrides";
-                instance_material = "native_uninstanced_reference_defaults";
-                material_time = request.material_time;
-                secondary_vertex_material = request.secondary_vertex_materials;
-                return true;
-            }
-            if (payload.version == 4) {
-                WorkbenchMaterialRequest request;
-                const auto error = glz::read<read_options>(request, payload.bytes);
-                if (error) {
-                    failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                    return false;
-                }
-                if (error.count != payload.bytes.size() || request.scope != "source_local" ||
-                    request.screen_materials != "no_external_screen_materials" ||
-                    request.external_materials != "authored_no_external_material_overrides" ||
-                    request.instance_materials != "native_uninstanced_reference_defaults" ||
-                    !std::isfinite(request.material_time)) {
-                    failure = {"invalid_arguments", "Invalid FF24 explicit workbench material request"};
-                    return false;
-                }
-                screen_material = "source_local_no_external_screen_materials";
-                external_material = "authored_no_external_material_overrides";
-                instance_material = "native_uninstanced_reference_defaults";
-                material_time = request.material_time;
-                return true;
-            }
-            UninstancedMaterialRequest request;
-            const auto error = glz::read<read_options>(request, payload.bytes);
-            if (error) {
-                failure = {"invalid_content", glz::format_error(error, payload.bytes)};
-                return false;
-            }
-            if (error.count != payload.bytes.size() || request.scope != "source_local" ||
-                request.screen_materials != "no_external_screen_materials" ||
-                request.external_materials != "authored_no_external_material_overrides" ||
-                request.instance_materials != "native_uninstanced_reference_defaults") {
-                failure = {"invalid_arguments", "Invalid FF24 uninstanced reference material request"};
-                return false;
-            }
-            screen_material = "source_local_no_external_screen_materials";
-            external_material = "authored_no_external_material_overrides";
-            instance_material = "native_uninstanced_reference_defaults";
-            return true;
-        }
-        bool model_payload(const ModelSnapshot &snapshot,
-            asset::ProviderPayload &output,
-            diagnostics::Failure &failure,
-            bool authored_reference_materials,
-            bool reference_vertex_material_defaults,
-            const std::optional<std::string> &screen_material,
-            const std::optional<std::string> &external_material,
-            const std::optional<std::string> &instance_material,
-            const std::optional<float> &material_time,
-            const std::optional<std::string> &secondary_vertex_material,
-            const std::optional<std::string> &instance_material_flags) {
+        bool model_payload(
+            const ModelSnapshot &snapshot, asset::ProviderPayload &output, diagnostics::Failure &failure) {
             Bytes wire;
-            const auto reference = authored_reference_materials || reference_vertex_material_defaults;
-            const auto error = reference
-                ? glz::write_cbor(ReferenceModelSnapshot{snapshot,
-                                      authored_reference_materials ? "authored_no_instance_overrides" : "unscoped",
-                                      reference_vertex_material_defaults
-                                          ? std::optional<std::string>{"source_absent_colour_default"}
-                                          : std::nullopt,
-                                      screen_material,
-                                      external_material,
-                                      instance_material,
-                                      material_time,
-                                      secondary_vertex_material,
-                                      instance_material_flags},
-                      wire)
-                : glz::write_cbor(snapshot, wire);
+            const auto error = glz::write_cbor(snapshot, wire);
             if (error) {
                 failure = diagnostics::Failure{"invalid_content", glz::format_error(error, wire)};
                 return false;
             }
-            output = {"native", "ff24.model", reference ? 2u : 1u, std::move(wire)};
+            output = {"native", "ff24.model", 1, std::move(wire)};
             return true;
         }
         std::optional<BlendShapeSnapshot> blend_shape_snapshot(const native::ModelBlendShapes &source) {
@@ -1103,14 +900,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             diagnostics::Failure &operation_failure,
             std::stop_token stop,
             bool declaration_only = false,
-            bool authored_reference_materials = false,
-            bool reference_vertex_material_defaults = false,
-            const std::optional<std::string> &screen_material = std::nullopt,
-            const std::optional<std::string> &external_material = std::nullopt,
-            const std::optional<std::string> &instance_material = std::nullopt,
-            const std::optional<float> &material_time = std::nullopt,
-            const std::optional<std::string> &secondary_vertex_material = std::nullopt,
-            const std::optional<std::string> &instance_material_flags = std::nullopt,
             bool retain_packed_positions = false,
             bool retain_packed_frames = false) {
             QCODEX_MEASURE_SCOPE(Model::Assemble);
@@ -1138,14 +927,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     operation_failure,
                     stop,
                     declaration_only,
-                    authored_reference_materials,
-                    reference_vertex_material_defaults,
-                    screen_material,
-                    external_material,
-                    instance_material,
-                    material_time,
-                    secondary_vertex_material,
-                    instance_material_flags,
                     retain_packed_positions,
                     retain_packed_frames);
             }
@@ -1170,6 +951,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             asset::ModelGeometry result;
             // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
             result.source_units_per_meter = 1.f / .0254f;
+            result.source_up_axis = asset::SourceUpAxis::positive_z;
             result.logical_key = std::format("{:016x}", logical_key);
             if (!native::material_name(memory, model_offset + layout.at("name"), result.name, operation_failure)) {
                 return false;
@@ -1214,15 +996,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                        blend_shape_snapshot(blend_shapes),
                                        scalar_channel_snapshot(scalar_channels)},
                         result.payload,
-                        operation_failure,
-                        authored_reference_materials,
-                        reference_vertex_material_defaults,
-                        screen_material,
-                        external_material,
-                        instance_material,
-                        material_time,
-                        secondary_vertex_material,
-                        instance_material_flags)) {
+                        operation_failure)) {
                     return false;
                 }
                 DecodedModel decoded;
@@ -1406,15 +1180,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                                    blend_shape_snapshot(blend_shapes),
                                    scalar_channel_snapshot(scalar_channels)},
                     result.payload,
-                    operation_failure,
-                    authored_reference_materials,
-                    reference_vertex_material_defaults,
-                    screen_material,
-                    external_material,
-                    instance_material,
-                    material_time,
-                    secondary_vertex_material,
-                    instance_material_flags)) {
+                    operation_failure)) {
                 return false;
             }
             DecodedModel decoded;
@@ -1467,6 +1233,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             asset::ModelGeometry model;
             model.source_units_per_meter = 1.f / .0254f;
+            model.source_up_axis = asset::SourceUpAxis::positive_z;
             model.logical_key = std::format("{:016x}", key);
             model.lods.push_back({0, 0, count, {}});
             model.material_keys.resize(count);
@@ -1873,60 +1640,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 operation_failure,
                 stop,
                 false,
-                false,
-                false,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
-                std::nullopt,
                 retain_packed_positions,
                 retain_packed_frames)) {
             return false;
         }
         operation_output = std::move(read_1).model;
-        return true;
-    }
-    bool source_local_material_request(
-        float material_time, asset::ProviderPayload &output, diagnostics::Failure &failure) {
-        if (!std::isfinite(material_time)) {
-            failure = {"invalid_arguments", "FF24 workbench material time must be a finite f32 seconds value"};
-            return false;
-        }
-        native::Bytes bytes;
-        if (const auto error = glz::write_cbor(SecondaryVertexMaterialRequest{"source_local",
-                                                   "no_external_screen_materials",
-                                                   "authored_no_external_material_overrides",
-                                                   "native_uninstanced_reference_defaults",
-                                                   material_time,
-                                                   "source_absent_secondary_uv_frame_default"},
-                bytes)) {
-            failure = {"invalid_content", glz::format_error(error, bytes)};
-            return false;
-        }
-        output = {"native", "ff24.reference-material-request", 5, std::move(bytes)};
-        return true;
-    }
-    bool weapon_source_local_material_request(
-        float material_time, asset::ProviderPayload &output, diagnostics::Failure &failure) {
-        if (!std::isfinite(material_time)) {
-            failure = {"invalid_arguments", "FF24 workbench material time must be a finite f32 seconds value"};
-            return false;
-        }
-        native::Bytes bytes;
-        if (const auto error = glz::write_cbor(InitialFlagsMaterialRequest{"source_local",
-                                                   "no_external_screen_materials",
-                                                   "authored_no_external_material_overrides",
-                                                   "native_uninstanced_reference_defaults",
-                                                   material_time,
-                                                   "source_absent_secondary_uv_frame_default",
-                                                   "ff24.qcodex.source9-initial-flags-reference/1"},
-                bytes)) {
-            failure = {"invalid_content", glz::format_error(error, bytes)};
-            return false;
-        }
-        output = {"native", "ff24.reference-material-request", 6, std::move(bytes)};
         return true;
     }
     bool model_available(const asset::AssetRef &ref) {
@@ -1978,6 +1696,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         const catalog::IReferences *references,
+        const material::IProgramInputsResolver &inputs,
         const native::CdnStore &cdn) try {
         const auto started = Clock::now();
         if ((stop).stop_requested()) {
@@ -2004,19 +1723,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
         const auto source_ms = milliseconds(started);
         const auto geometry_started = Clock::now();
-        std::optional<std::string> screen_material, external_material, instance_material, secondary_vertex_material,
-            instance_material_flags;
-        std::optional<float> material_time;
-        if (!reference_material_policies(options,
-                screen_material,
-                external_material,
-                instance_material,
-                material_time,
-                secondary_vertex_material,
-                instance_material_flags,
-                operation_failure)) {
-            return false;
-        }
         asset::SourceModel result;
         static_cast<asset::SourceReceipt &>(result) = root->receipt;
         result.asset = ref;
@@ -2052,44 +1758,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             return false;
         }
         DecodedModel decoded;
-        const bool geometry_read = selected.kind == 8
-            ? read_surface_set({root, read_1},
-                  options.lod,
-                  dependencies,
-                  streams,
-                  installation,
-                  decoder,
-                  decoded,
-                  operation_failure,
-                  stop)
-            : read_model(root,
-                  read_1,
-                  options.lod,
-                  dependencies,
-                  streams,
-                  installation,
-                  decoder,
-                  decoded,
-                  operation_failure,
-                  stop,
-                  false,
-                  options.authored_reference_materials && !options.native_fields,
-                  options.reference_vertex_material_defaults && !options.native_fields,
-                  screen_material,
-                  external_material,
-                  instance_material,
-                  material_time,
-                  secondary_vertex_material,
-                  instance_material_flags);
+        const bool geometry_read = selected.kind == 8 ? read_surface_set({root, read_1},
+                                                            options.lod,
+                                                            dependencies,
+                                                            streams,
+                                                            installation,
+                                                            decoder,
+                                                            decoded,
+                                                            operation_failure,
+                                                            stop)
+                                                      : read_model(root,
+                                                            read_1,
+                                                            options.lod,
+                                                            dependencies,
+                                                            streams,
+                                                            installation,
+                                                            decoder,
+                                                            decoded,
+                                                            operation_failure,
+                                                            stop);
         if (!geometry_read) {
             return false;
         }
         result.model = std::move(decoded.model);
-        if (options.reference_vertex_material_defaults && !options.native_fields &&
-            !native::model_geometry::retain_reference_vertex_materials(
-                result.model, operation_failure, secondary_vertex_material)) {
-            return false;
-        }
         const auto geometry_ms = milliseconds(geometry_started);
         const auto appearance_started = Clock::now();
         if (selected.kind == 8 && options.native_fields) {
@@ -2128,7 +1819,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     options.native_fields)) {
                 return false;
             }
-            if (!reader.prepare(operation_failure, &result.model)) {
+            if (!reader.prepare_meshes(result.model.meshes, operation_failure, &inputs)) {
                 return false;
             }
 

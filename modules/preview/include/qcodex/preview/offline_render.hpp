@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/memory/budget.hpp>
 #include <qcodex/preview/capture_settings.hpp>
 #include <qcodex/preview/rendering.hpp>
@@ -40,14 +41,14 @@ namespace qcodex::preview {
     bool prepare_render_input(std::shared_ptr<const Snapshot>,
         const CaptureSettings &settings,
         const catalog::Service &,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         RenderInput &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
     bool prepare_render_input(const material::InstanceDesc &,
         int shape,
         const CaptureSettings &settings,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         RenderInput &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
@@ -60,7 +61,6 @@ namespace qcodex::preview {
         static bool open(RenderInput,
             const CaptureSettings &settings,
             std::uint64_t maximum_bytes,
-            const materials::Compiler &,
             std::shared_ptr<shader::CompilerCache>,
             jobs::Executor &,
             bool validation,
@@ -85,6 +85,8 @@ namespace qcodex::preview {
         bool verify(diagnostics::Failure &operation_failure) const;
         /** @brief 在真实提交完成后恢复；取消只停止后续工作，不提前释放已提交资源。 */
         jobs::Task<void> await_submission(vulkan::SubmissionObserver &);
+        /// @brief 当前帧实际录制的显示绘制，交付帧时读取。
+        std::string_view recorded_display() const;
         std::uint32_t samples() const;
         std::uint32_t target_samples() const;
 

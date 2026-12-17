@@ -13,7 +13,7 @@ float4 water_encode_moments(float depth) {
 
 float water_moment_sample_depth(float2 uv) {
     if (all(uv >= 0.0) && all(uv < 1.0)) {
-        const float3 depth = water_shadow_sample(uv, 1e30);
+        const float3 depth = projected_sun_sample(uv, 1e30);
         if (depth.z > depth.y) {
             return saturate((depth.x - depth.y) / (depth.z - depth.y));
         }
@@ -57,7 +57,7 @@ void cs_water_sun_moment_centers(uint3 id : SV_DispatchThreadID) {
     }
     const float step = water_shadow_clipmap_texel(id.x);
     const float group_step = 8.0 * step;
-    const float2 source_camera = water_shadow_project(engine_source_position(frame.camera_exposure.xyz));
+    const float2 source_camera = projected_sun_uv(engine_source_position(frame.camera_exposure.xyz));
     const float2 shift = (source_camera - float2(previous) * group_step) / step;
     const int2 current = any(abs(shift) > 8.0) ? previous + int2(shift / 8.0) : previous;
     water_sun_moment_centers_history[address] = int4(current, previous);

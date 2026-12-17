@@ -318,6 +318,9 @@ namespace qcodex::asset {
      * @brief 模型几何及可用的外观、原生导出数据和来源收据。
      */
     struct SourceModel : SourceReceipt {
+        /// @brief 读取器本次能确认的模型来源线索，仅用于诊断，不参与归档绑定和格式选择。
+        std::string installation_candidate;
+        std::optional<std::uint32_t> effective_changelist;
         AssetRef asset;
         ModelGeometry model;
         std::optional<AppearanceData> appearance;

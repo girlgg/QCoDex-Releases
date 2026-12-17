@@ -337,21 +337,6 @@ namespace qcodex::asset_readers::ff24 {
                 }
                 auto options = requested;
                 options.lod = selection.lod;
-                // 人物工作台重建作者参考模型；不请求原生场景逐实例 tint/UV 等材质覆盖。
-                // 原始字段导出不创建此预览上下文，未知运行期 row 仍独立于该请求。
-                options.authored_reference_materials = !options.native_fields;
-                // 分别选择原文件缺颜色流时的已证 VS 默认，不推断运行期 UGB 发布字节。
-                options.reference_vertex_material_defaults = !options.native_fields;
-                if (!options.native_fields) {
-                    asset::ProviderPayload request;
-                    // v5 独立选择已核的第二 UV / 法线缺流分支，不把旧颜色策略升级为此请求。
-                    if (!catalog_detail::source_local_material_request(0.f, request, operation_failure)) {
-                        return false;
-                    }
-                    options.reference_material_request = std::move(request);
-                } else {
-                    options.reference_material_request.reset();
-                }
                 if (progress) {
                     progress({"characters.body", qcodex::localization::message("message.roster.read_character_body")});
                 }
@@ -791,20 +776,6 @@ namespace qcodex::asset_readers::ff24 {
                 }
                 auto options = requested;
                 options.lod = 0;
-                /** @brief 静态武器工作台明确重建作者参考材质及已核缺流默认。
-                 * @note 原生逐实例覆盖、绘制字和当前时钟没有被观测；原始字段读取不创建此上下文。
-                 */
-                options.authored_reference_materials = !options.native_fields;
-                options.reference_vertex_material_defaults = !options.native_fields;
-                if (!options.native_fields) {
-                    asset::ProviderPayload request;
-                    if (!catalog_detail::weapon_source_local_material_request(0.f, request, operation_failure)) {
-                        return false;
-                    }
-                    options.reference_material_request = std::move(request);
-                } else {
-                    options.reference_material_request.reset();
-                }
                 std::vector<std::shared_ptr<const asset::SourceModel>> documents;
                 for (std::size_t i = 0; i < selection.model_asset_ids.size(); ++i) {
                     if ((stop).stop_requested()) {

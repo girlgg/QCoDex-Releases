@@ -125,6 +125,12 @@ FF 字节栏按顺序浏览整个有效的解压 BODY，以 BODY 开头为零显
 
 时间轴可定位播放秒数、播放或暂停，拖动片段改变开始时间，释放后提交一次编辑记录。通过撤销、重做和保存处理变更。「场景播放」和「查看」菜单中的第二个「渲染预览」可同时查看同一工程，各自拥有相机。关闭工作台时，可以取消关闭或保存、放弃未提交的工程和模型配置变更。
 
+## 渲染管线选择
+
+已发布且通过来源核验的 FF24 / FF25 几何在视口左上角的悬浮工具栏选择管线。宽度充足时直接点 **QCoDex** 或 **FF**。窗口较窄时点显示模式按钮，在菜单顶部选择管线。极窄时按钮只显示模式。旁边的箭头仍打开灯光与环境。模型、静态场景和可核验的组合在预览标签中共用此入口。材质检查与独立动画编辑器不提供切换。FF 地图使用原生主光和可用局部灯。
+
+勾选表示已发布的管线。准备期间视口左下角显示切换方向，选择当前管线可撤销。失败时保留旧视图并在画面内提示原因。工作台线框模式下 FF 选项禁用，退出线框后可切换。选择只随当前视图保留，悬浮工具和提示不进入离屏输出。
+
 ## 脚本与截图
 
 「查看」菜单提供 Python 控制台和本地 MCP 接入，参见[编辑器自动化](editor-automation.md)。
@@ -139,8 +145,9 @@ FF 字节栏按顺序浏览整个有效的解压 BODY，以 BODY 开头为零显
 | `desktop.query` | `source`、`search`、`types` 可选，返回目录代次和匹配数 |
 | `desktop.open` | `asset` 为稳定原始资产 ID，等待完成来源准备，返回 `panel` 供后续视口操作定位 |
 | `desktop.export` | `asset`、`directory` 和可选的导出器 `format`，走同一后台导出 |
-| `desktop.view` | `target` 选择视口，`yaw`、`pitch` 采用弧度，`zoom` 为距离倍率 |
-| `desktop.wait` | `phase` 可为 `query`、`source`、`upload` 或 `frame`；`target` 可选择视口，`host` 可要求指定面板在 `main` 或 `floating` 宿主呈现 |
+| `desktop.view` | `target` 选择视口，`yaw`、`pitch` 采用弧度，`zoom` 为距离倍率。符合条件的预览几何可指定 `pipeline` 为 `qcodex` 或 `ff`。独立请求可用 `surfaceMode` 切换 `lit` 与工作台 `wire` |
+| `desktop.render` | 指定预览 `target`、目录 `output`、像素尺寸 `width` 和 `height`，通过离线面板提交已发布视图的单帧前向渲染。等待上一份作业结束再提交 |
+| `desktop.wait` | `phase` 可为 `query`、`source`、`upload`、`frame` 或 `render`。视口帧可用 `target` 和 `pipeline` 核对实际管线，返回 `recordedDisplay`、`gpuComplete` 与 `presented`。另可用 `host` 等待 `main` 或 `floating` 宿主呈现。离线作业用 `render` 取得面板最近作业的报告 |
 | `desktop.screenshot` | `path` 为新 PNG 路径，`target` 可选择一个面板所在的窗口。等待实际帧 fence 后发布 |
 | `sequence.open`、`sequence.edit_clip`、`sequence.undo`、`sequence.redo`、`sequence.save` | 打开工程用 `id`，移动片段用 `clip` ID 与 `start` 秒数 |
 | `click`、`doubleClick`、`pointer`、`drag`、`key`、`input`、`wheel`、`resize` | 使用进程内 ImGui 输入，坐标为逻辑像素 |

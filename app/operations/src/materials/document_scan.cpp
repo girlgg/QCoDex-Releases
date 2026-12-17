@@ -299,6 +299,69 @@ namespace qcodex::application {
             operation_output = std::move(read_1);
             return true;
         }
+        /** @brief 仅记录失败材质的使用位置。保留未放置表面，避免从最高档计数推断全部档位。 */
+        bool locate_scene_failures(const asset::SceneGeometry &scene,
+            const asset::AppearanceData &appearance,
+            Materials &rows,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            std::map<std::uint32_t, Material *> failed;
+            for (const auto &binding : appearance.model_slots) {
+                if (binding.material && *binding.material < rows.size() && rows[*binding.material].error) {
+                    failed.emplace(binding.slot, &rows[*binding.material]);
+                }
+            }
+            if (failed.empty()) {
+                return true;
+            }
+            std::vector<std::uint64_t> models(scene.models.size()), placed(scene.meshes.size());
+            std::vector<bool> used(scene.meshes.size());
+            for (const auto &instance : scene.model_instances) {
+                ++models[instance.model_index];
+            }
+            for (const auto &instance : scene.instances) {
+                ++placed[instance.mesh_index];
+            }
+            const auto record = [&](std::size_t index,
+                                    std::uint64_t count,
+                                    std::optional<std::size_t> model,
+                                    std::optional<std::size_t> lod,
+                                    bool highest) {
+                const auto &mesh = scene.meshes[index];
+                if (auto it = failed.find(mesh.material_slot); it != failed.end()) {
+                    it->second->scene_uses.push_back({index,
+                        mesh.surface_index,
+                        mesh.material_slot,
+                        mesh.triangles.size(),
+                        count,
+                        model,
+                        lod,
+                        highest});
+                }
+            };
+            for (std::size_t i = 0; i < scene.models.size(); ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                bool first = true;
+                const auto &lods = scene.models[i].lods;
+                for (std::size_t lod = 0; lod < lods.size(); ++lod) {
+                    for (auto index : lods[lod].meshes) {
+                        used[index] = true;
+                        record(index, models[i], i, lod, first);
+                    }
+                    first = first && lods[lod].meshes.empty();
+                }
+            }
+            for (std::size_t i = 0; i < scene.meshes.size(); ++i) {
+                if (!used[i] || placed[i]) {
+                    record(i, placed[i], {}, {}, true);
+                }
+            }
+            return true;
+        }
+
         template<class Source>
         bool scan_scene(const materials::Compiler &compiler,
             const Source &source,
@@ -330,6 +393,9 @@ namespace qcodex::application {
                         source.coverage, *source.appearance, read_2, operation_failure, stop)) {
                     return false;
                 }
+            }
+            if (!locate_scene_failures(source.scene, *source.appearance, read_2, operation_failure, stop)) {
+                return false;
             }
             operation_output = std::move(read_2);
             return true;
@@ -559,6 +625,179 @@ namespace qcodex::application {
             diagnostics::Failure &,
             std::stop_token,
             std::uint32_t max_edge = 0);
+        /// @brief 对已冻结的角色或武器选择复用组装服务。完整核验后才将一个分支的材料加入报告。
+        template<class Service, class Selection>
+        bool scan_composition(const materials::Compiler &compiler,
+            const source::SourceContext &installation,
+            const Service &service,
+            const Selection &selection,
+            Branch &branch,
+            Materials &rows,
+            std::uint64_t &gaps,
+            diagnostics::Failure &failure,
+            std::stop_token stop,
+            std::uint32_t lod) {
+            asset::ModelReadOptions options;
+            options.lod = lod;
+            options.materials = options.shaders = options.images = options.inspect_materials = true;
+            options.image_options.max_edge = 256;
+            options.image_options.rgba = options.image_options.tone_map = true;
+            preview::image_display_policy(options.image_options, installation.identity);
+            composition::ModelDocument model;
+            Materials prepared;
+            if (!service.geometry_preview(installation, selection, options, model, failure, stop) ||
+                !model.verify(failure) || !append_parts(prepared, compiler, model, {}, failure, stop) ||
+                !model.verify(failure)) {
+                return false;
+            }
+            std::uint64_t unavailable = model.parts.empty() ? 1 : 0, unbound = 0, placement = 0, surfaces = 0;
+            for (const auto &part : model.parts) {
+                if (part.placement_error) {
+                    ++placement;
+                }
+                part.visit([&](const auto &input) {
+                    source_coverage(*input, unavailable, unbound, surfaces);
+                });
+            }
+            auto &coverage = branch.coverage.emplace();
+            coverage.unavailable_units = unavailable;
+            coverage.unbound_material_slots = unbound;
+            coverage.unplaced_parts = placement;
+            coverage.unavailable_material_surfaces = surfaces;
+            coverage.complete = !unavailable && !unbound && !placement;
+            if (!coverage.complete) {
+                ++gaps;
+            }
+            for (auto &material : prepared) {
+                material.index = rows.size();
+                if (branch.weapon) {
+                    material.weapon = branch.weapon;
+                    material.appearance = branch.appearance;
+                    material.weapon_context = branch.context;
+                } else {
+                    material.skin = branch.skin;
+                    material.character = branch.character;
+                    material.character_context = branch.context;
+                }
+                rows.push_back(std::move(material));
+            }
+            branch.status = "scanned";
+            return true;
+        }
+
+        /// @brief 将名单提供方拒绝的来源保留为分支故障，不折算为材质失败。
+        void record_blocked(Row &row, const std::vector<composition::RosterBlocked> &blocked) {
+            for (const auto &item : blocked) {
+                auto &branch = row.branches->emplace_back();
+                branch.context = item.branch;
+                branch.status = "blocked";
+                branch.error = Diagnostic{"roster_blocked", localization::render(item.reason, "en")};
+            }
+        }
+
+        /// @brief 仅枚举武器来源实际发布的默认装备、变体与蓝图，附件关系由原生选择持有。
+        bool weapon_visit(const materials::Compiler &compiler,
+            const composition::IWeapons &weapons,
+            const source::SourceContext &installation,
+            const material_scan::Source &source,
+            const MaterialScanRequest &args,
+            Row &output,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            Row row;
+            row.key = source.key;
+            row.name = source.entry.name;
+            row.branches.emplace();
+            const auto &ref = source.entry.ref;
+            row.source = CharacterSource{ref.asset_id, ref.source_revision, ref.reader_revision, ref.source_generation};
+            auto &coverage = row.coverage.emplace();
+            coverage.complete = false;
+            composition::Weapons roster;
+            diagnostics::Failure problem;
+            if (!weapons.read_asset(installation, ref, roster, problem, stop)) {
+                if (problem.kind == diagnostics::FailureKind::cancelled || problem.code == "source_changed") {
+                    failure = std::move(problem);
+                    return false;
+                }
+                row.status = "load_failed";
+                row.error = Diagnostic{problem.code, localization::render(problem.message, "en")};
+                output = std::move(row);
+                return true;
+            }
+            record_blocked(row, roster.blocked);
+            std::uint64_t attempted = 0, failed = 0, gaps = roster.blocked.size();
+            for (const auto &weapon : roster.weapons) {
+                const auto inspect = [&](const composition::WeaponAppearance &appearance, std::string_view context) {
+                    if (stop.stop_requested()) {
+                        failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    ++attempted;
+                    auto &branch = row.branches->emplace_back();
+                    branch.weapon = weapon.asset.asset_id;
+                    branch.appearance = appearance.selection;
+                    branch.context = context;
+                    diagnostics::Failure error;
+                    if (!appearance.preview) {
+                        error = {
+                            "weapon_selection_unavailable", "No verified model selection for this weapon appearance"};
+                        for (const auto &part : appearance.parts) {
+                            if (part.diagnostic) {
+                                error = {part.diagnostic->code, part.diagnostic->message};
+                                break;
+                            }
+                        }
+                    } else if (scan_composition(compiler,
+                                   installation,
+                                   weapons,
+                                   *appearance.preview,
+                                   branch,
+                                   row.materials,
+                                   gaps,
+                                   error,
+                                   stop,
+                                   args.preview_lod.value_or(0))) {
+                        return true;
+                    }
+                    if (error.kind == diagnostics::FailureKind::cancelled || error.code == "source_changed") {
+                        failure = std::move(error);
+                        return false;
+                    }
+                    ++failed;
+                    branch.status = "load_failed";
+                    branch.error = Diagnostic{error.code, localization::render(error.message, "en")};
+                    return true;
+                };
+                if (weapon.default_appearance && !inspect(*weapon.default_appearance, "default")) {
+                    return false;
+                }
+                for (const auto &item : weapon.default_variants) {
+                    if (!inspect(item, "default_variant")) {
+                        return false;
+                    }
+                }
+                for (const auto &item : weapon.blueprints) {
+                    if (!inspect(item, "blueprint")) {
+                        return false;
+                    }
+                }
+            }
+            if (!roster.verify(failure)) {
+                return false;
+            }
+            coverage.appearance_attempts = attempted;
+            coverage.failed_appearances = failed;
+            coverage.incomplete_branches = gaps;
+            coverage.complete = attempted && !failed && !gaps;
+            row.status = attempted ? "scanned" : "unavailable";
+            if (!attempted) {
+                row.error =
+                    Diagnostic{"weapon_appearances_unavailable", "No weapon appearances were declared or resolved"};
+            }
+            output = std::move(row);
+            return true;
+        }
+
         bool character_visit(const materials::Compiler &compiler,
             const preview::Service &previews,
             const composition::ICharacters &characters,
@@ -630,59 +869,16 @@ namespace qcodex::application {
                                         }
                                     }
                                 }
-                                asset::ModelReadOptions options;
-                                options.materials = options.shaders = options.images = options.inspect_materials = true;
-
-                                options.image_options.max_edge = 256;
-                                options.image_options.rgba = options.image_options.tone_map = true;
-                                preview::image_display_policy(options.image_options, installation.identity);
-                                qcodex::composition::ModelDocument model;
-                                if (!characters.geometry_preview(
-                                        installation, selection, options, model, scan_attempt_5_failure, stop)) {
-                                    return false;
-                                }
-                                if (!model.verify(scan_attempt_5_failure)) {
-                                    return false;
-                                }
-
-                                Materials materials;
-                                if (!append_parts(materials, compiler, model, {}, scan_attempt_5_failure, stop)) {
-                                    return false;
-                                }
-
-                                if (!model.verify(scan_attempt_5_failure)) {
-                                    return false;
-                                }
-
-                                for (auto &material : materials) {
-                                    material.skin = skin.identity;
-                                    material.character = character.identity;
-                                    material.character_context = context;
-                                    material.index = row.materials.size();
-                                    row.materials.push_back(std::move(material));
-                                }
-                                std::uint64_t unavailable = model.parts.empty() ? 1 : 0, unbound = 0, placement = 0,
-                                              unavailable_material_surfaces = 0;
-                                for (const auto &part : model.parts) {
-                                    if (part.placement_error) {
-                                        ++placement;
-                                    }
-                                    part.visit([&](const auto &input) {
-                                        source_coverage(*input, unavailable, unbound, unavailable_material_surfaces);
-                                    });
-                                }
-                                Coverage c;
-                                c.unavailable_units = unavailable;
-                                c.unbound_material_slots = unbound;
-                                c.unplaced_parts = placement;
-                                c.unavailable_material_surfaces = unavailable_material_surfaces;
-                                c.complete = !unavailable && !unbound && !placement;
-                                if (!c.complete) {
-                                    ++gaps;
-                                }
-                                branch.coverage = std::move(c);
-                                branch.status = "scanned";
-                                return model.verify(scan_attempt_5_failure);
+                                return scan_composition(compiler,
+                                    installation,
+                                    characters,
+                                    selection,
+                                    branch,
+                                    row.materials,
+                                    gaps,
+                                    scan_attempt_5_failure,
+                                    stop,
+                                    selection.lod);
                             }();
                             if (!scan_attempt_5) {
                                 const auto &e = scan_attempt_5_failure;
@@ -768,6 +964,7 @@ namespace qcodex::application {
                         return false;
                     }
                 }
+                record_blocked(row, roster.blocked);
                 gaps += roster.blocked.size();
                 row.status = attempted ? "scanned" : "unavailable";
 
@@ -1022,7 +1219,8 @@ namespace qcodex::application {
         ScanReport &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
-        const composition::ICharacters *characters) {
+        const composition::ICharacters &characters,
+        const composition::IWeapons &weapons) {
         std::set<std::string> ids(args.preview_assets.begin(), args.preview_assets.end());
         CatalogState catalog_state;
         std::vector<material_scan::Source> sources;
@@ -1034,8 +1232,9 @@ namespace qcodex::application {
             }
             auto types = args.scope == "models" ? previews.native_types(installation, {"qcodex.preview.input.model", 1})
                 : args.scope == "maps"          ? previews.native_types(installation, {"qcodex.preview.input.scene", 1})
-                : args.scope == "characters" && characters ? characters->root_types(installation)
-                                                           : std::vector<std::string>{};
+                : args.scope == "characters"    ? characters.root_types(installation)
+                : args.scope == "weapons"       ? weapons.root_types(installation)
+                                                : std::vector<std::string>{};
             catalog::CatalogQuery status_query;
             status_query.limit = 1;
             status_query.type_ids = types;
@@ -1109,10 +1308,14 @@ namespace qcodex::application {
                     Row &visitor_output,
                     diagnostics::Failure &visitor_failure,
                     std::stop_token cancel) -> bool {
+            if (args.scope == "weapons") {
+                return weapon_visit(
+                    compiler, weapons, installation, source, args, visitor_output, visitor_failure, cancel);
+            }
             if (args.scope == "characters") {
                 Row read_1;
                 if (!character_visit(
-                        compiler, previews, *characters, installation, source, args, read_1, visitor_failure, cancel)) {
+                        compiler, previews, characters, installation, source, args, read_1, visitor_failure, cancel)) {
                     return false;
                 }
                 visitor_output = std::move(read_1);

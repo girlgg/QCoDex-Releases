@@ -635,6 +635,13 @@ namespace qcodex::vulkan {
             impl->physical, format, &result);
         return result;
     }
+    VkFormatFeatureFlags2 Context::optimal_format_features(VkFormat format) const {
+        VkFormatProperties3 features{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3};
+        VkFormatProperties2 properties{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2, &features};
+        impl->instance_function<PFN_vkGetPhysicalDeviceFormatProperties2>("vkGetPhysicalDeviceFormatProperties2")(
+            impl->physical, format, &properties);
+        return features.optimalTilingFeatures;
+    }
     VkImageFormatProperties Context::image_properties(
         VkFormat format, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageType type) const {
         VkImageFormatProperties result{};

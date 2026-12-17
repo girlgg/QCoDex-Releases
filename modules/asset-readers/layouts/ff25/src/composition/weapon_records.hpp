@@ -23,6 +23,8 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::optional<std::uint32_t> target_kind;
         std::optional<std::string> offset, raw;
         std::vector<TargetOccurrence> target_occurrences;
+        /// @brief 配装时按同槽引用确定的附件蓝图快照序号，切换附件后不继承。
+        std::optional<std::uint64_t> appearance_ordinal;
         std::optional<ReferenceDiagnostic> error;
     };
     struct ModelOrigin {
@@ -77,7 +79,15 @@ namespace qcodex::asset_readers::ff25::weapons {
     };
     struct AttachmentData {
         AttachmentGuards branch_guard_fields;
+        /// @brief 仅对有原生开关的布局记录覆盖能力。键按附件自身列表的顺序保存。
+        std::optional<bool> use_blueprint_models;
+        std::vector<std::uint64_t> blueprint_keys;
+        std::optional<ReferenceDiagnostic> blueprint_error;
         std::vector<ModelReference> model_references;
+    };
+    /// @brief 附件蓝图直接声明的两种模型键及其候选来源。
+    struct AttachmentAppearance {
+        ModelReference world, view;
     };
     struct ExtraAttachment {
         std::uint64_t offset = 0;
@@ -104,6 +114,7 @@ namespace qcodex::asset_readers::ff25::weapons {
         std::optional<WeaponData> weapon;
         std::optional<AttachmentData> attachment;
         std::optional<BlueprintData> blueprint;
+        std::optional<AttachmentAppearance> appearance;
     };
     struct SnapshotData {
         std::string source, source_id, input_sha256, source_revision;

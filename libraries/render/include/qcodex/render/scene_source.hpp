@@ -18,6 +18,8 @@ namespace qcodex::render {
         camera_composition,
         map_wind,
         map_weather_depth,
+        /// @brief World 静态投影深度树的共享寻址及方向核验。
+        projected_sun,
         map_water,
         map_water_sun_moments,
         map_water_depth,

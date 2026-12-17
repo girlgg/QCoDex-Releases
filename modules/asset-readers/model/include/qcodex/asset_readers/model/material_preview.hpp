@@ -2,36 +2,153 @@
 
 #include <qcodex/asset/model.hpp>
 #include <qcodex/asset/material.hpp>
+#include <qcodex/material/program_inputs.hpp>
 #include <span>
 #include <string_view>
 
 namespace qcodex::asset_readers::model {
+    /// @brief 由格式拥有者按实际层需求提取网格颜色和副坐标。
+    using VertexInputsReader = bool (*)(const asset::MeshData &, material::VertexMaterialInputs &);
+
     /** @brief 提供方核验的基础表面输入，图像编号属于当前外观表。 */
     struct BasicMaterialInput {
+        /// @brief 远景替身使用独立图集。尺寸第四项为每边视角数，中心为模型空间坐标。
+        struct ViewAtlas {
+            asset::Vec4 extent{};
+            asset::Vec4 center{};
+            std::uint32_t direction = 0, reflectance = 0, depth = 0;
+            std::optional<std::uint32_t> contour;
+        };
+        std::optional<ViewAtlas> atlas;
+        /// @brief 只更新模板的几何使用提供方核验的状态，无需颜色图。
+        std::optional<material::StateOverride> stencil_only;
+        /// @brief 双图透射的第二张图，第一张沿用 color。
+        std::optional<std::uint32_t> transmission_filter;
         std::uint32_t color = 0;
-        std::optional<std::uint32_t> normal, tint_mask;
+        std::optional<std::uint32_t> normal, tint_mask, coverage;
+        /// @brief 半透明投影独立读取的 RGB 透射贴图和已解码的线性色调。
+        std::optional<std::uint32_t> transmission;
+        asset::Vec3 transmission_tint{};
+        /// @brief 每层可选的漫反射散射长度图。单通道读取绿色，增益已包含编码比例。
+        struct Diffusion {
+            std::optional<std::uint32_t> image;
+            float gain = 0;
+            bool rgb = false;
+            /// @brief 厚度图与距离图共用采样，零表示不评估背光。
+            float thickness_gain = 0;
+        };
+        Diffusion diffusion;
+        /// @brief 已核对的图形合成分支采用多重重要性采样。
+        bool diffusion_mis = false;
+        /// @brief 按归一化漫反射颜色调制散射长度。
+        bool tint_distance = false;
+        /// @brief 相机是否裁剪。投影单独使用遮罩时只准备纹理。
+        bool camera_coverage = false;
+        /// @brief 无着色透射的混合表面在消光和最终覆盖各应用一次权重。
+        bool double_coverage = false;
+        /// @brief 按原顺序执行的局部表面叠层。图像编号属于当前外观，空槽不参与采样。
+        struct Layer {
+            Diffusion diffusion;
+            std::optional<std::uint32_t> color, normal, weight, mask;
+            /// @brief 独立的渐变、细节遮罩和辐亮度通道。未启用时不产生贴图声明。
+            std::optional<std::uint32_t> transition, detail_mask, emission;
+            /// @brief 渐变宽度、指数和增益。缺少运行时进度时取零。
+            asset::Vec3 transition_curve{};
+            /// @brief 细节遮罩的旋转前坐标系数及偏移。
+            asset::Vec4 detail_transform{1, 1, 0, 0};
+            float detail_angle = 0;
+            asset::Vec2 detail_curve{};
+            asset::Vec3 emission_gain{};
+            /// @brief 视差距离、视角指数与增益。零指数和单位增益不改变权重。
+            asset::Vec3 view_response{0, 0, 1};
+            bool packed_weight = false, screen_weight = false, pulse = false, separate_detail_uv = false;
+            /// @brief 只影响颜色重映射的独立染色遮罩，不参与几何裁剪。
+            std::optional<std::uint32_t> tint_mask;
+            /// @brief 层遮罩在乘入权重前按严格大于 128/255 二值化。
+            bool binary_mask = false;
+            std::uint32_t reflectance_word = 0, normal_word = 0;
+            asset::Vec3 tint{1, 1, 1};
+            std::array<float, 4> tint_bias{};
+            bool remap = false;
+            asset::Vec2 scale{1, 1}, offset{};
+            float angle = 0;
+            /// @brief 颜色和 NOG 的独立操作，通道位 0/1/2 分别控制 XY、遮蔽、光泽。
+            std::uint32_t color_mode = 0, normal_mode = 0, channels = 7;
+            /// @brief 预览顶点中的分量下标，4 表示单位权重。保留源层选择，跳过空层不重排权重。
+            std::uint32_t channel = 0;
+            bool nonlinear_tint = false, secondary_uv = false;
+        };
+        std::vector<Layer> layers;
+        /// @brief 已核实的 FF 层末法线重建和预通道权重覆盖。
+        bool folded_normal = false, unit_coverage_weight = false;
+        /// @brief 双面表面的背面法线处理。保留切线平面时仅翻转几何法线分量。
+        enum class BackfaceNormal : std::uint32_t {
+            unchanged,
+            geometric,
+            full
+        };
+        BackfaceNormal backface_normal = BackfaceNormal::unchanged;
+        /// @brief 仅在覆盖或图层实际使用顶点权重时提供。
+        VertexInputsReader read_vertex_inputs = nullptr;
+        /// @brief 0 为含边界二值，1 为严格二值，2 为导数平滑响应，3 为连续红通道。
+        std::uint32_t coverage_response = 0;
         asset::Vec2 scale{1, 1}, offset{};
         float angle = 0;
         /// @brief 线性染色增益，或启用 nonlinear_tint 时的原生归一化染色系数。
         asset::Vec3 tint{1, 1, 1};
+        std::array<float, 4> tint_bias{};
+        bool remap = false;
         std::uint32_t reflectance_word = 0, normal_word = 0;
+        /// @brief 已核验前缀选择的短指数菲涅耳与匹配能量积分。
+        bool short_fresnel = false;
+        /// @brief 成对照明接口，0 未知，1 顶点照度与高光方向，2 插值一阶 RGB 球谐。
+        std::uint32_t irradiance_interface = 0;
         bool nonlinear_tint = false;
         bool normal_expected = false, tint_mask_expected = false, two_sided = false;
+        /// @brief 已核实同一表面的写深度预通道与只读等深主色，且剔除方向一致。
+        bool paired_depth = false;
+        /// @brief 方向光深度的已核验输入。空值表示不参与该投影。
+        std::optional<asset::SunDepth> sun_depth;
         std::optional<material::BlendMode> blend;
         std::optional<material::DepthMode> depth;
         /// @brief 已识别但未进入基础预览的原生输入和绘制行为。
         std::vector<material::SupportIssue> issues;
     };
 
-    /** @brief 使用已读取的图像发布基础预览候选，原生程序的诊断作为未覆盖功能保留。 */
+    /// @brief 检查任一启用层是否使用切线基。
+    bool uses_basic_normal(const material::InstanceDesc &);
+    /// @brief 同时撤销基础层与附加层的 NOG 需求，用于显式关闭或缺少切线基的表面。
+    void disable_basic_normal(material::InstanceDesc &);
+
+    /// @brief 普查只检查声明，预览必须验证真实二维图像载荷。
+    enum class BasicImageInput {
+        declarations,
+        payload
+    };
+    /** @brief 共用基础功能组装；仅声明的候选只允许选择和编译程序，不可提交绘制。 */
     std::optional<asset::MaterialResolution> basic_material_preview(const BasicMaterialInput &,
         const asset::MaterialData &,
         std::span<const asset::MaterialImage>,
-        const asset::MaterialResolution &native_resolution);
+        BasicImageInput mode = BasicImageInput::payload);
 
     /** @brief 绑定网格自带主 UV 与切线基底，请求外的原生通道仍无来源。 */
-    std::optional<asset::MaterialVertexPreparation> basic_material_vertices(
-        const asset::MeshData &, std::uint32_t mesh_index, const material::InstanceDesc &);
+    std::optional<asset::MaterialVertexPreparation> basic_material_vertices(const asset::MeshData &,
+        std::uint32_t mesh_index,
+        const material::InstanceDesc &,
+        bool paired_depth,
+        VertexInputsReader read_vertex_inputs,
+        std::optional<asset::SunDepth> sun_depth);
+
+    /// @brief 用重新解码的原生槽与当前图像重建局部表面。只有完整准备后才发布实例和网格变体。
+    bool reprepare_basic_material(const std::optional<BasicMaterialInput> &,
+        const asset::AppearanceData &,
+        std::uint32_t index,
+        const material::InstanceDesc &authored,
+        std::span<const asset::MeshData>,
+        const material::IProgramInputsResolver &,
+        asset::MaterialPreview &,
+        diagnostics::Failure &,
+        std::stop_token);
 
     inline constexpr std::string_view basic_material_algorithm = "material.native_slot_preview";
 }

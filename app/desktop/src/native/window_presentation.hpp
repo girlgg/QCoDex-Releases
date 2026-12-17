@@ -2,6 +2,7 @@
 #include "image_capture.hpp"
 #include "gpu_capture.hpp"
 #include <functional>
+#include <vector>
 
 struct SDL_Window;
 
@@ -12,6 +13,10 @@ namespace qcodex::desktop {
         /** @brief 一次帧使用的完成事实；令牌可在窗口改挂后继续观察。 */
         class FrameCompletion {
         public:
+            /// @brief 只在本批命令被队列接受后通知视图。由桌面线程在录制期间登记。
+            void on_submit(std::function<void()> action) const {
+                pending.push_back(std::move(action));
+            }
             bool retired() const {
                 return finished;
             }
@@ -20,6 +25,13 @@ namespace qcodex::desktop {
             }
 
         private:
+            mutable std::vector<std::function<void()>> pending;
+            void submitted() {
+                for (const auto &action : pending) {
+                    action();
+                }
+                pending.clear();
+            }
             bool finished = false;
             bool accepted = false;
             friend class WindowPresentation;

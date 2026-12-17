@@ -1,5 +1,7 @@
 # 批量预览
 
+GPU 审计通过 `--capture-settings` 选择[渲染管线](preview-capture.md)。整批沿用同一选择，逐项检查实际场景的 `actual_pipeline`、`recorded_display` 和 GPU 完成情况。普通检查沿用工作台。状态 `inspected_acceptance_pending` 表示检查结束、视觉验收待定。
+
 桌面构建复用交互视口的读取与准备路径：
 
 ```powershell
@@ -23,7 +25,7 @@ manifest 固定输入和配置，results.jsonl 逐项提交，summary.json 保�
 
 ## 材质问题报告
 
-`material-scan` 与预览共用原始来源到材质实例及输入核验，编译故障与支持结论分别保留。输出 `issues.jsonl` 和 `issues.txt`，只列 warning/error；按程序、technique、支持域和准确原因归并，保留影响数量与最多八个完整来源代表。`summary.json` 保存四类支持出现次数、检查阶段和范围完整性，不输出逐项成功材质。
+`material-scan` 与预览共用原始来源到材质实例及输入核验，编译故障与支持结论分别保留。输出 `report.md` 概览及 `issues.jsonl` 和 `issues.txt` 问题明细，只列 warning/error；按程序、technique、支持域和准确原因归并，保留影响数量与最多八个完整来源代表。`summary.json` 保存四类支持出现次数、检查阶段和范围完整性，不输出逐项成功材质。
 
 `scan-state.jsonl` 是续扫检查点，保留来源身份、已提交准备事实和问题，省去未选候选、完整私有检查正文及编译成功详情；它不代表 GPU 或视觉验收。新报告使用独立的清单版本，不复用旧输出目录。
 
@@ -44,9 +46,50 @@ QCoDex-Cmd.exe material-scan --resource <安装ID> --scope models --output-dir <
 
 `--resume` 逐来源核验完整模型身份、目录内容修订、可执行文件修订、全部观察到的输入及依赖成员后复用有效检查点；文件 lease 重新取得并持续持有到检查点发布，发布前再次核验。失败及来源输入未检查的批次重试，旧逐模型日志不兼容。更换程序、读取器、目录或依赖后重新扫描对应批次。程序变体由共享材质选择器选择，`--validate-programs` 在关系普查后另行调度每个实际程序变体的 HLSL/DXC 编译并复用现有编译缓存；编译故障独立统计。
 
-FF25 程序索引使用材质头起始处的原生键。命中后继续核验实际的 technique、绑定及文件来源，未声明的键保留为未识别。
+### 地图、角色与武器的检查范围
 
-FF24 普通模型的完整程序也按原生材质键选择。完整程序未能准备时，基础预览从当前材质的绑定表读取已启用的首层 R0 基础色和可用的 R4 打包法线；材质检查仍报告原程序的未覆盖行为以及基础预览省略的输入。
+```powershell
+QCoDex-Cmd.exe material-scan --resource <安装ID> --scope maps --preview-asset <地图ID> --output-dir <地图报告目录>
+QCoDex-Cmd.exe material-scan --resource <安装ID> --scope weapons --preview-asset <武器根ID> --output-dir <武器报告目录>
+QCoDex-Cmd.exe material-scan --resource <安装ID> --scope characters --preview-asset <角色ID> --output-dir <角色报告目录>
+QCoDex-Cmd.exe material-scan --resource <安装ID> --scope models --preview-asset <模型ID> --lod 0 --output-dir <模型报告目录>
+QCoDex-Cmd.exe material-scan --resource <安装ID> --scope materials --asset <材质ID> --output-dir <材质报告目录>
+```
+
+可重复传入同一类 ID。maps 和指定模型检查由报告器内部打开预览服务并等待检查快照，不需要先打开视口。地图报告的 mesh_instances 统计静态表面及最高可用模型 LOD 的放置，all_lod_mesh_instances 统计所有档位。声明表面可能未放置。两项均不代表某个镜头实际可见的数量。单独查材质时须核对同一来源，脱离模型或世界上下文后可能走不同的输入选择。
+
+场景报告中 `scene_failures` 按材质保留错误码、提供方分组和全部失败使用位置，不受八个代表样本的限制。模型、LOD、网格、表面与槽均为场景内零基索引。模型为空表示没有模型 LOD 归属，`placements=0` 仍保留。一个网格可能被多个档位引用，不宜将使用位置条数当成去重网格数。程序选择、位置与来源按各自的检查范围解释。
+
+FF25 全 LOD 普查与指定模型共用功能识别及组装规则。普查只依据声明、绑定和图像头选择程序，`declarations_only` 不承诺像素、几何或实例输入可用。图像显式标记未请求时，仅普查允许使用已核验的二维声明。真实预览仍检查图像载荷。检查 `selected_programs`、`compiled_programs` 与 `compilation`，启用编译但没有候选时会显示 `no_programs_selected`。批次中的 `models[].slots` 按 `material` 索引关联 `materials`，`lods` 提供每档的槽范围。普查问题代表包含材质键、模型资产 ID、首个关联槽和可定位档位。
+
+`weapons` 接收提供方声明的武器根，按已发布的默认装备、默认变体和蓝图检查实际组合。附件按选择携带的原生关系组装。已核验的 COD25 蓝图按同槽覆盖选择实际模型，随后检查新模型的材质。蓝图上的涂装可以直接来自这些材质。遇到不受支持的蓝图布局、缺槽或外观归属不明时，该分支仍报告组装失败。当前武器使用默认模型档位，不枚举任意配件排列、玩家迷彩或运行时实例覆盖。未能生成选择、附件覆盖不支持等问题按组装分支报告。用 `models` 检查单独武器模型可补充其他档位，但不代表整枪。
+
+角色和武器的 `branch_statuses` 按上下文和读取状态计数。组装问题见 `composition` 阶段；根读取失败见 `source`。读取成功的分支仍可能存在材质错误或部分覆盖，原始 `branches` 保留各自的 coverage。清单版本 3、模型批次版本 2 和材质问题版本 2 需要新输出目录。
+
+FF 材质逻辑键只用于标识和关联。首层颜色操作数不存在（`native_color_operand_absent`）、引用为空、引用不可读、绑定歧义、布局无法核实及像素读取失败应分开判断。缺少普通颜色操作数不证明游戏图像丢失。
+
+FF25 会先识别视角图集、场景投影和辅助请求。以下诊断保留在失败列表中，表示普通表面无法独立执行该用途。不要按底色贴图丢失修复。
+
+| 代码 | 应继续核对 |
+|---|---|
+| `native_sky_projection` / `native_sky_binding` | 前者已识别天空投影输入，须核对场景选择。后者连投影输入都未能绑定 |
+| `native_request9_only` / `native_stencil_only` | 仅有请求 9 的辅助表面，或模板状态超出已核验范围的请求 0 |
+| `native_additive_pair` / `native_effect_projection` | 双图加法请求的布局或状态不符合已核验的透射路径，或独立特效请求组 |
+
+`native_atlas_variation`、`native_atlas_sun_depth` 为图集的部分支持警告。对已核验的 FF25 请求 18，报告器把层控制与实际 Technique 参数表联合判断。
+
+- `native_scope_stencil_context` 表示已准备只写模板的几何。独立预览以参考值 2 标记位 1，使用网格深度，缺少游戏的动态参考值及顶点深度控制。此类材质没有颜色贴图。
+- `native_scope_transmission_context` 表示双图镜片按居中、白色调制的 RGB 透射路径准备。缺少视差、瞄具缓冲、位 7 筛选和其他透明材质的联合合成。两张贴图必须都可用，绑定解析失败另报 `native_transmission_binding`。
+- `native_slot_layer_layout` 表示层首、常量或纹理相对位置尚未核实。`native_slot_layer_controls` 表示已找到记录，但坐标、通道、层数或控制组合超出范围。`native_slot_layer_binding` 和 `native_layer_unavailable` 分别检查声明绑定与实际载荷。遇到不完整的层只保留此前已准备的层。
+- `native_slot_runtime_weight` 表示文件层需要游戏的进度或屏幕遮罩。独立预览按未激活处理。出现 `l1_transition` 等纹理表示已绑定输入，不能证明该层在画面中有可见贡献。`native_slot_frame_emission` 表示辐亮度缺少帧补偿，静态预览使用单位系数。
+- 多层程序新增了 `use_l1_transition` 等选择项。复核时从原始来源重新生成预览文档，旧 QCPV 可能缺少这些选择项。
+- 在 `scan-state.jsonl` 中对照每条材质的 `textures`、`validation_stage` 和 `issues`。按 `l1_`、`l2_`、`l3_` 前缀统计实际绑定的附加层，同层多张图只计一层。这些编号表示组装后的局部顺序，顶点权重按来源中的层号选取。
+- `native_slot_instance` 表示 PS 声明实体缓冲区，已准备的文件层允许实例覆盖。静态预览没有使用实体记录，运行时是否实际覆盖未知。
+- `native_slot_external_layers` 表示外部层控制与实体、层列表两种绑定同时出现。不能从此计数推算实际迷彩数量。
+- `native_slot_camo_omitted` 表示整枪材质启用了已识别的外部层路径，预览没有运行时迷彩选择。仅有武器上下文不会触发。该提示不能证明默认外观丢失了贴图。附件蓝图组装失败另见 `branch_statuses`。
+- `native_slot_instance_unknown` 和 `native_slot_layer_route_unknown` 分别表示无法核实实体绑定或外部层路径。未识别的参数表不推断为静态路径。
+
+参见[材质回查](ff-render-pipeline-panorama.md#04-材质的两轮回查)。
 
 `material-scan --scope characters` 按真实角色与皮肤引用检查标准头身、已配置的前台组合，以及声明的第一人称手、腿模型。报告的 `context` / `character_context` 区分这些独立绘制场景；不把第一人称部件同时装进第三人称角色。缺少已声明部件、组合失败或槽未绑定均保留不完整状态，未声明的可选部件不产生虚假缺口。`skin_attempts` 仍按皮肤计数，分支覆盖另列；来源覆盖完成不表示原生算法、GPU 或视觉验收完成。
 

@@ -12,7 +12,7 @@ add_library(qcodex_asset_readers_ff24 STATIC src/provider.cpp src/formats/ff24.c
     src/native/serialization/structured_tables.cpp
     src/native/serialization/structured_layouts.cpp
     src/native/serialization/index.cpp src/native/serialization/content.cpp
-    src/catalog/source.cpp src/catalog/source_input.cpp src/catalog/inspection.cpp src/catalog/names.cpp src/catalog/images.cpp src/catalog/records.cpp src/catalog/dependencies.cpp src/catalog/materials.cpp src/native/material_fields.cpp src/native/material_programs.cpp src/native/material_program_inputs.cpp src/native/material_specialized.cpp src/native/material_instance.cpp src/native/shader_programs.cpp)
+    src/catalog/source.cpp src/catalog/source_input.cpp src/catalog/inspection.cpp src/catalog/names.cpp src/catalog/images.cpp src/catalog/records.cpp src/catalog/dependencies.cpp src/catalog/materials.cpp src/native/material_fields.cpp src/native/material_program_inputs.cpp src/native/shader_programs.cpp)
 add_library(QCoDex::AssetReadersFf24 ALIAS qcodex_asset_readers_ff24)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/xanim.cpp src/native/blend_shapes.cpp src/catalog/animations.cpp)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/animation_references.cpp)
@@ -27,7 +27,7 @@ target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/model_export.cpp)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/composition/roster.cpp src/composition/roster_names.cpp src/composition/characters.cpp src/composition/weapons.cpp src/composition/service.cpp src/composition/character_preview.cpp src/composition/weapon_preview.cpp)
 target_sources(qcodex_asset_readers_ff24 PRIVATE src/composition/graph.cpp)
 target_link_libraries(qcodex_asset_readers_ff24 PUBLIC QCoDex::CompositionContracts PRIVATE QCoDex::Catalog QCoDex::Assets)
-target_sources(qcodex_asset_readers_ff24 PRIVATE src/catalog/models.cpp src/catalog/model_physics.cpp src/native/model_geometry.cpp src/native/model_skeleton.cpp src/native/model_reference_skin.cpp src/native/material_vertices.cpp)
+target_sources(qcodex_asset_readers_ff24 PRIVATE src/catalog/models.cpp src/catalog/model_physics.cpp src/native/model_geometry.cpp src/native/model_skeleton.cpp src/native/model_reference_skin.cpp)
 target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::Animation)
 target_include_directories(qcodex_asset_readers_ff24 PUBLIC include)
 target_link_libraries(qcodex_asset_readers_ff24 PUBLIC QCoDex::SourceContracts QCoDex::AssetContracts QCoDex::ExportContracts)
@@ -37,7 +37,7 @@ target_sources(qcodex_asset_readers_ff24 PRIVATE src/native/serialization/native
 
 target_link_libraries(qcodex_asset_readers_ff24 PUBLIC QCoDex::PreviewContracts)
 
-target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::AssetMaterialDeclarations QCoDex::MaterialPrograms)
+target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::MaterialPrograms)
 
 target_link_libraries(qcodex_asset_readers_ff24 PRIVATE QCoDex::Localization QCoDex::Diagnostics)
 

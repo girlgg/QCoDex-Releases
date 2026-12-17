@@ -3502,8 +3502,12 @@ descriptor = { at = 48, record = "TerrainLayerBuffer", encoding = "embedded reco
 size = 128
 read_order = ["layers", "descriptor", "effects"]
 [struct.TerrainSurface128.fields]
+rotation_x = { at = 0, width = 4, encoding = "f32 LE" }
+rotation_y = { at = 4, width = 4, encoding = "f32 LE" }
+rotation_z = { at = 8, width = 4, encoding = "f32 LE" }
+rotation_w = { at = 12, width = 4, encoding = "f32 LE" }
 layer_count = { at = 28, width = 4, encoding = "u32 LE" }
-layers = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ed30b0, deferred_count = true, alignment = 0, gated = true, stride = 164, count = "layer_count", count_width = 4, stream = 13 }
+layers = { at = 32, width = 8, encoding = "FastFile token", action = "array", rva = 0x1ed30b0, deferred_count = true, alignment = 0, gated = true, element = "TerrainClutterLayer164", count = "layer_count", count_width = 4, stream = 13 }
 descriptor = { at = 48, record = "TerrainLayerBuffer", encoding = "embedded record", action = "embedded", rva = 0x1ed3200 }
 effect_count = { at = 104, width = 4, encoding = "u32 LE" }
 effects = { at = 112, width = 8, encoding = "FastFile token", action = "array", rva = 0x1d8a965, deferred_count = true, alignment = 0, gated = false, element = "TerrainSurfaceEffectRow", count = "effect_count", count_width = 4 }
@@ -4061,6 +4065,16 @@ read_order = []
 [struct.TerrainPoint.fields]
 x = { at = 0, width = 4, encoding = "f32 LE" }
 y = { at = 4, width = 4, encoding = "f32 LE" }
+
+# COD26 clutter_gen_pass %96–106 和 %2608–2669。前 116 字节复用基础层，随后是局部 TRS。
+[struct.TerrainClutterLayer164]
+size = 164
+read_order = ["generator"]
+[struct.TerrainClutterLayer164.fields]
+generator = { at = 0, record = "TerrainClutterLayer", encoding = "embedded record", action = "embedded", rva = 0x1ed30b0 }
+local_rotation = { at = 116, width = 16, encoding = "float4 LE" }
+local_translation = { at = 132, width = 12, encoding = "float3 LE" }
+local_scale = { at = 144, width = 4, encoding = "f32 LE" }
 
 [struct.TerrainClutterLayer]
 size = 116

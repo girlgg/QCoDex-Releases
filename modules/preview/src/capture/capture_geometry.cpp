@@ -1,5 +1,8 @@
 #include <qcodex/localization/message.hpp>
 #include "capture_geometry.hpp"
+#include <qcodex/preview/document.hpp>
+#include <qcodex/io/path.hpp>
+#include <qcodex/preview/service.hpp>
 #include "raw_outputs.hpp"
 #include "capture_report.hpp"
 #include <qcodex/preview/rendering.hpp>
@@ -40,7 +43,7 @@ namespace qcodex::preview {
             report.overrides.push_back(
                 {logical_key, asset, description.algorithm, description.program, true, std::move(parameters)});
         }
-        bool isolated_inputs(const preview::SceneGeometry &scene,
+        bool isolated_inputs(const pipeline::SceneGeometry &scene,
             const materials::PreparedMaterials &materials,
             std::string_view source_asset,
             glz::raw_json &operation_output,
@@ -140,8 +143,21 @@ namespace qcodex::preview {
                 operation_failure);
         }
     } // namespace
+    std::vector<render::MeshViewState> scene_object_states(const PreparedGeometry &geometry) {
+        std::vector<render::MeshViewState> states;
+        for (const auto &mesh : geometry.scene->meshes) {
+            if (mesh.object_highlighted) {
+                if (states.size() <= mesh.mesh) {
+                    states.resize(std::size_t(mesh.mesh) + 1);
+                }
+                states[mesh.mesh].highlighted = true;
+            }
+        }
+        return states;
+    }
+
     bool prepare_capture_geometry(const preview::Snapshot &snapshot,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         const CaptureSettings &settings,
         const catalog::Service *service,
         CaptureMaterialReport &report,
@@ -150,6 +166,11 @@ namespace qcodex::preview {
         std::stop_token stop,
         std::vector<std::shared_ptr<const materials::Instance>> *raw_owners) {
         QCODEX_MEASURE_SCOPE(Preview::PrepareCaptureGeometry);
+        // 组合会拆成多个合法的单模型，必须在拆分来源之前核对整份请求的用途。
+        if (backend.kind() == pipeline::Kind::ff && !accepts_geometry(snapshot, backend)) {
+            operation_failure = {"ff_geometry_required", "FF requires native Fastfile geometry for every source"};
+            return false;
+        }
         std::vector<Leaf> leaves;
         std::size_t count = 0;
         const auto register_source = [&](const auto &source) {
@@ -307,13 +328,13 @@ namespace qcodex::preview {
                 using T = typename std::decay_t<decltype(source)>::element_type;
                 if constexpr (std::is_same_v<T, const asset::SourceGeometryPreview>) {
                     return prepare_geometry(source,
-                        compiler,
+                        backend,
                         result,
                         operation_failure,
                         stop,
                         snapshot.request.previewer_id == "builtin.preview.surface_set");
                 }
-                return prepare_geometry(source, compiler, result, operation_failure, stop);
+                return prepare_geometry(source, backend, result, operation_failure, stop);
             }()) {
                 return false;
             }
@@ -329,7 +350,7 @@ namespace qcodex::preview {
                         result.materials->appearance,
                         edit->second,
                         *service,
-                        compiler,
+                        backend,
                         prepared,
                         operation_failure,
                         stop)) {
@@ -373,7 +394,7 @@ namespace qcodex::preview {
                 report.prepared_sources->push_back(std::move(inputs));
             }
             if (settings.only_material && result.scene) {
-                auto scene = std::make_shared<preview::SceneGeometry>(*result.scene);
+                auto scene = std::make_shared<pipeline::SceneGeometry>(*result.scene);
                 for (const auto &mesh : scene->meshes) {
                     if (mesh.mesh >= result.materials->meshes.size()) {
                         operation_failure =
@@ -452,8 +473,7 @@ namespace qcodex::preview {
                     }
                 }
                 MaterialPrimitivePreparation primitive;
-                if (!prepare_material_primitive_source(
-                        request, service, compiler, primitive, operation_failure, stop)) {
+                if (!prepare_material_primitive_source(request, service, backend, primitive, operation_failure, stop)) {
                     return false;
                 }
                 result = std::move(primitive.geometry);
@@ -543,6 +563,45 @@ namespace qcodex::preview {
             operation_failure = diagnostics::Failure{"geometry_unavailable", "The prepared source has no geometry"};
             return false;
         }
+        if (!settings.scene.objects.empty()) {
+            std::map<std::string, PreparedGeometry> sources;
+            auto options = settings;
+            options.scene.objects.clear();
+            for (const auto &object : settings.scene.objects) {
+                if (!object.visible || object.source.empty() || sources.contains(object.source)) {
+                    continue;
+                }
+                Document document;
+                std::filesystem::path path;
+                if (!io::decode_path(object.source, path, operation_failure) ||
+                    !read_document(path, document, operation_failure, stop) ||
+                    !verify_source(document.snapshot->source, operation_failure)) {
+                    return false;
+                }
+                auto &part = sources[object.source];
+                CaptureMaterialReport extra;
+                if (!prepare_capture_geometry(
+                        *document.snapshot, backend, options, service, extra, part, operation_failure, stop)) {
+                    return false;
+                }
+                result.scene_sources.push_back(document.snapshot);
+                for (auto &row : extra.materials) {
+                    row.id = report.materials.size();
+                    report.materials.push_back(std::move(row));
+                }
+                report.sources.append_range(extra.sources);
+                if (extra.prepared_sources) {
+                    if (!report.prepared_sources) {
+                        report.prepared_sources.emplace();
+                    }
+                    report.prepared_sources->append_range(*extra.prepared_sources);
+                }
+            }
+            if (!assemble_scene(settings.scene, sources, result, operation_failure, stop) ||
+                !result.verify_scene_sources(operation_failure)) {
+                return false;
+            }
+        }
         if (const auto &dismemberment = settings.dismemberment) {
             const auto &selected_model = result.model_source;
             if (!selected_model || selected_model->asset.asset_id != dismemberment->asset ||
@@ -556,7 +615,7 @@ namespace qcodex::preview {
                 operation_failure = invalid("Dismemberment requires between 1 and 255 bone groups");
                 return false;
             }
-            PreparedDismemberment prepared;
+            pipeline::PreparedDismemberment prepared;
             prepared.detached = dismemberment->detached;
             prepared.weight_blend = dismemberment->weight_blend;
             prepared.bone_groups.assign(bones.size(), 255);
@@ -577,7 +636,7 @@ namespace qcodex::preview {
                 prepared.points.push_back(
                     {compensation, group.point_bone, bones[group.point_bone].reference_world.translation});
             }
-            auto scene = std::make_shared<SceneGeometry>(*result.scene);
+            auto scene = std::make_shared<pipeline::SceneGeometry>(*result.scene);
             bool grouped_surface = false;
             for (auto &mesh : scene->meshes) {
                 if (mesh.mesh >= selected_model->model.meshes.size()) {

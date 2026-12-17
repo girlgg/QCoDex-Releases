@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/pipeline/pipeline.hpp>
 #include "native_desktop.hpp"
 #include "folder_dialog.hpp"
 #include <qcodex/jobs/executor.hpp>
@@ -29,18 +30,38 @@ namespace qcodex::desktop {
         explicit SceneView(Services, std::string language);
         ~SceneView();
         void set_document(std::shared_ptr<const preview::RenderInput>);
-        /// @brief 同一快照的补图先作为候选上传，复核完成前继续绘制旧场景。空值撤销待发布补图。
-        void stage_images(std::shared_ptr<const preview::RenderInput>);
-        bool has_pending_images() const {
-            return static_cast<bool>(pending_images);
+        /// @brief 使等待旧视图的请求失效，原输入保持可交互。
+        void begin_pipeline_request() {
+            ++view_revision;
+            candidate_failure = {};
+        }
+        const auto &published_input() const {
+            return document;
+        }
+        const auto &staging_error() const {
+            return candidate_failure;
+        }
+        pipeline::Kind current_pipeline() const {
+            return document ? document->geometry.scene->pipeline->kind() : pipeline::Kind::qcodex;
+        }
+        /// @brief 同一快照的补图或管线候选复核后才发布，空值撤销待发布输入。
+        void stage_input(std::shared_ptr<const preview::RenderInput>);
+        bool has_pending_input() const {
+            return static_cast<bool>(pending_input);
         }
         void set_pose(std::shared_ptr<const render::ScenePose>);
         /// @brief 更新当前文档的网格显示状态，下一帧沿用已准备的几何和材质。
         void set_mesh_states(std::vector<render::MeshViewState>);
+        /// @brief 一帧内的管线菜单状态，父标签处理返回的选择并持有异步请求。
+        struct PipelineMenu {
+            std::string status;
+            std::optional<pipeline::Kind> selection;
+        };
         /** @brief 绘制 3D 视口及画面内工具，侧栏和底栏由父标签布局。 */
         void draw(const std::function<void()> &render_options = {},
             std::string_view empty_message = {},
-            const ui::ViewportFeedback *feedback = nullptr);
+            const ui::ViewportFeedback *feedback = nullptr,
+            PipelineMenu *menu = nullptr);
         /// @brief 当前文档的首帧准备状态。视口从已显示的文档调整尺寸时仍为 ready。
         enum class LoadStage {
             idle,
@@ -60,6 +81,7 @@ namespace qcodex::desktop {
             std::uint64_t number = 0, generation = 0, revision = 0;
             std::uint32_t viewport = 0;
             bool uploaded = false, complete = false, presented = false;
+            std::string recorded_display;
         };
         Frame frame_state() const;
         const diagnostics::Failure &error() const;
@@ -77,6 +99,10 @@ namespace qcodex::desktop {
         bool take_collision_pick();
         void set_lighting(const preview::LightingOptions &);
         void set_display(render::SurfaceMode, std::uint32_t flags);
+        bool wire_available() const {
+            return current_pipeline() != pipeline::Kind::ff &&
+                (!pending_input || pending_input->geometry.scene->pipeline->kind() != pipeline::Kind::ff);
+        }
         render::SurfaceMode display_mode() const {
             return surface_mode;
         }
@@ -108,13 +134,14 @@ namespace qcodex::desktop {
         render::FrameSnapshot camera(VkExtent2D) const;
         CameraBasis camera_basis(float aspect) const;
         void draw_axes(ImVec2 origin, float scale, const CameraBasis &);
-        bool draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &);
+        bool draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &, PipelineMenu *);
         void navigate(ImVec2 origin, ImVec2 area, bool controls_hovered);
         void frame_view();
 
         Services services;
         std::string language;
-        std::shared_ptr<const preview::RenderInput> document, pending_images;
+        diagnostics::Failure candidate_failure;
+        std::shared_ptr<const preview::RenderInput> document, pending_input;
         std::shared_ptr<const render::ScenePose> pose;
         std::shared_ptr<const std::vector<render::MeshViewState>> mesh_states;
         preview::ScenePreparation preparation;

@@ -1,6 +1,8 @@
 # 统一渲染的职责与执行约定
 
-实现与产品入口见[统一渲染与离线输出](rendering.md)。本页维护架构约定，运行证据留在本地 research，不记录阶段日志。
+实现与产品入口见[统一渲染与离线输出](rendering.md)。本页维护架构约定，运行证据留在本地 `.local/tasks/`，不记录阶段日志。
+
+[多渲染管线设计提案](render-pipeline-design.md) 讨论后续扩展与接入边界。
 
 ## 职责
 
@@ -8,7 +10,8 @@
 | --- | --- |
 | Preview | 来源 / lease / 代次核验、文档和动画求值、几何及图像输入冻结 |
 | Materials | 程序、参数和绑定、表面能力声明、局部 preparation / accumulation / contribution / resolve 与实际 blend / depth / stencil / coverage |
-| Render | RenderScene、RenderView、FrameSnapshot、全局帧资源 / 技术 / pass 依赖、设备资源、GPU 执行和输出 |
+| [QCoDexPipeline](render-pipeline-phase-one.md) | 来源投影、全局帧资源与技术顺序、准备视图和逐帧算法 |
+| Render | RenderScene、RenderView、FrameSnapshot、pass 依赖检查、设备资源、GPU 执行和输出 |
 | Vulkan | 设备、对象、命令、队列外部同步、真实 fence、分配预算和驱动 pipeline cache |
 | Jobs | 真正异步的 CPU 准备、共享 shader 编译及完成依赖；不替代 GPU barrier |
 | ApplicationOperations / Export | 离线请求与容量一背压、完整 RenderedFrame、PNG 工厂和原子发布 |
@@ -17,13 +20,13 @@
 
 ## 场景、视图和帧图
 
-RenderScene 共享不可变几何与放置拓扑；RenderView 持有相机相关数据、尺寸、独立帧槽与历史。Renderer::OpenRequest 汇集一次候选的场景 / 计划 / 复用配置；FrameSnapshot 是同步录制输入，其 span、pose、rotation 借用仅持续到 record 返回。离线任务的拥有型来源由 Preview 冻结，后续 GUI 操作不改变它。
+RenderScene 共享不可变几何与放置拓扑；RenderView 持有相机相关数据、尺寸、独立帧槽与设备历史。PreparedView 持有本次视图的累计身份、环境更新和水面刷新状态。Renderer::OpenRequest 汇集一次候选的场景 / 计划 / 复用配置；FrameSnapshot 是同步录制输入，其 span、pose、rotation 借用仅持续到 record 返回。离线任务的拥有型来源由 Preview 冻结，后续 GUI 操作不改变它。
 
 相机、灯光和普通数值更新帧数据与历史；姿态更新关节 / 变形和所需 BLAS refit；图像 / 采样器更新绑定；静态变体才改变编译身份；尺寸更换相应帧资源。几何来源改变才重建几何及对应 AS。名称、选择及布局不进入几何或程序身份。
 
 PassPlan 准备时解析资源身份，生成有种类的图像 / 缓冲 / AS 句柄，合并读写并建立 producer 依赖。颜色 / 深度附件、顶点 / 索引、清除、复制和 indirect 参数都有访问声明；缺少输入 / producer、格式 / usage 不符或破坏依赖的顺序返回普通诊断。透明排序继续在允许的 surface 范围中进行。
 
-当前执行保留全部请求 pass，单队列确定执行，没有捕获副作用裁剪，也没有提前加入多队列或并行录制框架。图像声明覆盖完整 view 的 mip / layer，上传明确指定子资源范围。帧内容、瞬态内容、跨帧历史及外部消费输出分别声明；分配仍由帧槽保留复用，不做别名复用。状态转换由原生执行集中处理，完整输出交给 Qt 前为 shader-read-only。
+固定视锥可在准备时裁剪，录制按实际活动范围在图形队列顺序执行，没有捕获副作用裁剪，也没有提前加入多队列或并行录制框架。图像声明覆盖完整 view 的 mip / layer，上传明确指定子资源范围。帧内容、瞬态内容、跨帧历史及外部消费输出分别声明；分配仍由帧槽保留复用，不做别名复用。状态转换由原生执行集中处理，完整输出交给桌面合成前为 shader-read-only。
 
 ## CPU 准备与 GPU 完成
 
@@ -31,7 +34,7 @@ PassPlan 准备时解析资源身份，生成有种类的图像 / 缓冲 / AS �
 
 候选在帧边界核对来源、请求 ticket、尺寸和上传完成后安装。旧场景、纹理与 staging 保活到真实提交完成；CPU 完成、render thread 回调和 frameSwapped 都不能替代 GPU fence。离线提交后通过应用共享 SubmissionObserver 等待 fence 并恢复 Jobs 依赖，不为每个请求创建阻塞线程。
 
-Qt 正常窗口支持 threaded loop，GUI 通知排队返回；Qt 当前帧槽须由其真实完成机制退休。一个顶层窗口的视图共享 Context，额外窗口使用独立 Context / 队列，避免 Qt swapchain resize / 清理和其他窗口并发操作同一队列。显式 RenderDoc 会话沿用实际窗口渲染线程，冻结请求与 GUI 发布核验分离；捕获时序不作为正常模式性能证据。
+SDL3 桌面窗口共享 Vulkan Context，各自持有 surface、swapchain 和帧同步。队列接受命令后才推进视图历史，呈现失败不会撤销已提交的绘制。视图输出同时受渲染和最后一次窗口合成的 fence 约束。显式捕获时序不作为日常性能证据。
 
 ## 渲染技术和输出
 

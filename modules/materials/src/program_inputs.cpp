@@ -1,7 +1,5 @@
 #include "program_declarations.hpp"
 #include <qcodex/materials/declaration_values.hpp>
-#include <qcodex/serialization/cbor.hpp>
-#include <qcodex/toml/document.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include <qcodex/diagnostics/crash.hpp>
 #include <qcodex/localization/message.hpp>
@@ -11,7 +9,6 @@
 #include <set>
 #include <stdexcept>
 
-#include <qcodex/serialization/cbor_values.hpp>
 namespace qcodex::materials {
     namespace {
 
@@ -23,88 +20,9 @@ namespace qcodex::materials {
             const Declaration *manifest;
             std::map<std::string, std::uint32_t, std::less<>> defaults;
         };
-        bool inputs(const Declaration &j,
-            std::string_view provider,
-            material::ProviderInputs &operation_output,
-            diagnostics::Failure &operation_failure) {
-            const Declaration *identity_field;
-            if (!declarations::field(j, "identity", identity_field, operation_failure)) {
-                return false;
-            }
-            const auto &identity = (*identity_field);
-            material::ProviderInputs result;
-            const Declaration *family_field;
-            if (!declarations::field(identity, "family", family_field, operation_failure)) {
-                return false;
-            }
-            std::string read_3;
-            if (!declarations::scalar((*family_field), read_3, operation_failure)) {
-                return false;
-            }
-            const Declaration *format_version_field;
-            if (!declarations::field(identity, "format_version", format_version_field, operation_failure)) {
-                return false;
-            }
-            std::string read_5;
-            if (!declarations::scalar((*format_version_field), read_5, operation_failure)) {
-                return false;
-            }
-            const Declaration *adapter_revision_field;
-            if (!declarations::field(identity, "adapter_revision", adapter_revision_field, operation_failure)) {
-                return false;
-            }
-            std::string read_7;
-            if (!declarations::scalar((*adapter_revision_field), read_7, operation_failure)) {
-                return false;
-            }
-            result.identity = {{std::string(provider), std::move(read_3), std::move(read_5)}, std::move(read_7)};
-            const Declaration *format_field;
-            if (!declarations::field(j, "format", format_field, operation_failure)) {
-                return false;
-            }
-            std::string read_9;
-            if (!declarations::scalar((*format_field), read_9, operation_failure)) {
-                return false;
-            }
-            result.format = std::move(read_9);
-            const Declaration *version_field;
-            if (!declarations::field(j, "version", version_field, operation_failure)) {
-                return false;
-            }
-            std::int64_t version;
-            if (!declarations::scalar((*version_field), version, operation_failure)) {
-                return false;
-            }
-            if (provider.empty() || result.identity.format.family_id.empty() ||
-                result.identity.format.format_version.empty() || result.identity.adapter_revision.empty() ||
-                result.format.empty() || version <= 0 || version > 0xffffffffll) {
-                operation_failure = diagnostics::Failure{"material_config_invalid",
-                    qcodex::localization::message("message.program-inputs.invalid_provider_input_declaration")};
-                return false;
-            }
-            result.version = static_cast<std::uint32_t>(version);
-            const Declaration *data_field;
-            if (!declarations::field(j, "data", data_field, operation_failure)) {
-                return false;
-            }
-            if (const auto error = glz::write<glz::opts{.format = glz::CBOR}>(*data_field, result.bytes); error) {
-                operation_failure = {"material_config_invalid", "Could not encode provider input declaration"};
-                return false;
-            }
-            operation_output = std::move(result);
-            return true;
-        }
     } // namespace
-    bool read_provider_input_declaration(const Declaration &value,
-        std::string_view provider,
-        material::ProviderInputs &output,
-        diagnostics::Failure &failure) {
-        return inputs(value, provider, output, failure);
-    }
     struct ProgramInputsIndex::Impl {
-        std::string provider;
         std::map<std::string, ProgramDeclaration, std::less<>> declarations;
-        std::map<std::string, std::map<ProgramKey, material::ProviderInputs>, std::less<>> mappings;
         std::map<ProgramKey, Entry> entries;
         bool canonical(std::string_view algorithm,
             std::string_view program,
@@ -131,7 +49,6 @@ namespace qcodex::materials {
     }
     bool ProgramInputsIndex::initialize(const material::Bundle &bundle, diagnostics::Failure &operation_failure) {
 
-        impl->provider = bundle.provider_id;
         for (const auto &[path, text] : bundle.files) {
             if ((path.starts_with("programs/") || path.starts_with("engine/")) && path.ends_with(".json")) {
                 ProgramDeclaration specification;
@@ -151,6 +68,14 @@ namespace qcodex::materials {
                 }
                 const ProgramKey key{std::move(read_3), declaration.program, {}};
                 Entry entry{&manifest, {}};
+                if (manifest.contains("assembly")) {
+                    for (const auto &feature : manifest.at("assembly").at("features").get_array()) {
+                        const auto &selector = feature.at("selector").get_string();
+                        if (!selector.empty()) {
+                            entry.defaults.emplace(selector, 0u);
+                        }
+                    }
+                }
                 std::set<std::string> variants;
                 std::vector<material::PreviewBasisInput> read_4;
                 if (!preview_geometry_inputs(manifest, read_4, operation_failure)) {
@@ -261,75 +186,10 @@ namespace qcodex::materials {
                         }
                         entry.defaults[name] = static_cast<std::uint32_t>(number);
                     }
-                    if (v.contains("provider_inputs")) {
-                        const Declaration *provider_inputs_field;
-                        if (!declarations::field(v, "provider_inputs", provider_inputs_field, operation_failure)) {
-                            return false;
-                        }
-                        material::ProviderInputs read_17;
-                        if (!inputs((*provider_inputs_field), bundle.provider_id, read_17, operation_failure)) {
-                            return false;
-                        }
-                        (void)std::move(read_17);
-                    }
-                }
-                if (manifest.contains("provider_inputs")) {
-                    const Declaration *provider_inputs_field;
-                    if (!declarations::field(manifest, "provider_inputs", provider_inputs_field, operation_failure)) {
-                        return false;
-                    }
-                    material::ProviderInputs read_19;
-                    if (!inputs((*provider_inputs_field), bundle.provider_id, read_19, operation_failure)) {
-                        return false;
-                    }
-                    (void)std::move(read_19);
                 }
                 if (!impl->entries.emplace(key, std::move(entry)).second) {
                     operation_failure = diagnostics::Failure{"material_config_invalid",
                         qcodex::localization::message("message.program-inputs.duplicate_material_program")};
-                    return false;
-                }
-            }
-        }
-        if (const auto registry = bundle.files.find("native-program-inputs.json"); registry != bundle.files.end()) {
-            declarations::InputRegistry registrations;
-            if (!declarations::read_input_registry(
-                    registry->second, registry->first, registrations, operation_failure)) {
-                return false;
-            }
-            for (const auto &registration : registrations.inputs) {
-                const ProgramKey key{registration.algorithm, registration.program, registration.variant};
-                const auto entry = impl->entries.find({key.algorithm, key.program, {}});
-                if (entry == impl->entries.end()) {
-                    operation_failure = {
-                        "material_config_invalid", "Native inputs reference an unknown concrete program"};
-                    return false;
-                }
-                if (!key.variant.empty() &&
-                    std::ranges::none_of(
-                        declaration_array(*entry->second.manifest, "program_variants"), [&](const auto &variant) {
-                    return variant.at("key").get_string() == key.variant;
-                })) {
-                    operation_failure = {
-                        "material_config_invalid", "Native inputs reference an unknown concrete variant"};
-                    return false;
-                }
-                const auto resource = bundle.files.find(registration.source);
-                if (resource == bundle.files.end() || !registration.source.starts_with("inputs/")) {
-                    operation_failure = {"material_config_invalid", "Native input resource is absent"};
-                    return false;
-                }
-                Declaration input_declaration;
-                if (!toml::parse_declaration(
-                        resource->second, registration.source, input_declaration, operation_failure)) {
-                    return false;
-                }
-                material::ProviderInputs input;
-                if (!inputs(input_declaration, bundle.provider_id, input, operation_failure)) {
-                    return false;
-                }
-                if (!impl->mappings[registration.schema].emplace(key, std::move(input)).second) {
-                    operation_failure = {"material_config_invalid", "Duplicate concrete native input registration"};
                     return false;
                 }
             }
@@ -449,6 +309,25 @@ namespace qcodex::materials {
                 value = words->front();
             }
         }
+        if (entry.manifest->contains("assembly")) {
+            if (!values.empty()) {
+                key.variant = "v1";
+                for (const auto &feature : entry.manifest->at("assembly").at("features").get_array()) {
+                    const auto &selector = feature.at("selector").get_string();
+                    if (const auto value = values.find(selector); value != values.end()) {
+                        if (!supplied.contains(selector) || value->second > 1) {
+                            operation_failure = {
+                                "material_config_invalid", "Missing or invalid assembly selector: " + selector};
+                            return false;
+                        }
+                        key.variant += value->second ? "_1" : "_0";
+                        values.erase(value);
+                    }
+                }
+            }
+            operation_output = std::move(key);
+            return true;
+        }
         for (const auto &variant : declaration_array(*entry.manifest, "program_variants")) {
             bool matches = true;
             const Declaration *variant_when_u32_field;
@@ -491,34 +370,13 @@ namespace qcodex::materials {
         operation_output = std::move(key);
         return true;
     }
-    bool ProgramInputsIndex::select_provider_inputs(const material::InstanceDesc &desc,
-        material::ProgramInputSelection &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::string_view input_schema) const {
-        qcodex::materials::ProgramKey key_input_value;
-        if (!select(desc.algorithm, desc.program, desc.params, key_input_value, operation_failure)) {
+    bool ProgramInputsIndex::select_variant(
+        const material::InstanceDesc &desc, std::string &variant, diagnostics::Failure &failure) const {
+        ProgramKey key;
+        if (!select(desc.algorithm, desc.program, desc.params, key, failure)) {
             return false;
         }
-        auto key = std::move(key_input_value);
-        if (input_schema.empty() && desc.source_record) {
-            input_schema = desc.source_record->format;
-        }
-        if (input_schema.empty()) {
-            operation_failure = diagnostics::Failure{"material_config_invalid",
-                qcodex::localization::message("message.program-inputs.native_material_input_schema_is_required")};
-            return false;
-        }
-        const auto schema = impl->mappings.find(input_schema);
-        if (schema == impl->mappings.end()) {
-            operation_output = material::ProgramInputSelection{key.variant, {}};
-            return true;
-        }
-        auto mapping = schema->second.find(key);
-        if (mapping == schema->second.end()) {
-            mapping = schema->second.find({key.algorithm, key.program, {}});
-        }
-        operation_output = material::ProgramInputSelection{
-            key.variant, mapping == schema->second.end() ? std::nullopt : std::optional{mapping->second}};
+        variant = std::move(key.variant);
         return true;
     }
-} // namespace qcodex::materials
+}

@@ -1151,9 +1151,9 @@ namespace qcodex::cli {
                     return {{"zone_asset", baked.zone.asset_id},
                         {"partition", baked.partition},
                         {"sample_count", baked.sample_count},
-                        {"band_encoding",
-                            baked.bands == asset::SceneBakedBandEncoding::explicit_quadratic ? "explicit_quadratic"
-                                                                                             : "axial_second_order"},
+                        {"band_encoding", "explicit_quadratic"},
+                        {"moment_weight",
+                            baked.moment_weight == asset::SceneBakedMomentWeight::rgb_sum ? "rgb_sum" : "luminance"},
                         {"static_samples",
                             std::ranges::count_if(baked.samples,
                                 [](const auto &sample) {
@@ -1464,10 +1464,10 @@ namespace qcodex::cli {
                     }
                     result["terrain_texture_bindings"]["projected_decal_regions"] = std::move(regions);
                 }
-                if (!terrain.projected_decal_textures.empty()) {
+                if (!terrain.surface_textures.empty()) {
                     auto textures = Json::array_t{};
-                    for (std::size_t i = 0; i < terrain.projected_decal_textures.size(); ++i) {
-                        const auto &texture = terrain.projected_decal_textures[i];
+                    for (std::size_t i = 0; i < terrain.surface_textures.size(); ++i) {
+                        const auto &texture = terrain.surface_textures[i];
                         if (!texture) {
                             continue;
                         }
@@ -1486,7 +1486,7 @@ namespace qcodex::cli {
                         }
                         textures.push_back(std::move(item));
                     }
-                    result["terrain_texture_bindings"]["projected_decal_textures"] = std::move(textures);
+                    result["terrain_texture_bindings"]["surface_textures"] = std::move(textures);
                 }
             }
             if (scene && scene->veil) {

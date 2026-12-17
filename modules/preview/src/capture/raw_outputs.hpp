@@ -1,6 +1,6 @@
 #pragma once
 #include <qcodex/diagnostics/failure.hpp>
-#include <qcodex/preview/scene_plan.hpp>
+#include <qcodex/pipeline/scene_plan.hpp>
 #include <qcodex/materials/image_uploads.hpp>
 
 #include <filesystem>
@@ -15,7 +15,7 @@ namespace qcodex::preview {
         glz::raw_json &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
-    bool raw_geometry_provenance(const preview::SceneGeometry &,
+    bool raw_geometry_provenance(const pipeline::SceneGeometry &,
         std::string &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
@@ -62,7 +62,7 @@ namespace qcodex::preview {
     };
     RawOutputManifest save_raw_outputs(const std::filesystem::path &capture,
         std::vector<render::OutputBytes>,
-        const preview::SceneOutputPlan &,
+        const pipeline::SceneOutputPlan &,
         RawOutputProvenance provenance,
         std::span<const CaptureMaterialSources>,
         std::stop_token,

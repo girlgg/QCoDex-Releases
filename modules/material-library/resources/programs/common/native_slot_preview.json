@@ -2,29 +2,346 @@
   "program": "",
   "manifest": {
     "id": "material.native_slot_preview",
-    "version": 1,
+    "version": 2,
     "name": "Native slot preview",
     "description": "Local reference surface from verified native color, tint and packed normal slots",
     "shading_model": "standard",
     "blend": "opaque",
     "source": "native_slot_preview.hlsl",
     "ray_surface": true,
-    "libs": ["cod_nog", "mat_core", "qcm_layered"],
-    "texture": [
-      { "name": "color", "base_color": true, "view": "native", "default": [1, 1, 1, 1], "required": true },
-      { "name": "normal", "view": "linear", "default": [0, 0.5, 1, 0.5],
-        "inspection": { "codec": "cod_nog", "coefficients": "normal_word" } },
-      { "name": "tint_mask", "view": "linear", "default": [1, 1, 1, 1] }
+    "map_surface_lightmap": true,
+    "libs": [
+      "mat_core",
+      "qcm_layered"
     ],
     "param": [
-      { "name": "uv_scale", "type": "vec2f", "default": [1, 1], "required": true },
-      { "name": "uv_offset", "type": "vec2f", "default": [0, 0], "required": true },
-      { "name": "uv_angle", "type": "f32", "default": 0, "required": true },
-      { "name": "tint", "type": "vec3f", "default": [1, 1, 1], "required": true },
-      { "name": "nonlinear_tint", "type": "u32", "default": 0 },
-      { "name": "reflectance_word", "type": "u32", "default": 0, "required": true },
-      { "name": "normal_word", "type": "u32", "default": 0, "required": true },
-      { "name": "normal_enabled", "type": "u32", "default": 0, "required": true }
-    ]
+      { "name": "tint_distance", "type": "u32", "default": 0 },
+      { "name": "diffusion_mis", "type": "u32", "default": 0 },
+      { "name": "use_l3_diffusion", "type": "u32", "default": 0 },
+      { "name": "use_l2_diffusion", "type": "u32", "default": 0 },
+      { "name": "use_l1_diffusion", "type": "u32", "default": 0 },
+      { "name": "use_diffusion", "type": "u32", "default": 0 },
+      {
+        "name": "uv_scale",
+        "type": "vec2f",
+        "default": [
+          1,
+          1
+        ],
+        "required": true
+      },
+      {
+        "name": "uv_offset",
+        "type": "vec2f",
+        "default": [
+          0,
+          0
+        ],
+        "required": true
+      },
+      {
+        "name": "uv_angle",
+        "type": "f32",
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "tint",
+        "type": "vec3f",
+        "default": [
+          1,
+          1,
+          1
+        ],
+        "required": true,
+        "editable": true
+      },
+      {
+        "name": "nonlinear_tint",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "reflectance_word",
+        "type": "u32",
+        "default": 0,
+        "required": true
+      },
+      {
+        "name": "normal_enabled",
+        "type": "u32",
+        "default": 0,
+        "required": true,
+        "editable": true,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "irradiance_interface",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "short_fresnel",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "coverage_response",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "bind_transmission",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "bind_coverage",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_coverage",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_nog",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_tint_mask",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "backface_normal",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "folded_normal",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "unit_coverage_weight",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l1_active",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l1_color",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l1_normal",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l1_weight",
+        "type": "u32",
+        "default": 0
+      },
+      { "name": "use_l1_transition", "type": "u32", "default": 0 },
+      { "name": "use_l1_detail_mask", "type": "u32", "default": 0 },
+      { "name": "use_l1_emission", "type": "u32", "default": 0 },
+      { "name": "use_l1_tint_mask", "type": "u32", "default": 0 },
+      {
+        "name": "use_l1_mask",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l2_active",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l2_color",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l2_normal",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l2_weight",
+        "type": "u32",
+        "default": 0
+      },
+      { "name": "use_l2_transition", "type": "u32", "default": 0 },
+      { "name": "use_l2_detail_mask", "type": "u32", "default": 0 },
+      { "name": "use_l2_emission", "type": "u32", "default": 0 },
+      { "name": "use_l2_tint_mask", "type": "u32", "default": 0 },
+      {
+        "name": "use_l2_mask",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l3_active",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l3_color",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l3_normal",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "use_l3_weight",
+        "type": "u32",
+        "default": 0
+      },
+      { "name": "use_l3_transition", "type": "u32", "default": 0 },
+      { "name": "use_l3_detail_mask", "type": "u32", "default": 0 },
+      { "name": "use_l3_emission", "type": "u32", "default": 0 },
+      { "name": "use_l3_tint_mask", "type": "u32", "default": 0 },
+      {
+        "name": "use_l3_mask",
+        "type": "u32",
+        "default": 0
+      },
+      {
+        "name": "tint_bias",
+        "type": "vec4f",
+        "default": [
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    ],
+    "assembly": {
+      "features": [
+        { "ref": "features/cod/surface.json#diffusion", "selector": "use_l3_diffusion", "prefix": "l3_" },
+        { "ref": "features/cod/surface.json#diffusion", "selector": "use_l2_diffusion", "prefix": "l2_" },
+        { "ref": "features/cod/surface.json#diffusion", "selector": "use_l1_diffusion", "prefix": "l1_" },
+        { "ref": "features/cod/surface.json#diffusion", "selector": "use_diffusion" },
+        {
+          "ref": "features/cod/surface.json#base"
+        },
+        {
+          "ref": "features/cod/surface.json#transmission",
+          "selector": "bind_transmission"
+        },
+        {
+          "ref": "features/cod/surface.json#coverage",
+          "selector": "bind_coverage"
+        },
+        {
+          "ref": "features/cod/surface.json#nog",
+          "selector": "use_nog"
+        },
+        {
+          "ref": "features/cod/surface.json#tint_mask",
+          "selector": "use_tint_mask"
+        },
+        {
+          "ref": "features/cod/surface.json#layer",
+          "selector": "use_l1_active",
+          "prefix": "l1_"
+        },
+        {
+          "ref": "features/cod/surface.json#layer_color",
+          "selector": "use_l1_color",
+          "prefix": "l1_"
+        },
+        {
+          "ref": "features/cod/surface.json#nog",
+          "selector": "use_l1_normal",
+          "prefix": "l1_"
+        },
+        {
+          "ref": "features/cod/surface.json#weight",
+          "selector": "use_l1_weight",
+          "prefix": "l1_"
+        },
+        { "ref": "features/cod/surface.json#transition", "selector": "use_l1_transition", "prefix": "l1_" },
+        { "ref": "features/cod/surface.json#detail_mask", "selector": "use_l1_detail_mask", "prefix": "l1_" },
+        { "ref": "features/cod/surface.json#emission", "selector": "use_l1_emission", "prefix": "l1_" },
+        { "ref": "features/cod/surface.json#tint_mask", "selector": "use_l1_tint_mask", "prefix": "l1_" },
+        {
+          "ref": "features/cod/surface.json#mask",
+          "selector": "use_l1_mask",
+          "prefix": "l1_"
+        },
+        {
+          "ref": "features/cod/surface.json#layer",
+          "selector": "use_l2_active",
+          "prefix": "l2_"
+        },
+        {
+          "ref": "features/cod/surface.json#layer_color",
+          "selector": "use_l2_color",
+          "prefix": "l2_"
+        },
+        {
+          "ref": "features/cod/surface.json#nog",
+          "selector": "use_l2_normal",
+          "prefix": "l2_"
+        },
+        {
+          "ref": "features/cod/surface.json#weight",
+          "selector": "use_l2_weight",
+          "prefix": "l2_"
+        },
+        { "ref": "features/cod/surface.json#transition", "selector": "use_l2_transition", "prefix": "l2_" },
+        { "ref": "features/cod/surface.json#detail_mask", "selector": "use_l2_detail_mask", "prefix": "l2_" },
+        { "ref": "features/cod/surface.json#emission", "selector": "use_l2_emission", "prefix": "l2_" },
+        { "ref": "features/cod/surface.json#tint_mask", "selector": "use_l2_tint_mask", "prefix": "l2_" },
+        {
+          "ref": "features/cod/surface.json#mask",
+          "selector": "use_l2_mask",
+          "prefix": "l2_"
+        },
+        {
+          "ref": "features/cod/surface.json#layer",
+          "selector": "use_l3_active",
+          "prefix": "l3_"
+        },
+        {
+          "ref": "features/cod/surface.json#layer_color",
+          "selector": "use_l3_color",
+          "prefix": "l3_"
+        },
+        {
+          "ref": "features/cod/surface.json#nog",
+          "selector": "use_l3_normal",
+          "prefix": "l3_"
+        },
+        {
+          "ref": "features/cod/surface.json#weight",
+          "selector": "use_l3_weight",
+          "prefix": "l3_"
+        },
+        { "ref": "features/cod/surface.json#transition", "selector": "use_l3_transition", "prefix": "l3_" },
+        { "ref": "features/cod/surface.json#detail_mask", "selector": "use_l3_detail_mask", "prefix": "l3_" },
+        { "ref": "features/cod/surface.json#emission", "selector": "use_l3_emission", "prefix": "l3_" },
+        { "ref": "features/cod/surface.json#tint_mask", "selector": "use_l3_tint_mask", "prefix": "l3_" },
+        {
+          "ref": "features/cod/surface.json#mask",
+          "selector": "use_l3_mask",
+          "prefix": "l3_"
+        }
+      ]
+    }
   }
 }

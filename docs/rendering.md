@@ -4,6 +4,14 @@
 
 主观察相机默认近裁面为 1 cm，来源尺度经显示变换后参与换算。主深度统一使用 D32 浮点 Reversed-Z（近 1、远 0），有限远裁面覆盖实际场景边界；线性视深度、独立阴影与次级射线偏移分别保留自身语义。桌面镜头冻结到离线任务时保留同一投影与裁剪范围，详见[捕获参数](preview-capture.md)。
 
+## 渲染管线
+
+默认 `qcodex` 支持工作台现有用途。显式 `ff` 接受同格式的 FF24 / FF25 几何、前向技术和原生材质显示。多对象请求见[捕获设置](preview-capture.md)。可用参考姿态或附加匹配的骨骼动画。FF 自己组织[深度与覆盖、表面分量、透明绘制及 HDR 曝光显示](render-pipeline-phase-four.md)。两套实现共享几何准备、材质与灯光输入。FF 对能直接取得表面响应的普通不透明绘制和支持的裁剪绘制使用独立的直接光与能量表。预通道提供逐样本接收数据，太阳可见性、局部灯投影、环境与烘焙间接光按各自的输入启用。[捕获设置](preview-capture.md)提供级联、遮蔽、按灯投影及分量观察。选择 FF 不改变算法支持等级，也不代表原版 PostOpaque 已还原。
+
+桌面入口见[视口悬浮工具栏](ui-operations.md#渲染管线选择)。模型来源由管线判断是否接受，菜单可选仅表示允许发起准备。
+
+CLI 在渲染设置中传入 `"pipeline":"ff"`。桌面按提交时已发布的视图冻结来源、实现、镜头和灯光，候选准备期间仍按当前显示的管线提交。作业各自保留实现，后续切换不影响队列。报告的 `settings.pipeline` 为请求值，`actual_pipeline` 来自准备场景，`recorded_display` 记录最近交付帧的显示绘制。结合 `published` 和逐帧文件判断发布。
+
 ## 渲染技术
 
 | 技术 | 实际路径与条件 |
@@ -22,15 +30,7 @@ G-buffer 的前四个附件保持原有半精度表面合同，第五个使用 R
 
 明确声明 `path_screen` 的不透明处理程序可在相机首命中接入屏幕 MFP：同一采样路径传输实际 BRDF 的漫反射分量与独立项，完整 throughput 继续控制采样、PDF 和俄罗斯轮盘。每个路径样本的全部 tile 完成后，依次发布真实格式附件、准备正视深度、执行原扩散核，再写入历史均值。该路径另有每 tile 像素 48 字节的分量状态和每视图像素 96 字节的样本载荷，以及声明的图像；只有匹配处理组且提供分量合同的表面可作为邻域 donor。缺失 donor 保留真实覆盖深度并报告错误。次级命中使用局部 BRDF；此合同不提供离屏 BSSRDF 或未声明的局部处理。原始捕获的样本载荷与历史完成数分别记录，见[原始 GPU 输出](preview-capture.md#原始-gpu-输出)。
 
-`builtin.standard` 声明可编辑的标准表面颜色、金属度、粗糙度和发光，可用于延迟及路径追踪。它不自动替换未知原生材质。原生 `material.local513`、`material.surface_local_channels/local` 和 `material.surface_local_layers/local` 的闭合不透明表面沿原有输入解释及 `surface_lit` BRDF 接入射线阶段；保持原生 reflectance / smoothness 拆分、法线算法与共享侧向 / 背光响应，背面响应使用相应半球采样，compute 命中采样明确使用已准备 resident 视图的 LOD 0（原始 mip 对应保留在图像准备报告）。其中 `local_directional` 仅声明射线候选覆盖，不声明路径表面。此声明不包含其他未接入的方向反射、透射、屏幕采样或局部阶段变体，也不提高原生来源原有的支持等级。特殊材质程序缺少相应用途合同、覆盖、变形或资源时报告具体原因；不会静默变为通用 PBR。
-
-`material.surface_local_channels/side` 的已准备局部颜色、法线、side 色形及角度漫反射复用 `surface_lit` 的真实表面与 BRDF 求值参与路径追踪；该声明不提高原生采样来源的四类支持等级。
-
-`material.surface_local_layers/side` 沿同一原生局部层与侧向响应参与路径追踪。`material.map_5f32/pre7755` 通过程序自有 `ray_source` 恢复额外 packed quaternion、原始实例与插值输入，调用原来的顶点入口、层求值和原生直接传输 / split 投影；继续使用该程序声明的 reference 服务边界，不扩大为其他地图或带导数覆盖的变体。没有相应命中恢复、覆盖或变形合同的原生程序继续报告具体原因。
-
-未声明 `path_screen` 的 `surface_lit` 标准颜色、局部层、显式 Ready / MFP 背面响应及源坐标局部变体复用原有输入求值和直接光数学，不运行屏幕服务或恢复未声明的顶点入口。`material.surface_local_layers/transmission` 和 `covered_transmission` 沿同一覆盖率与透过率计算表面权重和独立折射事件，混合概率计入 PDF，阴影保留相同 RGB 透过率；这不代表原游戏屏幕扩散或完整光学消费者已恢复。带屏幕导数覆盖、方向反射映射、专用顶点输入及局部累积的未接通范围继续保留具体原因。
-
-角色文件光学参考使用真实工作台灯、帧与深度，通过现有准备体、前缀积分、背景透射和累积合成执行四采样响应。两个材质程序保留各自原覆盖和输出公式，不把原生帧常量或未观测的采样器状态填成默认值。它们不声明射线 BSDF；相机光学组合需执行层显式支持，不能以不透明响应替代。
+`builtin.standard` 声明可编辑的标准表面颜色、金属度、粗糙度和发光。FF 基础预览使用 [原生槽输入及自动组装](ff-material-cleanup.md)，支持状态以实际启用的局部功能为准。
 
 光追支持普通骨骼蒙皮的 GPU 位置更新和 BLAS refit。静态 BLAS 可随实际输入分配复用；TLAS 保留逻辑可见性与 LOD，间接射线不会沿用相机视锥剔除。相机、灯光、姿态、可见性、LOD、显示模式或来源改变使相应累积失效。桌面按帧槽累积，默认收敛目标 128 次；切换技术时工具提示显示实际技术或采样进度。材质显示与三种技术独立，关闭原生材质后使用明确的世界法线检查程序，路径追踪仍产生实际样本。技术菜单按设备与可追踪几何检查，不因单槽原生缺项禁用整个模型；执行失败不会发布为另一技术成功。
 
@@ -65,7 +65,7 @@ QCoDex-Cmd.exe render --material builtin.standard --primitive sphere --render-se
 
 `--document` 和 `--material` 二选一；`--primitive sphere|plane` 用于本机算法程序。原生模型动画可另给 `--animation-document animation.qcpv`，模式为 `additive`、`lerp_to_target` 或 `relative_rotation`，必须有匹配的已核验骨骼和实际动画能力。序列编辑器归档按冻结工程恢复播放来源；每帧独立求值，不录制实时播放。
 
-FF25 动画预览支持已核验的 `0x0502` 邻点顶点帧重建、`0x0C02` 额外骨姿态与 weight-blend，以及 `0x1403` 普通双四元数分支。`0x0502` 使用本帧蒙皮后的位置重建法线与切线。`0x1403` 使用次级骨骼的成对系数修正同一顶点的帧。静止预览使用来源原帧。额外骨使用已绑定轨道及父级合成，原游戏的对象控制器和遮罩组合仍需对应实例输入。旧预览归档可继续读取，重新从来源生成预览可取得新增帧通道。
+FF25 动画预览支持已核验的 `0x0502` 邻点顶点帧重建、`0x0C02` 额外骨姿态与 weight-blend，以及 `0x1403` 普通双四元数分支。`0x0502` 使用本帧蒙皮后的位置重建法线与切线。`0x1403` 使用次级骨骼的成对系数修正同一顶点的帧。静止预览使用来源原帧。额外骨使用已绑定轨道及父级合成，原游戏的对象控制器和遮罩组合仍需对应实例输入。归档版本要求见[预览文档](preview-documents.md)，重新从来源生成预览可取得新增帧通道。
 
 `--frames first:last` 包含首尾，默认 `0:0`；`--fps` 默认 30；时间为 `--time + frame / fps`，`--time` 默认 0 秒。文件名不含扩展名，默认 `frame_{frame}`，帧号至少补齐六位；多帧必须含 `{frame}`。`--existing error|skip|overwrite|rename` 默认 error。PNG 由 `builtin.rendered.png` 输出，当前不输出视频。
 
@@ -101,7 +101,8 @@ FF25 动画预览支持已核验的 `0x0502` 邻点顶点帧重建、`0x0C02` �
 
 - 内置资源离线嵌入，按着色家族维护；通用表面 / BRDF 与场景光源访问分开，专用原生响应和 pass 保留自己的算法。输入选择与编译借用同一份独立完整本机程序规范，提供方和 input_schema 映射继续隔离。
 - Materials 加载并规范化定义 / 继承和参数元信息，选择静态程序，复用不可变 `MaterialProgram`；实例保留普通描述、参数、纹理引用及已准备绑定数据。编译身份包含实际源码 / 入口、Shader ABI 和目标工具链，不包含普通数值、名称或相机。图形 pipeline 另按实际布局、状态、附件和 MSAA 缓存。
-- Render 拥有 `GeometryVertices` / `MeshGeometry`、`RenderScene`、独立 `RenderView`、`Renderer`、全局技术计划与 Shader、设备绑定和帧资源；Materials 只向这些合同提供材质入口、局部 Pass 与资源要求。设备描述符、图像状态和上传按文档 / 视图 / 帧槽持有，遵守 fence 退休。
+- 应用按请求注入管线。各实现决定几何投影、环境、显示和历史重置。Preview 保留来源、请求代次及已准备视图的寿命。
+- Render 拥有 `GeometryVertices` / `MeshGeometry`、`RenderScene`、独立 `RenderView`、`Renderer`、Shader 入口收集与反射、设备绑定和帧资源；Materials 只向这些合同提供材质入口、局部 Pass 与资源要求。设备描述符、图像状态和上传按文档 / 视图 / 帧槽持有，遵守 fence 退休。
 - 普通数值改变参数数据，纹理 / 采样器改变资源绑定，固定状态改变相应 pipeline，静态选择改变程序；GPU 复用按实际依赖身份决定。原生编辑仍先经提供方重新准备相关输入，不因编译缓存命中而跳过来源处理。
 - Preview 转换冻结来源并按时间求值；ApplicationOperations 的 `OfflineRendering::start` 复用 Jobs 的 TaskScope / Work / 依赖及控制；Desktop 和 CLI 消费同一请求与结果。没有独立离线调度器或另一套导出 Registry。
 - 实际提交完成并核对来源后，读回得到 `RenderedFrame`：尺寸、行字节、RGBA8、display sRGB、display-ready、帧号和秒数。PNG 工厂校验该合同，复用编码与事务发布，只按约定转换一次；不会构造假的 `AssetRef` 或 `SourceImage`。原始资产导出仍读取 `native_fields`。
@@ -112,7 +113,7 @@ FF25 动画预览支持已核验的 `0x0502` 邻点顶点帧重建、`0x0C02` �
 
 ## 帧图与桌面寿命
 
-Render 明确安排整帧技术和资源，Preview 在材质贡献点装配 Materials 的局部 pass，保留专用深度 / stencil 和透明顺序。深度、逐样本深度及可见性重建通过用途与实际 shader 绑定核验需求；重命名诊断标签不改变执行。桌面与同步捕获 / 异步离线输出复用同一计划，异步等待共享编译时释放 Jobs worker。
+[QCoDexPipeline](render-pipeline-phase-one.md) 根据视图技术安排整帧顺序和资源，借出当前计划供 Materials 追加局部 pass，保留专用深度 / stencil 和透明顺序。深度、逐样本深度及可见性重建通过用途与实际 shader 绑定核验需求；重命名诊断标签不改变执行。桌面与同步捕获 / 异步离线输出复用同一计划，异步等待共享编译时释放 Jobs worker。
 
 PassPlan 在准备阶段将资源名解析为已核验的图像、缓冲和 AS 句柄，合并同一 pass 的访问；indirect 参数同时声明 shader 与间接读取访问。图记录 producer 依赖、颜色 / 深度附件、顶点 / 索引、清除和复制写入，拒绝缺少输入 / producer 的读取及破坏依赖的执行顺序。当前只有单队列顺序执行，保留透明排序和全部请求 pass，不裁掉显式输出副作用。图像访问覆盖当前完整 view 的 mip / layer，上传使用明确的子资源范围；暂不做瞬态分配别名。
 

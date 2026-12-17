@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/world_surfaces.hpp>
 #include <qcodex/cache/contracts.hpp>
 // World field layouts and packed geometry. All addresses resolve FF24 serialization,
 // never a process, capture, executable, map name or external dump.
@@ -2394,418 +2395,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 读取同一源碰撞图绑定的天空原图、颜色序列与区间运动图。 */
-        bool read_world_sky(const std::shared_ptr<cache::ICache> &cpu_cache,
-            const source::SourceContext &installation,
-            const std::shared_ptr<const LoadedSource> &root,
-            const asset::AssetRef &world,
-            std::uint64_t world_key,
-            const catalog::IReferences &references,
-            const native::CdnStore &cdn,
-            MaterialReader &materials,
-            asset::ImageReadOptions image_options,
-            asset::SourceScene &scene,
-            ContentLease &lease,
-            diagnostics::Failure &failure,
-            std::stop_token stop) {
-            const auto &memory = root->records;
-            ReferenceCandidates candidates(*root, world, references, stop);
-            const catalog::CatalogEntry *collision = nullptr;
-            if (!find_local_companion(candidates, world, world_key, 40, collision, failure)) {
-                return false;
-            }
-            if (!collision) {
-                return true;
-            }
-            const auto &collision_layout = memory.configuration_record("CollisionMap");
-            const auto &object_table = *collision_layout.child("collision_objects");
-            const auto &objects_layout = *object_table.element;
-            const auto &groups_field = *objects_layout.child("aux");
-            const auto &plane_field = *groups_field.element->child("data");
-            const auto &sky_slot = *objects_layout.child("time_lapse_sky");
-            const auto &material_slot = *objects_layout.child("material");
-            const auto &sky_layout = memory.configuration_record("TimeLapseSky");
-            const auto &color_table = *sky_layout.child("image_table_0");
-            const auto &motion_table = *sky_layout.child("image_table_1");
-            const auto &parameter_table = *sky_layout.child("sample_records");
-            const auto &color_slot = *color_table.element->child("image");
-            const auto &motion_slot = *motion_table.element->child("image");
-            const auto &wrapper_layout = memory.material_layout();
-            std::size_t header;
-            native::ByteSpan root_bytes;
-            if (!root->header(collision->ref, header, failure) ||
-                !memory.bytes(header, collision_layout.layout.size, root_bytes, failure)) {
-                return false;
-            }
-            const auto count = std::size_t(root_bytes[object_table.count_offset]);
-            std::size_t objects;
-            if (!array(memory, header + object_table.offset, count, object_table.stride, objects, failure)) {
-                return false;
-            }
-            const auto read_atlas_binding = [&](std::size_t material,
-                                                std::optional<std::size_t> sky,
-                                                asset::SceneSky &output,
-                                                diagnostics::Failure &atlas_failure) {
-                auto atlas_options = image_options;
-                asset::SceneSky result;
-                result.map_metadata = collision->ref;
-                MaterialReader::SkyProgram program;
-                if (!scene_dependency(memory, candidates, 11, material, result.material, atlas_failure) ||
-                    !materials.sky_program(root, material, sky.has_value(), program, atlas_failure)) {
-                    return false;
-                }
-                result.radiance_scale = program.radiance;
-                result.projection = program.projection;
-                std::uint32_t sample_count = 1;
-                std::size_t color_frames;
-                if (sky) {
-                    native::ByteSpan sequence;
-                    if (!scene_dependency(memory, candidates, sky_slot.kind, *sky, result.timeline, atlas_failure) ||
-                        !memory.bytes(*sky, sky_layout.layout.size, sequence, atlas_failure) ||
-                        !u32(sequence, color_table.count_offset, sample_count, atlas_failure)) {
-                        return false;
-                    }
-                    if (!sample_count) {
-                        atlas_failure = {"invalid_content", "FF24 sky sequence has no color images"};
-                        return false;
-                    }
-                    if (!array(memory,
-                            *sky + color_table.offset,
-                            sample_count,
-                            color_table.stride,
-                            color_frames,
-                            atlas_failure)) {
-                        return false;
-                    }
-                } else {
-                    const auto slot = std::size_t(*program.image_slot);
-                    std::size_t image_table;
-                    if (!array(memory,
-                            material + wrapper_layout.root.at("images"),
-                            slot + 1,
-                            wrapper_layout.image.size,
-                            image_table,
-                            atlas_failure)) {
-                        return false;
-                    }
-                    color_frames = image_table + slot * wrapper_layout.image.size + wrapper_layout.image.at("asset");
-                }
-                atlas_options.metadata_only = false;
-                atlas_options.rgba = false;
-                atlas_options.native_mips = false;
-                atlas_options.mip.reset();
-                const auto read_atlas = [&](std::size_t slot,
-                                            const asset::ImageReadOptions &selection,
-                                            std::uint32_t format,
-                                            asset::AssetRef &ref,
-                                            asset::SourceImage &output,
-                                            diagnostics::Failure &image_failure) -> bool {
-                    std::optional<std::size_t> header;
-                    if (!memory.resolve_asset(slot, 21, memory.root_layout(21).size, header, image_failure)) {
-                        return false;
-                    }
-                    if (!header) {
-                        image_failure = {"missing_dependency", "FF24 sky sample has an unbound image"};
-                        return false;
-                    }
-                    if (!scene_dependency(memory, candidates, 21, *header, ref, image_failure) ||
-                        !image(
-                            cpu_cache, installation, ref, selection, cdn, output, image_failure, stop, &references)) {
-                        return false;
-                    }
-                    const auto &data = output.image;
-                    if (data.diagnostic) {
-                        image_failure = {data.diagnostic->code, data.diagnostic->message};
-                        return false;
-                    }
-                    const bool packed = program.projection == asset::SceneSkyProjection::packed_hemispheres;
-                    const bool dimensions_match =
-                        packed ? data.width % 2 == 0 && data.width / 2 == data.height : data.width == data.height;
-                    if (data.dxgi_format != format || data.dimension != asset::ImageDimension::d2 || data.srgb ||
-                        !dimensions_match || data.native_payload().empty()) {
-                        image_failure = {
-                            "unsupported_layout", "FF24 sky shader input differs from the verified atlas layout"};
-                        return false;
-                    }
-                    return true;
-                };
-                asset::SourceImage color;
-                if (!read_atlas(color_frames + (sky ? color_slot.offset : 0),
-                        atlas_options,
-                        95,
-                        result.image_ref,
-                        color,
-                        atlas_failure)) {
-                    return false;
-                }
-                const auto append_input = [&](const asset::SourceReceipt &input) -> bool {
-                    if (!source_components(scene, input, atlas_failure)) {
-                        return false;
-                    }
-                    lease.sources.push_back(input.lease);
-                    scene.dependencies.insert(
-                        scene.dependencies.end(), input.dependencies.begin(), input.dependencies.end());
-                    return true;
-                };
-                if (!append_input(color)) {
-                    return false;
-                }
-                for (const auto *ref : {&result.map_metadata, &result.material, &result.image_ref}) {
-                    scene.dependencies.push_back(*ref);
-                }
-                if (sky) {
-                    scene.dependencies.push_back(result.timeline);
-                }
-                result.image = std::move(color.image);
-
-                if (sample_count > 1) {
-                    std::vector<asset::SceneSkyInterval> intervals;
-                    std::vector<asset::SourceReceipt> inputs;
-                    diagnostics::Failure sequence_failure;
-                    const auto read_sequence = [&]() -> bool {
-                        std::size_t motion_frames, parameter_rows;
-                        native::ByteSpan parameters;
-                        if (!array(memory,
-                                *sky + motion_table.offset,
-                                sample_count,
-                                motion_table.stride,
-                                motion_frames,
-                                sequence_failure) ||
-                            !array(memory,
-                                *sky + parameter_table.offset,
-                                sample_count,
-                                parameter_table.stride,
-                                parameter_rows,
-                                sequence_failure) ||
-                            !memory.bytes(parameter_rows,
-                                std::size_t(sample_count) * parameter_table.stride,
-                                parameters,
-                                sequence_failure)) {
-                            return false;
-                        }
-                        auto color_options = atlas_options;
-                        color_options.mip = result.image.selected_mip;
-                        auto motion_options = atlas_options;
-                        motion_options.mip.reset();
-                        intervals.reserve(sample_count - 1);
-                        inputs.reserve((std::size_t(sample_count) - 1) * 2);
-                        for (std::size_t n = 0; n + 1 < sample_count; ++n) {
-                            if (stop.stop_requested()) {
-                                sequence_failure = diagnostics::cancellation_failure();
-                                return false;
-                            }
-                            asset::SceneSkyInterval interval;
-                            asset::SourceImage next, motion;
-                            if (!read_atlas(color_frames + (n + 1) * color_table.stride + color_slot.offset,
-                                    color_options,
-                                    95,
-                                    interval.next_ref,
-                                    next,
-                                    sequence_failure) ||
-                                !read_atlas(motion_frames + n * motion_table.stride + motion_slot.offset,
-                                    motion_options,
-                                    83,
-                                    interval.motion_ref,
-                                    motion,
-                                    sequence_failure)) {
-                                return false;
-                            }
-                            if (next.image.width != result.image.width || next.image.height != result.image.height ||
-                                next.image.selected_mip != result.image.selected_mip ||
-                                (!intervals.empty() &&
-                                    (motion.image.width != intervals.front().motion.width ||
-                                        motion.image.height != intervals.front().motion.height ||
-                                        motion.image.selected_mip != intervals.front().motion.selected_mip))) {
-                                sequence_failure = {"unsupported_layout", "FF24 sky sequence image sizes differ"};
-                                return false;
-                            }
-                            for (std::size_t lane = 0; lane < interval.displacement.size(); ++lane) {
-                                std::uint32_t bits;
-                                if (!u32(parameters,
-                                        n * parameter_table.stride +
-                                            parameter_table.element->layout.at("displacement") + lane * 4,
-                                        bits,
-                                        sequence_failure)) {
-                                    return false;
-                                }
-                                interval.displacement[lane] = std::bit_cast<float>(bits);
-                                if (!std::isfinite(interval.displacement[lane])) {
-                                    sequence_failure = {
-                                        "invalid_content", "FF24 sky contains a nonfinite flow coefficient"};
-                                    return false;
-                                }
-                            }
-                            interval.next_color = std::move(next.image);
-                            interval.motion = std::move(motion.image);
-                            inputs.push_back(std::move(next));
-                            inputs.push_back(std::move(motion));
-                            intervals.push_back(std::move(interval));
-                        }
-                        return true;
-                    };
-                    if (read_sequence()) {
-                        for (const auto &input : inputs) {
-                            if (!append_input(input)) {
-                                return false;
-                            }
-                        }
-                        for (const auto &interval : intervals) {
-                            scene.dependencies.push_back(interval.next_ref);
-                            scene.dependencies.push_back(interval.motion_ref);
-                        }
-                        result.intervals = std::move(intervals);
-                    } else if (asset::isolatable_content_error(sequence_failure.code)) {
-                        scene.scene.diagnostics.push_back({sequence_failure.code,
-                            localization::Text("FF24 sky sequence: ") + sequence_failure.message});
-                    } else {
-                        atlas_failure = std::move(sequence_failure);
-                        return false;
-                    }
-                }
-                output = std::move(result);
-                return true;
-            };
-            const auto read_groups = [&](std::size_t row,
-                                         std::uint16_t count,
-                                         asset::SceneSkyRegion &region,
-                                         diagnostics::Failure &group_failure) {
-                std::size_t groups;
-                if (!array(memory, row + groups_field.offset, count, groups_field.stride, groups, group_failure)) {
-                    return false;
-                }
-                for (std::size_t i = 0; i < count; ++i) {
-                    if (stop.stop_requested()) {
-                        group_failure = diagnostics::cancellation_failure();
-                        return false;
-                    }
-                    const auto group = groups + groups_field.stride * i;
-                    ByteSpan fields;
-                    std::uint32_t plane_count;
-                    if (!memory.bytes(
-                            group + plane_field.count_offset, plane_field.count_width, fields, group_failure) ||
-                        !u32(fields, 0, plane_count, group_failure)) {
-                        return false;
-                    }
-                    auto &planes = region.groups.emplace_back();
-                    if (!plane_count) {
-                        continue;
-                    }
-                    std::size_t table;
-                    ByteSpan coefficients;
-                    if (!array(memory,
-                            group + plane_field.offset,
-                            plane_count,
-                            plane_field.stride,
-                            table,
-                            group_failure) ||
-                        !memory.bytes(
-                            table, std::size_t(plane_count) * plane_field.stride, coefficients, group_failure)) {
-                        return false;
-                    }
-                    planes.reserve(plane_count);
-                    for (std::size_t n = 0; n < plane_count; ++n) {
-                        std::array<float, 4> plane;
-                        for (std::size_t axis = 0; axis < plane.size(); ++axis) {
-                            if (!f32(coefficients,
-                                    n * plane_field.stride + plane_field.element->layout.at("coefficients") + axis * 4,
-                                    plane[axis],
-                                    group_failure)) {
-                                return false;
-                            }
-                        }
-                        if (!std::ranges::all_of(plane, [](float value) {
-                            return std::isfinite(value);
-                        })) {
-                            group_failure = {"invalid_content", "FF24 sky region has nonfinite plane coefficients"};
-                            return false;
-                        }
-                        planes.push_back(plane);
-                    }
-                }
-                return true;
-            };
-            const auto unavailable = [](const diagnostics::Failure &value) {
-                return asset::isolatable_content_error(value.code) || value.code == "ambiguous_dependency" ||
-                    value.code == "unsupported_image_format" || value.code.starts_with("dependency_index_");
-            };
-            std::vector<asset::SceneSkyRegion> regions;
-            std::map<std::pair<std::size_t, std::optional<std::size_t>>, std::optional<std::uint32_t>> prepared;
-            for (std::uint32_t index = 0; index < count; ++index) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const auto row = objects + std::size_t(index) * object_table.stride;
-                ByteSpan fields;
-                std::uint16_t group_count;
-                if (!memory.bytes(row + groups_field.count_offset, groups_field.count_width, fields, failure) ||
-                    !u16(fields, 0, group_count, failure)) {
-                    return false;
-                }
-                asset::SceneSkyRegion region;
-                region.row = index;
-                if (index) {
-                    if (!group_count) {
-                        continue;
-                    }
-                    diagnostics::Failure group_failure;
-                    if (!read_groups(row, group_count, region, group_failure)) {
-                        if (!unavailable(group_failure)) {
-                            failure = std::move(group_failure);
-                            return false;
-                        }
-                        scene.scene.diagnostics.push_back({group_failure.code,
-                            localization::Text(std::format("FF24 sky region {}: ", index)) + group_failure.message});
-                        continue;
-                    }
-                }
-                diagnostics::Failure row_failure;
-                std::optional<std::size_t> timeline, material;
-                if (memory.resolve_asset(
-                        row + sky_slot.offset, sky_slot.kind, sky_layout.layout.size, timeline, row_failure) &&
-                    memory.resolve_asset(row + material_slot.offset,
-                        material_slot.kind,
-                        wrapper_layout.root.size,
-                        material,
-                        row_failure)) {
-                    if (material) {
-                        auto [entry, inserted] = prepared.try_emplace(std::pair{*material, timeline}, std::nullopt);
-                        if (inserted) {
-                            asset::SceneSky atlas;
-                            if (read_atlas_binding(*material, timeline, atlas, row_failure)) {
-                                if (!index) {
-                                    scene.scene.sky = std::move(atlas);
-                                    entry->second = 0;
-                                } else {
-                                    scene.scene.sky_alternatives.push_back(std::move(atlas));
-                                    entry->second = static_cast<std::uint32_t>(scene.scene.sky_alternatives.size());
-                                }
-                            }
-                        }
-                        region.atlas = entry->second;
-                    } else if (timeline) {
-                        row_failure = {"missing_dependency", "FF24 sky sequence has no authored material"};
-                    }
-                }
-                if (!row_failure.code.empty()) {
-                    if (!unavailable(row_failure)) {
-                        failure = std::move(row_failure);
-                        return false;
-                    }
-                    if (!index) {
-                        scene.scene.sky_issue = asset::DataDiagnostic{row_failure.code, row_failure.message};
-                    } else {
-                        scene.scene.diagnostics.push_back({row_failure.code,
-                            localization::Text(std::format("FF24 sky region {}: ", index)) + row_failure.message});
-                    }
-                }
-                if (index) {
-                    regions.push_back(std::move(region));
-                }
-            }
-            // 0573c5b0 按原序选择第一个包含相机的非默认行。
-            scene.scene.sky_regions = std::move(regions);
-            return true;
-        }
         /// @brief 从当前分区的布局解释内联图像的共享字段。
         bool read_zone_texture_fields(ByteSpan row,
             const iw_fastfile::RecordLayout &wire,
@@ -2831,6 +2420,28 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             std::stop_token stop) {
             const auto &memory = zone.source->records;
             const auto &group = *memory.configuration_record("GraphicsZone").child("geometry_group");
+            std::vector<asset::ProviderPayload> fields;
+            diagnostics::Failure field_failure;
+            if (!zone_probe_fields(memory, zone.header, partition, fields, field_failure, stop)) {
+                if (!asset::isolatable_content_error(field_failure.code)) {
+                    failure = std::move(field_failure);
+                    return false;
+                }
+                scene.scene.diagnostics.push_back({field_failure.code, field_failure.message});
+            } else if (!fields.empty()) {
+                asset::AssetRef owner;
+                if (zone.reference) {
+                    owner = *zone.reference;
+                } else if (!scene_dependency(memory, candidates, 51, zone.header, owner, failure)) {
+                    return false;
+                }
+                if (std::ranges::find(scene.dependencies, owner) == scene.dependencies.end()) {
+                    scene.dependencies.push_back(std::move(owner));
+                }
+                for (auto &field : fields) {
+                    scene.scene.illumination_fields.push_back(std::move(field));
+                }
+            }
             const auto &baked_slot = *group.element->child("blob_group");
             const auto &baked_layout = *baked_slot.element;
             const auto &locations_field = *baked_layout.child("locations");
@@ -2895,7 +2506,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
             }
-            result.bands = asset::SceneBakedBandEncoding::explicit_quadratic;
+            result.moment_weight = asset::SceneBakedMomentWeight::rgb_sum;
             // 024 VS 的 t21.2/t22.2 取本区三维坐标，再由运行态区槽重排。
             // 文件 32 B 位置行包含归一化跨度和首样本中心，64 B 变换行包含三个 f32x4 点积。
             result.samples.resize(result.sample_count);
@@ -4204,6 +3815,420 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         /** @brief 读取 World 声明水体的原始覆盖、高度及光学图像绑定。 */
+        /// @brief 解析同来源碰撞环境与时间序列，冻结主图集及区域图集的依赖。
+        bool read_world_sky(const std::shared_ptr<cache::ICache> &cpu_cache,
+            const source::SourceContext &installation,
+            const std::shared_ptr<const LoadedSource> &root,
+            const asset::AssetRef &world,
+            std::uint64_t world_key,
+            const catalog::IReferences &references,
+            const native::CdnStore &cdn,
+            MaterialReader &materials,
+            asset::ImageReadOptions image_options,
+            asset::SourceScene &scene,
+            ContentLease &lease,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto &memory = root->records;
+            ReferenceCandidates candidates(*root, world, references, stop);
+            const catalog::CatalogEntry *collision = nullptr;
+            if (!find_local_companion(candidates, world, world_key, 40, collision, failure)) {
+                return false;
+            }
+            if (!collision) {
+                return true;
+            }
+            const auto &collision_layout = memory.configuration_record("CollisionMap");
+            const auto &object_table = *collision_layout.child("collision_objects");
+            const auto &objects_layout = *object_table.element;
+            const auto &groups_field = *objects_layout.child("aux");
+            const auto &plane_field = *groups_field.element->child("data");
+            const auto &sky_slot = *objects_layout.child("time_lapse_sky");
+            const auto &material_slot = *objects_layout.child("material");
+            const auto &sky_layout = memory.configuration_record("TimeLapseSky");
+            const auto &color_table = *sky_layout.child("image_table_0");
+            const auto &motion_table = *sky_layout.child("image_table_1");
+            const auto &parameter_table = *sky_layout.child("sample_records");
+            const auto &color_slot = *color_table.element->child("image");
+            const auto &motion_slot = *motion_table.element->child("image");
+            const auto &wrapper_layout = memory.material_layout();
+            std::size_t header;
+            native::ByteSpan root_bytes;
+            if (!root->header(collision->ref, header, failure) ||
+                !memory.bytes(header, collision_layout.layout.size, root_bytes, failure)) {
+                return false;
+            }
+            const auto count = std::size_t(root_bytes[object_table.count_offset]);
+            std::size_t objects;
+            if (!array(memory, header + object_table.offset, count, object_table.stride, objects, failure)) {
+                return false;
+            }
+            const auto read_atlas_binding = [&](std::size_t material,
+                                                std::optional<std::size_t> sky,
+                                                asset::SceneSky &output,
+                                                diagnostics::Failure &atlas_failure) {
+                auto atlas_options = image_options;
+                asset::SceneSky result;
+                result.map_metadata = collision->ref;
+                MaterialReader::SkyInputs program;
+                if (!scene_dependency(memory, candidates, 11, material, result.material, atlas_failure) ||
+                    !materials.sky_inputs(root, material, sky.has_value(), program, atlas_failure)) {
+                    return false;
+                }
+                result.radiance_scale = program.radiance;
+                result.projection = program.projection;
+                std::uint32_t sample_count = 1;
+                std::size_t color_frames;
+                if (sky) {
+                    native::ByteSpan sequence;
+                    if (!scene_dependency(memory, candidates, sky_slot.kind, *sky, result.timeline, atlas_failure) ||
+                        !memory.bytes(*sky, sky_layout.layout.size, sequence, atlas_failure) ||
+                        !u32(sequence, color_table.count_offset, sample_count, atlas_failure)) {
+                        return false;
+                    }
+                    if (!sample_count) {
+                        atlas_failure = {"invalid_content", "FF24 sky sequence has no color images"};
+                        return false;
+                    }
+                    if (!array(memory,
+                            *sky + color_table.offset,
+                            sample_count,
+                            color_table.stride,
+                            color_frames,
+                            atlas_failure)) {
+                        return false;
+                    }
+                } else {
+                    const auto slot = std::size_t(*program.image_slot);
+                    std::size_t image_table;
+                    if (!array(memory,
+                            material + wrapper_layout.root.at("images"),
+                            slot + 1,
+                            wrapper_layout.image.size,
+                            image_table,
+                            atlas_failure)) {
+                        return false;
+                    }
+                    color_frames = image_table + slot * wrapper_layout.image.size + wrapper_layout.image.at("asset");
+                }
+                atlas_options.metadata_only = false;
+                atlas_options.rgba = false;
+                atlas_options.native_mips = false;
+                atlas_options.mip.reset();
+                const auto read_atlas = [&](std::size_t slot,
+                                            const asset::ImageReadOptions &selection,
+                                            std::uint32_t format,
+                                            asset::AssetRef &ref,
+                                            asset::SourceImage &output,
+                                            diagnostics::Failure &image_failure) -> bool {
+                    std::optional<std::size_t> header;
+                    if (!memory.resolve_asset(slot, 21, memory.root_layout(21).size, header, image_failure)) {
+                        return false;
+                    }
+                    if (!header) {
+                        image_failure = {"missing_dependency", "FF24 sky sample has an unbound image"};
+                        return false;
+                    }
+                    if (!scene_dependency(memory, candidates, 21, *header, ref, image_failure) ||
+                        !image(
+                            cpu_cache, installation, ref, selection, cdn, output, image_failure, stop, &references)) {
+                        return false;
+                    }
+                    const auto &data = output.image;
+                    if (data.diagnostic) {
+                        image_failure = {data.diagnostic->code, data.diagnostic->message};
+                        return false;
+                    }
+                    const bool packed = program.projection == asset::SceneSkyProjection::packed_hemispheres;
+                    const bool dimensions_match =
+                        packed ? data.width % 2 == 0 && data.width / 2 == data.height : data.width == data.height;
+                    if (data.dxgi_format != format || data.dimension != asset::ImageDimension::d2 || data.srgb ||
+                        !dimensions_match || data.native_payload().empty()) {
+                        image_failure = {
+                            "unsupported_layout", "FF24 sky shader input differs from the verified atlas layout"};
+                        return false;
+                    }
+                    return true;
+                };
+                asset::SourceImage color;
+                if (!read_atlas(color_frames + (sky ? color_slot.offset : 0),
+                        atlas_options,
+                        95,
+                        result.image_ref,
+                        color,
+                        atlas_failure)) {
+                    return false;
+                }
+                const auto append_input = [&](const asset::SourceReceipt &input) -> bool {
+                    if (!source_components(scene, input, atlas_failure)) {
+                        return false;
+                    }
+                    lease.sources.push_back(input.lease);
+                    scene.dependencies.insert(
+                        scene.dependencies.end(), input.dependencies.begin(), input.dependencies.end());
+                    return true;
+                };
+                if (!append_input(color)) {
+                    return false;
+                }
+                for (const auto *ref : {&result.map_metadata, &result.material, &result.image_ref}) {
+                    scene.dependencies.push_back(*ref);
+                }
+                if (sky) {
+                    scene.dependencies.push_back(result.timeline);
+                }
+                result.image = std::move(color.image);
+
+                if (sample_count > 1) {
+                    std::vector<asset::SceneSkyInterval> intervals;
+                    std::vector<asset::SourceReceipt> inputs;
+                    diagnostics::Failure sequence_failure;
+                    const auto read_sequence = [&]() -> bool {
+                        std::size_t motion_frames, parameter_rows;
+                        native::ByteSpan parameters;
+                        if (!array(memory,
+                                *sky + motion_table.offset,
+                                sample_count,
+                                motion_table.stride,
+                                motion_frames,
+                                sequence_failure) ||
+                            !array(memory,
+                                *sky + parameter_table.offset,
+                                sample_count,
+                                parameter_table.stride,
+                                parameter_rows,
+                                sequence_failure) ||
+                            !memory.bytes(parameter_rows,
+                                std::size_t(sample_count) * parameter_table.stride,
+                                parameters,
+                                sequence_failure)) {
+                            return false;
+                        }
+                        auto color_options = atlas_options;
+                        color_options.mip = result.image.selected_mip;
+                        auto motion_options = atlas_options;
+                        motion_options.mip.reset();
+                        intervals.reserve(sample_count - 1);
+                        inputs.reserve((std::size_t(sample_count) - 1) * 2);
+                        for (std::size_t n = 0; n + 1 < sample_count; ++n) {
+                            if (stop.stop_requested()) {
+                                sequence_failure = diagnostics::cancellation_failure();
+                                return false;
+                            }
+                            asset::SceneSkyInterval interval;
+                            asset::SourceImage next, motion;
+                            if (!read_atlas(color_frames + (n + 1) * color_table.stride + color_slot.offset,
+                                    color_options,
+                                    95,
+                                    interval.next_ref,
+                                    next,
+                                    sequence_failure) ||
+                                !read_atlas(motion_frames + n * motion_table.stride + motion_slot.offset,
+                                    motion_options,
+                                    83,
+                                    interval.motion_ref,
+                                    motion,
+                                    sequence_failure)) {
+                                return false;
+                            }
+                            if (next.image.width != result.image.width || next.image.height != result.image.height ||
+                                next.image.selected_mip != result.image.selected_mip ||
+                                (!intervals.empty() &&
+                                    (motion.image.width != intervals.front().motion.width ||
+                                        motion.image.height != intervals.front().motion.height ||
+                                        motion.image.selected_mip != intervals.front().motion.selected_mip))) {
+                                sequence_failure = {"unsupported_layout", "FF24 sky sequence image sizes differ"};
+                                return false;
+                            }
+                            for (std::size_t lane = 0; lane < interval.displacement.size(); ++lane) {
+                                std::uint32_t bits;
+                                if (!u32(parameters,
+                                        n * parameter_table.stride +
+                                            parameter_table.element->layout.at("displacement") + lane * 4,
+                                        bits,
+                                        sequence_failure)) {
+                                    return false;
+                                }
+                                interval.displacement[lane] = std::bit_cast<float>(bits);
+                                if (!std::isfinite(interval.displacement[lane])) {
+                                    sequence_failure = {
+                                        "invalid_content", "FF24 sky contains a nonfinite flow coefficient"};
+                                    return false;
+                                }
+                            }
+                            interval.next_color = std::move(next.image);
+                            interval.motion = std::move(motion.image);
+                            inputs.push_back(std::move(next));
+                            inputs.push_back(std::move(motion));
+                            intervals.push_back(std::move(interval));
+                        }
+                        return true;
+                    };
+                    if (read_sequence()) {
+                        for (const auto &input : inputs) {
+                            if (!append_input(input)) {
+                                return false;
+                            }
+                        }
+                        for (const auto &interval : intervals) {
+                            scene.dependencies.push_back(interval.next_ref);
+                            scene.dependencies.push_back(interval.motion_ref);
+                        }
+                        result.intervals = std::move(intervals);
+                    } else if (asset::isolatable_content_error(sequence_failure.code)) {
+                        scene.scene.diagnostics.push_back({sequence_failure.code,
+                            localization::Text("FF24 sky sequence: ") + sequence_failure.message});
+                    } else {
+                        atlas_failure = std::move(sequence_failure);
+                        return false;
+                    }
+                }
+                output = std::move(result);
+                return true;
+            };
+            const auto read_groups = [&](std::size_t row,
+                                         std::uint16_t count,
+                                         asset::SceneSkyRegion &region,
+                                         diagnostics::Failure &group_failure) {
+                std::size_t groups;
+                if (!array(memory, row + groups_field.offset, count, groups_field.stride, groups, group_failure)) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < count; ++i) {
+                    if (stop.stop_requested()) {
+                        group_failure = diagnostics::cancellation_failure();
+                        return false;
+                    }
+                    const auto group = groups + groups_field.stride * i;
+                    ByteSpan fields;
+                    std::uint32_t plane_count;
+                    if (!memory.bytes(
+                            group + plane_field.count_offset, plane_field.count_width, fields, group_failure) ||
+                        !u32(fields, 0, plane_count, group_failure)) {
+                        return false;
+                    }
+                    auto &planes = region.groups.emplace_back();
+                    if (!plane_count) {
+                        continue;
+                    }
+                    std::size_t table;
+                    ByteSpan coefficients;
+                    if (!array(memory,
+                            group + plane_field.offset,
+                            plane_count,
+                            plane_field.stride,
+                            table,
+                            group_failure) ||
+                        !memory.bytes(
+                            table, std::size_t(plane_count) * plane_field.stride, coefficients, group_failure)) {
+                        return false;
+                    }
+                    planes.reserve(plane_count);
+                    for (std::size_t n = 0; n < plane_count; ++n) {
+                        std::array<float, 4> plane;
+                        for (std::size_t axis = 0; axis < plane.size(); ++axis) {
+                            if (!f32(coefficients,
+                                    n * plane_field.stride + plane_field.element->layout.at("coefficients") + axis * 4,
+                                    plane[axis],
+                                    group_failure)) {
+                                return false;
+                            }
+                        }
+                        if (!std::ranges::all_of(plane, [](float value) {
+                            return std::isfinite(value);
+                        })) {
+                            group_failure = {"invalid_content", "FF24 sky region has nonfinite plane coefficients"};
+                            return false;
+                        }
+                        planes.push_back(plane);
+                    }
+                }
+                return true;
+            };
+            const auto unavailable = [](const diagnostics::Failure &value) {
+                return asset::isolatable_content_error(value.code) || value.code == "ambiguous_dependency" ||
+                    value.code == "unsupported_image_format" || value.code.starts_with("dependency_index_");
+            };
+            std::vector<asset::SceneSkyRegion> regions;
+            std::map<std::pair<std::size_t, std::optional<std::size_t>>, std::optional<std::uint32_t>> prepared;
+            for (std::uint32_t index = 0; index < count; ++index) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                const auto row = objects + std::size_t(index) * object_table.stride;
+                ByteSpan fields;
+                std::uint16_t group_count;
+                if (!memory.bytes(row + groups_field.count_offset, groups_field.count_width, fields, failure) ||
+                    !u16(fields, 0, group_count, failure)) {
+                    return false;
+                }
+                asset::SceneSkyRegion region;
+                region.row = index;
+                if (index) {
+                    if (!group_count) {
+                        continue;
+                    }
+                    diagnostics::Failure group_failure;
+                    if (!read_groups(row, group_count, region, group_failure)) {
+                        if (!unavailable(group_failure)) {
+                            failure = std::move(group_failure);
+                            return false;
+                        }
+                        scene.scene.diagnostics.push_back({group_failure.code,
+                            localization::Text(std::format("FF24 sky region {}: ", index)) + group_failure.message});
+                        continue;
+                    }
+                }
+                diagnostics::Failure row_failure;
+                std::optional<std::size_t> timeline, material;
+                if (memory.resolve_asset(
+                        row + sky_slot.offset, sky_slot.kind, sky_layout.layout.size, timeline, row_failure) &&
+                    memory.resolve_asset(row + material_slot.offset,
+                        material_slot.kind,
+                        wrapper_layout.root.size,
+                        material,
+                        row_failure)) {
+                    if (material) {
+                        auto [entry, inserted] = prepared.try_emplace(std::pair{*material, timeline}, std::nullopt);
+                        if (inserted) {
+                            asset::SceneSky atlas;
+                            if (read_atlas_binding(*material, timeline, atlas, row_failure)) {
+                                if (!index) {
+                                    scene.scene.sky = std::move(atlas);
+                                    entry->second = 0;
+                                } else {
+                                    scene.scene.sky_alternatives.push_back(std::move(atlas));
+                                    entry->second = static_cast<std::uint32_t>(scene.scene.sky_alternatives.size());
+                                }
+                            }
+                        }
+                        region.atlas = entry->second;
+                    } else if (timeline) {
+                        row_failure = {"missing_dependency", "FF24 sky sequence has no authored material"};
+                    }
+                }
+                if (!row_failure.code.empty()) {
+                    if (!unavailable(row_failure)) {
+                        failure = std::move(row_failure);
+                        return false;
+                    }
+                    if (!index) {
+                        scene.scene.sky_issue = asset::DataDiagnostic{row_failure.code, row_failure.message};
+                    } else {
+                        scene.scene.diagnostics.push_back({row_failure.code,
+                            localization::Text(std::format("FF24 sky region {}: ", index)) + row_failure.message});
+                    }
+                }
+                if (index) {
+                    regions.push_back(std::move(region));
+                }
+            }
+            // 0573c5b0 按原序选择第一个包含相机的非默认行。
+            scene.scene.sky_regions = std::move(regions);
+            return true;
+        }
+
         bool read_world_water(const std::shared_ptr<cache::ICache> &cpu_cache,
             const source::SourceContext &installation,
             const LoadedSource &root,
@@ -5627,6 +5652,35 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!u32(header, surface_table.count_offset, count, operation_failure)) {
                     return false;
                 }
+                const auto *ranges = geometry_field.element->child("array_58");
+                if (!ranges) {
+                    operation_failure = {"invalid_content", "Missing world surface range layout"};
+                    return false;
+                }
+                std::uint32_t range_count, primary_limit;
+                std::size_t range_start;
+                qcodex::asset_readers::ff24::native::ByteSpan range_rows;
+                if (!u32(header, ranges->count_offset, range_count, operation_failure) ||
+                    (range_count &&
+                        (!array(memory,
+                             table + ranges->offset,
+                             range_count,
+                             ranges->stride,
+                             range_start,
+                             operation_failure) ||
+                            !memory.bytes(range_start,
+                                std::size_t(range_count) * ranges->stride,
+                                range_rows,
+                                operation_failure))) ||
+                    !iw_fastfile::world_surface_limit(
+                        header, range_rows, ranges->stride, count, primary_limit, operation_failure)) {
+                    return false;
+                }
+                if (primary_limit < count) {
+                    result.diagnostics.push_back({"world_surface_placement_unresolved",
+                        std::format(
+                            "{} of {} source surfaces require separate placement", count - primary_limit, count)});
+                }
                 std::uint32_t ugb_count;
                 if (!u32(header, draw_table.count_offset, ugb_count, operation_failure)) {
                     return false;
@@ -6049,13 +6103,8 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     std::optional<WorldSourceReference> layer_source;
                     std::optional<Bytes> packed_colour, packed_normal1, packed_normal2;
                     if (world_reference && world_reference->source &&
-                        stream_source == retained_layout.file_stream_source && layers == 1) {
-                        // 单 UV World 也冻结同一完整来源；不读取或授予额外颜色、NF 或原生页表。
-                        layer_source = world_reference->source;
-                    }
-                    if (world_reference && world_reference->source &&
-                        stream_source == retained_layout.file_stream_source && (layers == 2 || layers == 3)) {
-                        // 实际两/三层 World 文件平面只从已装载的同 zone 取；不创建页表或当前 draw 输入。
+                        stream_source == retained_layout.file_stream_source && layers >= 1 && layers <= 3) {
+                        // 单 UV 表面也可能由请求 0 消费颜色高字节。按同一 zone 的真实偏移保留颜色。
                         const auto retain_layer_plane = [&](std::size_t field, std::optional<Bytes> &output) {
                             std::uint32_t offset;
                             if (!u32(data, field, offset, operation_failure)) {
@@ -6074,7 +6123,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                             return true;
                         };
                         if (!retain_layer_plane(retained_layout.colour, packed_colour) ||
-                            !retain_layer_plane(retained_layout.normal1, packed_normal1) ||
+                            (layers >= 2 && !retain_layer_plane(retained_layout.normal1, packed_normal1)) ||
                             (layers == 3 && !retain_layer_plane(retained_layout.normal2, packed_normal2))) {
                             return false;
                         }
@@ -6106,7 +6155,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
 
                     const auto id = static_cast<std::uint32_t>(result.meshes.size());
                     result.meshes.push_back(std::move(mesh));
-                    result.instances.push_back({id, zone, identity()});
+                    if (n < primary_limit) {
+                        result.instances.push_back({id, zone, identity()});
+                    }
                 }
                 for (std::uint32_t zone = 0; zone < zone_count; ++zone) {
                     result.partitions.push_back({"Partition " + std::to_string(zone), {}});
@@ -6588,6 +6639,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         const catalog::IReferences *references,
+        const material::IProgramInputsResolver &inputs,
         const native::CdnStore &cdn,
         const std::optional<asset::ProviderPayload> &reference_material_request) try {
         if ((stop).stop_requested()) {
@@ -6705,6 +6757,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         reader.world_reference = world_reference;
         // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
         reader.result.source_units_per_meter = 1.f / .0254f;
+        reader.result.source_up_axis = asset::SourceUpAxis::positive_z;
         qcodex::asset_readers::ff24::catalog_detail::Occurrence read_1;
         if (!occurrence(ref, read_1, operation_failure)) {
             return false;
@@ -6723,7 +6776,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         }
 
         if (options.materials || options.images || options.shaders || options.inspect_materials) {
-            std::vector<bool> auxiliary_slots(reader.material_sources.size());
             for (std::uint32_t slot = 0; slot < reader.material_sources.size(); ++slot) {
                 const auto &[source, at] = reader.material_sources[slot];
                 asset::ModelMaterialBinding binding;
@@ -6746,21 +6798,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     binding.diagnostic = asset::DataDiagnostic{e.code, e.message};
                 }
 
-                if (binding.material) {
-                    auxiliary_slots[slot] = materials.world_auxiliary_only(*binding.material);
-                }
                 materials.appearance().model_slots.push_back(std::move(binding));
             }
-            const auto auxiliary = std::erase_if(reader.result.instances, [&](const asset::SceneInstance &instance) {
-                return auxiliary_slots[reader.result.meshes[instance.mesh_index].material_slot];
-            });
-            if (auxiliary) {
-                reader.result.diagnostics.push_back({"auxiliary_only_world_surface",
-                    localization::message(
-                        "message.world.auxiliary_only_world_surfaces_retain_source_meshes_without_an_ordinary_colour_instance",
-                        {auxiliary})});
-            }
-            if (!materials.prepare_meshes(reader.result.meshes, operation_failure, nullptr, &reader.result)) {
+            if (!materials.prepare_meshes(reader.result.meshes, operation_failure, &inputs, &reader.result)) {
                 return false;
             }
 
@@ -6997,9 +7037,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     stop) &&
                 !save_environment_failure(std::move(weather_failure), "FF24 projected weather: ")) {
                 return false;
-            }
-            if (result.scene.projected_weather) {
-                result.scene.projected_weather->receivers = materials.projected_weather_receivers();
             }
             auto sky_options = read;
             sky_options.images = false;

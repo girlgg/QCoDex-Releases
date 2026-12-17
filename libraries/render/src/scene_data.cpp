@@ -3,10 +3,31 @@
 #include <cstring>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/render/scene_data.hpp>
+#include <qcodex/render/camera.hpp>
 #include <algorithm>
 #include <cmath>
 
 namespace qcodex::render {
+    const SkyRegion *select_sky_region(
+        std::span<const SkyRegion> regions, const Matrix &display_model, const std::array<float, 3> &display_eye) {
+        if (regions.empty()) {
+            return nullptr;
+        }
+        const auto source_model = inverse(display_model);
+        if (!source_model) {
+            return nullptr;
+        }
+        const auto eye = transform_point(*source_model, display_eye);
+        const auto found = std::ranges::find_if(regions, [&](const SkyRegion &region) {
+            return std::ranges::any_of(region.groups, [&](const auto &group) {
+                return std::ranges::all_of(group, [&](const auto &plane) {
+                    return eye[0] * plane[0] + eye[1] * plane[1] + eye[2] * plane[2] <= plane[3];
+                });
+            });
+        });
+        return found != regions.end() ? &*found : nullptr;
+    }
+
     // Byte-address readers in ray_deform and path_material share these offsets.
     static_assert(offsetof(SceneVertex, joints) == 76 && offsetof(SceneVertex, weights0) == 92 &&
         offsetof(SceneVertex, weights1) == 124);

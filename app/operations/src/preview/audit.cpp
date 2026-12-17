@@ -715,8 +715,7 @@ namespace qcodex::application {
         const preview::Service &previews,
         const sources::Library &library,
         jobs::Executor &jobs,
-        const materials::Compiler &compiler,
-        std::shared_ptr<shader::CompilerCache> compilation,
+        const application::MaterialServices &materials,
         const PreviewAuditRequest &options,
         const PerformanceInput *prepared_performance,
         AuditReport &operation_output,
@@ -864,11 +863,13 @@ namespace qcodex::application {
                 return false;
             }
         }
+        preview::CaptureSettings parsed;
         if (options.gpu) {
-            if (!preview::validate_capture_settings(capture_settings, operation_failure)) {
+            if (!preview::read_capture_settings(capture_settings, parsed, operation_failure)) {
                 return false;
             }
         }
+        const auto &backend = *materials.select(parsed.pipeline_kind);
         std::string performance_settings;
         std::optional<asset::AssetRef> animation_ref;
         std::shared_ptr<const asset::SourceAnimation> performance_animation;
@@ -1293,10 +1294,10 @@ namespace qcodex::application {
                                 return publish_capture_frame(
                                     exports, path, std::move(frame), verify, publication, publication_failure, token);
                             },
-                                    capture_settings,
+                                    parsed,
                                     catalog,
-                                    compiler,
-                                    compilation,
+                                    backend,
+                                    materials.shaders,
                                     jobs,
                                     options.validation,
                                     captured,
@@ -1314,7 +1315,7 @@ namespace qcodex::application {
                             report.gpu_status = captured.success ? "submitted_and_read_back" : "failed";
                         } else {
                             std::string read_4;
-                            if (!preview::inspect_preview(*snapshot, compiler, read_4, attempt_failure, stop)) {
+                            if (!preview::inspect_preview(*snapshot, backend, read_4, attempt_failure, stop)) {
                                 return false;
                             }
                             if (!inspect_report(std::move(read_4), report, attempt_failure)) {

@@ -1,4 +1,6 @@
 #pragma once
+#include <qcodex/preview/capture_settings.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <memory>
 #include <functional>
 #include <qcodex/render/rendered_frame.hpp>
@@ -44,7 +46,7 @@ namespace qcodex::preview {
     };
     bool performance_compilation_settings(std::string_view, CompilationOptions &, diagnostics::Failure &);
     bool inspect_preview(const preview::Snapshot &,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         std::string &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
@@ -71,21 +73,20 @@ namespace qcodex::preview {
         int shape,
         const std::filesystem::path &output,
         FramePublisher,
-        std::string_view settings,
-        const materials::Compiler &,
+        CaptureSettings options,
+        const pipeline::Pipeline &,
         std::shared_ptr<shader::CompilerCache>,
         jobs::Executor &,
         bool validation,
         CaptureResult &operation_output,
         diagnostics::Failure &operation_failure,
-        std::stop_token = {},
-        const render::DenoiseOptions &defaults = {});
+        std::stop_token = {});
     bool capture_preview(const preview::Snapshot &,
         const std::filesystem::path &output,
         FramePublisher,
-        std::string_view settings,
+        CaptureSettings options,
         const catalog::Service &,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         std::shared_ptr<shader::CompilerCache>,
         jobs::Executor &,
         bool validation,
@@ -95,6 +96,5 @@ namespace qcodex::preview {
         std::shared_ptr<vulkan::Context> context = {},
         std::string_view performance = {},
         std::shared_ptr<const asset::SourceAnimation> animation = {},
-        std::shared_ptr<render::DeviceCache> device_programs = {},
-        const render::DenoiseOptions &defaults = {});
+        std::shared_ptr<render::DeviceCache> device_programs = {});
 } // namespace qcodex::preview

@@ -150,6 +150,8 @@ namespace qcodex::vulkan {
         const DeviceInfo &info() const;
         const DeviceApi &api() const;
         VkFormatProperties format_properties(VkFormat format) const;
+        /// @brief Vulkan 1.3 最优平铺的完整特性位，含深度比较采样。
+        VkFormatFeatureFlags2 optimal_format_features(VkFormat format) const;
         VkImageFormatProperties image_properties(VkFormat format,
             VkImageUsageFlags usage,
             VkImageCreateFlags flags = 0,

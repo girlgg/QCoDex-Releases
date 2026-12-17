@@ -1,4 +1,6 @@
 #pragma once
+#include <qcodex/asset/scene_objects.hpp>
+#include <qcodex/pipeline/kind.hpp>
 #include <qcodex/preview/rendering.hpp>
 #include <qcodex/render/camera.hpp>
 #include <qcodex/render/environment_input.hpp>
@@ -10,15 +12,18 @@
 #include <stop_token>
 #include <filesystem>
 namespace qcodex::preview {
-    /// @brief 场景自身的天气深度原始捕获名称。
-    inline constexpr std::string_view weather_depth_output = "map_weather_depth";
-    inline constexpr std::string_view water_sun_moments_output = "map_water_sun_moments";
-    /// @brief 标识由当前场景生成、无需材质 owner 的原始图像。
-    constexpr bool scene_raw_output(std::string_view name) {
-        return name == weather_depth_output || name == water_sun_moments_output;
-    }
-    inline constexpr std::array<std::string_view, 7> capture_views = {
-        "lit", "base_color", "world_normal", "roughness", "specular", "ambient_occlusion", "emissive"};
+    inline constexpr std::array<std::string_view, 12> capture_views = {"lit",
+        "base_color",
+        "world_normal",
+        "roughness",
+        "specular",
+        "ambient_occlusion",
+        "emissive",
+        "sun_visibility",
+        "sun_depth",
+        "indirect_diffuse",
+        "indirect_specular",
+        "screen_visibility"};
     /**
      * @brief 显式环境来源与显示旋转 / 强度、背景选择。
      */
@@ -56,12 +61,16 @@ namespace qcodex::preview {
      * @brief 显式捕获的像素尺寸、渲染技术、采样与材质 / 灯光参数，不修改桌面显示状态。
      */
     struct CaptureSettings {
+        /// @brief 空集合直接使用当前来源，显式集合以空 source 引用当前来源。
+        asset::Scene scene;
+        /// @brief 未指定时保留工作台。
+        pipeline::Kind pipeline_kind = pipeline::Kind::qcodex;
         std::uint32_t path_samples = 64, path_max_depth = 8;
         render::DenoiseOptions denoise;
         material::Values parameters;
         render::Technique technique = render::Technique::forward;
         /// @brief 明确的几何检查材质，独立于渲染技术；不声明原生材质成功。
-        MaterialDisplay material_display = MaterialDisplay::native;
+        pipeline::MaterialDisplay material_display = pipeline::MaterialDisplay::native;
         std::uint32_t width = 0, height = 0;
         std::uint32_t edge = 1024, view = 0, flags = 0;
         /// @brief 显式观察方向与画面向上方向，使用源坐标。未指定的向量按来源约定选取。
@@ -85,6 +94,8 @@ namespace qcodex::preview {
         bool map_color_grade = true;
         /// @brief 本次正常前向 Lit 显示中执行地图原 Veil。
         bool map_veil = true;
+        /// @brief FF 普通受光视图按线性场景亮度测光，曝光值用作 EV 补偿。
+        bool auto_exposure = true;
         /// @brief 本次前向原生 Lit 启用来自地图 Vision 的局部曝光。
         bool map_local_exposure = true;
         bool map_atmospheric_fog = true;
@@ -104,6 +115,18 @@ namespace qcodex::preview {
         bool map_water_thin_film = true;
         bool map_water_direct_lighting = true;
         bool map_water_static_sun_shadow = true;
+        /// @brief FF25 投影遮罩两轴各两位的采样位置，5 表示零偏移。
+        std::uint32_t shadow_sample_phase = 5;
+        /// @brief 对支持解析噪声的投影遮罩按灯空间位置抖动阈值。
+        bool shadow_dither = false;
+        /// @brief FF 视图内主动请求投影的原生锥灯序号，从零开始。
+        std::vector<std::uint32_t> spot_shadow_lights;
+        /// @brief FF 相机预通道的屏幕空间间接光遮蔽。
+        bool screen_occlusion = false;
+        /// @brief 太阳投影级数，1 至 3 级。
+        std::uint32_t sun_cascades = 1;
+        /// @brief 在支持的管线中从相机深度补充太阳接触阴影。
+        bool sun_contact_shadows = false;
         /// @brief 启用 FF24 稳定矩阴影捕获，使用同一原静态深度来源。
         bool map_water_moment_sun_shadow = false;
         /// @brief FF24 稳定矩阴影的原生边长档位，单位为纹素。
@@ -114,6 +137,8 @@ namespace qcodex::preview {
         bool map_water_moment_sun_tile_filter = true;
         /// @brief 原矩纹理时域更新次数，0 使用单次稳定求值；原默认质量在 4 帧后收敛。
         std::uint32_t map_water_moment_sun_history_frames = 0;
+        /// @brief FF 固定机位连续采样总帧数。0 保持单帧无抖动，正数取最后一帧。
+        std::uint32_t temporal_frames = 0;
         /// @brief 在原水面反射中使用已准备的移动法线，可单独停用以比较。
         bool map_water_moving_normals = true;
         /// @brief 相位按原地图水面时钟的秒坐标计算，缺省 0 可复现。
@@ -129,7 +154,7 @@ namespace qcodex::preview {
         /// @brief 是否在原生 Lit 中使用地图静态天空间接光。
         bool map_sky_irradiance = true;
         /// @brief 重放原高处回退球谐常量的状态插值，权重范围为 0–1。
-        std::optional<SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
+        std::optional<pipeline::SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
         /// @brief 独立选择作者启用的天空间接光局部块。
         bool map_sky_irradiance_blocks = true;
         /// @brief 总光照开关打开时独立控制分区烘焙体。
@@ -161,6 +186,8 @@ namespace qcodex::preview {
         /// @brief 原天气行自启动起经过的秒数，也用于同一帧的雨和风动画。
         std::optional<double> map_weather_time;
         std::optional<std::vector<render::SceneLight>> lights;
+        /// @brief 显式灯列表中被选作太阳的方向光下标。
+        std::optional<std::uint32_t> sun_light;
         std::optional<std::uint32_t> only_material;
         std::optional<source::FormatIdentity> identity;
         std::map<std::string, material::Values, std::less<>> overrides;

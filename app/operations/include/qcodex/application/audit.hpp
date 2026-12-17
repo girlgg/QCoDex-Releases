@@ -1,4 +1,6 @@
 #pragma once
+#include <qcodex/application/material_services.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <map>
 #include <set>
 #include <qcodex/catalog/service.hpp>
@@ -76,8 +78,7 @@ namespace qcodex::application {
         const preview::Service &,
         const sources::Library &,
         jobs::Executor &,
-        const materials::Compiler &,
-        std::shared_ptr<shader::CompilerCache>,
+        const application::MaterialServices &,
         const PreviewAuditRequest &,
         const PerformanceInput *,
         AuditReport &operation_output,

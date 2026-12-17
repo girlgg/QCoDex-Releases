@@ -93,7 +93,7 @@ foreach(executable qcodex_gui qcodex_cmd)
 endforeach()
 
 target_include_directories(qcodex_app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(qcodex_app PRIVATE QCoDex::Image)
+target_link_libraries(qcodex_app PRIVATE QCoDex::Image QCoDex::QCoDexPipeline QCoDex::FFPipeline)
 target_link_libraries(qcodex_app PUBLIC QCoDex::PortableUpdate)
 target_link_libraries(qcodex_app PRIVATE QCoDex::Mcp)
 target_link_libraries(qcodex_app PUBLIC

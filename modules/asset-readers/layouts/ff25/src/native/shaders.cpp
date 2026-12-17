@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 // Exact descriptor input rules from preview/appearance/shader_input.rs.
 #include "shaders.hpp"
+#include <qcodex/asset_readers/iw_fastfile/lighting_signature.hpp>
 #include "model_record.hpp"
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/io/error.hpp>
@@ -461,7 +462,9 @@ namespace qcodex::asset_readers::ff25::native {
         if (!program(graph, header, sources, value, operation_failure)) {
             return false;
         }
-        operation_output = ShaderFetch{std::move(value.state), std::move(value.sha256), {}};
+        const auto dxbc_bytes = ByteSpan(value.bytes).subspan(layouts->shader_wrapper.size, descriptor.bytecode_bytes);
+        operation_output = ShaderFetch{
+            std::move(value.state), std::move(value.sha256), {}, iw_fastfile::lighting_signature(dxbc_bytes)};
         return true;
     }
     std::shared_ptr<const asset::ISourceLease> ShaderReader::input_lease() {

@@ -216,6 +216,31 @@ namespace qcodex::asset_readers::ff25::native::geometry {
                 h, layout, b, vertices, field, rule, stride, defaults, true, std::forward<F>(read), output, failure);
         }
     }
+    bool instance_visibility(ByteSpan header,
+        const RecordLayout &layout,
+        ByteSpan buffer,
+        std::size_t vertices,
+        NativeVertexInputs &output,
+        diagnostics::Failure &failure) {
+        NativeChannel<std::uint32_t> channel;
+        if (!read_channel(header,
+                layout,
+                buffer,
+                vertices,
+                "self_visibility_offset",
+                "ff25-f0-instance-selfvis-v1",
+                4,
+                true,
+                false,
+                words,
+                channel,
+                failure)) {
+            return false;
+        }
+        output.packed_self_visibility = std::move(channel);
+        return true;
+    }
+
     bool vertex_inputs(ByteSpan h,
         const RecordLayout &layout,
         ByteSpan b,

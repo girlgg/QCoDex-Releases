@@ -180,6 +180,9 @@ size = 416
 child_stream = 15
 read_order = ["asset_80", "asset_88", "asset_90", "asset_130", "asset_138", "asset_140", "asset_148", "asset_150", "asset_158", "asset_160", "asset_b0", "asset_b8", "asset_00", "asset_08", "asset_10", "asset_98", "asset_a0", "asset_68", "asset_d0", "asset_d8", "asset_e0", "asset_e8", "asset_f0", "asset_f8", "asset_100", "asset_108", "text_110", "text_118", "text_120", "text_128", "script_168", "asset_c0", "properties", "asset_c8", "variants"]
 [struct.AttachmentBlueprintCod25.fields]
+# 普通世界和第一人称模型按名称键查找，不是紧随其后的五个模型指针。
+view_model_key = { at = 0x70, width = 8, encoding = "u64 LE", hexadecimal = true }
+world_model_key = { at = 0x78, width = 8, encoding = "u64 LE", hexadecimal = true }
 registered_asset_key = { at = 0x40, width = 8, encoding = "u64 LE" }
 asset_80 = { at = 0x80, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }
 asset_88 = { at = 0x88, width = 8, encoding = "FastFile token", action = "asset", kind = 8, rva = 0x38c75c0 }

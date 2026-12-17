@@ -1048,6 +1048,8 @@ alternatives = [
 size = 16
 read_order = ["rows_00"]
 [struct.AttachmentOverrideArray.fields]
+# 3600 字节附件的普通模型路径，非零时才使用附件蓝图模型键。
+use_blueprint_models = { at = 0xc, width = 1, encoding = "u8" }
 count_08 = { at = 0x8, width = 4, encoding = "u32 LE" }
 rows_00 = { at = 0x0, width = 8, encoding = "FastFile token", action = "array", rva = 0x1de4a00, alignment = 1, gated = true, count = "count_08", count_width = 4, element = "BlueprintOverrideSlotLegacy" }
 

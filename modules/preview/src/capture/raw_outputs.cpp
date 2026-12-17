@@ -227,8 +227,8 @@ namespace qcodex::preview {
                 operation_failure,
                 stop);
         }
-        bool bound_inputs(const preview::SceneOutputPlan::Material &material,
-            const preview::SceneOutputPlan &plan,
+        bool bound_inputs(const pipeline::SceneOutputPlan::Material &material,
+            const pipeline::SceneOutputPlan &plan,
             glz::raw_json &operation_output,
             diagnostics::Failure &operation_failure,
             std::stop_token stop) {
@@ -513,7 +513,7 @@ namespace qcodex::preview {
             operation_output,
             operation_failure);
     }
-    bool raw_geometry_provenance(const preview::SceneGeometry &geometry,
+    bool raw_geometry_provenance(const pipeline::SceneGeometry &geometry,
         std::string &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -606,7 +606,7 @@ namespace qcodex::preview {
     }
     RawOutputManifest save_raw_outputs(const std::filesystem::path &capture,
         std::vector<render::OutputBytes> outputs,
-        const preview::SceneOutputPlan &plan,
+        const pipeline::SceneOutputPlan &plan,
         RawOutputProvenance provenance,
         std::span<const CaptureMaterialSources> material_sources,
         std::stop_token stop,

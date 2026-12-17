@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/preview/offline_render.hpp>
 #include <qcodex/export/service.hpp>
 #include <qcodex/export/results.hpp>
@@ -18,6 +19,8 @@ namespace qcodex::application {
      * @brief 离线渲染的完整来源、播放数据和捕获参数快照。
      */
     struct RenderRequest {
+        /// @brief 每次提交冻结所选实现，覆盖异步作业寿命。
+        std::shared_ptr<const pipeline::Pipeline> backend;
         RenderSource source;
         std::shared_ptr<const sequence::Playback> playback;
         std::shared_ptr<const asset::SourceAnimation> animation;
@@ -54,6 +57,8 @@ namespace qcodex::application {
         std::optional<diagnostics::Failure> failure;
         std::vector<RenderFrameResult> frames;
         /// @brief 来源描述和捕获配置的完整 JSON；只在结果呈现时嵌入，不重新解释来源。
+        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::optional<std::uint32_t> effective_changelist;
         std::string scene_json = "null", settings_json = "null";
         std::string exporter;
     };
@@ -75,7 +80,6 @@ namespace qcodex::application {
         OfflineRendering(jobs::Executor &,
             const exporting::Service &,
             const catalog::Service &,
-            const materials::Compiler &,
             std::shared_ptr<shader::CompilerCache>);
         /// @brief 启动离线渲染；progress 在工作线程直接报告真实阶段和计数，结算前报告最后事实。
         jobs::Task<RenderReport> start_async(
@@ -85,7 +89,6 @@ namespace qcodex::application {
         jobs::Executor &executor;
         const exporting::Service &exports;
         const catalog::Service &catalog;
-        const materials::Compiler &compiler;
         std::shared_ptr<shader::CompilerCache> compilation;
         vulkan::SubmissionObserver submissions;
         jobs::TaskScope tasks;

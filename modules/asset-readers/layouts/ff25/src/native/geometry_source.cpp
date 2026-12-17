@@ -229,6 +229,7 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             .buffer_byte_count = shared.at("buffer_byte_count"),
             .uv_offset = surface.at("uv_offset"),
             .frame_offset = surface.at("frame_offset"),
+            .self_visibility_offset = surface.at("self_visibility_offset"),
             .color_offset = surface.at("vertex_color_offset"),
             .secondary_uv_offset = surface.at("secondary_attributes_offset"),
             .secondary_frame_offset = surface.at("secondary_frame_offset"),
@@ -438,6 +439,19 @@ namespace qcodex::asset_readers::ff25::native::geometry {
             !validate_channel(inputs.multiple_secondary_uv1, vertices, failure) ||
             !validate_channel(inputs.packed_multiple_secondary_normal1, vertices, failure)) {
             return false;
+        }
+        if (inputs.packed_self_visibility) {
+            const auto &channel = *inputs.packed_self_visibility;
+            if (!validate_channel(channel, vertices, failure)) {
+                return false;
+            }
+            if (channel.state == "decoded" &&
+                (channel.provenance->rule != "ff25-f0-instance-selfvis-v1" ||
+                    channel.provenance->header_offset != layout.self_visibility_offset ||
+                    !(channel.provenance->surface_flags & 0x20u))) {
+                failure = {"invalid_content", "Native self visibility provenance is invalid"};
+                return false;
+            }
         }
         if (inputs.packed_positions) {
             const auto &channel = *inputs.packed_positions;

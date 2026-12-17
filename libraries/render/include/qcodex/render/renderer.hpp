@@ -66,6 +66,12 @@ namespace qcodex::render {
         float bone_opacity = .2F;
         /// @brief 隐藏表面，仅绘制参考姿态的物理几何。
         bool collision_only = false;
+        /// @brief 连续显示的帧号和相机分组。离散捕获未提供时不借用上一帧姿态。
+        struct Continuity {
+            std::uint32_t frame;
+            int camera;
+        };
+        std::optional<Continuity> continuity;
     };
     /**
      * @brief 渲染网格引用的缓冲区键、放置绑定及顶点 / 索引数量。
@@ -87,7 +93,6 @@ namespace qcodex::render {
         std::vector<Matrix> reference_joints;
         SkeletonDisplay skeleton;
         Matrix display_model = identity_matrix;
-        std::vector<SkyRegion> sky_regions;
     };
     /**
      * @brief 视图相关的 pass 排序条目，包含中心点、几何和实例索引。
@@ -105,7 +110,29 @@ namespace qcodex::render {
         std::string uniform;
         std::uint32_t mesh_index = 0;
         bool projected_weather = false;
+        /// @brief 该绘制引用的视图光照记录，零保持实例自身的选择。
+        std::uint32_t illumination_sample = 0;
     };
+    /** @brief 管线只借用本次录制的帧参数和已选帧槽，不拥有命令、提交或同步对象。 */
+    class FrameUpdate {
+    public:
+        virtual ~FrameUpdate() = default;
+        /// @brief write 成功后借用本帧额外视图的显示空间裁剪矩阵，顺序与绘制的 projection_index 一致。
+        virtual std::span<const Matrix> projection_clips() const {
+            return {};
+        }
+        /// @brief 按最终可见性及姿态写入当前槽，reset 表示旧的累计内容不再兼容。
+        virtual bool write(PassRenderer &,
+            SceneFrame &,
+            const FrameSnapshot &,
+            const VisibilityView &,
+            std::span<const MeshViewState>,
+            std::span<const Matrix>,
+            std::uint32_t display_flags,
+            bool &reset,
+            diagnostics::Failure &) = 0;
+    };
+
     struct RenderViewPlan {
         PassPlan passes;
         DenoiseOptions denoise;
@@ -114,9 +141,7 @@ namespace qcodex::render {
         SceneFrame frame;
         VkExtent2D extent{};
         Technique technique = Technique::forward;
-        bool has_environment = false;
-        std::string output, frame_uniform, lights_buffer, exposure_buffer, joints_buffer, skeleton_joints_buffer,
-            skeleton_bones_buffer;
+        std::string output, frame_uniform, joints_buffer, skeleton_joints_buffer, skeleton_bones_buffer;
         /// @brief 存在附加帧 pass 时供它判断本帧有无动画姿态。
         std::string skin_frame_control;
         /// @brief 有值时每次录制同步当前帧到独立四采样相机 UBO，路径主帧仍为单采样。
@@ -125,15 +150,8 @@ namespace qcodex::render {
         std::vector<std::vector<ViewSortEntry>> sort_ranges;
         /// @brief 单帧前向 Lit 捕获的冻结视锥。提供时只为该视锥可能执行的 pass 分配资源。
         std::optional<VisibilityView> fixed_visibility;
-        std::shared_ptr<const MapReflectionLighting> map_reflection_lighting;
-        std::string map_reflection_buffer;
-        std::shared_ptr<const MapSkyIrradiance> map_sky_irradiance;
-        /// @brief 有已冻结视区选择时，每个 frame slot 的可写常量 buffer。
-        std::string map_sky_irradiance_parameters;
-        std::string map_regional_rain_buffer;
-        std::size_t map_regional_rain_capacity = 0;
-        /// @brief 该视图含跨帧更新的原水面日光矩纹理。
-        bool has_water_sun_history = false;
+        /// @brief 即使固定视锥裁剪了使用方，逐帧写入仍需要的资源。
+        std::vector<std::string> frame_inputs;
     };
     /**
      * @brief 一个视图及其提交所有者持有的可变执行状态。
@@ -143,9 +161,8 @@ namespace qcodex::render {
         SceneFrame frame;
         VkExtent2D extent{};
         Technique technique = Technique::forward;
-        bool has_environment = false, ready = false;
-        std::string output, frame_uniform, lights_buffer, exposure_buffer, joints_buffer, skeleton_joints_buffer,
-            skeleton_bones_buffer;
+        bool ready = false;
+        std::string output, frame_uniform, joints_buffer, skeleton_joints_buffer, skeleton_bones_buffer;
         std::string skin_frame_control;
         /// @brief 有值时每次录制同步当前帧到独立四采样相机 UBO，路径主帧仍为单采样。
         std::string camera_composition_frame_uniform;
@@ -157,36 +174,13 @@ namespace qcodex::render {
         std::vector<std::uint32_t> order;
         std::vector<std::uint64_t> recorded_frames;
         std::vector<std::uint32_t> recorded_samples;
-        /// @brief 与同一视图的矩纹理一起更新，独立于路径追踪历史。
-        bool has_water_sun_history = false;
-        std::optional<Point3> water_sun_history_eye;
-        std::uint32_t water_sun_history_updates_remaining = 0;
         std::uint32_t path_batch_samples = 0;
         SceneFrame camera_composition_frame;
-        SceneFrame history_frame;
-        std::array<SceneLight, max_scene_lights> history_lights{};
-        std::vector<Matrix> history_joints;
-        std::vector<MeshViewState> history_states;
-        bool history_valid = false;
-        std::optional<VisibilityView> history_visibility;
-        SurfaceMode history_mode = SurfaceMode::lit;
-        std::uint32_t history_display_flags = 0;
         std::vector<VkCommandBuffer> recorded_commands;
         VisibilityCache visibility, ray_visibility;
         std::vector<MeshViewState> pose_states;
         std::uint64_t sorted_visibility_revision = 0;
         std::optional<VisibilityView> fixed_visibility;
-        std::shared_ptr<const MapReflectionLighting> map_reflection_lighting;
-        std::string map_reflection_buffer;
-        std::string map_regional_rain_buffer;
-        /// @brief 按视图准备容量对齐补零，供当前退休完毕的 frame slot 上传。
-        std::vector<std::byte> map_regional_rain_upload;
-        std::uint32_t map_reflection_selected = 0;
-        std::uint32_t map_reflection_irradiance_limited_selected = 0;
-        std::shared_ptr<const MapSkyIrradiance> map_sky_irradiance;
-        std::string map_sky_irradiance_parameters;
-        std::optional<std::uint32_t> map_sky_fallback_region;
-        std::optional<std::array<std::array<float, 4>, 2>> map_sky_projected_boundary;
         const DrawVisibility *visible = nullptr;
     };
     /**
@@ -218,29 +212,10 @@ namespace qcodex::render {
             return view.ready;
         }
         /// @brief 最近一次已录制的原生前向视图所选择的探针行数。
-        std::uint32_t map_reflection_selected() const {
-            return view.map_reflection_selected;
-        }
-        /// @brief 最近一次录制实际上传的带照度约束的探针行数。
-        std::uint32_t map_reflection_irradiance_limited_selected() const {
-            return view.map_reflection_irradiance_limited_selected;
-        }
-        /// @brief 最近一次前向 Lit 录制中实际选用的回退球谐视区行。
-        [[nodiscard]] std::optional<std::uint32_t> map_sky_fallback_region() const {
-            return view.map_sky_fallback_region;
-        }
-        /// @brief 最近一次前向 Lit 录制中根据原回退探针计算并上传的天空光边界。
-        [[nodiscard]] const std::optional<std::array<std::array<float, 4>, 2>> &map_sky_projected_boundary() const {
-            return view.map_sky_projected_boundary;
-        }
         Technique technique() const {
             return view.technique;
         }
         std::uint32_t path_samples() const;
-        void reset_history(std::uint32_t seed) {
-            view.history_valid = false;
-            view.frame.light_count[3] = seed;
-        }
         std::uint32_t frame_slots() const {
             return static_cast<std::uint32_t>(view.frame_executions.size());
         }
@@ -295,8 +270,11 @@ namespace qcodex::render {
         bool record(VkCommandBuffer commands,
             std::uint32_t slot,
             const FrameSnapshot &snapshot,
+            FrameUpdate &update,
             PassStatistics &operation_output,
             diagnostics::Failure &operation_failure);
+        /// @brief 仅在队列接受本次命令后推进采样。未提交的执行器不得再次借出。
+        void submitted(std::uint32_t slot);
         /** @brief 在实际帧 fence 已退休后结清该输入代次的降噪状态；失败时保留原始采样。 */
         bool finish_denoising(std::uint32_t slot, DenoiseReport &, diagnostics::Failure &);
         DenoiseReport denoise_report(std::uint32_t slot) const;
@@ -322,7 +300,9 @@ namespace qcodex::render {
         std::shared_ptr<vulkan::Context> context;
         std::shared_ptr<const RenderScene> scene;
         RenderView view;
-        std::array<float, 3> prepared_surface_weather{};
+        // 一个视图的下一次录制必须在前一次已提交后开始；不要求等待所有帧槽退休。
+        std::optional<std::uint32_t> pending_slot;
+        std::uint32_t pending_samples = 0;
         PreparationStatistics statistics;
         std::vector<InstanceBinding> placements;
         struct DenoiseExecution;

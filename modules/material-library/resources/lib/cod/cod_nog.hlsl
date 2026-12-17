@@ -9,17 +9,22 @@ struct cod_Nog {
     float ambient_occlusion;
 };
 
-cod_Nog cod_decode_nog(float4 sampled, uint coefficients) {
-    cod_Nog result;
-    precise float gloss_scaled = sampled.r * float(coefficients & 255u);
-    precise float gloss_biased = gloss_scaled + float((coefficients >> 8u) & 255u);
-    result.gloss = gloss_biased * 0.003921568393707275;
+float3 cod_nog_vector(float4 sampled, uint coefficients) {
     precise float strength = float((coefficients >> 16u) & 255u) * 0.003921568393707275;
     precise float u = 2.0 * (0.5 + (sampled.g - 0.5) * strength) - 1.0;
     precise float v = 2.0 * (0.5 + (sampled.a - 0.5) * strength) - 1.0;
     precise float x = (u + v) * 0.5;
     precise float y = (u - v) * 0.5;
     precise float3 local = float3(x, y, 1.0 - abs(x) - abs(y));
+    return local;
+}
+
+cod_Nog cod_decode_nog(float4 sampled, uint coefficients) {
+    cod_Nog result;
+    precise float gloss_scaled = sampled.r * float(coefficients & 255u);
+    precise float gloss_biased = gloss_scaled + float((coefficients >> 8u) & 255u);
+    result.gloss = gloss_biased * 0.003921568393707275;
+    precise float3 local = cod_nog_vector(sampled, coefficients);
     precise float length_squared = dot(local, local);
     result.normal_length_squared = length_squared;
     result.normal_xy = local.xy * rsqrt(length_squared);

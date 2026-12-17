@@ -140,14 +140,38 @@ namespace qcodex::asset_readers::ff25::weapons {
                 "message.weapon-components.the_model_has_multiple_sources_the_loaded_record_does_not_uniquely_determine_one"));
             return false;
         }
-        bool attachment_model(
-            const WeaponRecord &record, const ModelReference *&output, diagnostics::Failure &failure, bool viewmodel) {
-            if (!record.attachment) {
-                failure = invalid(
-                    localization::message("message.weapon-components.the_attachment_lacks_a_world_model_field"));
-                return false;
+        /** @brief 普通配装先查附件本地外观，再在选定来源内区分世界和第一人称模型。 */
+        bool attachment_model(const AttachmentData &attachment,
+            const SlotReference &slot,
+            const std::map<std::uint64_t, const WeaponRecord *> &records,
+            bool viewmodel,
+            const ModelReference *&output,
+            std::string &appearance_source,
+            diagnostics::Failure &failure) {
+            if (slot.appearance_ordinal) {
+                const auto match = records.find(*slot.appearance_ordinal);
+                if (!attachment.use_blueprint_models || match == records.end() || match->second->kind != 158 ||
+                    !match->second->appearance) {
+                    failure = invalid(localization::message("message.weapon-components.unsupported_appearance"));
+                    return false;
+                }
+                if (attachment.blueprint_error) {
+                    failure = {attachment.blueprint_error->code, attachment.blueprint_error->message};
+                    return false;
+                }
+                if (*attachment.use_blueprint_models) {
+                    const auto &record = *match->second;
+                    const auto key = raw(record.key);
+                    if (!key || !(*key & mask) ||
+                        std::ranges::find(attachment.blueprint_keys, *key & mask) == attachment.blueprint_keys.end()) {
+                        failure = invalid(localization::message("message.weapon-components.foreign_appearance"));
+                        return false;
+                    }
+                    output = viewmodel ? &record.appearance->view : &record.appearance->world;
+                    appearance_source = std::format(" -> attachmentblueprint({})", record.ordinal);
+                    return true;
+                }
             }
-            const auto &attachment = *record.attachment;
             const auto branch = raw(attachment.branch_guard_fields.model_choice);
             if (!branch || (*branch & mask) != 0) {
                 failure = invalid(localization::message(
@@ -182,7 +206,7 @@ namespace qcodex::asset_readers::ff25::weapons {
         return false;
     }
     bool supported_slots(
-        const WeaponRecord &record, std::span<const SlotReference> &output, diagnostics::Failure &failure) {
+        const WeaponRecord &record, std::vector<SlotReference> &output, diagnostics::Failure &failure) {
         if (!record.blueprint || !zero(record.blueprint->model_0x38.raw) ||
             !zero(record.blueprint->extra_guard_fields.camo)) {
             failure = invalid(localization::message(
@@ -197,29 +221,43 @@ namespace qcodex::asset_readers::ff25::weapons {
                 return false;
             }
         }
-        std::size_t attachment_count = 0, blueprint_count = 0;
+        std::array<const SlotReference *, 17> attachments{}, overrides{};
         for (const auto &slot : blueprint.slots) {
             if (!require_slot_reference(slot, failure)) {
                 return false;
             }
-            if (slot.target_kind == 56) {
-                ++attachment_count;
+            if (!slot.slot || *slot.slot >= attachments.size() || (slot.target_kind != 56 && slot.target_kind != 158)) {
+                failure = invalid(localization::message("message.weapon-components.invalid_blueprint_slot"));
+                return false;
             }
-            if (slot.target_kind == 158) {
-                ++blueprint_count;
-                if (!zero(slot.raw)) {
-                    failure = invalid(localization::message(
-                        "message.weapon-components.this_blueprint_contains_unsupported_attachment_blueprint_overrides"));
-                    return false;
-                }
+            auto &entry = (slot.target_kind == 56 ? attachments : overrides)[*slot.slot];
+            if (entry) {
+                failure = invalid(localization::message("message.weapon-components.duplicate_blueprint_slot"));
+                return false;
             }
+            entry = &slot;
         }
-        if (blueprint.slots.size() != 34 || attachment_count != 17 || blueprint_count != 17) {
-            failure = invalid(localization::message(
-                "message.weapon-components.this_blueprint_contains_unsupported_attachment_blueprint_overrides"));
-            return false;
+        std::vector<SlotReference> result;
+        for (std::size_t i = 0; i < attachments.size(); ++i) {
+            if (!attachments[i] || !overrides[i]) {
+                failure = invalid(localization::message("message.weapon-components.missing_blueprint_slot"));
+                return false;
+            }
+            auto &entry = result.emplace_back(*attachments[i]);
+            const auto &appearance = *overrides[i];
+            if (zero(appearance.raw)) {
+                continue;
+            }
+            const auto &targets = appearance.target_occurrences;
+            if (zero(entry.raw) || targets.empty() || !std::ranges::all_of(targets, [&](const auto &target) {
+                return target.kind == 158 && target.object_id == targets.front().object_id;
+            })) {
+                failure = invalid(localization::message("message.weapon-components.unbound_appearance"));
+                return false;
+            }
+            entry.appearance_ordinal = targets.front().ordinal;
         }
-        output = blueprint.slots;
+        output = std::move(result);
         return true;
     }
     bool components(const WeaponRecord &weapon,
@@ -316,11 +354,18 @@ namespace qcodex::asset_readers::ff25::weapons {
                     "message.weapon-components.default_configuration_contains_unsupported_conditional_attachment_substitutions"));
                 return false;
             }
-            const ModelReference *read_3;
-            if (!attachment_model(attachment, read_3, operation_failure, viewmodel)) {
+            const ModelReference *selected_model = nullptr;
+            std::string appearance_source;
+            if (!attachment_model(*attachment.attachment,
+                    slot,
+                    records,
+                    viewmodel,
+                    selected_model,
+                    appearance_source,
+                    operation_failure)) {
                 return false;
             }
-            const auto &model = (*read_3);
+            const auto &model = *selected_model;
             if (!require_slot_reference(model, operation_failure)) {
                 return false;
             }
@@ -383,7 +428,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 {},
                 value.evidence,
                 std::string(configuration) + " " + slot.offset.value_or("") + " -> attachment(" +
-                    std::to_string(attachment.ordinal) + ") " + model.offset});
+                    std::to_string(attachment.ordinal) + ")" + appearance_source + " " + model.offset});
         }
 
         operation_output = std::move(out);

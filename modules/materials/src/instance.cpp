@@ -246,6 +246,7 @@ namespace qcodex::materials {
                 slot.base_color = declarations::builtin_optional(t, "base_color", false);
                 if (t.contains("inspection")) {
                     slot.nog_coefficients = t.at("inspection").at("coefficients").get_string();
+                    slot.nog_component = declarations::builtin_optional(t.at("inspection"), "component", 0u);
                 }
                 slot.view = enumeration<TextureView>(t.at("view"),
                     {{"native", TextureView::native}, {"srgb", TextureView::srgb}, {"linear", TextureView::linear}});
@@ -391,6 +392,7 @@ namespace qcodex::materials {
             values["engine_alpha_cutoff"] = std::vector<float>{cutoff.value_or(-1.f)};
             const auto flags = static_cast<std::uint32_t>(blend == BlendMode::translucent ||
                                    blend == BlendMode::premultiplied || blend == BlendMode::additive) |
+                (static_cast<std::uint32_t>(blend == BlendMode::premultiplied) << 3) |
                 (static_cast<std::uint32_t>(blend == BlendMode::scene_composite) << 1) |
                 (static_cast<std::uint32_t>(desc.source_record && desc.source_record->status == SourceStatus::validated)
                     << 2);

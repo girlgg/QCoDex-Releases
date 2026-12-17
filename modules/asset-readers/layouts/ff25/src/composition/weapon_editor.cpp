@@ -108,15 +108,8 @@ namespace qcodex::asset_readers::ff25::weapons {
                     "input_missing", qcodex::localization::message("message.weapon-editor.blueprint_record_missing"));
                 return false;
             }
-            initial.clear();
-            std::span<const SlotReference> read_8;
-            if (!supported_slots(*found->second, read_8, operation_failure)) {
+            if (!supported_slots(*found->second, initial, operation_failure)) {
                 return false;
-            }
-            for (const auto &slot : read_8) {
-                if (slot.target_kind == 56) {
-                    initial.push_back(slot);
-                }
             }
         }
         if (!weapon.weapon || weapon.weapon->attachment_arrays.size() != 17) {
@@ -261,9 +254,17 @@ namespace qcodex::asset_readers::ff25::weapons {
                         "message.weapon-editor.attachment_does_not_belong_to_an_available_slot_or_has_incomplete_sources"));
                 return false;
             }
+            // 同一附件保留蓝图选择，替换后由新附件独立决定模型。
+            const auto candidate = [&](std::size_t n) {
+                auto entry = entry_for(entries[n], slot);
+                if (selected && same_object(*selected, entry)) {
+                    entry.appearance_ordinal = selected->appearance_ordinal;
+                }
+                return entry;
+            };
             if (viewmodel && prepare_parts) {
                 if (!result.unavailable && index) {
-                    chosen.push_back(entry_for(entries[static_cast<std::size_t>(index) - 1], slot));
+                    chosen.push_back(candidate(static_cast<std::size_t>(index) - 1));
                 } else if (selected && !zero(selected->raw) && result.unavailable) {
                     operation_failure = bad("weapon_preview_unresolved", *result.unavailable);
                     return false;
@@ -277,7 +278,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 if (selections && n + 1 != index) {
                     continue;
                 }
-                auto entry = entry_for(entries[n], slot);
+                auto entry = candidate(n);
                 composition::WeaponOption option;
                 option.id = std::to_string(n + 1);
                 option.label =
@@ -319,7 +320,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                 result.options.push_back(std::move(option));
             }
             if (index) {
-                chosen.push_back(entry_for(entries[static_cast<std::size_t>(index) - 1], slot));
+                chosen.push_back(candidate(static_cast<std::size_t>(index) - 1));
             }
             out.options.attachment_slots.push_back(std::move(result));
         }

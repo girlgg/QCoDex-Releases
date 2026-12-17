@@ -3,12 +3,9 @@
 #include <qcodex/localization/message.hpp>
 #include "material_reader.hpp"
 #include "types.hpp"
-#include "../native/material_vertices.hpp"
 #include "content_lease.hpp"
 #include "dependencies.hpp"
 #include "../native/material_fields.hpp"
-#include "../native/material_programs.hpp"
-#include "../native/material_instance.hpp"
 #include "../native/images.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <format>
@@ -49,7 +46,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         std::uint32_t material_index = 0;
         const qcodex::asset_readers::ff24::native::MaterialSnapshot *material;
         MaterialInspectionGrouping grouping;
-        const qcodex::asset_readers::ff24::native::MaterialBindingInspection *instance_binding;
         MaterialInspectionInputs program_inputs;
     };
 
@@ -63,9 +59,9 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 if (!technique || technique->shaders.size() != 4 || !technique->shaders[0] || !technique->shaders[3]) {
                     return false;
                 }
-                native::rules::State state;
-                native::rules::RuleFailure failure;
-                return native::rules::state(*technique, state, failure) && state.blend != "opaque" &&
+                native::preview_inputs::State state;
+                diagnostics::Failure failure;
+                return native::preview_inputs::state(*technique, state, failure) && state.blend != "opaque" &&
                     state.color_mask != 0 && state.depth_test && !state.depth_write;
             });
         }
@@ -481,9 +477,11 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             operation_output = static_cast<std::uint32_t>(found - prepared_appearance.materials.begin());
             return true;
         }
-        const bool inspect_shader_body = this->purpose == MaterialReadPurpose::preview && this->options.shaders &&
-            !this->options.images && !this->options.preview_instance;
-        native::MaterialFields reader(this->dependencies, inspect_shader_body ? &this->programs : nullptr, this->cancel);
+        const bool fetch = this->purpose == MaterialReadPurpose::preview && this->options.shaders;
+        native::MaterialFields reader(this->dependencies,
+            fetch ? &this->programs : nullptr,
+            this->options.images || this->options.preview_instance,
+            this->cancel);
         native::MaterialSnapshot fields;
         if (!reader.read(source->records, at, fields, operation_failure)) {
             return false;
@@ -592,9 +590,7 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 }
                 evidence.header.assign(image_header.begin(), image_header.end());
                 evidence.stream_rows = std::move(stream_rows);
-                if (layout != native::legacy_image_coordinates()) {
-                    evidence.source_layout = layout;
-                }
+                evidence.source_layout = layout;
                 qcodex::asset_readers::ff24::native::ImageInput input;
                 if (!native::image_input(image_source->records, image_at, input, image_failure)) {
                     return false;
@@ -645,45 +641,6 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         if (this->purpose == MaterialReadPurpose::preview) {
             description.native_read_only_blend = native_read_only_blend(fields);
             fields.world_reference = this->world_reference;
-            native::MaterialAdmission read_8;
-            if (!native::material_program_admission(
-                    fields, this->options.shaders || this->options.images, read_8, operation_failure)) {
-                return false;
-            }
-            fields.rule_admission = std::move(read_8);
-            if ((native::native_primary_light_material(fields) ||
-                    native::native_layered_transmission_material(fields) ||
-                    native::native_absorption_film_material(fields)) &&
-                !prepare_native_light(NativeLightImage::brdf_energy, operation_failure)) {
-                return false;
-            }
-            if ((native::native_height_thin_film_material(fields) ||
-                    native::native_layered_transmission_film_material(fields) ||
-                    native::native_absorption_film_sampling_material(fields) ||
-                    native::native_weapon_pair_film_material(fields) ||
-                    native::native_weapon_optical_film_material(fields)) &&
-                !prepare_native_light(NativeLightImage::thin_film, operation_failure)) {
-                return false;
-            }
-            if ((native::native_eye_primary_material(fields) || native::native_compact_eye_primary_material(fields) ||
-                    fields.rule_admission.program == "world_d591_reference") &&
-                !prepare_native_light(NativeLightImage::eye_irradiance, operation_failure)) {
-                return false;
-            }
-        } else {
-            fields.rule_admission.form = native::MaterialAdmission::Form::export_fields;
-            fields.rule_admission.detail = localization::render(
-                localization::message(
-                    "message.materials.native_export_consumes_original_fields_independently_of_mother_material_adaptation"),
-                "en");
-        }
-        if (purpose == MaterialReadPurpose::preview &&
-            (fields.rule_admission.program == "world_2b24_reference" ||
-                fields.rule_admission.program == "world_d2d_masked_reference" ||
-                fields.rule_admission.program == "world_fe11_reference" ||
-                fields.rule_admission.program == "world_d591_reference") &&
-            !prepare_native_light(NativeLightImage::source37_noise, operation_failure)) {
-            return false;
         }
         if (!native::retain_material_snapshot(fields, description.payload, operation_failure)) {
             return false;
@@ -694,353 +651,115 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
         operation_output = index;
         return true;
     }
-    bool MaterialReader::prepare_native_light(NativeLightImage requested_image, diagnostics::Failure &failure) {
-        const bool noise = requested_image == NativeLightImage::source37_noise;
-        const bool eye = requested_image == NativeLightImage::eye_irradiance;
-        const bool film = requested_image == NativeLightImage::thin_film;
-        auto &requested = noise ? source37_noise_requested
-            : film              ? film_light_requested
-            : eye               ? eye_light_requested
-                                : native_light_requested;
-        auto &diagnostic = noise ? native_light.source37_diagnostic
-            : film               ? native_light.film_diagnostic
-            : eye                ? native_light.eye_diagnostic
-                                 : native_light.diagnostic;
-        auto &output_image = noise ? native_light.source37_noise
-            : film                 ? native_light.film_lut
-            : eye                  ? native_light.eye_irradiance
-                                   : native_light.energy_lut;
-        const auto image_key = noise ? 0x5a1b2c31bb3f5b2bull
-            : film                   ? 0x4d8094f355ea14beull
-            : eye                    ? 0x0c44c823e5d6e09eull
-                                     : 0x7b69f2f477f6be11ull;
-        const auto label = noise ? "FF24 source37" : film ? "FF24 source34" : eye ? "FF24 source80" : "FF24 source33";
-        if (requested) {
-            return true;
-        }
-        requested = true;
-        // 三个 cod23 literal 分别沿 native hash/image+0x10 发布到 SourceInput+2270+source*4。
-        ResolvedRecord record;
-        if (!dependencies.resolve(21, image_key, record, failure)) {
-            if (failure.code != "ambiguous_dependency" && failure.code != "semantic_unknown" &&
-                failure.code != "missing_dependency" && failure.code != "dependency_index_pending" &&
-                failure.code != "dependency_index_incomplete" && failure.code != "dependency_index_stale") {
-                return false;
-            }
-            diagnostic = asset::DataDiagnostic{failure.code, failure.message};
-            failure = {};
-            return true;
-        }
-        native::ImageInput input;
-        asset::ImageData description;
-        if (!native::image_input(record.source->records, record.header, input, failure) ||
-            !native::describe_image(input, description, failure)) {
-            return false;
-        }
-        if (description.logical_key != std::format("{:016x}", image_key) ||
-            description.width !=
-                (noise ? 256u
-                        : eye ? 128u
-                              : 64u) ||
-            description.height != (noise ? 256u : 64u) || description.depth != (eye ? 128u : 1u) ||
-            description.array_layers != 1 || description.mip_count != (film ? 7u : 1u) ||
-            description.dimension != (eye ? asset::ImageDimension::d3 : asset::ImageDimension::d2) ||
-            description.dxgi_format !=
-                (film ? 99u
-                        : eye ? 54u
-                              : 28u) ||
-            description.srgb != film) {
-            diagnostic = asset::DataDiagnostic{"invalid_image_resource",
-                noise      ? "FF24 source37 requires its own256x256 single-mip linear RGBA8_UNORM image"
-                    : film ? "FF24 source34 requires its own native 64x64 seven-mip BC7_SRGB thin-film LUT"
-                    : eye  ? "FF24 source80 requires its native 128x64x128 single-mip linear R16_FLOAT volume"
-                           : "FF24 source33 requires its native 64x64 single-mip linear RGBA8_UNORM LUT"};
-            return true;
-        }
-        const auto existing = std::ranges::find(
-            prepared_appearance.images, description.logical_key, [](const asset::MaterialImage &image) {
-            return image.description.logical_key;
-        });
-        const auto index = static_cast<std::uint32_t>(existing - prepared_appearance.images.begin());
-        if (existing != prepared_appearance.images.end()) {
-            native::ImageInput retained;
-            if (!image_input(*existing, parent, index, retained, failure)) {
-                return false;
-            }
-            if (retained.layout() != input.layout() || retained.header != input.header ||
-                retained.streams != input.streams || retained.resident != input.resident) {
-                diagnostic = asset::DataDiagnostic{"ambiguous_dependency",
-                    std::format("{} key collides with a different retained native image definition", label)};
-                return true;
-            }
-        } else {
-            asset::MaterialImage image;
-            if (!image_payload(input, parent, index, image.payload, failure)) {
-                return false;
-            }
-            image.description = std::move(description);
-            image.diagnostic = image.description.diagnostic;
-            prepared_appearance.images.push_back(std::move(image));
-        }
-        output_image = index;
-        if (film) {
-            // 55A40F2 只证 bias 注册默认 +0；573C956 实读动态对象+28。
-            // 七 mip 的 SRV 范围和该 s2 bias 未由本次来源请求供应，不能借 source33 的单 mip 资格。
-            diagnostic = asset::DataDiagnostic{"native_runtime_input_unavailable",
-                "FF24 source34 asset and dependency are retained, but its native SRV mip/sRGB view and dynamic s2 mip bias are not supplied by this source request. Explicit LOD0 still honors sampler bias; no single-mip or zero-bias substitution is made"};
-        }
-        return true;
-    }
-    bool MaterialReader::world_auxiliary_only(std::uint32_t material) const {
-        const auto &source = material_snapshots.at(material);
-        if (!source.techset || source.techset->key != "1180525e679b2484" || source.techset->techniques.size() != 1 ||
-            !source.techset->techniques.front() || !source.table_28.empty() || !source.table_38.empty() ||
-            !source.values.empty() || !source.images.empty()) {
-            return false;
-        }
-        const auto &technique = *source.techset->techniques.front();
-        // 原 waterbody.hlsl 仅向 RG 辅助目标写入打包后的法线和 UV。
-        return technique.kind == 17 && technique.shaders.size() == 4 && technique.shaders[0] &&
-            technique.shaders[0]->stage == "vs" && !technique.shaders[1] && !technique.shaders[2] &&
-            technique.shaders[3] && technique.shaders[3]->stage == "ps";
-    }
-    bool MaterialReader::sky_program(std::shared_ptr<const LoadedSource> owner,
+    bool MaterialReader::sky_inputs(std::shared_ptr<const LoadedSource> owner,
         std::size_t header,
         bool sequence,
-        SkyProgram &output,
+        SkyInputs &output,
         diagnostics::Failure &failure) {
         std::uint32_t index;
         if (!read(std::move(owner), header, index, failure)) {
             return false;
         }
-        constexpr std::string_view sequence_techset = "2286020ac9842fb1";
-        constexpr std::array<std::string_view, 2> material_techsets{"64d975d53aac7c37", "7c011bef25792651"};
-        const auto &snapshot = material_snapshots.at(index);
-        native::rules::Input input(snapshot);
-        const auto *technique = input.technique(24);
-        // 两个 lib/sky.hlsl 程序在普通色彩分支使用同一主图和增益。第二个程序的附加图只参与 cb3[19].w
-        // 低两位选中的分支，普通色彩分支在此值为零时输出主图的 RGB。
-        const bool atlas_program = snapshot.techset && technique &&
-            (sequence ? snapshot.techset->key == sequence_techset
-                      : std::ranges::contains(material_techsets, snapshot.techset->key)) &&
-            std::ranges::any_of(technique->shaders, [](const auto &shader) {
-                return shader && shader->stage == "ps";
-            });
-        if (!atlas_program) {
-            failure = {"unsupported_material", "FF24 collision map sky does not declare a verified atlas techset"};
-            return false;
-        }
+        native::preview_inputs::Input input(material_snapshots.at(index));
         if (!input.initialize(failure)) {
             return false;
         }
-        native::rules::Block constant;
-        native::rules::RuleFailure issue;
-        if (!input.constant(99, 36, constant, issue)) {
-            if (const auto *source_issue = std::get_if<diagnostics::Failure>(&issue)) {
-                failure = *source_issue;
-            } else {
-                failure = {"unsupported_layout", std::get<native::rules::Issue>(issue).detail};
-            }
+        const auto *pass = input.technique(24);
+        if (!pass ||
+            !std::ranges::any_of(pass->shaders,
+                [](const auto &shader) {
+            return shader && shader->stage == "ps";
+        }) ||
+            input.table38.empty() || (input.table38.front() & 255u) != 99u) {
+            failure = {"unsupported_layout", "FF24 sky requires a pixel stage and radiance at offset 36"};
             return false;
         }
-        std::uint32_t bits;
-        if (!native::u32(constant, 0, bits, failure)) {
+        const auto &constant = input.values.at(input.table38.front() >> 8u);
+        std::uint32_t bits, packing;
+        if (!native::u32(constant, 0, bits, failure) || !native::u32(constant, 4, packing, failure)) {
             return false;
         }
-        const auto gain = std::bit_cast<float>(bits);
-        if (!std::isfinite(gain) || gain < 0) {
-            failure = {"invalid_content", "FF24 sky material radiance value is negative or nonfinite"};
+        SkyInputs result;
+        result.radiance = std::bit_cast<float>(bits);
+        if (!std::isfinite(result.radiance) || result.radiance < 0) {
+            failure = {"invalid_content", "Invalid FF24 sky radiance"};
             return false;
         }
-        SkyProgram result;
-        result.radiance = gain;
         if (!sequence) {
-            // lib/sky.hlsl 的 PS24 读取 t0 字节 40 的 bit0 和字节 52 的图像描述符。
-            std::uint32_t packing, image_slot;
-            if (!native::u32(constant, 4, packing, failure)) {
+            if (input.table38.size() != 1 || input.table28.empty() || (input.table28.front() & 255u) != 74u) {
+                failure = {"unsupported_layout", "FF24 sky image descriptor missing at offset 52"};
                 return false;
             }
-            if (!input.texture(74, 52, image_slot, issue)) {
-                if (const auto *source_issue = std::get_if<diagnostics::Failure>(&issue)) {
-                    failure = *source_issue;
-                } else {
-                    failure = {"unsupported_layout", std::get<native::rules::Issue>(issue).detail};
-                }
-                return false;
-            }
-            result.image_slot = image_slot;
-            if ((packing & 1u) == 0) {
+            result.image_slot = input.table28.front() >> 8u;
+            if (!(packing & 1u)) {
                 result.projection = asset::SceneSkyProjection::packed_hemispheres;
             }
         }
         output = result;
         return true;
     }
-    namespace {
-        namespace iw_model = qcodex::asset_readers::model;
 
-        /** @brief 从已核验的 95E World 程序取 R0/R4 和静态主 UV 参数。 */
-        std::optional<iw_model::BasicMaterialInput> basic_world_slot_input(const native::MaterialSnapshot &fields,
-            const asset::MaterialData &source,
-            std::size_t image_count) {
-            const auto &admission = fields.rule_admission;
-            if (!fields.world_reference ||
-                fields.world_reference->policy != native::world_material_reference_policy ||
-                admission.gate != "native_world95e_reference_inputs" || fields.table_28.size() != 32u ||
-                fields.table_38.size() != 30u) {
-                return {};
-            }
-            native::rules::Input native_input{fields};
-            diagnostics::Failure failure;
-            if (!native_input.initialize(failure)) {
-                return {};
-            }
-            const auto *color = native_input.technique(24u);
-            const auto *depth = native_input.technique(0u);
-            if (!color || !depth) {
-                return {};
-            }
-            const std::array stage_keys{native::rules::native_stage_key(*color, "ps"),
-                native::rules::native_stage_key(*color, "vs"),
-                native::rules::native_stage_key(*depth, "ps"),
-                native::rules::native_stage_key(*depth, "vs")};
-            constexpr std::array<std::uint64_t, 4> world_stages{
-                0x2dc688766dca36dfull, 0x41e3fba6d846ce41ull, 0x7d42a120b1b2ec75ull, 0x19d2c010d6db266full};
-            if (stage_keys != world_stages) {
-                return {};
-            }
-            native::rules::RuleFailure issue;
-            native::rules::State state;
-            if (!native::rules::state(*color, state, issue) || state.blend != "opaque") {
-                return {};
-            }
-            native::rules::State depth_state;
-            std::uint32_t packet_bytes;
-            if (!fields.descriptor_word(packet_bytes, failure) || packet_bytes != 644u ||
-                !native::rules::state(*depth, depth_state, issue) || !depth_state.depth_write ||
-                depth_state.color_mask != 1u) {
-                return {};
-            }
-            const auto words = [&](std::uint8_t resource, std::size_t offset, auto &out) {
-                native::rules::Block block;
-                if (!native_input.constant(resource, offset, block, issue)) {
-                    return false;
-                }
-                for (std::size_t lane = 0; lane < out.size(); ++lane) {
-                    if (!native::u32(block, lane * 4u, out[lane], failure)) {
-                        return false;
-                    }
-                }
-                return true;
-            };
-            std::array<std::uint32_t, 4> control{}, coefficients{}, tint{}, uv{};
-            if (!words(0u, 36u, control) || !words(4u, 100u, coefficients) || !words(12u, 228u, tint) ||
-                !words(16u, 292u, uv) || control[1] != 0u || (coefficients[0] & 0xffff0000u) != 0x01010000u ||
-                (uv[1] >> 16u) != 0u || uv[2] != 0u || uv[3] != 0x3c003c00u) {
-                return {};
-            }
-            // 95E 色通道的起始层使用主 UV、R0/R4；角向和后续层有各自的计算分支。
-            if ((control[0] & ~0x206000u) != 0x01c00830u) {
-                return {};
-            }
-            const auto image = [&](std::uint8_t resource, std::size_t offset) -> std::optional<std::uint32_t> {
-                std::uint32_t slot;
-                if (!native_input.texture(resource, offset, slot, issue) || slot >= source.texture_slots.size()) {
-                    return {};
-                }
-                const auto index = source.texture_slots[slot].image;
-                return index && *index < image_count ? index : std::nullopt;
-            };
-            const auto start = 36u + 16u * fields.table_38.size();
-            const auto color_image = image(0u, start);
-            if (!color_image) {
-                return {};
-            }
-            const auto half = [](std::uint32_t value) {
-                return iw_model::half_float(static_cast<std::uint16_t>(value));
-            };
-            iw_model::BasicMaterialInput input;
-            input.color = *color_image;
-            input.two_sided = state.two_sided;
-            input.normal_expected = true;
-            input.normal = image(4u, start + 16u);
-            input.scale = {half((control[2] << 4u) & 32752u), half((control[2] >> 7u) & 32752u)};
-            input.angle = half((control[2] >> 22u) << 5u);
-            input.offset = {half(control[3]), half(control[3] >> 16u)};
-            for (std::size_t lane = 0; lane < input.tint.size(); ++lane) {
-                const auto channel = float((tint[0] >> (lane * 8u)) & 255u) / 255.0f;
-                input.tint[lane] = channel * channel;
-            }
-            input.reflectance_word = coefficients[0];
-            input.normal_word = coefficients[1];
-            input.issues.push_back({material::IssueSeverity::warning,
-                "algorithm",
-                "native_slot_world95e_layers_omitted",
-                "world_surface",
-                "The World95e preview uses the original base layer; later layer blending, angular response and native environment consumers are omitted"});
-            return input;
-        }
-    }
-
-    bool MaterialReader::prepare(diagnostics::Failure &operation_failure, const asset::ModelGeometry *model) {
-        return prepare_meshes(
-            model ? std::span<const asset::MeshData>(model->meshes) : std::span<const asset::MeshData>{},
-            operation_failure,
-            model);
+    bool MaterialReader::prepare(diagnostics::Failure &operation_failure) {
+        return prepare_meshes({}, operation_failure, nullptr);
     }
     bool MaterialReader::prepare_meshes(std::span<const asset::MeshData> meshes,
         diagnostics::Failure &failure,
-        const asset::ModelGeometry *model,
+        const material::IProgramInputsResolver *resolver,
         const asset::SceneGeometry *scene) {
-        std::vector<std::optional<iw_model::BasicMaterialInput>> basic_inputs;
-        if (this->options.images && (model || scene) && this->purpose == MaterialReadPurpose::preview) {
+        if (!meshes.empty() && !resolver) {
+            failure = {"material_config_invalid", "Missing material input resolver"};
+            return false;
+        }
+        std::vector<std::optional<model::BasicMaterialInput>> basic_inputs;
+        std::vector<asset::DataDiagnostic> issues;
+        if (this->options.images && this->purpose == MaterialReadPurpose::preview) {
+            issues.resize(prepared_appearance.materials.size());
             basic_inputs.resize(prepared_appearance.materials.size());
         }
         if (this->options.images) {
+            std::vector<bool> masked(prepared_appearance.images.size());
             std::vector<bool> needed(prepared_appearance.images.size(),
                 meshes.empty() || this->options.all_images || this->purpose == MaterialReadPurpose::export_fields);
             for (std::size_t n = 0; n < basic_inputs.size(); ++n) {
                 const auto &snapshot = material_snapshots[n];
                 const auto &appearance = prepared_appearance.materials[n];
-                basic_inputs[n] = scene ? basic_world_slot_input(snapshot, appearance, needed.size())
-                                        : native::rules::basic_model_preview_input(snapshot, appearance, needed.size());
+                basic_inputs[n] = native::preview_inputs::basic_preview_input(
+                    snapshot, appearance, needed.size(), scene != nullptr, issues[n]);
                 if (basic_inputs[n]) {
                     const auto &input = *basic_inputs[n];
                     needed[input.color] = true;
+                    if (input.diffusion.image) {
+                        needed[*input.diffusion.image] = true;
+                    }
+                    for (const auto &layer : input.layers) {
+                        for (const auto image : {layer.color,
+                                 layer.normal,
+                                 layer.weight,
+                                 layer.mask,
+                                 layer.tint_mask,
+                                 layer.diffusion.image}) {
+                            if (image) {
+                                needed[*image] = true;
+                            }
+                        }
+                    }
+                    if (input.coverage) {
+                        needed[*input.coverage] = true;
+                        if (input.camera_coverage) {
+                            masked[*input.coverage] = true;
+                            masked[input.color] = true;
+                            if (input.diffusion.thickness_gain > 0.f) {
+                                masked[*input.diffusion.image] = true;
+                            }
+                            if (input.normal) {
+                                masked[*input.normal] = true;
+                            }
+                        }
+                    }
                     if (input.normal) {
                         needed[*input.normal] = true;
                     }
                 }
-            }
-            if (!meshes.empty() && this->purpose == MaterialReadPurpose::preview) {
-                for (std::size_t n = 0; n < prepared_appearance.materials.size(); ++n) {
-                    for (const auto &slot : prepared_appearance.materials[n].texture_slots) {
-                        bool required = false;
-                        if (slot.image &&
-                            !native::material_needs_image(this->material_snapshots[n], slot.index, required, failure)) {
-                            return false;
-                        }
-                        if (slot.image && required) {
-                            if (*slot.image >= needed.size()) {
-                                failure = {"invalid_content", "Material image reference is out of range"};
-                                return false;
-                            }
-                            needed[*slot.image] = true;
-                        }
-                    }
-                }
-            }
-            if (native_light.source37_noise) {
-                needed[*native_light.source37_noise] = true;
-            }
-            if (native_light.energy_lut) {
-                needed[*native_light.energy_lut] = true;
-            }
-            if (native_light.eye_irradiance) {
-                needed[*native_light.eye_irradiance] = true;
-            }
-            if (native_light.film_lut) {
-                needed[*native_light.film_lut] = true;
             }
             for (std::uint32_t index = 0; index < prepared_appearance.images.size(); ++index) {
                 if (!needed[index]) {
@@ -1056,18 +775,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                     return false;
                 }
                 auto read = this->image_options;
-
-                if (native_light.energy_lut == index || native_light.eye_irradiance == index ||
-                    native_light.film_lut == index || native_light.source37_noise == index) {
-                    // 保留真实 mip0 输入；film 的七 mip 描述及完整原生 ImageInput 不折叠成单 mip 资格。
-                    read.mip = 0;
-                    read.native_max_edge.reset();
-                    read.max_edge = 0;
-                    read.tone_map = false;
-                }
+                const bool filtered = masked[index] && !read.mip && !read.native_mips;
                 read.stream_progress = this->options.stream_progress;
                 asset::ImageData decoded;
-                if (!read_image(input,
+                const auto decode = [&](bool chain) {
+                    read.native_mips = chain;
+                    return read_image(input,
                         this->game,
                         read,
                         this->cdn,
@@ -1076,7 +789,15 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         this->lease,
                         decoded,
                         failure,
-                        this->cancel)) {
+                        this->cancel);
+                };
+                if (!decode(read.native_mips || filtered)) {
+                    return false;
+                }
+                // 预览追加的粗级缺片时仍允许原选中级。显式完整链请求保持原有诊断。
+                if (filtered && decoded.diagnostic &&
+                    (decoded.diagnostic->code == "missing_stream" || decoded.diagnostic->code == "missing_cdn") &&
+                    !decode(false)) {
                     return false;
                 }
                 image.description = std::move(decoded);
@@ -1092,66 +813,28 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
             }
             return true;
         }
-        bindings.clear();
-        bindings.reserve(prepared_appearance.materials.size());
         for (std::uint32_t index = 0; index < prepared_appearance.materials.size(); ++index) {
             if (this->cancel.stop_requested()) {
                 failure = diagnostics::cancellation_failure();
                 return false;
             }
             auto &description = prepared_appearance.materials[index];
-            const auto &fields = this->material_snapshots[index];
-            const auto &admission = fields.rule_admission;
-            native::MaterialInstanceBinding binding;
-            if (model) {
-                const native::ModelMaterialSource source{*model, prepared_appearance.model_slots, index};
-                if (!native::material_instance(fields,
-                        description,
-                        prepared_appearance.images,
-                        this->game.identity,
-                        binding,
-                        failure,
-                        &source,
-                        &native_light)) {
-                    return false;
-                }
-            } else if (!native::material_instance(fields,
-                           description,
-                           prepared_appearance.images,
-                           this->game.identity,
-                           binding,
-                           failure,
-                           nullptr,
-                           &native_light)) {
-                return false;
-            }
-            if (admission.state == "candidate") {
-                if (binding.resolution.diagnostic) {
-                    description.diagnostics.push_back(*binding.resolution.diagnostic);
-                }
-            } else if (admission.state == "not_requested") {
-                description.diagnostics.push_back({"not_requested", admission.detail});
-            } else {
-                if (binding.resolution.diagnostic) {
-                    description.diagnostics.push_back(*binding.resolution.diagnostic);
+            asset::MaterialResolution result;
+            if (index < basic_inputs.size() && basic_inputs[index]) {
+                if (auto preview =
+                        model::basic_material_preview(*basic_inputs[index], description, prepared_appearance.images)) {
+                    result = std::move(*preview);
                 }
             }
-            if (fields.techset_diagnostic) {
-                const auto &diagnostic = *fields.techset_diagnostic;
-                description.diagnostics.push_back({diagnostic.code, diagnostic.message});
+            if (!result.instance && this->options.images) {
+                result.source_preparation = asset::MaterialSourcePreparation::unavailable;
+                result.diagnostic = index < issues.size() && !issues[index].code.empty()
+                    ? std::move(issues[index])
+                    : asset::DataDiagnostic{"native_slot_unavailable", "FF24 surface images are unavailable"};
+                description.diagnostics.push_back(*result.diagnostic);
             }
-            asset::MaterialAdaptation adaptation;
-            adaptation.candidates.push_back(std::move(binding.resolution));
-            if (index < basic_inputs.size() && basic_inputs[index] &&
-                adaptation.candidates.front().source_preparation != asset::MaterialSourcePreparation::ready) {
-                if (auto basic = iw_model::basic_material_preview(
-                        *basic_inputs[index], description, prepared_appearance.images, adaptation.candidates.front())) {
-                    adaptation.selected = adaptation.candidates.size();
-                    adaptation.candidates.push_back(std::move(*basic));
-                }
-            }
-            description.adaptation = std::move(adaptation);
-            bindings.push_back(std::move(binding.inspection));
+            auto &adaptation = description.adaptation.emplace();
+            adaptation.candidates.push_back(std::move(result));
         }
         if (!meshes.empty()) {
             for (auto &slot : prepared_appearance.model_slots) {
@@ -1181,53 +864,29 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                         failure = diagnostics::cancellation_failure();
                         return false;
                     }
-                    if (selected.instance->algorithm == iw_model::basic_material_algorithm) {
-                        if (auto vertex = iw_model::basic_material_vertices(mesh, mesh_index, *selected.instance)) {
-                            slot.vertex_candidates.push_back(std::move(*vertex));
-                        }
-                        continue;
-                    }
-                    asset::MaterialVertexPreparation vertex;
-                    vertex.mesh_index = mesh_index;
-                    vertex.selected = true;
-                    vertex.algorithm = selected.instance->algorithm;
-                    vertex.program = selected.instance->program;
-                    vertex.rule_id = selected.instance->matched ? selected.instance->matched->rule_id : "";
-                    material::VertexMaterialInputs inputs;
-                    diagnostics::Failure input_failure;
-                    bool prepared = native::material_vertices(this->material_snapshots[*slot.material].rule_admission,
-                        mesh,
-                        inputs,
-                        input_failure,
-                        this->world_reference ? &*this->world_reference : nullptr);
-                    if (prepared && vertex.program == "world_d591_reference") {
-                        asset::MaterialInstancePreparations instances;
-                        prepared = native::worldd591_material_instances(this->material_snapshots[*slot.material],
-                            mesh,
-                            scene,
+                    const auto *basic = *slot.material < basic_inputs.size() && basic_inputs[*slot.material]
+                        ? &*basic_inputs[*slot.material]
+                        : nullptr;
+                    if (auto vertex = model::basic_material_vertices(mesh,
                             mesh_index,
-                            instances,
-                            input_failure);
-                        if (prepared) {
-                            vertex.instance_channels = 2;
-                            vertex.instances =
-                                std::make_shared<const asset::MaterialInstancePreparations>(std::move(instances));
+                            *selected.instance,
+                            basic && basic->paired_depth,
+                            basic ? basic->read_vertex_inputs : nullptr,
+                            basic ? basic->sun_depth : std::nullopt)) {
+                        std::string variant;
+                        if (!resolver->select_variant(*selected.instance, variant, failure)) {
+                            return false;
                         }
+                        vertex->variant = variant;
+                        slot.vertex_candidates.push_back(std::move(*vertex));
                     }
-                    if (prepared) {
-                        vertex.inputs = material::retain_vertex_inputs(std::move(inputs));
-                    } else {
-                        vertex.diagnostic = asset::DataDiagnostic{input_failure.code, input_failure.message};
-                    }
-                    slot.vertex_candidates.push_back(std::move(vertex));
                 }
             }
         }
         return true;
     }
     bool MaterialReader::inspection(std::uint32_t index, std::string &output, diagnostics::Failure &failure) const {
-        if (index >= this->material_snapshots.size() || index >= prepared_appearance.materials.size() ||
-            index >= bindings.size()) {
+        if (index >= material_snapshots.size() || index >= prepared_appearance.materials.size()) {
             failure = {"invalid_content", "Material inspection index is out of range"};
             return false;
         }
@@ -1244,31 +903,12 @@ namespace qcodex::asset_readers::ff24::catalog_detail {
                 index,
                 &fields,
                 {fields.techset ? std::optional{fields.techset->key} : std::nullopt},
-                &bindings[index],
                 {selected.source_preparation == asset::MaterialSourcePreparation::ready ? "source_prepared"
-                        : fields.rule_admission.state == "not_requested"                ? "not_requested"
-                                                                                        : "unavailable"}},
+                        : selected.source_preparation == asset::MaterialSourcePreparation::not_requested
+                        ? "not_requested"
+                        : "unavailable"}},
             output,
             failure);
-    }
-
-    std::vector<std::uint32_t> MaterialReader::projected_weather_receivers() const {
-        // 原公共表面技法集的 technique 22/23 消费投影深度和表面天气。
-        constexpr std::string_view receiver_techset = "49629deeb5c9ce2a";
-        std::vector<std::uint32_t> receivers;
-        for (std::uint32_t i = 0; i < material_snapshots.size(); ++i) {
-            const auto &snapshot = material_snapshots[i];
-            if (snapshot.techset && snapshot.techset->key == receiver_techset &&
-                std::ranges::any_of(snapshot.techset->techniques, [](const auto &technique) {
-                    return technique && (technique->kind == 22 || technique->kind == 23) &&
-                        std::ranges::any_of(technique->shaders, [](const auto &shader) {
-                            return shader && shader->stage == "ps";
-                        });
-                })) {
-                receivers.push_back(i);
-            }
-        }
-        return receivers;
     }
 
     bool MaterialReader::take(

@@ -1,0 +1,62 @@
+{
+  "program": "",
+  "manifest": {
+    "id": "builtin.paired_transmission",
+    "version": 1,
+    "ray_surface": false,
+    "ray_coverage": false,
+    "ray_transmission": false,
+    "name": "Paired optical transmission",
+    "description": "Resolve the RGB optical depth of a centered two-texture lens",
+    "shading_model": "unlit",
+    "blend": "accumulation",
+    "source": "paired_transmission.hlsl",
+    "texture": [
+      {
+        "name": "primary",
+        "required": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      },
+      {
+        "name": "filter_map",
+        "required": true,
+        "view": "native",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "sampler": {
+          "address_u": "clamp",
+          "address_v": "clamp",
+          "filter": "linear"
+        }
+      }
+    ],
+    "accumulation": {
+      "mode": "additive",
+      "group": "paired_transmission",
+      "targets": [
+        "rgba16_float"
+      ],
+      "fragment_entry": "accumulate_transmission",
+      "resolve_source": "resolve_transmission.hlsl",
+      "resolve_vertex_entry": "fullscreen",
+      "resolve_fragment_entry": "resolve_transmission",
+      "resolve_sample_frequency": "sample",
+      "resolve_frame_sample_count": true
+    }
+  }
+}

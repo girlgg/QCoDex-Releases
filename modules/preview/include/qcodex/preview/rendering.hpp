@@ -1,10 +1,12 @@
 #pragma once
+#include <qcodex/asset/scene_objects.hpp>
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/preview/geometry_description.hpp>
 #include <qcodex/composition/model.hpp>
 #include <qcodex/sequences/scene.hpp>
 #include <qcodex/materials/source_materials.hpp>
 #include <qcodex/materials/image_uploads.hpp>
-#include <qcodex/preview/scene_geometry.hpp>
+#include <qcodex/pipeline/scene_geometry.hpp>
 #include <qcodex/render/geometry.hpp>
 #include <qcodex/animation/animation.hpp>
 #include <functional>
@@ -36,7 +38,7 @@ namespace qcodex::preview {
         std::shared_ptr<const render::GeometrySummary> geometry;
         std::shared_ptr<const materials::PreparedMaterials> materials;
         std::shared_ptr<const materials::PreparedImageUploads> images;
-        std::shared_ptr<const preview::SceneGeometry> scene;
+        std::shared_ptr<const pipeline::SceneGeometry> scene;
         std::vector<GeometrySlot> material_slots;
         std::shared_ptr<const asset::SourceModel> model_source;
         std::shared_ptr<const asset::SourceScene> scene_source;
@@ -44,26 +46,38 @@ namespace qcodex::preview {
         std::vector<PreparedGeometry> composition_parts;
         std::vector<std::pair<std::size_t, std::uint32_t>> composition_materials;
         std::shared_ptr<const asset::SourceGeometryPreview> preview_source;
+        /// @brief 附加对象保留冻结输入及文件租约，提交前逐一复核。
+        std::vector<std::shared_ptr<const struct Snapshot>> scene_sources;
+        bool verify_scene_sources(diagnostics::Failure &) const;
         GeometryStatistics statistics;
     };
-    bool summarize_geometry(const preview::SceneGeometry &,
+    /** @brief 将已冻结的来源装配到同一视图，保留主对象调色板和首个可见来源的显示基准。 */
+    bool assemble_scene(const asset::Scene &,
+        const std::map<std::string, PreparedGeometry> &,
+        PreparedGeometry &primary,
+        diagnostics::Failure &,
+        std::stop_token);
+    struct Snapshot;
+    /// @brief 逐来源核验单件、静态场景或组合的管线入口。详细能力仍由实际准备决定。
+    bool accepts_geometry(const Snapshot &, const pipeline::Pipeline &);
+    bool summarize_geometry(const pipeline::SceneGeometry &,
         std::shared_ptr<const render::GeometrySummary> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
 
     bool prepare_geometry(std::shared_ptr<const asset::SourceModel>,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool prepare_geometry(std::shared_ptr<const asset::SourceScene>,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
     /** @brief 为原生几何投影准备视口输入。neutral_inspection 仅选择内置检查材质。 */
     bool prepare_geometry(std::shared_ptr<const asset::SourceGeometryPreview>,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token,
@@ -80,7 +94,7 @@ namespace qcodex::preview {
         diagnostics::Failure &operation_failure,
         std::stop_token);
     bool prepare_composition_geometry(std::shared_ptr<const composition::ModelDocument>,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token);
@@ -90,7 +104,7 @@ namespace qcodex::preview {
      */
     bool prepare_skeleton_pose(const asset::SkeletonData &,
         std::span<const asset::BoneTransform>,
-        preview::GeometryPose &operation_output,
+        pipeline::GeometryPose &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {});
     /**
@@ -115,7 +129,7 @@ namespace qcodex::preview {
         const animation::Binding &,
         asset::AnimPlaybackMode,
         double time_seconds,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token = {},
         diagnostics::Failure *skin_issue = nullptr);
@@ -126,7 +140,7 @@ namespace qcodex::preview {
         const animation::Binding &,
         asset::AnimPlaybackMode,
         double time_seconds,
-        std::shared_ptr<const GeometryPose> &,
+        std::shared_ptr<const pipeline::GeometryPose> &,
         diagnostics::Failure &,
         std::stop_token = {},
         diagnostics::Failure *skin_issue = nullptr);
@@ -142,7 +156,7 @@ namespace qcodex::preview {
     bool evaluate_sequence_pose(sequence::EvaluationWorkspace &,
         float time,
         bool playing,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure);
     /** @brief 来源核验后立即读取的工程秒坐标及播放状态。 */
     struct SequencePosePosition {
@@ -152,7 +166,7 @@ namespace qcodex::preview {
     /** @brief 在核验来源后读取播放钟，再从已拥有的不可变数据准备姿态。 */
     bool evaluate_sequence_pose(sequence::EvaluationWorkspace &,
         const std::function<SequencePosePosition()> &read_clock,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure);
     GeometryDescription describe_geometry(const PreparedGeometry &);
 } // namespace qcodex::preview

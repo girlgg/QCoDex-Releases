@@ -28,7 +28,7 @@ file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/generated/environment_bytes.inc.tmp")
 target_sources(qcodex_render PRIVATE src/environment_input.cpp)
 target_link_libraries(qcodex_render PUBLIC QCoDex::Io)
 
-target_sources(qcodex_render PRIVATE src/renderer.cpp src/scene_techniques.cpp)
+target_sources(qcodex_render PRIVATE src/renderer.cpp)
 
 target_link_libraries(qcodex_render PRIVATE QCoDex::MaterialSurfaceShaders)
 

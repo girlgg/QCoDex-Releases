@@ -23,15 +23,8 @@ namespace qcodex::application {
         using Rows = std::map<std::string, Row, std::less<>>;
 
         /// @brief 私有证据字段只按扫描已经使用的公共投影读取，其余正文完整保留。
-        struct FamilyRecognition {
-            bool recognized = false;
-        };
-        struct RuleAdmission {
-            FamilyRecognition family_recognition;
-        };
         struct MaterialInspection {
             std::optional<glz::raw_json> source;
-            RuleAdmission rule_admission;
         };
         struct InspectionProjection {
             glz::raw_json grouping{"{}"};
@@ -113,7 +106,6 @@ namespace qcodex::application {
                 }
                 result.source = std::move(source);
             }
-            result.family_recognized = fields.material.rule_admission.family_recognition.recognized;
             output = std::move(result);
             return true;
         }
@@ -682,12 +674,6 @@ namespace qcodex::application {
                 return "geometry_inputs";
             }
             const auto code = material.error ? material.error->code : std::string{};
-            if (code == "material_program_unrecognized") {
-                return material.provider_inspection.family_recognized ? "instance_variant" : "family_unrecognized";
-            }
-            if (code == "material_program_ambiguous") {
-                return "family_ambiguous";
-            }
             if (code.find("shader") != std::string::npos || code.find("spirv") != std::string::npos ||
                 code.find("compile") != std::string::npos) {
                 return "compilation";
@@ -878,8 +864,11 @@ namespace qcodex::application {
                     return false;
                 }
                 ++group.occurrences;
-                if (members[key].insert(material_key).second) {
-                    ++group.materials;
+                const bool has_material = !identity.logical_key.empty();
+                if (!has_material || members[key].insert(material_key).second) {
+                    if (has_material) {
+                        ++group.materials;
+                    }
                     if (group.representatives.size() < 8) {
                         group.representatives.push_back({source,
                             identity,
@@ -887,13 +876,46 @@ namespace qcodex::application {
                             material.part,
                             material.object,
                             material.skin,
-                            issue.location});
+                            issue.location,
+                            material.character,
+                            material.weapon_context ? material.weapon_context : material.character_context,
+                            material.weapon,
+                            material.appearance});
                     }
                 }
                 return true;
             };
             for (const auto &[source, row] : rows) {
+                if (row.branches) {
+                    for (const auto &branch : *row.branches) {
+                        ++report.branch_statuses[branch.context + "/" + branch.status];
+                        if (!branch.error) {
+                            continue;
+                        }
+                        Material origin;
+                        origin.character = branch.character;
+                        origin.skin = branch.skin;
+                        origin.weapon = branch.weapon;
+                        origin.appearance = branch.appearance;
+                        origin.character_context = branch.context;
+                        MaterialIdentity identity{"", {}};
+                        if (!json_text(row.source, identity.source.str, failure) ||
+                            !add({"error", "composition", branch.error->code, branch.context, branch.error->message},
+                                origin,
+                                source,
+                                identity)) {
+                            return false;
+                        }
+                    }
+                }
                 for (const auto &material : row.materials) {
+                    if (material.error && !material.scene_uses.empty()) {
+                        report.scene_failures.push_back({source,
+                            material.logical_key,
+                            material.error->code,
+                            material.scene_uses,
+                            material.grouping});
+                    }
                     ++report.support_occurrences[material.support_state.value_or("not_checked")];
                     MaterialIdentity identity{material.logical_key, {}};
                     if (material.provider_inspection.source) {
@@ -1017,7 +1039,59 @@ namespace qcodex::application {
                      << issue.program.value_or("") << "] " << issue.message << " materials=" << issue.materials
                      << " occurrences=" << issue.occurrences << '\n';
             }
-            return write_text(directory / L"issues.jsonl", lines, failure) &&
+            for (const auto &entry : report.scene_failures) {
+                for (const auto &use : entry.uses) {
+                    text << "scene " << entry.source << " " << entry.material << " " << entry.code << " model=";
+                    if (use.model) {
+                        text << *use.model << " lod=" << *use.lod;
+                    } else {
+                        text << "-";
+                    }
+                    text << " mesh=" << use.mesh << " surface=" << use.surface << " slot=" << use.slot
+                         << " triangles=" << use.triangles << " placements=" << use.placements << '\n';
+                }
+            }
+            std::ostringstream overview;
+            const auto &totals = report.totals;
+            overview << "# 材质检查\n\n已尝试 " << totals.scanned_sources << " / " << totals.sources
+                     << " 个来源，来源失败 " << totals.failed_sources << "，覆盖不完整 " << totals.incomplete_sources
+                     << "。枚举完整 " << (totals.enumeration_complete ? "是" : "否") << "。\n\n"
+                     << "来源区分材质 " << totals.unique_materials << " 个，错误 " << totals.error_materials
+                     << " 个。共出现 " << totals.material_occurrences << " 次，错误 " << totals.error_occurrences
+                     << " 次。来源与组装失败不计为材质错误。未验证 GPU 和最终画面。\n\n";
+            for (const auto &[state, count] : report.support_occurrences) {
+                overview << "- `" << state << "` " << count << " 次\n";
+            }
+            if (!report.branch_statuses.empty()) {
+                overview << "\n## 组装分支\n\n";
+                for (const auto &[branch, count] : report.branch_statuses) {
+                    overview << "- `" << branch << "` " << count << " 次\n";
+                }
+            }
+            if (!report.scene_failures.empty()) {
+                overview
+                    << "\n## 场景失败表面\n\n模型、档位、网格和槽从零起算。放置数为该档位声明计数，未做镜头可见性判断。完整来源见 summary.json 的 scene_failures。\n\n"
+                    << "|材质|问题|模型|LOD|网格|槽|三角形|放置|\n|---|---|---:|---:|---:|---:|---:|---:|\n";
+                for (const auto &entry : report.scene_failures) {
+                    for (const auto &use : entry.uses) {
+                        overview << "|" << entry.material << "|" << entry.code << "|"
+                                 << (use.model ? std::to_string(*use.model) : "—") << "|"
+                                 << (use.lod ? std::to_string(*use.lod) : "—") << "|" << use.mesh << "|" << use.slot
+                                 << "|" << use.triangles << "|" << use.placements << "|\n";
+                    }
+                }
+            }
+            overview
+                << "\n## 问题汇总\n\n同一材质可有多个问题。具体原因及代表来源见 [问题明细](issues.txt) 和 [结构化报告](summary.json)。\n\n";
+            std::map<std::string, std::uint64_t> counts;
+            for (const auto &issue : report.issues) {
+                counts[issue.severity + "/" + issue.stage + "/" + issue.code] += issue.occurrences;
+            }
+            for (const auto &[code, count] : counts) {
+                overview << "- `" << code << "` " << count << " 次\n";
+            }
+            return write_text(directory / L"report.md", overview.str(), failure) &&
+                write_text(directory / L"issues.jsonl", lines, failure) &&
                 write_text(directory / L"issues.txt", text.str(), failure);
         }
 
@@ -1078,7 +1152,7 @@ namespace qcodex::application {
             if (!io::ReadOnlyFile::open(executable, program, operation_failure)) {
                 return false;
             }
-            operation_output = Manifest{"qcodex.material-scan-manifest/2",
+            operation_output = Manifest{"qcodex.material-scan-manifest/3",
                 {args.scope,
                     args.preview_lod.value_or(0),
                     "all_skins_declared_model_contexts_v2",

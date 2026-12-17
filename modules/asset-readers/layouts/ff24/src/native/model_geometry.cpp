@@ -704,24 +704,17 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         return snapshot.source_layout ? *snapshot.source_layout : legacy;
     }
 
-    bool mesh_record(const asset::MeshData &mesh,
-        SurfaceSnapshot &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::optional<std::string> *reference_vertex_material,
-        std::optional<std::string> *secondary_vertex_material) {
+    bool mesh_record(
+        const asset::MeshData &mesh, SurfaceSnapshot &operation_output, diagnostics::Failure &operation_failure) {
         const auto &p = mesh.payload;
-        if (p.provider_id != "native" || p.format != "ff24.surface" || (p.version != 1 && p.version != 2)) {
+        if (p.provider_id != "native" || p.format != "ff24.surface" || p.version != 1) {
             operation_failure = diagnostics::Failure{"invalid_content",
                 localization::message("message.model-geometry.iw_ff24_native_mesh_snapshot_is_unavailable")};
             return false;
         }
         SurfaceSnapshot record;
-        ReferenceSurfaceSnapshot reference;
         constexpr glz::opts options{.format = glz::CBOR, .error_on_unknown_keys = false, .error_on_missing_keys = true};
-        constexpr glz::opts reference_options{
-            .format = glz::CBOR, .error_on_unknown_keys = true, .error_on_missing_keys = true};
-        const auto error =
-            p.version == 1 ? glz::read<options>(record, p.bytes) : glz::read<reference_options>(reference, p.bytes);
+        const auto error = glz::read<options>(record, p.bytes);
         if (error) {
             operation_failure = {"invalid_content", glz::format_error(error, p.bytes)};
             return false;
@@ -729,9 +722,6 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         if (error.count != p.bytes.size()) {
             operation_failure = {"invalid_content", "Trailing bytes in native surface snapshot"};
             return false;
-        }
-        if (p.version == 2) {
-            record = std::move(reference.source);
         }
         const auto &h = record.header;
         const auto &layout = snapshot_layout(record);
@@ -787,33 +777,6 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
             }
         }
         operation_output = std::move(record);
-        if (reference_vertex_material) {
-            *reference_vertex_material =
-                p.version == 2 ? std::optional{std::move(reference.vertex_material)} : std::nullopt;
-        }
-        if (secondary_vertex_material) {
-            *secondary_vertex_material = p.version == 2 ? std::move(reference.secondary_vertex_material) : std::nullopt;
-        }
         return true;
     }
-    bool retain_reference_vertex_materials(asset::ModelGeometry &model,
-        diagnostics::Failure &failure,
-        const std::optional<std::string> &secondary_vertex_material) {
-        for (auto &mesh : model.meshes) {
-            SurfaceSnapshot source;
-            if (!mesh_record(mesh, source, failure)) {
-                return false;
-            }
-            Bytes wire;
-            if (const auto error = glz::write_cbor(
-                    ReferenceSurfaceSnapshot{
-                        std::move(source), "source_absent_colour_default", secondary_vertex_material},
-                    wire)) {
-                failure = {"invalid_content", glz::format_error(error, wire)};
-                return false;
-            }
-            mesh.payload = {"native", "ff24.surface", 2, std::move(wire)};
-        }
-        return true;
-    }
-} // namespace qcodex::asset_readers::ff24::native::model_geometry
+}

@@ -11,6 +11,8 @@ namespace qcodex::asset_readers::ff25::native {
         std::string state;
         std::optional<std::string> sha256;
         std::optional<asset::DataDiagnostic> diagnostic;
+        /// @brief 由实际输出或输入签名提取的照明接口和寄存器序列。
+        std::string lighting_signature;
     };
     struct ShaderProgram {
         fastfile::Bytes bytes;

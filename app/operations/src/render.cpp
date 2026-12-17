@@ -34,6 +34,8 @@ namespace qcodex::application::render_documents {
     struct Report {
         std::string schema = "qcodex.render-result/1";
         glz::raw_json scene, settings;
+        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::optional<std::uint32_t> effective_changelist;
         std::string exporter;
         std::uint64_t total = 0, preparation_ns = 0, published = 0, skipped = 0;
         bool cancelled = false;
@@ -169,11 +171,15 @@ namespace qcodex::application {
         bool initialize(Execution &state,
             const exporting::Service &exports,
             const catalog::Service &catalog,
-            const materials::Compiler &compiler,
             std::shared_ptr<shader::CompilerCache> compilation,
             jobs::Executor &executor,
             jobs::TaskContext context,
             diagnostics::Failure &operation_failure) {
+            if (!state.request.backend || state.request.backend->kind() != state.request.settings.pipeline_kind) {
+                operation_failure = {"render_pipeline_mismatch", "Selected pipeline is missing or incompatible"};
+                return false;
+            }
+            const auto &backend = *state.request.backend;
             const auto preparing = std::chrono::steady_clock::now();
             if (!validate_render_request(state.request, operation_failure)) {
                 return false;
@@ -207,7 +213,7 @@ namespace qcodex::application {
                     if (!preview::prepare_render_input(source.material,
                             source.shape,
                             state.request.settings,
-                            compiler,
+                            backend,
                             validation_value,
                             operation_failure,
                             context.stop_token())) {
@@ -221,7 +227,7 @@ namespace qcodex::application {
                     if (!preview::prepare_render_input(source,
                             state.request.settings,
                             catalog,
-                            compiler,
+                            backend,
                             validation_value,
                             operation_failure,
                             context.stop_token())) {
@@ -233,6 +239,16 @@ namespace qcodex::application {
             }, state.request.source)) {
                 return false;
             }
+            if (!input.geometry.scene || input.geometry.scene->pipeline != state.request.backend) {
+                operation_failure = {"render_pipeline_mismatch", "Frozen geometry belongs to another pipeline"};
+                return false;
+            }
+            state.report.model_format = input.geometry.scene->model_format;
+            state.report.installation_candidate = input.geometry.scene->installation_candidate.empty()
+                ? "unknown"
+                : input.geometry.scene->installation_candidate;
+            state.report.effective_changelist = input.geometry.scene->effective_changelist;
+            state.report.actual_pipeline = pipeline::name(input.geometry.scene->pipeline->kind());
             if (!preview::geometry_description_json(
                     preview::describe_geometry(input.geometry), state.report.scene_json, operation_failure)) {
                 return false;
@@ -265,7 +281,7 @@ namespace qcodex::application {
                     return true;
                 };
                 input.evaluate = [workspace = std::make_shared<sequence::EvaluationWorkspace>(playback)](double time,
-                                     std::shared_ptr<const preview::GeometryPose> &operation_output,
+                                     std::shared_ptr<const pipeline::GeometryPose> &operation_output,
                                      diagnostics::Failure &operation_failure) {
                     return preview::evaluate_sequence_pose(
                         *workspace, static_cast<float>(time), false, operation_output, operation_failure);
@@ -295,7 +311,7 @@ namespace qcodex::application {
                     return animation->lease->verify(operation_failure);
                 };
                 input.evaluate = [model, animation, binding, mode](double time,
-                                     std::shared_ptr<const preview::GeometryPose> &operation_output,
+                                     std::shared_ptr<const pipeline::GeometryPose> &operation_output,
                                      diagnostics::Failure &operation_failure) {
                     return preview::evaluate_model_pose(
                         *model, *animation, binding, mode, time, operation_output, operation_failure);
@@ -312,11 +328,10 @@ namespace qcodex::application {
             vulkan::SubmissionObserver &submissions,
             const exporting::Service &exports,
             const catalog::Service &catalog,
-            const materials::Compiler &compiler,
             std::shared_ptr<shader::CompilerCache> compilation,
             jobs::TaskContext context) {
             if (diagnostics::Failure prepared_failure;
-                !initialize(*state, exports, catalog, compiler, compilation, executor, context, prepared_failure)) {
+                !initialize(*state, exports, catalog, compilation, executor, context, prepared_failure)) {
                 auto completion_failure = prepared_failure;
                 auto completed_report = state->finish(completion_failure);
                 co_return tasks::Result<RenderReport>::partial(
@@ -435,6 +450,7 @@ namespace qcodex::application {
                     co_return tasks::Result<RenderReport>::partial(std::move(completed_report), std::move(failure));
                 }
                 const bool skipped = publication->skipped;
+                state->report.recorded_display = state->renderer->recorded_display();
                 state->report.published += !skipped;
                 state->report.skipped += skipped;
                 state->report.frames.push_back({frame->frame_number,
@@ -464,10 +480,9 @@ namespace qcodex::application {
     OfflineRendering::OfflineRendering(jobs::Executor &executor,
         const exporting::Service &exports,
         const catalog::Service &catalog,
-        const materials::Compiler &compiler,
         std::shared_ptr<shader::CompilerCache> compilation)
-        : executor(executor), exports(exports), catalog(catalog), compiler(compiler),
-          compilation(std::move(compilation)), tasks(executor, jobs::Lane::backend) {}
+        : executor(executor), exports(exports), catalog(catalog), compilation(std::move(compilation)),
+          tasks(executor, jobs::Lane::backend) {}
     jobs::Task<RenderReport> OfflineRendering::start_async(
         RenderRequest request, std::function<void(const NotificationProgress &)> progress) {
         auto state = std::make_shared<Execution>();
@@ -475,13 +490,18 @@ namespace qcodex::application {
         state->progress = std::move(progress);
         state->next = state->request.first_frame;
         return tasks.launch("render", [this, state](jobs::TaskContext context) {
-            return render_work(state, executor, submissions, exports, catalog, compiler, compilation, context);
+            return render_work(state, executor, submissions, exports, catalog, compilation, context);
         }, jobs::Priority::background);
     }
     bool render_report_json(const RenderReport &report, std::string &output, diagnostics::Failure &failure) {
         render_documents::Report document;
         document.scene = glz::raw_json{report.scene_json};
         document.settings = glz::raw_json{report.settings_json};
+        document.model_format = report.model_format;
+        document.installation_candidate = report.installation_candidate;
+        document.effective_changelist = report.effective_changelist;
+        document.actual_pipeline = report.actual_pipeline;
+        document.recorded_display = report.recorded_display;
         document.exporter = report.exporter;
         document.total = report.total;
         document.preparation_ns = report.preparation_ns;

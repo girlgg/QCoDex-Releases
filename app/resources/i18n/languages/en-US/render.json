@@ -269,7 +269,6 @@
   "message.pass-planner.resolve_availability_size_differs": "resolve availability size differs",
   "message.pass-planner.resolve_input_binding_missing": "resolve input binding missing",
   "message.pass-planner.resolve_material_binding_missing": "resolve material binding missing",
-  "message.pass-planner.scene_plan_has_been_transferred": "Scene plan has been transferred",
   "message.pass-planner.surface_processing_requires_opaque_cutout_read_write_depth": "surface processing requires opaque/cutout read-write depth",
   "message.pass-planner.unknown_accumulation_format": "unknown accumulation format",
   "message.pass-planner.unknown_preparation_format": "unknown preparation format",

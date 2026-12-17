@@ -1,3 +1,4 @@
+#include <qcodex/asset_readers/iw_fastfile/world_surfaces.hpp>
 #include <qcodex/localization/message.hpp>
 // Retained GfxWorld records describe source geometry independently of native packed-ID publication.
 #include "world_geometry.hpp"
@@ -974,6 +975,29 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
         WorldGeometry out;
+        const auto *ranges = inputs.child("array_058");
+        if (!ranges) {
+            operation_failure = {"invalid_content", "Missing world surface range layout"};
+            return false;
+        }
+        std::uint32_t range_count;
+        ByteSpan range_rows;
+        if (!u32(h, ranges->count_offset, range_count, operation_failure) ||
+            (range_count &&
+                !array(graph,
+                    surfaces,
+                    ranges->offset,
+                    std::size_t(range_count) * ranges->stride,
+                    range_rows,
+                    operation_failure)) ||
+            !iw_fastfile::world_surface_limit(
+                h, range_rows, ranges->stride, count, out.primary_limit, operation_failure)) {
+            return false;
+        }
+        if (out.primary_limit < count) {
+            out.diagnostics.push_back({"world_surface_placement_unresolved",
+                std::format("{} of {} source surfaces require separate placement", count - out.primary_limit, count)});
+        }
         if (material_count) {
             if (diagnostics::Failure attempt_3_failure; ![&]() -> bool {
                 std::optional<qcodex::asset_readers::ff25::native::fastfile::zone::View> refs;

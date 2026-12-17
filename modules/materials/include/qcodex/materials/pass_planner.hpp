@@ -1,5 +1,5 @@
 #pragma once
-#include <qcodex/render/scene_techniques.hpp>
+#include <qcodex/render/view_plan.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <qcodex/materials/instance.hpp>
 #include <qcodex/render/pass_renderer.hpp>
@@ -135,11 +135,11 @@ namespace qcodex::materials {
     };
     /**
      * @brief 按共享 MaterialProgram 规划输入准备、不透明和累积 / resolve pass。
-     * @note 拥有独立 CPU 计划，不提交队列或创建 GPU 对象；帧所有者在阶段之间追加普通场景工作。
+     * @note 借用帧所有者的计划直到析构。调用方须在移动计划或挂起前销毁规划器。
      */
     class MaterialPassPlanner final {
     public:
-        static bool open(render::PassPlan,
+        static bool open(render::PassPlan &,
             ProcessingContext,
             std::vector<SceneMaterial>,
             std::unique_ptr<MaterialPassPlanner> &operation_output,
@@ -150,7 +150,6 @@ namespace qcodex::materials {
         bool append_inputs(diagnostics::Failure &operation_failure);
         bool append_opaque_groups(diagnostics::Failure &operation_failure);
         bool append_additive_groups(diagnostics::Failure &operation_failure);
-        bool append_scene_pass(render::RenderPass, diagnostics::Failure &operation_failure);
         bool surface_bindings(std::uint64_t material,
             std::vector<render::PassBinding> &operation_output,
             diagnostics::Failure &operation_failure) const;
@@ -159,10 +158,9 @@ namespace qcodex::materials {
         /** @brief 准备实际相机首命中屏幕组；无启用组返回空值，未闭合合同返回失败。 */
         bool path_sample_processing(
             std::optional<render::RaySampleProcessing> &operation_output, diagnostics::Failure &operation_failure);
-        bool take_plan(render::PassPlan &operation_output, diagnostics::Failure &operation_failure);
 
     private:
-        MaterialPassPlanner();
+        explicit MaterialPassPlanner(render::PassPlan &);
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

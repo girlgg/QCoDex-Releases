@@ -1,5 +1,4 @@
 #include <qcodex/preview/rendering.hpp>
-#include "display_geometry.hpp"
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
 #include <qcodex/measurement/scope.hpp>
@@ -11,51 +10,19 @@
 namespace qcodex::preview {
     template<class Source>
     static bool prepare_scene(std::shared_ptr<const Source> source,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         bool neutral_inspection = false) {
         QCODEX_MEASURE_SCOPE(Preview::PrepareSceneGeometry);
         const auto &scene = source->scene;
-        std::shared_ptr<const asset::AppearanceData> appearance;
-        if (!neutral_inspection && source->appearance) {
-            appearance = {source, &*source->appearance};
-        }
-        qcodex::materials::PreparedMaterials read_1;
-        if (neutral_inspection) {
-            if (!materials::prepare_execution_materials(compiler, read_1, operation_failure, stop)) {
-                return false;
-            }
-            material::InstanceDesc description;
-            description.algorithm = "engine.geometry";
-            description.program = "neutral";
-            description.label = "engine.geometry";
-            materials::Instance instance;
-            materials::InstanceFailure failure;
-            if (!compiler.instantiate(description, {}, instance, failure, stop)) {
-                operation_failure = materials::instance_failure(failure);
-                return false;
-            }
-            read_1.inspection_material = std::make_shared<const materials::Instance>(std::move(instance));
-            std::vector<std::vector<materials::GeometryPlacement>> placements;
-            if (!materials::scene_placements(scene, placements, operation_failure, stop)) {
-                return false;
-            }
-            for (std::size_t index = 0; index < scene.meshes.size(); ++index) {
-                materials::PreparedMeshMaterial mesh;
-                mesh.mesh = static_cast<std::uint32_t>(index);
-                mesh.slot = scene.meshes[index].material_slot;
-                mesh.instance = read_1.inspection_material;
-                mesh.placements = std::move(placements[index]);
-                mesh.instance_inputs.resize(mesh.placements.size());
-                read_1.meshes.push_back(std::move(mesh));
-            }
-        } else if (!materials::prepare_scene_materials(
-                       compiler, scene, std::move(appearance), read_1, operation_failure, stop)) {
+        const pipeline::SceneInput input{source, neutral_inspection};
+        materials::PreparedMaterials material_inputs;
+        if (!backend.prepare_materials(input, material_inputs, operation_failure, stop)) {
             return false;
         }
-        auto prepared_materials = std::make_shared<materials::PreparedMaterials>(std::move(read_1));
+        auto prepared_materials = std::make_shared<materials::PreparedMaterials>(std::move(material_inputs));
         qcodex::materials::PreparedImageUploads read_2;
         if (!materials::prepare_images(*prepared_materials, source->asset.asset_id, read_2, operation_failure, stop)) {
             return false;
@@ -125,45 +92,9 @@ namespace qcodex::preview {
             return false;
         }
         const auto display = normalization ? normalization->transform : render::identity_matrix;
-        std::shared_ptr<preview::SceneGeometry> prepared;
-        if constexpr (std::is_same_v<Source, asset::SourceGeometryPreview>) {
-            qcodex::preview::SceneGeometry read_3;
-            if (collision_only) {
-                // 真正的模型网格缺失，直接准备独显用的场景及渲染基础资源。
-                read_3.reference_joints = {render::identity_matrix};
-                read_3.diagnostic_material = prepared_materials->diagnostic_material;
-                read_3.inspection_material = prepared_materials->inspection_material;
-                read_3.wire_material = prepared_materials->wire_material;
-                read_3.facing_material = prepared_materials->facing_material;
-            } else if (!preview::prepare_geometry_preview(scene,
-                           source->skeleton ? &*source->skeleton : nullptr,
-                           *prepared_materials,
-                           display,
-                           read_3,
-                           operation_failure,
-                           stop,
-                           source)) {
-                return false;
-            }
-            for (auto &mesh : read_3.meshes) {
-                mesh.source = source->asset;
-            }
-            read_3.map_scene = std::ranges::any_of(source->coverage.units, [&](const asset::GeometryUnit &unit) {
-                return unit.object == "world_surface" && unit.asset.asset_id == source->asset.asset_id;
-            });
-            prepare_collision_display(read_3, source->physics);
-            prepared = std::make_shared<preview::SceneGeometry>(std::move(read_3));
-        } else {
-            qcodex::preview::SceneGeometry read_4;
-            if (!preview::prepare_scene_geometry(
-                    scene, *prepared_materials, display, read_4, operation_failure, stop, source)) {
-                return false;
-            }
-            read_4.map_scene = source->map_scene;
-            for (auto &mesh : read_4.meshes) {
-                mesh.source = source->asset;
-            }
-            prepared = std::make_shared<preview::SceneGeometry>(std::move(read_4));
+        auto prepared = std::make_shared<pipeline::SceneGeometry>();
+        if (!backend.project(input.source, *prepared_materials, display, *prepared, operation_failure, stop)) {
+            return false;
         }
         std::shared_ptr<const render::GeometrySummary> geometry;
         if (!summarize_geometry(*prepared, geometry, operation_failure, stop)) {
@@ -209,14 +140,14 @@ namespace qcodex::preview {
         return true;
     }
     bool prepare_geometry(std::shared_ptr<const asset::SourceScene> source,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
-        return prepare_scene(std::move(source), compiler, operation_output, operation_failure, stop);
+        return prepare_scene(std::move(source), backend, operation_output, operation_failure, stop);
     }
     bool prepare_geometry(std::shared_ptr<const asset::SourceGeometryPreview> source,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
@@ -227,7 +158,7 @@ namespace qcodex::preview {
 
         if (!source->scene.meshes.empty() || source->physics) {
             return prepare_scene(
-                std::move(source), compiler, operation_output, operation_failure, stop, neutral_inspection);
+                std::move(source), backend, operation_output, operation_failure, stop, neutral_inspection);
         }
         PreparedGeometry result;
         result.source = source;

@@ -1,21 +1,28 @@
 #include "world_source.hpp"
-#include "world_height.hpp"
 #include "model_record.hpp"
-#include <qcodex/asset/material.hpp>
+#include "fastfile/package.hpp"
+#include "fastfile/zone/tables.hpp"
+#include <qcodex/asset_readers/iw_fastfile/terrain.hpp>
 #include <qcodex/asset/scene.hpp>
 #include <bit>
-#include <numbers>
+#include <cstring>
 
 namespace qcodex::asset_readers::ff25::native {
     namespace {
         namespace ff = fastfile;
         constexpr unsigned cells = 32;
-        constexpr unsigned edge = cells + 1;
+
         using Mask = std::array<std::uint32_t, cells>;
 
         /// @brief MP 08368E78–08369410。把跳过象限投到 L=0 的单元上，状态 2 只在未到深度上限时有子指针。
-        bool descend(
-            ff::ByteSpan block, size_t offset, unsigned depth, unsigned x, unsigned y, unsigned size, Mask &mask) {
+        bool descend(ff::ByteSpan block,
+            size_t offset,
+            unsigned depth,
+            unsigned x,
+            unsigned y,
+            unsigned size,
+            Mask &mask,
+            Mask &special) {
             if (offset > block.size() || block.size() - offset < 4) {
                 return false;
             }
@@ -37,10 +44,15 @@ namespace qcodex::asset_readers::ff25::native {
                         return false;
                     }
                     const auto child = base + 4 * ff::zone::decode<std::uint16_t>(block.subspan(link, 2));
-                    if (!descend(block, child, depth - 1, left, top, half, mask)) {
+                    if (!descend(block, child, depth - 1, left, top, half, mask, special)) {
                         return false;
                     }
                     link += 2;
+                } else if (state == 2) {
+                    // 08575574 仍提交记录，但另选首字。保留区域供后续核验，不能当作完整覆盖。
+                    for (unsigned row = top; row < top + half; ++row) {
+                        special[row] |= ((1u << half) - 1) << left;
+                    }
                 } else if (state == 3) {
                     return false;
                 }
@@ -49,7 +61,8 @@ namespace qcodex::asset_readers::ff25::native {
         }
 
         /// @brief MP 08367ACD、08368828。两级偏移分别以 16 和 4 字节为单位。
-        bool coverage(ff::ByteSpan blocks, unsigned index, unsigned depth, unsigned x, unsigned y, Mask &mask) {
+        bool coverage(
+            ff::ByteSpan blocks, unsigned index, unsigned depth, unsigned x, unsigned y, Mask &mask, Mask &special) {
             mask.fill(UINT32_MAX);
             if (index == 0xfffe) {
                 mask.fill(0);
@@ -72,161 +85,13 @@ namespace qcodex::asset_readers::ff25::native {
                 mask.fill(0);
                 return true;
             }
-            return node == 0xffff || depth == 0 || descend(block, 144 + 4 * node, depth, 0, 0, cells, mask);
-        }
-
-        /// @brief 选择可用的最细页，重复引用按该页首次出现的层级计算局部 UV。
-        bool sample(const asset::SceneTerrainHeightSource &source,
-            float u,
-            float v,
-            float &height,
-            asset::Vec3 &normal,
-            diagnostics::Failure &failure) {
-            const auto &bank = source.banks.front();
-            const asset::SceneTerrainHeightPage *page = nullptr;
-            unsigned selected = 0;
-            for (unsigned level = 0; level < bank.levels; ++level) {
-                const auto side = 1u << level;
-                const auto x = std::min(static_cast<unsigned>(u * side), side - 1);
-                const auto y = std::min(static_cast<unsigned>(v * side), side - 1);
-                const auto node = bank.nodes[(side * side - 1) / 3 + y * side + x];
-                if (node && !source.pages[*node].diagnostic && page != &source.pages[*node]) {
-                    page = &source.pages[*node];
-                    selected = level;
-                }
-            }
-            if (!page) {
-                failure = {"required_input_missing", "FF25 terrain has no available VHM page for a covered vertex"};
-                return false;
-            }
-            const WorldHeightSampler sampler{page->texels,
-                page->width,
-                page->height,
-                2u * page->width,
-                bank.extent[0],
-                source.height_bias,
-                source.height_scale};
-            return sampler.sample(u, v, selected, height, normal, failure);
-        }
-
-        struct Triangle {
-            std::array<unsigned, 3> indices;
-            unsigned x, y;
-        };
-
-        /// @brief 核实每个模板使用相同的单元三角形，转为场景要求的 XY 逆时针绕序。
-        bool grid(const asset::SceneTerrainPatchTopology &topology, std::vector<Triangle> &output) {
-            const auto count = cells * cells * 6;
-            if (topology.vertices_per_patch != edge * edge || topology.indices.size() != count * topology.patch_count) {
-                return false;
-            }
-            const auto &indices = topology.indices;
-            for (size_t n = count; n < indices.size(); ++n) {
-                if (indices[n] != indices[n % count] + n / count * edge * edge) {
-                    return false;
-                }
-            }
-            for (unsigned n = 0; n < count; n += 3) {
-                const unsigned a = indices[n], b = indices[n + 1], c = indices[n + 2];
-                const auto [x, right] = std::minmax({a % edge, b % edge, c % edge});
-                const auto [y, bottom] = std::minmax({a / edge, b / edge, c / edge});
-                if (right != x + 1 || bottom != y + 1 || a == b || a == c || b == c) {
-                    return false;
-                }
-                const int dx = int(b % edge) - int(a % edge), dy = int(b / edge) - int(a / edge);
-                const int cross = dx * (int(c / edge) - int(a / edge)) - dy * (int(c % edge) - int(a % edge));
-                output.push_back({{a, cross > 0 ? b : c, cross > 0 ? c : b}, x, y});
-            }
-            return true;
-        }
-        constexpr unsigned span_cells = 8 * cells;
-        constexpr unsigned stride = span_cells + 1;
-
-        /// @brief 远层只合并完整覆盖的单元。区域外缘逐点保留 L0 的高度与法线，避免邻区选层不同产生裂缝。
-        bool reduce_region(const asset::MeshData &base,
-            const std::vector<unsigned> &vertices,
-            const std::array<Mask, 64> &masks,
-            unsigned step,
-            asset::MeshData &mesh) {
-            mesh.surface_index = base.surface_index;
-            mesh.normals.emplace();
-            mesh.uvs.emplace();
-            std::vector<unsigned> remap(base.positions.size(), UINT32_MAX);
-            const auto vertex = [&](unsigned x, unsigned y) {
-                const auto source = vertices[y * stride + x];
-                auto &id = remap[source];
-                if (id == UINT32_MAX) {
-                    id = static_cast<unsigned>(mesh.positions.size());
-                    mesh.positions.push_back(base.positions[source]);
-                    mesh.normals->push_back((*base.normals)[source]);
-                    mesh.uvs->push_back((*base.uvs)[source]);
-                }
-                return id;
-            };
-            for (unsigned y = 0; y < span_cells; y += step) {
-                for (unsigned x = 0; x < span_cells; x += step) {
-                    const auto &mask = masks[y / cells * 8 + x / cells];
-                    const auto bits = ((1u << step) - 1) << (x % cells);
-                    const auto first = mask[y % cells] & bits;
-                    if (first && first != bits) {
-                        return false;
-                    }
-                    for (unsigned j = 1; j < step; ++j) {
-                        if ((mask[y % cells + j] & bits) != first) {
-                            return false;
-                        }
-                    }
-                    if (!first) {
-                        continue;
-                    }
-                    const auto right = x + step, top = y + step;
-                    const auto a = vertex(x, y), b = vertex(right, y), c = vertex(x, top), d = vertex(right, top);
-                    if (x && y && right < span_cells && top < span_cells) {
-                        mesh.triangles.push_back({a, b, c});
-                        mesh.triangles.push_back({b, d, c});
-                        continue;
-                    }
-                    // 只在外边插入中间点。由格心向四边展开，角格也不会生成退化三角形。
-                    const auto center = vertex(x + step / 2, y + step / 2);
-                    auto last = a;
-                    const auto connect = [&](unsigned next) {
-                        mesh.triangles.push_back({center, last, next});
-                        last = next;
-                    };
-                    if (y == 0) {
-                        for (unsigned i = 1; i < step; ++i) {
-                            connect(vertex(x + i, y));
-                        }
-                    }
-                    connect(b);
-                    if (right == span_cells) {
-                        for (unsigned i = 1; i < step; ++i) {
-                            connect(vertex(right, y + i));
-                        }
-                    }
-                    connect(d);
-                    if (top == span_cells) {
-                        for (unsigned i = 1; i < step; ++i) {
-                            connect(vertex(right - i, top));
-                        }
-                    }
-                    connect(c);
-                    if (x == 0) {
-                        for (unsigned i = 1; i < step; ++i) {
-                            connect(vertex(x, top - i));
-                        }
-                    }
-                    connect(a);
-                }
-            }
-            return true;
+            return node == 0xffff || (depth && descend(block, 144 + 4 * node, depth, 0, 0, cells, mask, special));
         }
     }
-    bool append_world_terrain(const fastfile::PackageGraph &graph,
+
+    bool freeze_world_terrain(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
-        const asset::SceneTerrainTextureBindings &terrain,
-        asset::SceneGeometry &scene,
-        asset::AppearanceData *appearance,
+        asset::SceneTerrainTextureBindings &terrain,
         diagnostics::Failure &failure,
         std::stop_token stop) {
         namespace ff = fastfile;
@@ -239,9 +104,8 @@ namespace qcodex::asset_readers::ff25::native {
         const auto &layout = *chunks->element;
         const auto &wire = layout.wire;
         const auto &source = *terrain.height_source;
-        std::vector<Triangle> triangles;
         if (!wire.fields.contains("terrain_levels") || source.banks.size() != 1 ||
-            !grid(*terrain.high_lod_topology, triangles)) {
+            terrain.high_lod_topology->vertices_per_patch != 1089) {
             failure = {
                 "unsupported_layout", "FF25 terrain grid, coverage layout or height bank selection is unverified"};
             return false;
@@ -261,7 +125,7 @@ namespace qcodex::asset_readers::ff25::native {
                    columns = integer("coverage_columns");
         const auto half = scalar("terrain_half_x"), cx = scalar("terrain_center_x"), cy = scalar("terrain_center_y");
         const auto &bank = source.banks.front();
-        if (levels < 4 || levels > 7 || depth > 5 || columns != (1u << (levels - 4)) ||
+        if (levels < 4 || levels > 11 || depth > 5 || columns != (1u << (levels - 4)) ||
             half != scalar("terrain_half_y") || cx != source.bounds_midpoint[0] || cy != source.bounds_midpoint[1] ||
             half != source.bounds_half_size[0] || half != source.bounds_half_size[1] || bank.extent[0] != 2 * half ||
             bank.extent[1] != 2 * half) {
@@ -290,114 +154,91 @@ namespace qcodex::asset_readers::ff25::native {
             failure = {"invalid_content", "FF25 terrain coverage root grid has invalid dimensions"};
             return false;
         }
-        const auto resolution = columns * 8 * cells;
-        std::vector<asset::MeshData> meshes;
-        // 每个一级区域共享边界顶点。只为有覆盖的三角形采样，区域之间用相同整数格坐标。
-        std::vector<asset::SceneModel> models;
-        // MP 08367C30：缩放距离小于父块宽度时细分。预览用参考视场和中性视图缩放近似运行时配置。
-        constexpr float distance_scale = 127.f / (128.f * std::numbers::sqrt2_v<float>);
-        const float patch_width = 2 * half / (columns * 8);
-        for (unsigned region = 0; region < columns * columns; ++region) {
-            const auto index = ff::zone::decode<std::uint16_t>(roots.subspan(region * 2, 2));
-            if (index == 0xfffe) {
-                continue;
+        const auto side = columns * 8;
+        std::vector<unsigned> words(2 + side * side);
+        words[0] = side;
+        words[1] = depth;
+        for (unsigned y = 0; y < side; ++y) {
+            if (stop.stop_requested()) {
+                failure = diagnostics::cancellation_failure();
+                return false;
             }
-            asset::MeshData mesh;
-            mesh.normals.emplace();
-            mesh.uvs.emplace();
-            std::vector<unsigned> vertices(stride * stride, UINT32_MAX);
-            std::array<Mask, 64> masks;
-            for (unsigned patch = 0; patch < 64; ++patch) {
-                if (stop.stop_requested()) {
-                    failure = diagnostics::cancellation_failure();
-                    return false;
-                }
-                const unsigned x = patch % 8, y = patch / 8;
-                auto &mask = masks[patch];
-                if (!coverage(blocks, index, depth, x, y, mask)) {
+            for (unsigned x = 0; x < side; ++x) {
+                const auto region = (y / 8) * columns + x / 8;
+                const auto index = ff::zone::decode<std::uint16_t>(roots.subspan(region * 2, 2));
+                Mask mask{}, special{};
+                if (!coverage(blocks, index, depth, x % 8, y % 8, mask, special)) {
                     failure = {
                         "invalid_content", "FF25 terrain contains an invalid coverage node or unsupported quadrant"};
                     return false;
                 }
-                for (const auto &tri : triangles) {
-                    if (!(mask[tri.y] & (1u << tri.x))) {
-                        continue;
-                    }
-                    auto &face = mesh.triangles.emplace_back();
-                    for (unsigned i = 0; i < 3; ++i) {
-                        const unsigned col = x * cells + tri.indices[i] % edge, row = y * cells + tri.indices[i] / edge;
-                        auto &vertex = vertices[row * stride + col];
-                        if (vertex == UINT32_MAX) {
-                            const float u = float(region % columns * 8 * cells + col) / resolution;
-                            const float v = float(region / columns * 8 * cells + row) / resolution;
-                            float z;
-                            asset::Vec3 normal;
-                            if (!sample(source, u, v, z, normal, failure)) {
-                                return false;
-                            }
-                            vertex = static_cast<unsigned>(mesh.positions.size());
-                            mesh.positions.push_back({cx + (2 * u - 1) * half, cy + (2 * v - 1) * half, z});
-                            mesh.normals->push_back(normal);
-                            mesh.uvs->push_back({u, v});
-                        }
-                        face[i] = vertex;
-                    }
-                }
-            }
-            if (!mesh.triangles.empty()) {
-                mesh.surface_index = region;
-                auto &model = models.emplace_back();
-                model.reference_vertical_fov_radians = std::numbers::pi_v<float> / 4;
-                const auto first = meshes.size();
-                meshes.push_back(std::move(mesh));
-                for (unsigned step = 1; step <= 8; step *= 2) {
-                    if (stop.stop_requested()) {
-                        failure = diagnostics::cancellation_failure();
-                        return false;
-                    }
-                    if (step > 1) {
-                        asset::MeshData reduced;
-                        if (!reduce_region(meshes[first], vertices, masks, step, reduced)) {
-                            break;
-                        }
-                        meshes.push_back(std::move(reduced));
-                    }
-                    if (scene.meshes.size() > UINT32_MAX - meshes.size()) {
-                        failure = {"invalid_content", "FF25 terrain exceeds scene mesh capacity"};
-                        return false;
-                    }
-                    const auto id = static_cast<unsigned>(scene.meshes.size() + meshes.size() - 1);
-                    model.lods.push_back({2 * step * patch_width / distance_scale, {id}});
+                const auto record = 2 + y * side + x;
+                if (mask == Mask{}) {
+                    words[record] = 1;
+                } else if (special != Mask{} || !std::ranges::all_of(mask, [](unsigned row) {
+                    return row == UINT32_MAX;
+                })) {
+                    words[record] = static_cast<unsigned>(words.size());
+                    words.insert(words.end(), mask.begin(), mask.end());
+                    words.insert(words.end(), special.begin(), special.end());
                 }
             }
         }
-        if (meshes.empty()) {
-            return true;
-        }
-        if (scene.material_keys.size() >= UINT32_MAX || scene.partitions.size() >= UINT32_MAX ||
-            scene.models.size() > UINT32_MAX - models.size()) {
-            failure = {"invalid_content", "FF25 terrain exceeds scene index capacity"};
+        // 原始行 +0x44 的常量块由 AVT 生产端复制，图像句柄必须从绑定表重新取得。
+        ff::ByteSpan layers;
+        const auto stride = layout.child("meshes")->stride;
+        if (!table("meshes", layers)) {
             return false;
         }
-        const auto slot = static_cast<unsigned>(scene.material_keys.size());
-        scene.material_keys.emplace_back();
-        if (appearance) {
-            auto &binding = appearance->model_slots.emplace_back();
-            binding.slot = slot;
-            binding.diagnostic = asset::DataDiagnostic{
-                "semantic_unknown", "FF25 terrain surface material selection is not reconstructed"};
+        if (stride != 584 || terrain.layers.size() > layers.size() / stride) {
+            failure = {"unsupported_layout", "FF terrain surface parameter block is unavailable"};
+            return false;
         }
-        const auto partition = static_cast<unsigned>(scene.partitions.size());
-        scene.partitions.push_back({localization::Text("Terrain"), {}});
-        constexpr asset::SceneTransform identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        for (auto &mesh : meshes) {
-            mesh.material_slot = slot;
-            scene.meshes.push_back(std::move(mesh));
+        const auto *images = root->child("images");
+        std::optional<ff::zone::View> image_table;
+        if (!graph.resolve(header, images->offset, image_table, failure)) {
+            return false;
         }
-        for (auto &model : models) {
-            scene.model_instances.push_back({static_cast<unsigned>(scene.models.size()), partition, identity, {}});
-            scene.models.push_back(std::move(model));
+        const auto start = words.size();
+        words.resize(start + terrain.layers.size() * iw_fastfile::terrain_layer_words);
+        const auto decals = words.size();
+        words.resize(decals + terrain.projected_decals.size());
+        const auto control = [&](std::optional<std::uint16_t> index, unsigned &value) {
+            if (!index || !image_table) {
+                return true;
+            }
+            std::optional<ff::zone::View> image;
+            if (!graph.asset_field(
+                    *image_table, std::size_t(*index) * images->stride, ff::zone::image_kind, image, failure)) {
+                return false;
+            }
+            ff::ByteSpan image_bytes;
+            if (image && !graph.bytes(*image, image_bytes, failure)) {
+                return false;
+            }
+            if (image_bytes.size() >= 32) {
+                value = ff::zone::decode<std::uint32_t>(image_bytes.subspan(28, 4));
+            }
+            return true;
+        };
+        for (std::size_t i = 0; i < terrain.layers.size(); ++i) {
+            const auto row = layers.subspan(i * stride + 0x44, iw_fastfile::terrain_layer_words * 4);
+            auto *layer = words.data() + start + i * iw_fastfile::terrain_layer_words;
+            std::memcpy(layer, row.data(), row.size());
+            // AVT 上传在复制后从图像头补入 NOG 和颜色的量化控制字。
+            if (!control(terrain.layers[i][0], layer[22]) || !control(terrain.layers[i][1], layer[21])) {
+                return false;
+            }
         }
+        for (std::size_t i = 0; i < terrain.projected_decals.size(); ++i) {
+            if (!control(terrain.projected_decals[i][1], words[decals + i])) {
+                return false;
+            }
+        }
+        asset::ProviderPayload result{"iw_fastfile", std::string(iw_fastfile::terrain_mask_format), 2};
+        result.bytes.resize(words.size() * 4);
+        std::memcpy(result.bytes.data(), words.data(), result.bytes.size());
+        terrain.coverage = std::move(result);
         return true;
     }
 }

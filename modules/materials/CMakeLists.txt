@@ -1,4 +1,4 @@
-add_library(qcodex_material_programs STATIC src/program_declarations.cpp src/program_inputs.cpp)
+add_library(qcodex_material_programs STATIC src/program_assembly.cpp src/program_declarations.cpp src/program_inputs.cpp)
 add_library(QCoDex::MaterialPrograms ALIAS qcodex_material_programs)
 set_target_properties(qcodex_material_programs PROPERTIES AUTOMOC OFF AUTOUIC OFF)
 target_include_directories(qcodex_material_programs PUBLIC include)

@@ -368,7 +368,7 @@ namespace qcodex::preview {
         auto file = std::make_shared<const io::ReadOnlyFile>(std::move(opened));
         auto lease = std::make_shared<const DocumentLease>(file);
         std::uint32_t format = 0;
-        const auto read = [&](bool legacy_map_layout, diagnostics::Failure &operation_failure) {
+        const auto read = [&](diagnostics::Failure &operation_failure) {
             document_detail::Decoder reader(*file, lease, stop);
             if (!reader.initialize(operation_failure)) {
                 return false;
@@ -383,13 +383,11 @@ namespace qcodex::preview {
                     document_detail::invalid(localization::message("message.document.not_a_qcodex_preview_document"));
                 return false;
             }
-            if (format < 11 || format > version || order != endian_tag) {
+            if (format != version || order != endian_tag) {
                 operation_failure = diagnostics::Failure{"document_version_unsupported",
                     localization::message("message.document.preview_document_version_or_byte_order_is_unsupported")};
                 return false;
             }
-            reader.document_version = format;
-            reader.legacy_map_layout = legacy_map_layout;
             auto value = std::make_shared<Snapshot>();
             if (!reader(operation_failure, *value)) {
                 return false;
@@ -406,18 +404,8 @@ namespace qcodex::preview {
             document = {std::move(value), {format, summary.first, std::move(summary.second)}};
             return true;
         };
-        if (read(false, failure)) {
+        if (read(failure)) {
             return true;
-        }
-        if (document_detail::Decoder::has_overlapping_layouts(format) && failure.code == "document_invalid") {
-            diagnostics::Failure map_failure;
-            if (read(true, map_failure)) {
-                failure = {};
-                return true;
-            }
-            if (map_failure.code != "document_invalid") {
-                failure = std::move(map_failure);
-            }
         }
         if (failure.code == "source_changed") {
             failure.message = localization::message("message.document.preview_document_changed_while_reading");

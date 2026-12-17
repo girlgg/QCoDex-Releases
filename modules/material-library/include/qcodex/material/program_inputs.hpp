@@ -4,25 +4,6 @@
 #include <span>
 
 namespace qcodex::material {
-    /**
-     * @brief 按来源身份、格式和版本标记的私有输入字节，仅所属提供方解释。
-     */
-    struct ProviderInputs {
-        SourceIdentity identity;
-        std::string format;
-        std::uint32_t version = 0;
-        /// @note CBOR 文档由声明的提供方拥有并解释。
-        std::vector<std::uint8_t> bytes;
-        bool operator==(const ProviderInputs &) const = default;
-    };
-    /**
-     * @brief 共享 program 选择出的变体与可选提供方输入。
-     */
-    struct ProgramInputSelection {
-        std::string variant;
-        std::optional<ProviderInputs> inputs;
-        bool operator==(const ProgramInputSelection &) const = default;
-    };
     /** @brief 本机程序明确要求的顶点和实例通道，不从原生 slot 或材质名称推断。 */
     struct GeometryRequirements {
         std::uint32_t vertex_channels = 0, instance_channels = 0;
@@ -31,7 +12,7 @@ namespace qcodex::material {
         bool mesh_source_buffer = false, prepared_positions = false;
     };
     /**
-     * @brief 共享 program 的选择参数与提供方输入解析合同，避免重复谓词。
+     * @brief 共用程序的结构选择与输入核验。
      */
     class IProgramInputsResolver {
     public:
@@ -44,9 +25,7 @@ namespace qcodex::material {
         virtual bool selector_parameters(const InstanceDesc &,
             std::vector<std::string> &operation_output,
             diagnostics::Failure &operation_failure) const = 0;
-        virtual bool select_provider_inputs(const InstanceDesc &,
-            ProgramInputSelection &operation_output,
-            diagnostics::Failure &operation_failure,
-            std::string_view input_schema = {}) const = 0;
+        /// @brief 返回由实例结构参数决定的变体，失败时不修改输出。
+        virtual bool select_variant(const InstanceDesc &, std::string &, diagnostics::Failure &) const = 0;
     };
 } // namespace qcodex::material

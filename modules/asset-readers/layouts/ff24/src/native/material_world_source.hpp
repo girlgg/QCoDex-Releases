@@ -93,7 +93,7 @@ namespace qcodex::asset_readers::ff24::native {
         std::optional<Bytes> ugb84_half2;
         /// @brief 实际 World 调用方冻结的完整来源；仅拥有同一原行和同 zone 的层输入，旧快照缺席不推定。
         std::optional<WorldSourceReference> layer_source;
-        /// @brief 原 UGB +52 的逐顶点 packed u32；实际两/三层域保存 N*4 文件字节，原零偏移保留空声明。
+        /// @brief 原 UGB +52 的逐顶点 packed u32；实际单至三层域保存 N*4 文件字节，原零偏移保留空声明。
         std::optional<Bytes> ugb52_colour;
         /// @brief 原 UGB +68 的层1法线变换 packed u32；不归一化，也不以 identity 替代存在的流。
         std::optional<Bytes> ugb68_normal1;

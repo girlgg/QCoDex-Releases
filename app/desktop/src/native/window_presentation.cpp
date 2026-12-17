@@ -772,6 +772,9 @@ namespace qcodex::desktop {
             call.stage(trace, "present");
             result = queue_present(context->queue(), &present_info);
         }
+        if (frame.completion) {
+            frame.completion->submitted();
+        }
         trace.present = result;
         frame.trace = trace;
         const bool accepted = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;

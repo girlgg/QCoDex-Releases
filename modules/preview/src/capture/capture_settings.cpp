@@ -1,9 +1,10 @@
+#include <set>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/serialization/values.hpp>
 #include <glaze/json/generic.hpp>
 #include <qcodex/localization/message.hpp>
 #include "capture_settings.hpp"
-#include "../rendering/scene_capture.hpp"
+#include <qcodex/pipeline/outputs.hpp>
 #include <qcodex/io/path.hpp>
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,7 @@ namespace qcodex::preview::capture_configuration {
         bool show_background = true;
     };
     struct Light {
+        bool sun = false;
         std::string kind;
         std::array<float, 3> radiance{};
         std::optional<std::array<float, 3>> direction, center, axis_u, axis_v;
@@ -48,7 +50,8 @@ namespace qcodex::preview::capture_configuration {
     };
     /// @brief 捕获设置的已知信封；缺省值与可空字段分别建模，不解释原生私有材质语义。
     struct Document {
-        std::string schema, technique = "forward";
+        std::vector<asset::SceneObject> scene_objects;
+        std::string schema, pipeline = "qcodex", technique = "forward";
         std::optional<std::string> denoiser;
         std::optional<bool> denoise_enabled;
         Parameters parameters;
@@ -72,6 +75,7 @@ namespace qcodex::preview::capture_configuration {
         bool map_sky = true;
         bool map_color_grade = true;
         bool map_veil = true;
+        bool auto_exposure = true;
         bool map_local_exposure = true;
         bool map_atmospheric_fog = true;
         std::optional<std::uint32_t> map_atmospheric_fog_state;
@@ -86,11 +90,24 @@ namespace qcodex::preview::capture_configuration {
         bool map_water_thin_film = true;
         bool map_water_direct_lighting = true;
         bool map_water_static_sun_shadow = true;
+        /// @brief FF25 投影遮罩两轴各两位的采样位置，5 表示零偏移。
+        std::uint32_t shadow_sample_phase = 5;
+        /// @brief 对支持解析噪声的投影遮罩按灯空间位置抖动阈值。
+        bool shadow_dither = false;
+        /// @brief FF 视图内主动请求投影的原生锥灯序号，从零开始。
+        std::vector<std::uint32_t> spot_shadow_lights;
+        /// @brief FF 相机预通道的屏幕空间间接光遮蔽。
+        bool screen_occlusion = false;
+        /// @brief 太阳投影级数，1 至 3 级。
+        std::uint32_t sun_cascades = 1;
+        /// @brief 在支持的管线中从相机深度补充太阳接触阴影。
+        bool sun_contact_shadows = false;
         bool map_water_moment_sun_shadow = false;
         std::uint32_t map_water_moment_sun_edge = 512;
         bool map_water_moment_sun_blend = true;
         bool map_water_moment_sun_tile_filter = true;
         std::uint32_t map_water_moment_sun_history_frames = 0;
+        std::uint32_t temporal_frames = 0;
         bool map_water_moving_normals = true;
         float map_water_wave_time = 0;
         bool map_cloud_shape = true;
@@ -100,7 +117,7 @@ namespace qcodex::preview::capture_configuration {
         bool map_baked_lighting = true;
         bool map_reflection_probes = true;
         bool map_sky_irradiance = true;
-        std::optional<SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
+        std::optional<pipeline::SkyIrradianceFallbackTransition> map_sky_irradiance_fallback_transition;
         bool map_sky_irradiance_blocks = true;
         bool map_baked_volumes = true;
         bool map_surface_lightmap = true;
@@ -164,9 +181,14 @@ namespace qcodex::preview::capture_configuration {
         static constexpr auto value = glz::custom<read, Member>;
     };
 }
-template<> struct glz::meta<qcodex::preview::SkyIrradianceFallbackTransition> {
+template<> struct glz::meta<qcodex::pipeline::SkyIrradianceFallbackTransition> {
     static constexpr bool requires_key(std::string_view, bool) {
         return true;
+    }
+};
+template<> struct glz::meta<qcodex::asset::SceneObject> {
+    static constexpr bool requires_key(std::string_view key, bool) {
+        return key == "id";
     }
 };
 template<> struct glz::meta<qcodex::preview::capture_configuration::Parameter> {
@@ -193,6 +215,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Light> {
     using T = qcodex::preview::capture_configuration::Light;
     static constexpr auto value = glz::object("kind",
         &T::kind,
+        "sun",
+        &T::sun,
         "radiance",
         &T::radiance,
         "direction",
@@ -229,6 +253,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
     using T = qcodex::preview::capture_configuration::Document;
     static constexpr auto value = glz::object("schema",
         &T::schema,
+        "pipeline",
+        &T::pipeline,
         "technique",
         &T::technique,
         "denoise_enabled",
@@ -277,6 +303,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_color_grade,
         "map_veil",
         &T::map_veil,
+        "auto_exposure",
+        &T::auto_exposure,
         "map_local_exposure",
         &T::map_local_exposure,
         "map_atmospheric_fog",
@@ -305,6 +333,18 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_water_direct_lighting,
         "map_water_static_sun_shadow",
         &T::map_water_static_sun_shadow,
+        "shadow_sample_phase",
+        &T::shadow_sample_phase,
+        "shadow_dither",
+        &T::shadow_dither,
+        "spot_shadow_lights",
+        &T::spot_shadow_lights,
+        "screen_occlusion",
+        &T::screen_occlusion,
+        "sun_cascades",
+        &T::sun_cascades,
+        "sun_contact_shadows",
+        &T::sun_contact_shadows,
         "map_water_moment_sun_shadow",
         &T::map_water_moment_sun_shadow,
         "map_water_moment_sun_edge",
@@ -315,6 +355,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::map_water_moment_sun_tile_filter,
         "map_water_moment_sun_history_frames",
         &T::map_water_moment_sun_history_frames,
+        "temporal_frames",
+        &T::temporal_frames,
         "map_water_moving_normals",
         &T::map_water_moving_normals,
         "map_water_wave_time",
@@ -381,6 +423,8 @@ template<> struct glz::meta<qcodex::preview::capture_configuration::Document> {
         &T::lights,
         "material_overrides",
         &T::material_overrides,
+        "scene_objects",
+        &T::scene_objects,
         "raw_outputs",
         &T::raw_outputs,
         "dismemberment",
@@ -490,7 +534,7 @@ namespace qcodex::preview {
         return true;
     }
     bool capture_clipping(const CaptureSettings &options,
-        const SceneGeometry &scene,
+        const pipeline::SceneGeometry &scene,
         const render::GeometrySummary &geometry,
         const std::array<float, 3> &eye,
         render::CameraClipping &output,
@@ -582,6 +626,12 @@ namespace qcodex::preview {
         if (!parameters(doc.parameters, out.parameters, failure)) {
             return false;
         }
+        const auto selected = pipeline::parse_kind(doc.pipeline);
+        if (!selected) {
+            failure = invalid("Unknown pipeline, expected qcodex or ff");
+            return false;
+        }
+        out.pipeline_kind = *selected;
         if (doc.technique == "forward") {
             out.technique = render::Technique::forward;
         } else if (doc.technique == "path_tracing") {
@@ -612,6 +662,7 @@ namespace qcodex::preview {
         out.map_sky = doc.map_sky;
         out.map_color_grade = doc.map_color_grade;
         out.map_veil = doc.map_veil;
+        out.auto_exposure = doc.auto_exposure;
         out.map_local_exposure = doc.map_local_exposure;
         out.map_atmospheric_fog = doc.map_atmospheric_fog;
         out.map_atmospheric_fog_state = doc.map_atmospheric_fog_state;
@@ -630,11 +681,18 @@ namespace qcodex::preview {
         out.map_water_thin_film = doc.map_water_thin_film;
         out.map_water_direct_lighting = doc.map_water_direct_lighting;
         out.map_water_static_sun_shadow = doc.map_water_static_sun_shadow;
+        out.shadow_sample_phase = doc.shadow_sample_phase;
+        out.shadow_dither = doc.shadow_dither;
+        out.spot_shadow_lights = doc.spot_shadow_lights;
+        out.screen_occlusion = doc.screen_occlusion;
+        out.sun_cascades = doc.sun_cascades;
+        out.sun_contact_shadows = doc.sun_contact_shadows;
         out.map_water_moment_sun_shadow = doc.map_water_moment_sun_shadow;
         out.map_water_moment_sun_edge = doc.map_water_moment_sun_edge;
         out.map_water_moment_sun_blend = doc.map_water_moment_sun_blend;
         out.map_water_moment_sun_tile_filter = doc.map_water_moment_sun_tile_filter;
         out.map_water_moment_sun_history_frames = doc.map_water_moment_sun_history_frames;
+        out.temporal_frames = doc.temporal_frames;
         out.map_water_moving_normals = doc.map_water_moving_normals;
         out.map_water_wave_time = doc.map_water_wave_time;
         out.map_cloud_shape = doc.map_cloud_shape;
@@ -663,13 +721,13 @@ namespace qcodex::preview {
         out.map_weather_phase = doc.map_weather_phase;
         out.map_weather_time = doc.map_weather_time;
         if (doc.material_display == "native") {
-            out.material_display = MaterialDisplay::native;
+            out.material_display = pipeline::MaterialDisplay::native;
         } else if (doc.material_display == "geometry") {
-            out.material_display = MaterialDisplay::geometry;
+            out.material_display = pipeline::MaterialDisplay::geometry;
         } else if (doc.material_display == "wire") {
-            out.material_display = MaterialDisplay::wire;
+            out.material_display = pipeline::MaterialDisplay::wire;
         } else if (doc.material_display == "face_orientation") {
-            out.material_display = MaterialDisplay::face_orientation;
+            out.material_display = pipeline::MaterialDisplay::face_orientation;
         } else {
             failure = invalid("Unknown material display; select native, geometry, wire or face_orientation");
             return false;
@@ -770,6 +828,13 @@ namespace qcodex::preview {
                     failure = invalid(localization::message("message.capture-settings.unknown_capture_light_kind"));
                     return false;
                 }
+                if (input.sun) {
+                    if (input.kind != "directional" || out.sun_light) {
+                        failure = invalid("Only one directional light can be selected as the sun");
+                        return false;
+                    }
+                    out.sun_light = static_cast<std::uint32_t>(out.lights->size());
+                }
                 out.lights->push_back(light);
             }
         }
@@ -787,6 +852,7 @@ namespace qcodex::preview {
                 }
             }
         }
+        out.scene.objects = std::move(doc.scene_objects);
         if (doc.raw_outputs) {
             const auto &input = *doc.raw_outputs;
             CaptureRawOutputs raw;
@@ -797,11 +863,10 @@ namespace qcodex::preview {
             raw.sample_depth = input.scene_sample_depth;
             raw.max_bytes = input.max_bytes;
             const auto count = raw.resources.size() + std::size_t(raw.sample_depth);
-            const bool scene_owned = !raw.sample_depth && !raw.owner_source_asset &&
-                !raw.resources.empty() && std::ranges::all_of(raw.resources, is_scene_capture_output);
+            const bool scene_owned = !raw.sample_depth && !raw.owner_source_asset && !raw.resources.empty() &&
+                std::ranges::all_of(raw.resources, pipeline::is_scene_capture_output);
             if (out.view || (raw.owner.empty() && !scene_owned) || raw.owner.size() > 256 || !count || count > 16 ||
-                !raw.max_bytes ||
-                raw.max_bytes > 512ull * 1024 * 1024 ||
+                !raw.max_bytes || raw.max_bytes > 512ull * 1024 * 1024 ||
                 (raw.owner_source_asset && (raw.owner_source_asset->empty() || raw.owner_source_asset->size() > 256))) {
                 failure = invalid("Invalid raw output capture selection or budget");
                 return false;
@@ -838,6 +903,30 @@ namespace qcodex::preview {
         return true;
     }
     bool validate_capture_settings(const CaptureSettings &options, diagnostics::Failure &operation_failure) {
+        if (!options.scene.objects.empty()) {
+            if (options.only_material || options.raw_outputs || options.dismemberment || !options.overrides.empty() ||
+                options.technique != render::Technique::forward) {
+                operation_failure =
+                    invalid("Scene assembly requires forward drawing without material edits, isolation or raw outputs");
+                return false;
+            }
+            std::set<std::uint64_t> ids;
+            bool primary = false;
+            for (const auto &object : options.scene.objects) {
+                if (!object.id || !ids.insert(object.id).second || object.source.contains('\0')) {
+                    operation_failure = invalid("Scene objects require unique positive ids and valid source names");
+                    return false;
+                }
+                if (!asset::BoneTransform{object.translation, object.rotation}.validate(operation_failure)) {
+                    return false;
+                }
+                primary |= object.visible && object.source.empty();
+            }
+            if (!primary) {
+                operation_failure = invalid("Scene requires a visible placement of the current source");
+                return false;
+            }
+        }
         if (!options.path_samples || options.path_samples > 1048576 || !options.path_max_depth ||
             options.path_max_depth > 64) {
             operation_failure = invalid("Path samples must be 1-1048576 and maximum depth 1-64");
@@ -849,9 +938,16 @@ namespace qcodex::preview {
                 invalid("Capture dimensions must be 1-16384; edge must be 64-2048 and a multiple of 64");
             return false;
         }
+        if (options.pipeline_kind == pipeline::Kind::ff &&
+            (options.technique != render::Technique::forward ||
+                options.material_display != pipeline::MaterialDisplay::native)) {
+            operation_failure = {"ff_view_unsupported", "FF requires forward rendering and native material display"};
+            return false;
+        }
         if ((options.technique != render::Technique::forward && options.technique != render::Technique::deferred &&
                 options.technique != render::Technique::path_tracing) ||
-            options.view >= capture_views.size()) {
+            options.view >= capture_views.size() ||
+            (options.view >= 7 && options.pipeline_kind != pipeline::Kind::ff)) {
             operation_failure = invalid("Unknown render technique or capture view");
             return false;
         }
@@ -881,7 +977,33 @@ namespace qcodex::preview {
                 "message.capture-settings.capture_exposure_or_radius_is_outside_its_domain"));
             return false;
         }
+        if (options.shadow_sample_phase > 15) {
+            operation_failure = invalid("shadow_sample_phase must be between 0 and 15");
+            return false;
+        }
+        if (options.pipeline_kind != pipeline::Kind::ff &&
+            (options.shadow_sample_phase != 5 || options.shadow_dither || !options.spot_shadow_lights.empty() ||
+                options.screen_occlusion || options.sun_contact_shadows || options.sun_cascades != 1)) {
+            operation_failure = invalid("These shadow and occlusion controls require the FF pipeline");
+            return false;
+        }
+        if (!options.spot_shadow_lights.empty() &&
+            (options.spot_shadow_lights.size() > 4 || options.lights || !options.map_spot_lighting)) {
+            operation_failure = invalid("spot_shadow_lights requires native local lighting and at most four indices");
+            return false;
+        }
+        if (options.sun_cascades < 1 || options.sun_cascades > 3) {
+            operation_failure = invalid("sun_cascades must be between 1 and 3");
+            return false;
+        }
         const auto moment_edge = options.map_water_moment_sun_edge;
+        if (options.temporal_frames &&
+            (options.temporal_frames > 32 || options.pipeline_kind != pipeline::Kind::ff || options.view != 0 ||
+                options.map_water_moment_sun_history_frames)) {
+            operation_failure =
+                invalid("temporal_frames requires FF Lit, 1 to 32 frames and no separate water history");
+            return false;
+        }
         if (options.map_water_moment_sun_history_frames > 4) {
             operation_failure = invalid("Water sun moment history frames must be between 0 and 4");
             return false;
@@ -913,6 +1035,10 @@ namespace qcodex::preview {
         }
         const auto base = glz::obj{"schema",
             "qcodex.preview-capture/1",
+            "scene_objects",
+            options.scene.objects,
+            "pipeline",
+            pipeline::name(options.pipeline_kind),
             "technique",
             render::technique_name(options.technique),
             "denoise_enabled",
@@ -938,7 +1064,7 @@ namespace qcodex::preview {
             "display_flags",
             options.flags,
             "material_display",
-            material_display_name(options.material_display),
+            pipeline::material_display_name(options.material_display),
             "map_sky_sample",
             options.map_sky_sample,
             "map_environment_state",
@@ -949,6 +1075,8 @@ namespace qcodex::preview {
             options.map_color_grade,
             "map_veil",
             options.map_veil,
+            "auto_exposure",
+            options.auto_exposure,
             "map_local_exposure",
             options.map_local_exposure,
             "map_atmospheric_fog",
@@ -977,6 +1105,18 @@ namespace qcodex::preview {
             options.map_water_direct_lighting,
             "map_water_static_sun_shadow",
             options.map_water_static_sun_shadow,
+            "shadow_sample_phase",
+            options.shadow_sample_phase,
+            "shadow_dither",
+            options.shadow_dither,
+            "spot_shadow_lights",
+            options.spot_shadow_lights,
+            "screen_occlusion",
+            options.screen_occlusion,
+            "sun_cascades",
+            options.sun_cascades,
+            "sun_contact_shadows",
+            options.sun_contact_shadows,
             "map_water_moment_sun_shadow",
             options.map_water_moment_sun_shadow,
             "map_water_moment_sun_edge",
@@ -987,6 +1127,8 @@ namespace qcodex::preview {
             options.map_water_moment_sun_tile_filter,
             "map_water_moment_sun_history_frames",
             options.map_water_moment_sun_history_frames,
+            "temporal_frames",
+            options.temporal_frames,
             "map_water_moving_normals",
             options.map_water_moving_normals,
             "map_water_wave_time",

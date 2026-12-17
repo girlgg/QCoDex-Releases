@@ -65,27 +65,6 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         std::optional<BlendShapeSnapshot> blend_shapes;
         std::optional<ScalarChannelSnapshot> scalar_channels;
     };
-    /** @brief ff24.model/2 保存实际请求的参考材质策略及未改变的原始模型区间。
-     * @note authored_no_instance_overrides 是工作台请求，不是原生运行期 row 或 flags 的观测值。
-     */
-    struct ReferenceModelSnapshot {
-        ModelSnapshot source;
-        std::string material_instance;
-        /// @brief 实际参考顶点材质默认请求；缺省不授予缺流默认能力。
-        std::optional<std::string> vertex_material;
-        /// @brief 单独冻结源局部/无外部屏幕材质服务请求；旧快照缺省不授予该策略。
-        std::optional<std::string> screen_material;
-        /// @brief 独立冻结不请求外部逐绘制材质替换的策略；旧作者、顶点及屏幕策略均不授予此能力。
-        std::optional<std::string> external_material;
-        /// @brief 独立请求已证原生无实例初始化标量；旧策略不授权，原生逐绘制 row 不由此生成。
-        std::optional<std::string> instance_material;
-        /// @brief 调用方显式请求的工作台 shader-time，单位秒；缺席不表示原生时钟零值。
-        std::optional<float> material_time;
-        /// @brief v5 单独请求已核的缺失第二 UV / 法线流默认分支；旧颜色请求不授予此能力。
-        std::optional<std::string> secondary_vertex_material;
-        /// @brief 仅显式武器参考请求授权已证 Source9 初始 +4 flags；旧标量策略不授予此能力。
-        std::optional<std::string> instance_material_flags;
-    };
     /// @brief 原 surface+D0 描述、u16 控制成员及真实 shared 范围；不冒充已解码的顶点位移。
     struct SurfaceBlendShapeSource {
         Bytes header, controls, shared_data;
@@ -132,19 +111,6 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
         std::size_t vertices,
         std::vector<asset::Vec2> &output,
         diagnostics::Failure &failure);
-    /** @brief ff24.surface/2 保存明确参考顶点材质策略及未改变的原始表面区间。
-     * @note source_absent_colour_default 是重建绘制请求，不是观察到 GPU colour-base 的发布值。
-     */
-    struct ReferenceSurfaceSnapshot {
-        SurfaceSnapshot source;
-        std::string vertex_material;
-        /// @brief 实际请求的第二顶点流默认策略；缺省时不能重建原生缺流矩阵。
-        std::optional<std::string> secondary_vertex_material;
-    };
-    /// @brief 对实际参考模型请求保存逐 mesh 策略，原始头、颜色及成员字节保持不变。
-    bool retain_reference_vertex_materials(asset::ModelGeometry &,
-        diagnostics::Failure &,
-        const std::optional<std::string> &secondary_vertex_material = std::nullopt);
     bool decode_surface(ByteSpan header,
         const model_record::Layouts &layouts,
         const TriangleClusterLayout &clusters,
@@ -167,30 +133,15 @@ namespace qcodex::asset_readers::ff24::native::model_geometry {
     /// @brief 借用表面读取冻结的布局，旧记录使用其原始坐标。
     const SurfaceSnapshotLayout &snapshot_layout(const SurfaceSnapshot &);
     // The same complete native intervals feed the reference-pose membership reader.
-    bool mesh_record(const asset::MeshData &,
-        SurfaceSnapshot &operation_output,
-        diagnostics::Failure &operation_failure,
-        std::optional<std::string> *reference_vertex_material = nullptr,
-        std::optional<std::string> *secondary_vertex_material = nullptr);
+    bool mesh_record(
+        const asset::MeshData &, SurfaceSnapshot &operation_output, diagnostics::Failure &operation_failure);
     /// @brief 按原生表面路径核验已解析的刚性或混合成员布局。
     bool validate_surface_skin_layout(std::uint16_t flags, diagnostics::Failure &);
     /** @brief 核验原生参考帧并发布完整原始蒙皮成员，不执行辅助骨骼或顶点程序。 */
     bool bind_reference(asset::ModelGeometry &, diagnostics::Failure &operation_failure, std::stop_token);
 } // namespace qcodex::asset_readers::ff24::native::model_geometry
 
-template<> struct glz::meta<qcodex::asset_readers::ff24::native::model_geometry::ReferenceModelSnapshot> {
-    // 旧记录可缺可选策略；所需能力仍逐项核验，原始 source 和 material_instance 键保持必需。
-    static constexpr bool requires_key(std::string_view, bool is_nullable) {
-        return !is_nullable;
-    }
-};
 template<> struct glz::meta<qcodex::asset_readers::ff24::native::model_geometry::SurfaceSnapshot> {
-    static constexpr bool requires_key(std::string_view, bool is_nullable) {
-        return !is_nullable;
-    }
-};
-template<> struct glz::meta<qcodex::asset_readers::ff24::native::model_geometry::ReferenceSurfaceSnapshot> {
-    // 不因新增可选策略破坏旧表面；原 source 与颜色请求键仍严格读取。
     static constexpr bool requires_key(std::string_view, bool is_nullable) {
         return !is_nullable;
     }

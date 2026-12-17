@@ -126,7 +126,7 @@ namespace qcodex::application {
         };
         /// @brief 一次来源组的原子检查点；仅发布已核验租约的完整关系。
         struct Batch {
-            std::string schema = "qcodex.model-material-batch/1", executable, catalog_revision;
+            std::string schema = "qcodex.model-material-batch/2", executable, catalog_revision;
             std::vector<Input> inputs;
             std::vector<Observation> observations;
             std::vector<Material> materials;
@@ -247,7 +247,7 @@ namespace qcodex::application {
             }
             const std::string text((std::istreambuf_iterator<char>(file)), {});
             Batch batch;
-            if (glz::read_json(batch, text) || batch.schema != "qcodex.model-material-batch/1" ||
+            if (glz::read_json(batch, text) || batch.schema != "qcodex.model-material-batch/2" ||
                 batch.executable != executable || batch.catalog_revision != catalog_revision ||
                 batch.inputs.size() != group.refs.size()) {
                 return false;
@@ -332,6 +332,9 @@ namespace qcodex::application {
                         material.source_preparation = "unavailable";
                         break;
                     case asset::MaterialSourcePreparation::not_requested:
+                        if (selected.instance) {
+                            material.source_preparation = "declarations_only";
+                        }
                         break;
                     }
                     for (const auto &issue : selected.support.issues) {
@@ -475,6 +478,8 @@ namespace qcodex::application {
                 return;
             }
             summary.totals.unique_materials += batch.materials.size();
+            // 扫描槽位时同步保留首个反向位置，避免为每个问题再次遍历整包模型。
+            std::vector<const Model *> owners(batch.materials.size());
             for (const auto &model : batch.models) {
                 if (!model.code.empty()) {
                     ++summary.totals.failed_sources;
@@ -491,8 +496,14 @@ namespace qcodex::application {
                     if (!slot.material) {
                         ++summary.unbound_slots;
                         incomplete = true;
-                    } else if (batch.materials.at(*slot.material).support == "not_checked") {
-                        incomplete = true;
+                    } else {
+                        const auto &material = batch.materials.at(*slot.material);
+                        if (!owners[*slot.material]) {
+                            owners[*slot.material] = &model;
+                        }
+                        if (material.support == "not_checked" || !material.program_selected) {
+                            incomplete = true;
+                        }
                     }
                     if (!slot.code.empty()) {
                         ++summary.slot_failures[slot.code];
@@ -505,6 +516,21 @@ namespace qcodex::application {
                 const bool has_error = std::ranges::any_of(material.issues, [](const auto &issue) {
                     return issue.severity == "error";
                 });
+                if (has_error) {
+                    std::set<std::string> codes, stages;
+                    for (const auto &issue : material.issues) {
+                        if (issue.severity == "error") {
+                            codes.insert(issue.code);
+                            stages.insert(issue.stage);
+                        }
+                    }
+                    for (const auto &code : codes) {
+                        ++summary.totals.error_codes[code];
+                    }
+                    for (const auto &stage : stages) {
+                        ++summary.totals.failure_stages[stage];
+                    }
+                }
                 summary.totals.error_materials += has_error ? 1 : 0;
                 summary.totals.error_occurrences += has_error ? material.occurrences : 0;
                 ++summary.material_source_preparation[material.source_preparation];
@@ -535,14 +561,20 @@ namespace qcodex::application {
                     ++found->second.materials;
                     found->second.occurrences += material.occurrences;
                     if (found->second.examples.size() < 5) {
-                        const auto model = std::ranges::find_if(batch.models, [&](const auto &model) {
-                            return std::ranges::any_of(model.slots, [&](const auto &slot) {
-                                return slot.material == material.index;
-                            });
-                        });
-                        found->second.examples.push_back(io::path_scope(group.checkpoint.filename()) +
-                            ":material=" + std::to_string(material.index) +
-                            (model == batch.models.end() ? "" : ":asset=" + model->asset));
+                        std::string example = io::path_scope(group.checkpoint.filename()) +
+                            ":material=" + std::to_string(material.index) + ":key=" + material.key;
+                        if (const auto *owner = owners.at(material.index)) {
+                            const auto slot = std::ranges::find(owner->slots, material.index, &Slot::material)->slot;
+                            example += ":asset=" + owner->asset + ":slot=" + std::to_string(slot);
+                            for (std::size_t lod = 0; lod < owner->lods.size(); ++lod) {
+                                const auto &range = owner->lods[lod];
+                                if (slot >= range.first && slot - range.first < range.count) {
+                                    example += ":lod=" + std::to_string(lod);
+                                    break;
+                                }
+                            }
+                        }
+                        found->second.examples.push_back(std::move(example));
                     }
                 }
             }
@@ -581,7 +613,7 @@ namespace qcodex::application {
             }
             text
                 << "\n四类仅沿共享原生材质准备链判断程序选择和材质参数。关系扫描阶段不验证顶点绑定、实例输入、图像可用性、编译、GPU 或视觉；程序编译结果由后续独立阶段记录。"
-                << "未读到材质的失败模型不归入未解决材质。全部 LOD 的声明槽和绑定范围保留在批次 JSON；未读取几何载荷或解码像素。\n\n"
+                << "declarations_only 仅表示已按原生声明组装程序候选。未读到材质的失败模型不归入未解决材质。全部 LOD 的声明槽和绑定范围保留在批次 JSON；未读取几何载荷或解码像素。\n\n"
                 << "墙钟 " << summary.wall_seconds << " 秒；来源批次累计 " << summary.batch_seconds
                 << " 秒。复用检查点 " << summary.reused_batches << "。\n\n## 读取问题\n\n";
             for (const auto &[code, count] : summary.model_failures) {
@@ -936,6 +968,8 @@ namespace qcodex::application {
                 target.error_materials += counts.error_materials;
                 target.material_occurrences += counts.material_occurrences;
                 target.error_occurrences += counts.error_occurrences;
+                merge_counts(target.error_codes, counts.error_codes);
+                merge_counts(target.failure_stages, counts.failure_stages);
                 merge_counts(target.statuses, counts.statuses);
                 merge_counts(target.support_occurrences, counts.support_occurrences);
                 merge_counts(summary.material_support, part.material_support);
@@ -997,7 +1031,7 @@ namespace qcodex::application {
                         progress({summary.totals.scanned_sources,
                             completed->source,
                             "batch_scanned",
-                            summary.totals.failed_sources,
+                            summary.totals.failed_sources + summary.totals.error_materials,
                             summary.totals.sources});
                     }
                 }
@@ -1058,6 +1092,7 @@ namespace qcodex::application {
                                       (!compilation_finished && failure.kind == diagnostics::FailureKind::cancelled))
                 ? "cancelled"
                 : summary.compilation_failures || !compilation_finished ? "failed"
+                : summary.selected_programs.empty()                     ? "no_programs_selected"
                                                                         : "complete";
         }
         summary.totals.unattempted_sources = summary.totals.sources - summary.totals.scanned_sources;

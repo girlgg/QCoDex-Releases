@@ -142,6 +142,13 @@ namespace qcodex::asset_readers::ff25::native::geometry {
         std::size_t bones,
         std::optional<asset::SkinWeights> &operation_output,
         diagnostics::Failure &operation_failure);
+    /// @brief 从静态实例缓冲读取自可见度，保留原始编码及通道来源。
+    bool instance_visibility(ByteSpan header,
+        const RecordLayout &layout,
+        ByteSpan buffer,
+        std::size_t vertices,
+        NativeVertexInputs &output,
+        diagnostics::Failure &failure);
     bool vertex_inputs(ByteSpan header,
         const RecordLayout &layout,
         ByteSpan buffer,

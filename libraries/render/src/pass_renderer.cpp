@@ -165,6 +165,7 @@ namespace qcodex::render {
             /// @brief 已排入后台准备的块数；与已录制 copied 分开，防止预取重复排队。
             std::size_t scheduled = 0;
             State state;
+            bool instance_upload = false;
             std::vector<std::byte> host_value;
             bool host_value_valid = false;
             std::shared_ptr<const ImmutableResourceAllocation> shared_allocation;
@@ -228,6 +229,8 @@ namespace qcodex::render {
             Resource *resource = nullptr;
             bool attachment = false;
             ResourceHandle handle;
+            std::size_t input_index = 0;
+            bool discard = false;
         };
         struct DescriptorInput {
             std::uint32_t group, binding;
@@ -237,6 +240,7 @@ namespace qcodex::render {
         };
         struct Prepared {
             struct DrawBuffers {
+                Resource *instances = nullptr;
                 std::vector<std::pair<std::uint32_t, VkBuffer>> vertices;
                 VkBuffer indices = VK_NULL_HANDLE;
             };
@@ -273,11 +277,14 @@ namespace qcodex::render {
         /// @brief resources / reusable 保活的待发布输入和 AS；只在所属提交 fence 退休后推进。
         std::vector<std::pair<std::string, Resource *>> pending_publications;
         std::vector<Resource *> acceleration_resources;
-        /// @brief 已核验的 pass 排列仅随顺序变化重验；不缓存 Qt 原生命令缓冲。
+        /// @brief 仅在排列变化时重验排序范围和生产者顺序。
         std::vector<std::uint32_t> validated_order;
         std::map<std::string, std::size_t> named_passes;
-        std::map<Resource *, std::uint32_t> graph_producers;
-        std::set<Resource *> graph_inputs;
+        // 以实际分配为单位追踪本次活动路径。分段录制时保留采样输出直到显示段。
+        std::vector<std::uint8_t> initial_inputs, active_inputs;
+        std::vector<Resource *> history_images, history_buffers;
+        std::vector<std::pair<std::size_t, Resource *>> host_inputs;
+        bool sampling_ready = false;
         bool resource(const std::string &id, Resource *&operation_output, diagnostics::Failure &operation_failure) {
             const auto value = resources.find(id);
             if (value == resources.end()) {
@@ -521,6 +528,14 @@ namespace qcodex::render {
                         }
                     }
                 }
+                if (input->initializes) {
+                    if (!(access & VK_ACCESS_SHADER_WRITE_BIT)) {
+                        operation_failure = {"invalid_render_input",
+                            "Read-only binding cannot initialize " + input->resource + " in " + pass.name};
+                        return false;
+                    }
+                    access &= ~VK_ACCESS_SHADER_READ_BIT;
+                }
                 if (access) {
                     pass.access.push_back({input->resource, stages, access, layout});
                 }
@@ -737,9 +752,12 @@ namespace qcodex::render {
                         continue;
                     }
                 }
+                // 展示中的旧候选可能仍在队列上。只有同一新视图的多个帧槽可共用可变历史。
+                const bool shareable =
+                    definition.immutable || std::holds_alternative<VkSamplerCreateInfo>(definition.value());
                 const auto *prior_resource = definition.lifetime == ResourceLifetime::view_history
                     ? same_view
-                    : previous;
+                    : (shareable ? previous : nullptr);
                 if (prior_resource) {
                     const auto saved = prior_resource->impl->reusable.find(key);
                     if (saved != prior_resource->impl->reusable.end()) {
@@ -818,7 +836,22 @@ namespace qcodex::render {
                     value.state = {VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED};
                 }
             } else if (const auto *image = std::get_if<PassImage>(&definition.value())) {
-                value.image = std::make_shared<vulkan::Image>(self.context, image->description);
+                auto description = image->description;
+                if (description.array_layers > self.context->info().limits.maxImageArrayLayers) {
+                    operation_failure = {
+                        "unsupported_format", "Image array exceeds device layer limit for " + definition.id};
+                    return false;
+                }
+                const auto required = image->required_features;
+                if (required && (self.context->optimal_format_features(description.format) & required) != required) {
+                    operation_failure = {"unsupported_format", "Missing image format features for " + definition.id};
+                    return false;
+                }
+                if (definition.lifetime == ResourceLifetime::history ||
+                    definition.lifetime == ResourceLifetime::view_history) {
+                    description.usage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                }
+                value.image = std::make_shared<vulkan::Image>(self.context, description);
                 if ((image->description.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) ==
                     (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
                     value.sampled_depth = std::make_unique<vulkan::ImageView>(value.image,
@@ -1034,19 +1067,39 @@ namespace qcodex::render {
         const auto resources_ready = std::chrono::steady_clock::now();
         self.preparation_stats.resources_ns =
             std::chrono::duration_cast<std::chrono::nanoseconds>(resources_ready - started).count();
+        std::map<Impl::Resource *, std::uint32_t> graph_producers;
+        std::map<Impl::Resource *, std::size_t> input_indices;
         for (const auto &definition : self.plan.resources) {
             auto *resource = self.resources.at(definition.id).get();
-            bool initialized = definition.lifetime == ResourceLifetime::history ||
-                definition.lifetime == ResourceLifetime::view_history;
+            const auto [it, inserted] = input_indices.emplace(resource, self.initial_inputs.size());
+            if (!inserted) {
+                continue;
+            }
+            bool initialized = false;
             if (const auto *buffer = std::get_if<PassBuffer>(&definition.value())) {
-                initialized |= buffer->host_visible || buffer->source || !buffer->initial.empty();
+                initialized = buffer->source || !buffer->initial.empty();
+                if (!initialized && buffer->host_visible) {
+                    // 静态图允许外部输入，实际读取前仍须确认本槽已有写入。
+                    self.host_inputs.emplace_back(it->second, resource);
+                    initialized = true;
+                }
+                if (!initialized && definition.lifetime == ResourceLifetime::history &&
+                    (buffer->usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)) {
+                    self.history_buffers.push_back(resource);
+                    initialized = true;
+                }
             } else if (const auto *image = std::get_if<PassImage>(&definition.value())) {
-                initialized |= !image->uploads.empty();
+                initialized = !image->uploads.empty();
+                if (!initialized &&
+                    (definition.lifetime == ResourceLifetime::history ||
+                        definition.lifetime == ResourceLifetime::view_history)) {
+                    self.history_images.push_back(resource);
+                    initialized = true;
+                }
             }
-            if (initialized) {
-                self.graph_inputs.insert(resource);
-            }
+            self.initial_inputs.push_back(initialized);
         }
+        self.active_inputs = self.initial_inputs;
         for (const auto &[id, resource] : self.resources) {
             if (resource->acceleration) {
                 self.acceleration_resources.push_back(resource.get());
@@ -1350,6 +1403,7 @@ namespace qcodex::render {
                         VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                         target,
                         true});
+                    value.access.back().discard = color.store != VK_ATTACHMENT_STORE_OP_STORE;
                     VkRenderingAttachmentInfo attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                     attachment.imageView = target->image->view();
                     attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -1405,13 +1459,29 @@ namespace qcodex::render {
                     value.depth.clearValue.depthStencil.depth = graphics.depth->clear;
                     value.access.push_back({graphics.depth->image,
                         VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
-                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                        VkAccessFlags(VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
+                            (graphics.depth->load == VK_ATTACHMENT_LOAD_OP_LOAD
+                                    ? VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                                    : 0)),
                         VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                         nullptr,
                         true});
                 }
                 for (const auto &draw : graphics.draws) {
                     Impl::Prepared::DrawBuffers buffers;
+                    if (draw.uploaded_instances) {
+                        const auto &[name, stride] = *draw.uploaded_instances;
+                        if (!self.resource(name, buffers.instances, operation_failure)) {
+                            return false;
+                        }
+                        auto &input = *buffers.instances;
+                        input.instance_upload = true;
+                        if (!input.buffer || input.immutable || !stride || draw.first_instance || draw.visibility_key ||
+                            input.buffer->size() != std::uint64_t(draw.instances) * stride) {
+                            operation_failure = {"invalid_render_input", "Invalid dynamic instance buffer or range"};
+                            return false;
+                        }
+                    }
                     for (const auto &[binding, resource] : draw.vertex_buffers) {
                         Impl::Resource *vertex;
                         if (!self.resource(resource, vertex, operation_failure)) {
@@ -1461,9 +1531,13 @@ namespace qcodex::render {
                             "A pass requires incompatible simultaneous image layouts: " + definition.name};
                         return false;
                     }
+                    if (existing->attachment || access.attachment) {
+                        operation_failure = {"invalid_render_input",
+                            "Overlapping graph attachment: " + access.id + " in " + definition.name};
+                        return false;
+                    }
                     existing->access |= access.access;
                     existing->stages |= access.stages;
-                    existing->attachment |= access.attachment;
                 }
             }
             value.access = std::move(accesses);
@@ -1475,19 +1549,21 @@ namespace qcodex::render {
                 } else {
                     access.handle = Impl::AccelerationHandle{access.resource};
                 }
-                const auto producer = self.graph_producers.find(access.resource);
-                if (!access.attachment && producer != self.graph_producers.end()) {
+                access.input_index = input_indices.at(access.resource);
+                const auto producer = graph_producers.find(access.resource);
+                if (!access.attachment && producer != graph_producers.end()) {
                     if (std::ranges::find(value.producers, producer->second) == value.producers.end()) {
                         value.producers.push_back(producer->second);
                     }
-                } else if (!access.attachment && !(access.access & writes) &&
-                    !self.graph_inputs.contains(access.resource)) {
+                }
+                if ((access.access & ~writes) && !self.active_inputs[access.input_index]) {
                     operation_failure = diagnostics::Failure{"invalid_render_input",
                         "Graph resource is read without an input or producer: " + access.id + " in " + definition.name};
                     return false;
                 }
                 if (access.access & writes) {
-                    self.graph_producers[access.resource] = static_cast<std::uint32_t>(self.prepared.size());
+                    self.active_inputs[access.input_index] = !access.discard;
+                    graph_producers[access.resource] = static_cast<std::uint32_t>(self.prepared.size());
                 }
             }
             self.named_passes.try_emplace(definition.name, self.prepared.size());
@@ -1906,7 +1982,18 @@ namespace qcodex::render {
                 qcodex::localization::message("message.pass-renderer.pass_host_write_targets_immutable_inputs", {id})};
             return false;
         }
-        if (bytes.empty() || (value.host_value_valid && std::ranges::equal(value.host_value, bytes))) {
+        if (bytes.size() > value.buffer->size()) {
+            operation_failure = {"invalid_render_input", "Pass host write exceeds buffer size"};
+            return false;
+        }
+        if (bytes.empty()) {
+            if (value.instance_upload) {
+                value.host_value.clear();
+                value.host_value_valid = true;
+            }
+            return true;
+        }
+        if (value.host_value_valid && std::ranges::equal(value.host_value, bytes)) {
             return true;
         }
         QCODEX_MEASURE_COUNT(Render::HostWriteBytes, bytes.size());
@@ -2003,6 +2090,22 @@ namespace qcodex::render {
         }
         return true;
     }
+    static bool active_draw(const PassDraw &draw, const DrawVisibility &visibility) {
+        return !draw.activity_key ||
+            (draw.projection_index ? visibility.reference_active : visibility.active).at(*draw.activity_key);
+    }
+
+    static const std::vector<InstanceRange> *draw_ranges(const PassDraw &draw, const DrawVisibility &visibility) {
+        if (draw.projection_index) {
+            // 固定相机计划先于额外视图矩阵生成，不能在此时按相机剪掉屏外投射物。
+            if (visibility.projections.empty() || !draw.activity_key) {
+                return nullptr;
+            }
+            return &visibility.projections.at(*draw.projection_index).at(*draw.activity_key);
+        }
+        return draw.visibility_key ? &visibility.ranges.at(*draw.visibility_key) : nullptr;
+    }
+
     bool pass_has_visible_work(const RenderPass &pass, const DrawVisibility &visibility) {
         if (!pass.activity_keys.empty() && !std::ranges::any_of(pass.activity_keys, [&](auto key) {
             return visibility.active.at(key);
@@ -2017,13 +2120,14 @@ namespace qcodex::render {
             return true;
         }
         return std::ranges::any_of(graphics->draws, [&](const PassDraw &draw) {
-            if (draw.activity_key && !visibility.active.at(*draw.activity_key)) {
+            if (!active_draw(draw, visibility)) {
                 return false;
             }
-            if (!draw.visibility_key) {
+            const auto *ranges = draw_ranges(draw, visibility);
+            if (!ranges) {
                 return true;
             }
-            return std::ranges::any_of(visibility.ranges.at(*draw.visibility_key), [&](const auto &range) {
+            return std::ranges::any_of(*ranges, [&](const auto &range) {
                 return std::max(range.begin, draw.first_instance) <
                     std::min(range.end, draw.first_instance + draw.instances);
             });
@@ -2059,6 +2163,12 @@ namespace qcodex::render {
                 if (order[at] >= positions.size() || positions[order[at]] != positions.size()) {
                     operation_failure =
                         diagnostics::Failure{"invalid_render_input", "Graph pass order is not a permutation"};
+                    return false;
+                }
+                const auto group = self.plan.passes[at].sort_group;
+                if (order[at] != at && (!group || self.plan.passes[order[at]].sort_group != group)) {
+                    operation_failure = {
+                        "invalid_render_input", "Graph order moves a fixed pass: " + self.plan.passes[at].name};
                     return false;
                 }
                 positions[order[at]] = at;
@@ -2145,6 +2255,49 @@ namespace qcodex::render {
                     {self.pending_uploads[self.upload_cursor].first})};
             return false;
         }
+        if (part == PassRecordPart::display && !self.sampling_ready) {
+            operation_failure = {"invalid_render_input", "Display requires the matching sampling segment"};
+            return false;
+        }
+        self.sampling_ready = false;
+        if (part != PassRecordPart::display) {
+            self.active_inputs = self.initial_inputs;
+            for (const auto &[index, resource] : self.host_inputs) {
+                self.active_inputs[index] = resource->host_value_valid;
+            }
+            for (auto *resource : self.history_buffers) {
+                if (resource->state.access) {
+                    continue;
+                }
+                if (!self.buffer_access(commands,
+                        *resource,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        operation_failure)) {
+                    return false;
+                }
+                vk.vkCmdFillBuffer(commands, resource->buffer->handle(), 0, VK_WHOLE_SIZE, 0);
+            }
+            for (auto *resource : self.history_images) {
+                if (resource->state.layout != VK_IMAGE_LAYOUT_UNDEFINED) {
+                    continue;
+                }
+                if (!self.image_access(commands,
+                        *resource,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_ACCESS_TRANSFER_WRITE_BIT,
+                        operation_failure)) {
+                    return false;
+                }
+                const auto &description = resource->image->description();
+                const VkImageSubresourceRange range{
+                    description.aspect, 0, description.mip_levels, 0, description.array_layers};
+                const VkClearColorValue clear{};
+                vk.vkCmdClearColorImage(
+                    commands, resource->image->handle(), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+            }
+        }
         bool display_part = false;
         for (std::size_t sequence = 0; sequence < self.prepared.size(); ++sequence) {
             const auto index = order.empty() ? sequence : order[sequence];
@@ -2174,6 +2327,17 @@ namespace qcodex::render {
             }
             if (visibility && !pass_has_visible_work(selection, *visibility)) {
                 continue;
+            }
+            for (const auto &access : pass.access) {
+                auto &valid = self.active_inputs[access.input_index];
+                if ((access.access & ~writes) && !valid) {
+                    operation_failure = {"invalid_render_input",
+                        "Inactive or discarded graph input: " + access.id + " in " + selection.name};
+                    return false;
+                }
+                if (access.access & writes) {
+                    valid = !access.discard;
+                }
             }
             if (!pass.graphics) {
                 rendering_scope.end();
@@ -2370,8 +2534,14 @@ namespace qcodex::render {
             for (std::size_t draw_index = 0; draw_index < definition.draws.size(); ++draw_index) {
                 const auto &draw = definition.draws[draw_index];
                 const auto &buffers = pass.draws[draw_index];
-                if (visibility && draw.activity_key && !visibility->active.at(*draw.activity_key)) {
+                if (visibility && !active_draw(draw, *visibility)) {
                     continue;
+                }
+                if (buffers.instances &&
+                    (!buffers.instances->host_value_valid ||
+                        buffers.instances->host_value.size() % draw.uploaded_instances->second)) {
+                    operation_failure = {"invalid_render_input", "Missing or incomplete instance upload"};
+                    return false;
                 }
                 if (definition.state.stencil) {
                     vk.vkCmdSetStencilReference(commands, VK_STENCIL_FACE_FRONT_AND_BACK, draw.stencil_reference);
@@ -2400,6 +2570,9 @@ namespace qcodex::render {
                         emitted = true;
                     }
                     self.recording.instances += end - first;
+                    if (selection.purpose == PassPurpose::display_composite) {
+                        stats.recorded_display = selection.name;
+                    }
                     ++stats.draw_calls;
                     if (definition.state.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) {
                         stats.triangles += std::uint64_t(draw.count / 3) * (end - first);
@@ -2411,13 +2584,18 @@ namespace qcodex::render {
                             commands, draw.count, end - first, draw.first_index, draw.vertex_offset, first);
                     }
                 };
-                if (visibility && draw.visibility_key) {
-                    for (const auto &range : visibility->ranges.at(*draw.visibility_key)) {
+                if (const auto *ranges = visibility ? draw_ranges(draw, *visibility) : nullptr) {
+                    for (const auto &range : *ranges) {
                         emit(std::max(range.begin, draw.first_instance),
                             std::min(range.end, draw.first_instance + draw.instances));
                     }
                 } else {
-                    emit(draw.first_instance, draw.first_instance + draw.instances);
+                    const auto count = buffers.instances
+                        ? static_cast<unsigned>(buffers.instances->host_value.size() / draw.uploaded_instances->second)
+                        : draw.instances;
+                    if (count) {
+                        emit(draw.first_instance, draw.first_instance + count);
+                    }
                 }
             }
         }
@@ -2428,6 +2606,7 @@ namespace qcodex::render {
         QCODEX_MEASURE_COUNT(Render::GraphicsBinds, self.recording.graphics_binds);
         QCODEX_MEASURE_COUNT(Render::VertexBinds, self.recording.vertex_binds);
         QCODEX_MEASURE_COUNT(Render::IndexBinds, self.recording.index_binds);
+        self.sampling_ready = part == PassRecordPart::sampling;
         QCODEX_MEASURE_COUNT(Render::DrawItems, self.recording.draw_items);
         QCODEX_MEASURE_COUNT(Render::DescriptorBinds, self.recording.descriptor_binds);
         QCODEX_MEASURE_COUNT(Render::DescriptorSets, self.recording.descriptor_sets);

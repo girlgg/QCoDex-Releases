@@ -76,7 +76,8 @@ namespace qcodex::desktop {
         preparation.cancel();
         stop_navigation();
         ++view_revision;
-        pending_images.reset();
+        pending_input.reset();
+        candidate_failure = {};
         this->document = std::move(document);
         pose.reset();
         mesh_states.reset();
@@ -115,17 +116,19 @@ namespace qcodex::desktop {
             failure);
     }
 
-    void SceneView::stage_images(std::shared_ptr<const preview::RenderInput> next) {
-        if (pending_images == next ||
+    void SceneView::stage_input(std::shared_ptr<const preview::RenderInput> next) {
+        if (pending_input == next ||
             (next &&
                 (!document || next->snapshot != document->snapshot ||
-                    next->geometry.scene != document->geometry.scene))) {
+                    (next->geometry.scene != document->geometry.scene &&
+                        next->geometry.scene->pipeline == document->geometry.scene->pipeline)))) {
             return;
         }
         preparation.cancel();
         candidate.reset();
         validating = false;
-        pending_images = std::move(next);
+        candidate_failure = {};
+        pending_input = std::move(next);
         requested = {};
     }
 
@@ -240,6 +243,9 @@ namespace qcodex::desktop {
     }
 
     void SceneView::set_display(render::SurfaceMode mode, std::uint32_t flags) {
+        if (mode == render::SurfaceMode::wire && !wire_available()) {
+            return;
+        }
         if (surface_mode != mode || display_flags != flags) {
             surface_mode = mode;
             display_flags = flags;
@@ -312,7 +318,12 @@ namespace qcodex::desktop {
         frame.view_projection = render::multiply(projection, render::look_at(frame.eye, basis.target, basis.up));
         frame.inverse = render::inverse(frame.view_projection).value_or(render::identity_matrix);
         frame.lighting = lighting;
+        if (source.map_scene && source.pipeline->kind() == pipeline::Kind::ff) {
+            frame.lighting.count = 0;
+            source.apply_map_directional_light(source.map_environment_row(frame.eye), frame.lighting);
+        }
         frame.pose = pose.get();
+        frame.continuity = {static_cast<std::uint32_t>(ImGui::GetFrameCount()), camera_axis};
         frame.mode = surface_mode;
         frame.display_flags = display_flags;
         frame.selected_bone = highlighted_bone;
@@ -323,7 +334,8 @@ namespace qcodex::desktop {
     }
 
     void SceneView::prepare(VkExtent2D extent, const render::FrameSnapshot &frame) {
-        preview::SceneView view;
+        pipeline::SceneView view;
+        view.continuous_frames = true;
         view.compilation = services.compilation;
         view.environment = environment.environment;
         view.device_programs = services.programs;
@@ -332,14 +344,16 @@ namespace qcodex::desktop {
         view.values.inverse_view_projection = frame.inverse;
         view.values.camera_exposure = {frame.eye[0], frame.eye[1], frame.eye[2], frame.lighting.exposure};
         view.values.light_count[1] = 1;
-        view.lights.assign(lighting.lights.begin(), lighting.lights.begin() + lighting.count);
+        view.lights.assign(frame.lighting.lights.begin(), frame.lighting.lights.begin() + frame.lighting.count);
+        const auto &input = pending_input ? pending_input : document;
+        view.screen_occlusion = input->geometry.scene->pipeline->kind() == pipeline::Kind::ff;
         preparation.begin({services.context,
-            document->geometry.scene,
-            pending_images ? pending_images->geometry.images : document->geometry.images,
+            input->geometry.scene,
+            input->geometry.images,
             std::move(view),
             2,
             services.staging,
-            shown ? shown->scene : nullptr});
+            shown && input->geometry.scene == document->geometry.scene ? shown->scene : nullptr});
         requested = extent;
     }
 
@@ -365,7 +379,7 @@ namespace qcodex::desktop {
             return;
         }
         if (candidate->scene->execution().ready() && !validating) {
-            preparation.begin_validation([document = pending_images ? pending_images : document, input = environment](
+            preparation.begin_validation([document = pending_input ? pending_input : document, input = environment](
                                              diagnostics::Failure &failure) {
                 return document->verify_sources(failure) && input.verify(failure);
             });
@@ -379,9 +393,11 @@ namespace qcodex::desktop {
         }
         if (verified) {
             candidate->scene->execution().publish_shared_resources();
-            if (pending_images) {
-                document = std::move(pending_images);
-                ++view_revision;
+            if (pending_input) {
+                if (document->geometry.scene == pending_input->geometry.scene) {
+                    ++view_revision;
+                }
+                document = std::move(pending_input);
             }
             shown = std::move(candidate);
             validating = false;
@@ -903,7 +919,8 @@ namespace qcodex::desktop {
         }
     }
 
-    bool SceneView::draw_controls(ImVec2 origin, ImVec2 area, const std::function<void()> &render_options) {
+    bool SceneView::draw_controls(
+        ImVec2 origin, ImVec2 area, const std::function<void()> &render_options, PipelineMenu *menu) {
         const auto scale = ImGui::GetWindowViewport()->DpiScale;
         const auto text = [this](std::string_view id) {
             return localization::translate(id, language);
@@ -935,19 +952,69 @@ namespace qcodex::desktop {
                 "ui.RenderViewport.geometry_normals"};
             const auto tools_origin = ImGui::GetCursorScreenPos();
             const float tool_height = ImGui::GetFrameHeight();
-            const auto mode_label = text(modes[static_cast<std::size_t>(surface_mode)]) + "###surface";
-            const float tool_width = ui::toolbar_button_width(mode_label.c_str()) + 4 * tool_height +
-                3.F * ImGui::GetStyle().ItemSpacing.x + scale;
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float fixed_width = 4 * tool_height + 3 * gap + scale;
+            const auto label = [](pipeline::Kind kind) {
+                return kind == pipeline::Kind::ff ? "FF" : "QCoDex";
+            };
+            const auto active = current_pipeline();
+            const auto pipeline_label = std::string(label(active)) + "###pipeline";
+            auto mode_label = text(modes[static_cast<std::size_t>(surface_mode)]) + "###surface";
+            const float full_width =
+                fixed_width + ui::toolbar_button_width(mode_label.c_str()) + gap + ui::toolbar_button_width("QCoDex");
+            const bool separate = menu && area.x >= full_width + 84.F * scale;
+            if (menu && !separate) {
+                const auto combined = std::string(label(active)) + " · " + mode_label;
+                if (fixed_width + ui::toolbar_button_width(combined.c_str()) + 12.F * scale <= area.x) {
+                    mode_label = combined;
+                }
+            }
+            const float tool_width = fixed_width + ui::toolbar_button_width(mode_label.c_str()) +
+                (separate ? gap + ui::toolbar_button_width(pipeline_label.c_str()) : 0.F);
+            const auto pipeline_items = [&] {
+                ImGui::TextDisabled("%s", text("ui.PreviewTab.pipeline").c_str());
+                for (const auto kind : {pipeline::Kind::qcodex, pipeline::Kind::ff}) {
+                    const bool blocked = kind == pipeline::Kind::ff && surface_mode == render::SurfaceMode::wire;
+                    if (ImGui::MenuItem(label(kind), nullptr, kind == active, !blocked)) {
+                        menu->selection = kind;
+                    }
+                    if (blocked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                        ImGui::SetTooltip("%s", text("ui.PreviewTab.pipeline_wire").c_str());
+                    }
+                }
+            };
             ImGui::GetWindowDrawList()->AddRectFilled(tools_origin,
                 {tools_origin.x + tool_width, tools_origin.y + tool_height},
                 IM_COL32(25, 34, 48, 225),
                 5.F * scale);
             ImGui::BeginGroup();
+            if (separate) {
+                if (ui::toolbar_button(ui::Icon::assembly, pipeline_label.c_str(), false)) {
+                    ImGui::OpenPopup("##pipelines");
+                }
+                ImGui::SetItemTooltip("%s", text("ui.PreviewTab.pipeline").c_str());
+                ImGui::SetNextWindowPos(
+                    {ImGui::GetItemRectMin().x, tools_origin.y + tool_height + 4.F * scale}, ImGuiCond_Appearing);
+                if (ImGui::BeginPopup("##pipelines")) {
+                    pipeline_items();
+                    ImGui::EndPopup();
+                }
+                ImGui::SameLine();
+            }
             if (ui::toolbar_button(ui::Icon::display_mode, mode_label.c_str(), false)) {
                 ImGui::OpenPopup("##surface-modes");
             }
+            ImGui::SetNextWindowPos(
+                {ImGui::GetItemRectMin().x, tools_origin.y + tool_height + 4.F * scale}, ImGuiCond_Appearing);
             if (ImGui::BeginPopup("##surface-modes")) {
+                if (menu && !separate) {
+                    pipeline_items();
+                    ImGui::Separator();
+                }
                 for (std::size_t mode = 0; mode < modes.size(); ++mode) {
+                    if (static_cast<render::SurfaceMode>(mode) == render::SurfaceMode::wire && !wire_available()) {
+                        continue;
+                    }
                     if (ImGui::MenuItem(
                             text(modes[mode]).c_str(), nullptr, static_cast<std::size_t>(surface_mode) == mode)) {
                         set_display(static_cast<render::SurfaceMode>(mode), display_flags);
@@ -1072,6 +1139,32 @@ namespace qcodex::desktop {
             }
             ImGui::EndGroup();
             hovered |= ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+            if (menu && !menu->status.empty() && area.x > 40.F * scale) {
+                const auto &status = menu->status;
+                const float pad = 6.F * scale;
+                const float wrap = area.x - 4 * pad;
+                const auto size = ImGui::CalcTextSize(status.c_str(), nullptr, false, wrap);
+                const float bottom = origin.y + area.y - pad;
+                const float top = std::max(tools_origin.y + tool_height + pad, bottom - size.y - 2 * pad);
+                if (bottom > top + 2 * pad) {
+                    auto &draw = *ImGui::GetWindowDrawList();
+                    const ImVec2 start{origin.x + pad, top};
+                    const ImVec2 end{start.x + size.x + 2 * pad, bottom};
+                    draw.AddRectFilled(start, end, IM_COL32(25, 34, 48, 235), 4.F * scale);
+                    draw.PushClipRect(start, end, true);
+                    draw.AddText(nullptr,
+                        0.F,
+                        {start.x + pad, top + pad},
+                        ImGui::GetColorU32(ImGuiCol_Text),
+                        status.c_str(),
+                        nullptr,
+                        wrap);
+                    draw.PopClipRect();
+                    if (ImGui::IsMouseHoveringRect(start, end)) {
+                        ImGui::SetTooltip("%s", status.c_str());
+                    }
+                }
+            }
             if (area.x > tool_width + 84.F * scale && area.y > 108.0F * scale) {
                 const ImVec2 gizmo{origin.x + area.x - 40.0F * scale, origin.y + 39.0F * scale};
                 hovered |= ImGui::IsMouseHoveringRect({gizmo.x - 35.0F * scale, gizmo.y - 35.0F * scale},
@@ -1085,7 +1178,8 @@ namespace qcodex::desktop {
 
     void SceneView::draw(const std::function<void()> &render_options,
         std::string_view empty_message,
-        const ui::ViewportFeedback *feedback) {
+        const ui::ViewportFeedback *feedback,
+        PipelineMenu *menu) {
         last_draw_frame = ImGui::GetFrameCount();
         const auto available = ImGui::GetContentRegionAvail();
         if (available.x < 8 || available.y < 8) {
@@ -1120,8 +1214,13 @@ namespace qcodex::desktop {
         remember_displayable_frame();
         poll_environment();
         update_preparation();
-        if (pending_images && !failure.code.empty()) {
-            pending_images.reset();
+        if (pending_input && !failure.code.empty()) {
+            candidate_failure = std::exchange(failure, {});
+            preparation.cancel();
+            candidate.reset();
+            validating = false;
+            pending_input.reset();
+            requested = {};
         }
         if (window_slot && !preparation.pending() && !candidate && failure.code.empty() &&
             (requested.width != extent.width || requested.height != extent.height)) {
@@ -1168,7 +1267,7 @@ namespace qcodex::desktop {
         } else if (const auto label = load_stage_label(load_stage()); !label.empty()) {
             ui::viewport_feedback(origin, available, {.phase = localization::translate(label, language), .busy = true});
         }
-        const auto controls_hovered = draw_controls(origin, available, render_options);
+        const auto controls_hovered = draw_controls(origin, available, render_options, menu);
         navigate(origin, available, controls_hovered);
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(available);
@@ -1205,7 +1304,11 @@ namespace qcodex::desktop {
                 target.composition.reset();
                 view->failure = {};
                 if (view->scene->record(commands, render_slot, snapshot, statistics, view->failure)) {
+                    completion->on_submit([scene = view->scene, render_slot] {
+                        scene->submitted(render_slot);
+                    });
                     target.frame = fact;
+                    target.frame.recorded_display = std::move(statistics.recorded_display);
                     if (displayed.owner == view) {
                         view->composite_texture.SetTexID(reinterpret_cast<std::uintptr_t>(target.texture));
                         sampled = &target;

@@ -16,6 +16,8 @@ namespace qcodex::asset_readers::ff24::native {
         std::uint32_t dxbc_size = 0;
         std::vector<std::string> chunks;
         qcodex::serialization::Binary bytes;
+        /// @brief 与正文保留策略无关的照明接口签名。
+        std::string lighting_signature;
     };
     /**
      * @brief 一次离线 shader 读取的程序或诊断；无正文与未请求均有实际原因。

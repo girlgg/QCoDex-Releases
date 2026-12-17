@@ -1,0 +1,969 @@
+#include <qcodex/forward/irradiance.hpp>
+#include "sun.hpp"
+#include "light_grid.hpp"
+#include <qcodex/forward/reference.hpp>
+#include <qcodex/render/scene_source.hpp>
+#include <qcodex/render/camera.hpp>
+#include <qcodex/material/bundle.hpp>
+#include <qcodex/material/surface_shader.hpp>
+#include <algorithm>
+
+namespace qcodex::pipeline::ff {
+    using namespace render;
+    using namespace materials;
+    namespace {
+        /// @brief 录制可被放弃。历史只在成功提交后交换，姿态数据由视图独占。
+        struct TransformFrame {
+            std::optional<FrameSnapshot::Continuity> continuity;
+            Matrix unjittered_clip{};
+            std::vector<Matrix> joints;
+            bool animated = false;
+            bool jittered = false;
+            double map_time = 0, material_time = 0;
+            std::optional<std::uint32_t> manual_lod;
+            std::vector<MeshViewState> states;
+            bool lit = false;
+            Matrix clip{};
+            Matrix model{};
+        };
+
+        /// @brief 仅在成功提交且连续的视图中使用上次投影。颜色和测光分别判定。
+        struct History {
+            Matrix clip{};
+            std::array<std::uint32_t, 4> valid{};
+        };
+
+        /// @brief 每个视图维护自己的相机与姿态连续性。静态参考姿态无需复制骨骼。
+        class FrameView final : public PreparedView {
+            std::uint64_t ordinal = 0;
+            TransformFrame previous, pending;
+            std::string history_buffer;
+            VkExtent2D extent{};
+            bool environment;
+            std::string lights, exposure, grid_buffer;
+            std::shared_ptr<const SceneGeometry> local_scene;
+            IrradianceView irradiance;
+            LightGrid grid;
+            SunProjection sun;
+            std::vector<Matrix> clips;
+            std::vector<std::string> sun_buffers;
+
+            std::string probe_buffer;
+            bool probes_ready = false, probes_pending = false;
+
+        public:
+            /// @brief 区域和状态随视图计划冻结。只复用已经提交到同一图形队列的结果。
+            Terrain terrain;
+            std::vector<Matrix> spot_clips;
+
+            std::span<const Matrix> projection_clips() const override {
+                return clips;
+            }
+            std::vector<VkDispatchIndirectCommand> probe_dispatches;
+
+            FrameView(const ViewConfiguration &frame,
+                const std::string &prefix,
+                std::vector<std::string> &inputs,
+                std::shared_ptr<const SceneGeometry> scene)
+                : environment(bool(frame.environment)), lights(prefix + "/lights"), exposure(prefix + "/exposure"),
+                  sun(*scene, frame) {
+                probe_buffer = prefix + "/probe-dispatch";
+                for (unsigned level = 0; level < frame.sun_cascades; ++level) {
+                    sun_buffers.push_back(prefix + "/ff-sun" + (level ? "-" + std::to_string(level) : ""));
+                    inputs.push_back(sun_buffers.back());
+                }
+                irradiance.prepare(frame, prefix, inputs);
+                inputs.push_back(lights);
+                inputs.push_back(exposure);
+                if (frame.continuous_frames) {
+                    extent = frame.extent;
+                    history_buffer = prefix + "/ff-history";
+                    inputs.push_back(history_buffer);
+                }
+                if (LightGrid::capacity(frame.extent.width, frame.extent.height, frame.map_spot_lights.size())) {
+                    grid_buffer = prefix + "/ff-light-grid";
+                    inputs.push_back(grid_buffer);
+                }
+                local_scene = std::move(scene);
+            }
+            FrameSnapshot select(const FrameSnapshot &snapshot) override {
+                // 相机运动按未抖动投影比较。仅 submitted 将本次选择提升为有效历史。
+                pending.unjittered_clip = snapshot.view_projection;
+                pending.jittered = false;
+                auto result = snapshot;
+                if (snapshot.mode != SurfaceMode::lit || snapshot.lighting.material_view) {
+                    return result;
+                }
+                result.map_cloud_directional_gain = local_scene->cloud_directional_gain(snapshot.eye, snapshot.inverse);
+                if (history_buffer.empty() || !snapshot.continuity || snapshot.pose || snapshot.rotation) {
+                    return result;
+                }
+                // 对角两相位，单边偏移四分之一像素。逆矩阵同步右乘逆平移。
+                pending.jittered = true;
+                const float delta = ordinal % 2 ? 0.5f : -0.5f;
+                auto shift = identity_matrix;
+                shift[12] = delta / float(extent.width);
+                shift[13] = -delta / float(extent.height);
+                result.view_projection = multiply(shift, snapshot.view_projection);
+                shift[12] = -shift[12];
+                shift[13] = -shift[13];
+                result.inverse = multiply(snapshot.inverse, shift);
+                return result;
+            }
+            void submitted() override {
+                std::swap(previous, pending);
+                pending.continuity.reset();
+                probes_ready = probes_ready || probes_pending;
+                probes_pending = false;
+                ++ordinal;
+            }
+            void reset_history(std::uint32_t) override {
+                previous.continuity.reset();
+                pending.continuity.reset();
+                probes_ready = probes_pending = false;
+                ordinal = 0;
+            }
+            bool write(PassRenderer &execution,
+                SceneFrame &frame,
+                const FrameSnapshot &snapshot,
+                const VisibilityView &visibility,
+                std::span<const MeshViewState>,
+                std::span<const Matrix> joints,
+                std::uint32_t,
+                bool &,
+                diagnostics::Failure &failure) override {
+                if (snapshot.mode == SurfaceMode::wire) {
+                    failure = {"ff_display_unsupported", "FF does not support wire display"};
+                    return false;
+                }
+                pending.continuity.reset();
+                if (!write_reference_frame(execution,
+                        frame,
+                        snapshot,
+                        *local_scene,
+                        Technique::forward,
+                        environment,
+                        ordinal,
+                        lights,
+                        exposure,
+                        failure)) {
+                    return false;
+                }
+                if (!irradiance.write(execution, frame, snapshot, visibility, observations, failure)) {
+                    return false;
+                }
+                if (!probe_dispatches.empty()) {
+                    probes_pending =
+                        !probes_ready && snapshot.lighting.map_baked_lighting && snapshot.lighting.map_baked_volumes;
+                    auto commands = probe_dispatches;
+                    if (!probes_pending) {
+                        for (auto &command : commands) {
+                            command.x = 0;
+                        }
+                    }
+                    if (!execution.write_buffer(probe_buffer, std::as_bytes(std::span(commands)), failure)) {
+                        return false;
+                    }
+                }
+                if (!sun.write(execution,
+                        sun_buffers,
+                        frame,
+                        snapshot,
+                        joints,
+                        terrain.receivers(visibility),
+                        clips,
+                        failure) ||
+                    !terrain.write(execution, visibility, frame, snapshot, clips, observations, failure)) {
+                    return false;
+                }
+                clips.insert(clips.end(), spot_clips.begin(), spot_clips.end());
+                if (!grid_buffer.empty()) {
+                    grid.update(frame, local_scene->map_spot_lights);
+                    if (!execution.write_buffer(grid_buffer, std::as_bytes(std::span(grid.words)), failure)) {
+                        return false;
+                    }
+                }
+                pending.continuity = snapshot.continuity;
+                pending.model = frame.model;
+                pending.animated = snapshot.pose != nullptr;
+                pending.joints.clear();
+                if (pending.animated && pending.continuity) {
+                    pending.joints.assign(joints.begin(), joints.end());
+                }
+                const bool continuous = previous.continuity && pending.continuity &&
+                    pending.continuity->camera == previous.continuity->camera &&
+                    pending.continuity->frame == previous.continuity->frame + 1u &&
+                    pending.animated == previous.animated && pending.joints.size() == previous.joints.size();
+                observations.transforms_changed.reset();
+                if (continuous) {
+                    observations.transforms_changed = previous.unjittered_clip != pending.unjittered_clip ||
+                        previous.model != pending.model || previous.joints != pending.joints;
+                }
+                if (!history_buffer.empty()) {
+                    pending.clip = frame.view_projection;
+                    pending.lit = snapshot.mode == SurfaceMode::lit && !snapshot.lighting.material_view;
+                    const bool meter = continuous && previous.lit && pending.lit;
+                    const bool color = meter && previous.model == pending.model && previous.joints == pending.joints;
+                    pending.map_time = snapshot.map_time_seconds;
+                    pending.material_time = snapshot.material_time_seconds;
+                    pending.manual_lod = snapshot.manual_lod;
+                    pending.states.assign(snapshot.states.begin(), snapshot.states.end());
+                    // 静止时两相位是同一像素的互补样本，落到不同叶片或背景仍然有效。
+                    const bool pair = color && previous.jittered && pending.jittered &&
+                        previous.unjittered_clip == pending.unjittered_clip &&
+                        previous.manual_lod == pending.manual_lod && previous.map_time == pending.map_time &&
+                        previous.material_time == pending.material_time && previous.states == pending.states;
+                    const History history{previous.clip, {color, meter, pair, 0}};
+                    return execution.write_buffer(history_buffer, std::as_bytes(std::span(&history, 1)), failure);
+                }
+                return true;
+            }
+        };
+        const auto &shaders() {
+            static const auto files = [] {
+                material::Bundle bundle;
+#include "ff_sources.inc"
+                return bundle.files;
+            }();
+            return files;
+        }
+
+        /// @brief 生成表按帧计划上传一次，所有普通材质共享，不进入原生纹理列表。
+        void append_energy_table(PassPlan &plan, const std::string &prefix, bool byte_table) {
+#include "ff_energy.inc"
+            const std::span<const unsigned char> bytes = energy_bytes;
+            const std::span<const unsigned short> halves = energy_halves;
+            const auto pixels = byte_table ? std::as_bytes(bytes) : std::as_bytes(halves);
+            vulkan::ImageDescription description{{64, 64},
+                byte_table ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                VK_IMAGE_ASPECT_COLOR_BIT};
+            PassImage image{description, {}};
+            image.uploads.push_back({0, 0, 1, {pixels.begin(), pixels.end()}});
+            plan.resources.push_back({prefix + "/ff-energy", std::move(image), true});
+        }
+
+        /// @brief 三个帧内分量和网格编号在同一次光栅化中写出，组合完成后不再保留。
+        struct Components {
+            std::array<std::string, 4> images;
+            static constexpr std::array formats{
+                VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R32_UINT};
+
+            explicit Components(const std::string &prefix)
+                : images{prefix + "/ff-diffuse", prefix + "/ff-albedo", prefix + "/ff-distance", prefix + "/ff-owner"} {
+            }
+
+            /// @brief 只给实际组装了散射输入的程序增加附件。裁剪表面须有成对的深度覆盖。
+            static bool supports(const MaterialProgram &program) {
+                return program.surface_response && !program.conditional_surface_response &&
+                    std::ranges::any_of(program.instance_schema.textures, [](const auto &slot) {
+                    return slot.name == "diffusion" || slot.name == "l1_diffusion" || slot.name == "l2_diffusion" ||
+                        slot.name == "l3_diffusion";
+                });
+            }
+
+            void prepare(PassPlan &plan, PassGraphics &background) const {
+                for (std::size_t i = 0; i < images.size(); ++i) {
+                    vulkan::ImageDescription description{background.extent,
+                        formats[i],
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        VK_IMAGE_ASPECT_COLOR_BIT,
+                        background.state.samples};
+                    plan.resources.push_back(
+                        {images[i], PassImage{description, {}}, false, ResourceLifetime::transient});
+                    background.colors.push_back({images[i], "", VK_ATTACHMENT_LOAD_OP_CLEAR, {}});
+                    background.state.colors.push_back({formats[i]});
+                    background.state.colors.back().blend.colorWriteMask = 0;
+                }
+            }
+
+            void bind(PassGraphics &pass) const {
+                for (std::size_t i = 0; i < images.size(); ++i) {
+                    pass.colors.push_back({images[i], "", VK_ATTACHMENT_LOAD_OP_LOAD, {}});
+                    pass.state.colors.push_back({formats[i]});
+                }
+            }
+
+            void resolve(ModelDraws &model) const {
+                const auto &frame = model.draft.frame;
+                const bool multi = frame.samples != VK_SAMPLE_COUNT_1_BIT;
+                PassGraphics pass;
+                auto code = std::make_shared<std::string>(multi ? "#define FF_MULTISAMPLE 1\n" : "");
+                code->append(shaders().at("screen.hlsl")).append(shaders().at("resolve.hlsl"));
+                pass.source = {"ff/resolve.hlsl", std::move(code)};
+                pass.vertex = "ff_screen";
+                pass.fragment = "ff_resolve";
+                pass.extent = frame.extent;
+                pass.state.samples = frame.samples;
+                pass.state.sample_shading = multi;
+                pass.state.colors = {{VK_FORMAT_R16G16B16A16_SFLOAT}};
+                pass.colors = {{model.draft.prefix + (multi ? "/hdr-msaa" : "/hdr"),
+                    model.context.hdr_resolve,
+                    VK_ATTACHMENT_LOAD_OP_LOAD,
+                    {}}};
+                for (std::uint32_t i = 0; i < images.size(); ++i) {
+                    pass.bindings.push_back({0, i, images[i]});
+                }
+                pass.bindings.push_back({0, 4, model.draft.prefix + "/visibility"});
+                pass.bindings.push_back({0, 5, model.draft.prefix + "/frame"});
+                // HDR 已有直接写色表面和分离表面的剩余光，只叠加有效样本的漫反射。
+                auto &blend = pass.state.colors.front().blend;
+                blend.blendEnable = VK_TRUE;
+                blend.srcColorBlendFactor = blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                pass.draws = {{}};
+                model.plan.passes.push_back({model.draft.prefix + "/ff-combine", std::move(pass)});
+            }
+        };
+
+        std::size_t grid_capacity(const SceneDraft &draft) {
+            return LightGrid::capacity(
+                draft.frame.extent.width, draft.frame.extent.height, draft.frame.map_spot_lights.size());
+        }
+
+    }
+    void bind_lighting(PassGraphics &pass, const SceneDraft &draft, bool uses_receiver, bool transmission) {
+        if (uses_receiver && draft.frame.screen_occlusion && draft.frame.continuous_frames) {
+            pass.bindings.push_back({0, 145, draft.prefix + "/ff-bounce"});
+        }
+        pass.bindings.push_back({0, 110, draft.prefix + "/ff-energy"});
+        pass.bindings.push_back({0, 111, draft.prefix + "/sampler"});
+        pass.bindings.push_back({0, 113, draft.prefix + "/ff-sun"});
+        if (!draft.frame.spot_shadow_lights.empty()) {
+            if (uses_receiver) {
+                pass.bindings.push_back({0, 115, draft.prefix + "/ff-sun-compare"});
+            }
+            for (unsigned i = 0; i < draft.frame.spot_shadow_lights.size(); ++i) {
+                const auto id = draft.prefix + "/ff-spot-" + std::to_string(i);
+                pass.bindings.push_back({0, 126 + 2 * i, id});
+                pass.bindings.push_back({0, 127 + 2 * i, id + "/depth"});
+                if (transmission) {
+                    pass.bindings.push_back({0, 137 + i, id + "/depth/transmission"});
+                }
+            }
+        }
+        if (grid_capacity(draft)) {
+            pass.bindings.push_back({0, 112, draft.prefix + "/ff-light-grid"});
+        }
+    }
+
+    static void append_lighting(std::string &code, const ViewConfiguration &frame, bool transmission) {
+        if (frame.screen_occlusion && frame.continuous_frames) {
+            code.append("#define FF_BOUNCE 1\n");
+        }
+        if (!frame.spot_shadow_lights.empty()) {
+            code.append("#define FF_SPOT_SHADOWS 1\n").append(shaders().at("spot.hlsl"));
+            std::string lookup;
+            for (unsigned i = 0; i < frame.spot_shadow_lights.size(); ++i) {
+                const auto id = "ff_spot_" + std::to_string(i);
+                code.append(
+                    "[[vk::binding(" + std::to_string(126 + 2 * i) + ",0)]] ConstantBuffer<FFSunFrame> " + id + ";\n");
+                code.append(
+                    "[[vk::binding(" + std::to_string(127 + 2 * i) + ",0)]] Texture2D<float> " + id + "_depth;\n");
+                lookup += "if (index+1u==" + id + ".light.x) return ff_spot_filter(" + id + "_depth," + id +
+                    ".clip, position, width)";
+                if (transmission) {
+                    code.append(
+                        "[[vk::binding(" + std::to_string(137 + i) + ",0)]] Texture2D<float4> " + id + "_trans;\n");
+                    lookup += "*ff_transmitted(" + id + "_trans, mul(" + id + ".clip,float4(position,1)),true)";
+                }
+                lookup += ";\n";
+            }
+            code.append(
+                "float ff_spot_visibility(uint index,float3 position,float width) {\n" + lookup + "return 1.0; }\n");
+        }
+        code.append("\n").append(shaders().at("direct_lighting.hlsl"));
+    }
+
+    /// @brief 将帧入口附加到已组装的材质上。预通道和主色共享同一份 VS 和实例输入。
+    void surface_program(SceneDraft &draft, const MaterialProgram &program, PassGraphics &pass) {
+        auto &source = draft.surface_sources[&program];
+        if (!source) {
+            auto code = std::make_shared<std::string>("#define QCODEX_VERTEX_INSTANCE_INDEX 1\n");
+            // 材质阶段末尾会撤销纹理宏，附加入口只能依据该程序实际声明的槽位。
+            if (draft.frame.samples != VK_SAMPLE_COUNT_1_BIT) {
+                code->append("#define FF_MULTISAMPLE 1\n");
+            }
+            if (program.defaults.contains("unit_coverage_weight") &&
+                std::ranges::find(program.instance_schema.textures, "coverage", &TextureSlot::name) !=
+                    program.instance_schema.textures.end()) {
+                code->append("#define FF_SLOT_COVERAGE 1\n");
+                if (draft.frame.samples == VK_SAMPLE_COUNT_4_BIT) {
+                    code->append("#define FF_SLOT_FOUR_SAMPLES 1\n");
+                    if (draft.frame.continuous_frames) {
+                        code->append("#define FF_TEMPORAL_COVERAGE 1\n");
+                    }
+                }
+            }
+            const auto &frame = draft.frame;
+            if (frame.screen_occlusion) {
+                code->append("#define FF_OCCLUSION 1\n");
+            }
+            const bool dynamic_fields = draft.result.updates->observations.probe_regions != 0;
+            if (dynamic_fields || frame.map_reflection_lighting || frame.map_sky_irradiance ||
+                !frame.baked_volumes.empty() || !frame.surface_lightmaps.empty()) {
+                code->append("#define FF_IRRADIANCE 1\n#define QCODEX_MAP_BAKED_VOLUME_SKY 1\n");
+                const bool paired_lighting = (dynamic_fields || !frame.baked_volumes.empty()) &&
+                    program.defaults.contains("irradiance_interface");
+                if (paired_lighting) {
+                    code->append("#define QCODEX_VERTEX_SH 1\n");
+                }
+                if (paired_lighting ||
+                    (frame.map_sky_irradiance && frame.map_sky_irradiance->parameters.direct_world) ||
+                    (frame.map_reflection_lighting && !frame.map_reflection_lighting->surface_ggx)) {
+                    code->append("#define FF_VERTEX_SKY 1\n#define QCODEX_MAP_VERTEX_SKY_IRRADIANCE 1\n");
+                }
+            }
+            if (grid_capacity(draft)) {
+                code->append("#define FF_LIGHT_GRID 1\n");
+            }
+            if (Components::supports(program)) {
+                code->append("#define QCODEX_SLOT_SURFACE 1\n");
+            }
+            if (program.defaults.contains("short_fresnel")) {
+                code->append("#define QCODEX_SHORT_FRESNEL (params.short_fresnel != 0u)\n");
+            }
+            const auto &scene = *draft.source;
+            if (scene.model_format == "native/fastfile/24") {
+                code->append("#define FF24 1\n");
+            }
+            code->append("#define FF_CASCADES " + std::to_string(draft.frame.sun_cascades) + "\n");
+            const bool transmission = has_transmission(draft);
+            if (transmission) {
+                code->append("#define FF_TRANSMISSION 1\n");
+            }
+            if (transmits(program)) {
+                code->append("#define FF_TRANSMITTER 1\n");
+            }
+            code->append(*pass.source.text).append("\n").append(shaders().at("sun.hlsl"));
+            code->append("\n").append(shaders().at("coverage.hlsl"));
+            code->append("\n").append(shaders().at("caster.hlsl"));
+            append_lighting(*code, frame, transmission);
+            code->append("\n").append(shaders().at("opaque.hlsl"));
+            source = std::move(code);
+        }
+        pass.source = {pass.source.name + "/ff", source};
+    }
+
+    namespace {
+        bool paired(const SceneDraft &draft, const ModelDraws::Draw &draw) {
+            const auto &mesh = draft.source->meshes[draw.mesh];
+            return mesh.camera_depth_prepass && draft.materials[draw.material].instance == mesh.material;
+        }
+
+        /// @brief 仅为消费轴向深度的屏幕效果建立原尺寸、半尺寸与四分之一尺寸的远深度。
+        void append_receiver_depth(ModelDraws &model, const std::shared_ptr<std::string> &source, unsigned levels) {
+            const auto &prefix = model.draft.prefix;
+            auto extent = model.draft.frame.extent;
+            constexpr auto format = VK_FORMAT_R32_SFLOAT;
+            std::string previous;
+            for (unsigned level = 0; level < levels; ++level) {
+                auto image = prefix + "/ff-distance-" + std::to_string(level);
+                vulkan::ImageDescription description{extent,
+                    format,
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                    VK_IMAGE_ASPECT_COLOR_BIT};
+                model.plan.resources.push_back({image, PassImage{description, {}}, false, ResourceLifetime::transient});
+                PassGraphics pass;
+                pass.source = {"ff/receiver_depth.hlsl", source};
+                pass.vertex = "ff_screen";
+                pass.fragment = level == 0 ? "ff_depth_base" : "ff_depth_reduce";
+                pass.extent = extent;
+                pass.state.colors = {{format}};
+                pass.colors = {{image, "", VK_ATTACHMENT_LOAD_OP_DONT_CARE, {}}};
+                if (level == 0) {
+                    pass.bindings = {{0, 0, prefix + "/frame"}, {0, 116, prefix + "/ff-receiver"}};
+                } else {
+                    pass.bindings = {{0, 118, previous}};
+                }
+                pass.draws = {{}};
+                model.plan.passes.push_back({image + "/generate", std::move(pass)});
+                previous = std::move(image);
+                extent.width = (extent.width + 1) / 2;
+                extent.height = (extent.height + 1) / 2;
+            }
+        }
+
+        /// @brief 接收面与可见性按相机样本一一对应。只有配对绘制使用这两个视图私有附件。
+        void append_sun_visibility(ModelDraws &model) {
+            const auto &prefix = model.draft.prefix;
+            const auto &frame = model.draft.frame;
+            const bool multi = frame.samples != VK_SAMPLE_COUNT_1_BIT;
+            const auto image = prefix + "/ff-sun-visibility";
+            const auto format = frame.screen_occlusion ? VK_FORMAT_R32G32_SFLOAT : VK_FORMAT_R32_SFLOAT;
+            vulkan::ImageDescription description{frame.extent,
+                format,
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                VK_IMAGE_ASPECT_COLOR_BIT,
+                frame.samples};
+            model.plan.resources.push_back({image, PassImage{description, {}}, false, ResourceLifetime::transient});
+
+            auto code = std::make_shared<std::string>(multi ? "#define FF_MULTISAMPLE 1\n" : "");
+            const bool contact = frame.sun_contact_shadows && model.draft.source->model_format == "native/fastfile/25";
+            if (model.draft.source->model_format == "native/fastfile/24") {
+                code->append("#define FF24 1\n");
+            }
+            code->append(shaders().at("screen.hlsl")).append(shaders().at("receiver_depth.hlsl"));
+            const auto &coverage = model.draft.source->water_coverage;
+            // 当前 World 读取器将这份原生树与水面一起准备。只借用投影数据，不启用水面绘制。
+            const auto *tree = coverage && coverage->transmission && coverage->transmission->static_sun_depth
+                ? &*coverage->transmission->static_sun_depth
+                : nullptr;
+            const unsigned levels = contact ? 3 : frame.screen_occlusion ? 1 : 0;
+            if (levels) {
+                append_receiver_depth(model, code, levels);
+                code = std::make_shared<std::string>(*code);
+            }
+            if (frame.screen_occlusion) {
+                if (frame.continuous_frames) {
+                    code->append("#define FF_BOUNCE 1\n");
+                }
+                code->append("#define FF_OCCLUSION 1\n").append(shaders().at("occlusion.hlsl"));
+            }
+            if (contact) {
+                code->append("#define FF_SUN_CONTACT 1\n");
+            }
+            if (tree) {
+                code->append("#define QCODEX_PROJECTED_SUN 125\n")
+                    .append(frame_shader_source(FrameShader::projected_sun));
+            }
+            code->append("#define FF_CASCADES " + std::to_string(frame.sun_cascades) + "\n");
+            const bool transmission = has_transmission(model.draft);
+            if (transmission) {
+                code->append("#define FF_TRANSMISSION 1\n");
+            }
+            code->append(shaders().at("sun.hlsl")).append(shaders().at("sun_visibility.hlsl"));
+            PassGraphics pass;
+            pass.source = {"ff/sun_visibility.hlsl", std::move(code)};
+            pass.vertex = "ff_screen";
+            pass.fragment = "ff_sun_screen";
+            pass.extent = frame.extent;
+            pass.state.samples = frame.samples;
+            pass.state.sample_shading = multi;
+            pass.state.colors = {{format}};
+            pass.colors = {{image, "", VK_ATTACHMENT_LOAD_OP_DONT_CARE, {}}};
+            pass.bindings = {
+                {0, 0, prefix + "/frame"}, {0, 113, prefix + "/ff-sun"}, {0, 116, prefix + "/ff-receiver"}};
+            if (frame.screen_occlusion && frame.continuous_frames) {
+                description.format = model.draft.source->model_format == "native/fastfile/24"
+                    ? VK_FORMAT_R16G16B16A16_SFLOAT
+                    : VK_FORMAT_R32_UINT;
+                model.plan.resources.emplace_back(
+                    prefix + "/ff-bounce", PassImage{description, {}}, false, ResourceLifetime::transient);
+                pass.state.colors.push_back({description.format});
+                pass.colors.push_back({prefix + "/ff-bounce", "", VK_ATTACHMENT_LOAD_OP_DONT_CARE, {}});
+                pass.bindings.push_back({0, 145, prefix + "/ff-history"});
+                pass.bindings.push_back({0, 146, prefix + "/ff-prior-hdr"});
+                pass.bindings.push_back({0, 147, prefix + "/ff-previous"});
+            }
+            bind_sun_depth(pass, prefix, frame.sun_cascades, transmission);
+            if (tree) {
+                auto resource = *tree;
+                resource.id = prefix + "/ff-world-sun";
+                pass.bindings.push_back({0, 125, resource.id});
+                model.plan.resources.push_back(std::move(resource));
+            }
+            for (unsigned i = 0; i < levels; ++i) {
+                pass.bindings.push_back({0, 118 + i, prefix + "/ff-distance-" + std::to_string(i)});
+            }
+            pass.draws = {{}};
+            model.plan.passes.push_back({prefix + "/ff-sun-screen", std::move(pass)});
+        }
+
+        bool prepass(ModelDraws &model, Terrain &terrain, diagnostics::Failure &failure) {
+            std::uint32_t count = 0;
+            const auto receiver = model.draft.prefix + "/ff-receiver";
+            constexpr auto format = VK_FORMAT_R32G32_SFLOAT;
+            const auto allocate = [&]() {
+                vulkan::ImageDescription description{model.draft.frame.extent,
+                    format,
+                    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                    VK_IMAGE_ASPECT_COLOR_BIT,
+                    model.draft.frame.samples};
+                model.plan.resources.push_back(
+                    {receiver, PassImage{description, {}}, false, ResourceLifetime::transient});
+            };
+            if (terrain.active()) {
+                allocate();
+                terrain.camera(model, true);
+                ++count;
+            }
+            for (const auto &draw : model.ordered(depth_only_phase)) {
+                PassGraphics pass;
+                if (!model.graphics(draw, pass, failure)) {
+                    return false;
+                }
+                if (draw.phase == depth_only_phase) {
+                    if (!model.publish(depth_only_phase, draw, std::move(pass), draw.name, failure)) {
+                        return false;
+                    }
+                    continue;
+                }
+                const auto &instance = *model.draft.materials[draw.material].instance;
+                surface_program(model.draft, *instance.program, pass);
+                if (!count) {
+                    allocate();
+                }
+                ++count;
+                pass.fragment = "ff_prepass";
+                pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
+
+                pass.state.depth_test = true;
+                pass.state.depth_write = true;
+                pass.state.depth_compare = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                pass.state.alpha_to_coverage = false;
+                pass.state.colors = {pass.state.colors.at(1), {format}};
+                const auto load = count == 1 ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+                pass.colors = {pass.colors.at(1), {receiver, "", load, {}}};
+                if (!model.publish(0, draw, std::move(pass), draw.name + "/ff-prepass", failure)) {
+                    return false;
+                }
+            }
+            if (count != 0) {
+                append_sun_visibility(model);
+            }
+            model.draft.result.updates->observations.camera_prepass_draws = count;
+            return true;
+        }
+
+        /// @brief 保留来源绘制顺序，仅在表面都有局部响应合同时启用分量组合。
+        bool append_opaque(ModelDraws &model, Terrain &terrain, diagnostics::Failure &failure) {
+            auto &draft = model.draft;
+            const auto opaque = model.ordered(0);
+            const auto separates = [&](const auto &draw) {
+                const auto &instance = *draft.materials[draw.material].instance;
+                return Components::supports(*instance.program) &&
+                    (instance.state.alpha == AlphaMode::opaque ||
+                        (instance.state.alpha == AlphaMode::cutout && paired(draft, draw)));
+            };
+            const bool split = std::ranges::any_of(opaque, separates);
+            draft.result.updates->observations.surface_components = split;
+            const bool transmission = has_transmission(draft);
+            bool energy_ready = false;
+            Components components(draft.prefix);
+            auto background = model_background(draft.frame, draft.prefix, draft.stencil, model.context.frame_bindings);
+            // 有分量合成时，首次单样本 HDR 消费在 ff-combine 之后。
+            // 保留多样本颜色直到合成，避免每次切换附件组合都解析整张图。
+            if (split) {
+                background.colors.front().resolve_image.clear();
+            }
+            auto skies = alternative_skies(draft.frame, draft.prefix, background);
+            if (split) {
+                components.prepare(model.plan, background);
+            }
+            RenderPass clear{draft.prefix + "/clear", std::move(background)};
+            clear.purpose = PassPurpose::view_clear;
+            model.plan.passes.push_back(std::move(clear));
+            for (auto &sky : skies) {
+                model.plan.passes.push_back(std::move(sky));
+            }
+            if (!prepass(model, terrain, failure)) {
+                return false;
+            }
+            if (terrain.active()) {
+                append_energy_table(model.plan, draft.prefix, draft.source->model_format == "native/fastfile/24");
+                energy_ready = true;
+                terrain.camera(model, false, split ? "" : model.context.hdr_resolve);
+            }
+            for (const auto &draw : opaque) {
+                PassGraphics pass;
+                if (!model.graphics(draw, pass, failure)) {
+                    return false;
+                }
+                const auto &instance = *draft.materials[draw.material].instance;
+                if (split) {
+                    pass.colors.front().resolve_image.clear();
+                }
+                const bool separate = separates(draw);
+                const bool uses_receiver = paired(draft, draw);
+                if (instance.program->surface_response && !instance.program->conditional_surface_response) {
+                    if (!energy_ready) {
+                        append_energy_table(
+                            model.plan, draft.prefix, draft.source->model_format == "native/fastfile/24");
+                        energy_ready = true;
+                    }
+                    surface_program(draft, *instance.program, pass);
+                    bind_lighting(pass, draft, uses_receiver, transmission);
+                    if (uses_receiver) {
+                        pass.bindings.push_back({0, 117, draft.prefix + "/ff-sun-visibility"});
+                        pass.fragment = separate ? "ff_paired_opaque" : "ff_paired_direct";
+                        pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
+                    } else {
+                        bind_sun_depth(pass, draft.prefix, draft.frame.sun_cascades, transmission);
+                        pass.fragment = separate ? "ff_opaque" : "ff_direct";
+                    }
+                }
+                if (separate) {
+                    // 原版的主色分量可按样本寻址，这里以同样本附件保留边界信息。
+                    pass.state.sample_shading = pass.state.samples != VK_SAMPLE_COUNT_1_BIT;
+                    components.bind(pass);
+                }
+                if (uses_receiver) {
+                    pass.state.depth_write = false;
+                    pass.state.depth_test = true;
+                    pass.state.depth_compare = VK_COMPARE_OP_EQUAL;
+                    pass.state.colors.at(1).blend.colorWriteMask = 0;
+                }
+                if (!model.publish(0, draw, std::move(pass), draw.name, failure)) {
+                    return false;
+                }
+            }
+            if (split) {
+                components.resolve(model);
+            }
+            return true;
+        }
+
+        /// @brief 共享显示入口外保留 FF 深度和可见性检查。
+        RenderPass display(const std::string &prefix, const ViewConfiguration &frame) {
+            auto output = display_composite(frame, prefix);
+            output.name = prefix + "/ff-display";
+            auto &pass = std::get<PassGraphics>(output.value);
+            auto code = std::make_shared<std::string>();
+            if (frame.auto_exposure) {
+                code->append("#define FF_AUTO_EXPOSURE 1\n");
+            }
+            code->append(shaders().at("sun.hlsl")).append("\n");
+            code->append(frame_shader_source(FrameShader::composite));
+            code->append("\n#define FF_COMPOSE ").append(pass.fragment).append("\n");
+            code->append(shaders().at("display.hlsl"));
+            pass.source = {"ff-display.hlsl", std::move(code)};
+            pass.fragment = "ff_display";
+            pass.bindings.push_back({0, 113, prefix + "/ff-sun"});
+            pass.bindings.push_back({0, 114, prefix + "/ff-sun-depth"});
+            return output;
+        }
+        /// @brief 连续视图独占已提交的测光与颜色。读上一帧，先写独立附件，再复制至历史。
+        void append_display(
+            PassPlan &plan, const std::string &prefix, const ViewConfiguration &frame, bool transparent) {
+            const auto mask = prefix + "/ff-transparent-history";
+            if (frame.continuous_frames && transparent) {
+                // 在雾和光晕前比较透明绘制前后的亮度，避免把大气变化算成透明运动。
+                const VkExtent2D size{(frame.extent.width + 3) / 4, (frame.extent.height + 3) / 4};
+                vulkan::ImageDescription desc{
+                    size, VK_FORMAT_R32_SFLOAT, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT};
+                plan.resources.emplace_back(mask, PassImage{desc, {}}, false, ResourceLifetime::transient);
+                const auto shader = std::make_shared<std::string>("#define FF_TRANSPARENT_HISTORY 1\n");
+                shader->append(shaders().at("temporal.hlsl"));
+                PassCompute pass{{"ff/history-mask.hlsl", shader},
+                    "ff_transparent_history",
+                    {(size.width + 7) / 8, (size.height + 7) / 8, 1},
+                    {{0, 8, prefix + "/scene"}, {0, 9, prefix + "/hdr"}, {0, 10, mask, true}}};
+                plan.passes.push_back({mask, std::move(pass)});
+            }
+            for (auto &effect : scene_effect_passes(frame, prefix)) {
+                plan.passes.push_back(std::move(effect));
+            }
+            auto tone = display(prefix, frame);
+            if (!frame.continuous_frames) {
+                plan.passes.push_back(std::move(tone));
+                return;
+            }
+            const auto history = prefix + "/ff-history";
+            PassBuffer buffer;
+            buffer.size = sizeof(History);
+            buffer.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+            plan.resources.emplace_back(history, std::move(buffer));
+            auto &graphics = std::get<PassGraphics>(tone.value);
+            const auto code = std::make_shared<std::string>(shaders().at("screen.hlsl"));
+            if (transparent) {
+                code->append("\n#define FF_TRANSPARENT_HISTORY 1\n");
+            }
+            code->append("\n").append(shaders().at("temporal.hlsl"));
+            const PassSource source{"ff/temporal.hlsl", code};
+            if (frame.auto_exposure) {
+                auto &bindings = graphics.bindings;
+                auto input = std::ranges::find(bindings, 23u, &PassBinding::binding);
+                const auto adapted = prefix + "/ff-adapted";
+                vulkan::ImageDescription desc{{1, 1},
+                    VK_FORMAT_R32G32_SFLOAT,
+                    VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+                plan.resources.emplace_back(adapted, PassImage{desc, {}}, false, ResourceLifetime::view_history);
+                PassCompute adapt{
+                    source, "ff_adapt", {1, 1, 1}, {{0, 0, history}, {0, 1, input->resource}, {0, 2, adapted}}};
+                input->resource = adapted;
+                plan.passes.push_back({prefix + "/ff-adapt", std::move(adapt)});
+            }
+            const auto current = prefix + "/ff-current";
+            const auto next = prefix + "/ff-next";
+            const auto previous = prefix + "/ff-previous";
+            vulkan::ImageDescription color{frame.extent,
+                VK_FORMAT_R8G8B8A8_UNORM,
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT};
+            plan.resources.emplace_back(current, PassImage{color, {}}, false, ResourceLifetime::transient);
+            color.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+            color.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            plan.resources.emplace_back(next, PassImage{color, {}}, false, ResourceLifetime::transient);
+            color.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            plan.resources.emplace_back(previous, PassImage{color, {}}, false, ResourceLifetime::view_history);
+            graphics.colors.front().image = current;
+            tone.purpose = PassPurpose::general;
+            plan.passes.push_back(std::move(tone));
+            PassGraphics resolve;
+            resolve.source = source;
+            resolve.vertex = "ff_screen";
+            resolve.fragment = "ff_temporal";
+            resolve.extent = frame.extent;
+            resolve.state.colors = {{VK_FORMAT_R8G8B8A8_UNORM}, {VK_FORMAT_R16G16B16A16_SFLOAT}};
+            resolve.colors = {{prefix + "/output"}, {next}};
+            resolve.bindings = {{0, 0, history},
+                {0, 3, prefix + "/frame"},
+                {0, 4, current},
+                {0, 5, previous},
+                {0, 6, prefix + "/scene-depth"},
+                {0, 7, prefix + "/sampler"}};
+            if (transparent) {
+                resolve.bindings.push_back({0, 11, mask});
+            }
+            resolve.draws = {{}};
+            plan.passes.push_back({prefix + "/ff-temporal", std::move(resolve)});
+            plan.passes.back().purpose = PassPurpose::display_composite;
+            plan.passes.push_back({prefix + "/ff-store", PassImageCopy{next, previous}});
+        }
+    }
+    bool build_frame(std::shared_ptr<const SceneGeometry> source_geometry,
+        const PreparedImageUploads &uploads,
+        SceneView request,
+        std::string prefix,
+        SceneDraft &draft,
+        diagnostics::Failure &operation_failure,
+        std::stop_token cancel,
+        std::shared_ptr<const SceneGeometryRecipe> recipe) {
+
+        if (!source_geometry || !source_geometry->pipeline || source_geometry->pipeline->kind() != Kind::ff ||
+            prefix.empty() || !request.extent.width || !request.extent.height) {
+            operation_failure = {"ff_scene_invalid", "FF requires a prepared FF scene and a nonempty view"};
+            return false;
+        }
+        if (request.technique != Technique::forward || request.material_display != MaterialDisplay::native) {
+            operation_failure = {"ff_view_unsupported", "FF supports forward rendering with native materials only"};
+            return false;
+        }
+        if (request.sun_cascades < 1 || request.sun_cascades > 3) {
+            operation_failure = {"ff_sun_cascades", "FF requires one to three sun cascades"};
+            return false;
+        }
+        draft.source = std::move(source_geometry);
+        draft.recipe = std::move(recipe);
+        draft.prefix = prefix;
+        draft.frame = ViewConfiguration(std::move(request));
+        auto &frame = draft.frame;
+        frame.values.model = draft.source->display_model;
+        frame.map_spot_lights = draft.source->map_spot_lights;
+        // 无环境的独立模型使用受控的参考灯。黑色未受光面不能代表场景适应亮度。
+        frame.auto_exposure = frame.auto_exposure && (draft.source->map_scene || frame.environment);
+        select_scene_effects(frame, *draft.source);
+        frame.map_light_profiles = draft.source->map_light_profiles;
+        prepare_scene_irradiance(frame, *draft.source);
+        frame.baked_volumes = draft.source->baked_volumes;
+        frame.surface_lightmaps = draft.source->surface_lightmaps;
+        if (!prepare_view_configuration(frame, draft.grid, operation_failure)) {
+            return false;
+        }
+        auto &result = draft.result;
+        auto updates = std::make_unique<FrameView>(frame, prefix, result.execution.frame_inputs, draft.source);
+        auto &terrain = updates->terrain;
+        auto &spot_clips = updates->spot_clips;
+        auto &dispatches = updates->probe_dispatches;
+        result.updates = std::move(updates);
+        ModelDraws model(draft, cancel);
+        if (!model.begin(uploads, operation_failure)) {
+            return false;
+        }
+        if (std::ranges::any_of(draft.draws, [&](const auto &draw) {
+            return draw.phase == receiver_overlay_phase || camera_composition(*draft.materials[draw.material].instance);
+        })) {
+            operation_failure = {
+                "ff_surface_unsupported", "FF cannot draw camera composition or deferred receiver overlays"};
+            return false;
+        }
+        if (const auto words = grid_capacity(draft)) {
+            PassBuffer mask;
+            mask.size = words * sizeof(std::uint32_t);
+            mask.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            model.plan.resources.push_back({prefix + "/ff-light-grid", std::move(mask)});
+        }
+        auto &planner = *model.planner;
+        auto &passes = model.plan.passes;
+        if (!planner.append_inputs(operation_failure)) {
+            return false;
+        }
+        if (draft.source->terrain) {
+            std::string code(
+                "#define QCODEX_MAP_VERTEX_SKY_IRRADIANCE 1\n#define FF_VERTEX_SKY 1\n#define FF_IRRADIANCE 1\n");
+            if (grid_capacity(draft)) {
+                code.append("#define FF_LIGHT_GRID 1\n");
+            }
+            const auto transmission = has_transmission(draft);
+            if (transmission) {
+                code.append("#define FF_TRANSMISSION 1\n");
+            }
+            code.append(scene_shader_source())
+                .append("\n")
+                .append(material::surface_input_source())
+                .append("\n")
+                .append(material::surface_response_source())
+                .append("\n")
+                .append(shaders().at("sun.hlsl"));
+            if (frame.samples != VK_SAMPLE_COUNT_1_BIT) {
+                code.append("\n#define FF_MULTISAMPLE 1\n");
+            }
+            if (frame.screen_occlusion) {
+                code.append("\n#define FF_OCCLUSION 1\n");
+            }
+            if (draft.source->model_format == "native/fastfile/24") {
+                code.append("\n#define FF24 1\n");
+            }
+            append_lighting(code, frame, transmission);
+            code.append("\n").append(shaders().at("terrain.hlsl"));
+            if (!terrain.prepare(model, std::move(code), operation_failure, cancel)) {
+                return false;
+            }
+        }
+        if (!append_probe_fields(model, shaders().at("probe_field.hlsl"), dispatches, operation_failure) ||
+            !append_sun(model, terrain, spot_clips, operation_failure) ||
+            !append_opaque(model, terrain, operation_failure)) {
+            return false;
+        }
+        if (frame.screen_occlusion && frame.continuous_frames && result.updates->observations.camera_prepass_draws) {
+            const auto prior = prefix + "/ff-prior-hdr";
+            vulkan::ImageDescription desc{frame.extent,
+                VK_FORMAT_R16G16B16A16_SFLOAT,
+                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+            model.plan.resources.emplace_back(prior, PassImage{desc, {}}, false, ResourceLifetime::view_history);
+            passes.push_back({prefix + "/ff-save-radiance", PassImageCopy{prefix + "/hdr", prior}});
+        }
+        passes.push_back(depth_reconstruction(frame, prefix, draft.grid, false));
+        passes.push_back(depth_reconstruction(frame, prefix, draft.grid, true));
+        passes.push_back(visibility_reconstruction(frame, prefix, draft.grid));
+        if (!planner.append_opaque_groups(operation_failure)) {
+            return false;
+        }
+        const bool transparent =
+            frame.map_water_transmission || std::ranges::any_of(draft.draws, [&](const auto &draw) {
+            return draw.phase == 1 || (frame.continuous_frames && draw.phase == 2);
+        });
+        if (transparent) {
+            passes.push_back({prefix + "/opaque-snapshot", PassImageCopy{prefix + "/hdr", prefix + "/scene"}, {}, 3});
+        }
+        for (auto &pass : water_transmission_passes(frame, prefix, draft.stencil)) {
+            passes.push_back(std::move(pass));
+        }
+        if (!planner.append_additive_groups(operation_failure) || !model.append(1, operation_failure) ||
+            !model.append(2, operation_failure)) {
+            return false;
+        }
+        append_display(model.plan, prefix, frame, transparent);
+        if (frame.raw_outputs) {
+            const std::vector<ProcessingGroup> *groups;
+            if (!planner.groups(groups, operation_failure)) {
+                return false;
+            }
+            draft.captured_groups = *groups;
+        }
+        model.planner.reset();
+        result.execution.passes = std::move(model.plan);
+        return model.complete(operation_failure);
+    }
+}

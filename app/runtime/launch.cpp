@@ -8,6 +8,8 @@
 #include <qcodex/application/material_services.hpp>
 #include <qcodex/material_library/bundle.hpp>
 #include <qcodex/materials/compiler.hpp>
+#include <qcodex/pipeline/workbench.hpp>
+#include <qcodex/pipeline/ff.hpp>
 #include <qcodex/renderdoc/capture.hpp>
 
 #include <qcodex/desktop/entry.hpp>
@@ -295,6 +297,8 @@ namespace qcodex::app {
                 materials.shaders->bind(runtime->jobs);
                 std::vector<material::Bundle> bundles{material_library::material_bundle()};
                 materials.compiler = std::make_shared<const materials::Compiler>(std::move(bundles), materials.shaders);
+                materials.ff = pipeline::make_ff(materials.compiler);
+                materials.workbench = pipeline::make_workbench(materials.compiler);
             }
             materials.shaders->set_max_compilations(performance && performance->compilation.cpu_workers
                     ? *performance->compilation.cpu_workers
@@ -450,6 +454,8 @@ namespace qcodex::app {
                     this->runtime->jobs.shutdown();
                 }
                 this->frontend.reset();
+                this->materials.ff.reset();
+                this->materials.workbench.reset();
                 this->materials.compiler.reset();
                 this->materials.shaders.reset();
                 this->runtime.reset();

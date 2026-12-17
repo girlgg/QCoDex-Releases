@@ -4,15 +4,17 @@
 #include <functional>
 #include <set>
 
-namespace qcodex::preview {
+namespace qcodex::pipeline {
     struct SceneGeometry;
+}
+namespace qcodex::preview {
     /// @brief 画面需求已确定的图像档位；允许下载只用于已有自动高清设置下的升档。
     struct MaterialMipTarget {
         std::uint32_t index = 0, mip = 0;
         bool download_finer = false;
     };
     /// @brief 复用视口来源空间裁剪，按可见实例、UV 与字节预算选择地图纹理目标档。
-    std::vector<std::uint32_t> map_material_mip_levels(const SceneGeometry &,
+    std::vector<std::uint32_t> map_material_mip_levels(const pipeline::SceneGeometry &,
         const asset::AppearanceData &base,
         const render::VisibilityView &,
         std::uint32_t pixel_height,

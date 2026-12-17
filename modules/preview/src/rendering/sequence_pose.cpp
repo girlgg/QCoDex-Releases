@@ -15,7 +15,7 @@ namespace qcodex::preview {
     }
     bool prepare_skeleton_pose(const asset::SkeletonData &skeleton,
         std::span<const asset::BoneTransform> worlds,
-        preview::GeometryPose &operation_output,
+        pipeline::GeometryPose &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
         if (stop.stop_requested()) {
@@ -26,9 +26,9 @@ namespace qcodex::preview {
         if (!animation::SkinningPalette::open(reference(skeleton), worlds, palette, operation_failure)) {
             return false;
         }
-        preview::GeometryPose pose;
+        pipeline::GeometryPose pose;
         if (!palette.matrices(pose.joints, operation_failure) ||
-            !preview::prepare_pose_skeleton(skeleton, worlds, pose.skeleton, operation_failure, stop)) {
+            !pipeline::prepare_pose_skeleton(skeleton, worlds, pose.skeleton, operation_failure, stop)) {
             return false;
         }
         const auto rotations = palette.rotations();
@@ -46,7 +46,7 @@ namespace qcodex::preview {
         const animation::Binding &binding,
         asset::AnimPlaybackMode mode,
         double time,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         diagnostics::Failure *skin_issue) {
@@ -109,19 +109,19 @@ namespace qcodex::preview {
                 }
             }
         }
-        auto pose = std::make_shared<preview::GeometryPose>();
+        auto pose = std::make_shared<pipeline::GeometryPose>();
         if (!prepare_skeleton_pose(skeleton, evaluated.worlds, *pose, operation_failure, stop) ||
             !model.lease->verify(operation_failure) || !source.lease->verify(operation_failure)) {
             return false;
         }
-        operation_output = std::shared_ptr<const preview::GeometryPose>(std::move(pose));
+        operation_output = std::shared_ptr<const pipeline::GeometryPose>(std::move(pose));
         return true;
     }
 
     bool evaluate_sequence_pose(sequence::EvaluationWorkspace &workspace,
         float time,
         bool playing,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure) {
         return evaluate_sequence_pose(workspace, [time, playing] {
             return SequencePosePosition{time, playing};
@@ -130,7 +130,7 @@ namespace qcodex::preview {
 
     bool evaluate_sequence_pose(sequence::EvaluationWorkspace &workspace,
         const std::function<SequencePosePosition()> &read_clock,
-        std::shared_ptr<const preview::GeometryPose> &operation_output,
+        std::shared_ptr<const pipeline::GeometryPose> &operation_output,
         diagnostics::Failure &operation_failure) {
         const auto &playback = workspace.playback();
         if (!playback.scene) {
@@ -150,7 +150,7 @@ namespace qcodex::preview {
         if (!workspace.evaluate(time, playing, operation_failure)) {
             return false;
         }
-        auto pose = std::make_shared<preview::GeometryPose>();
+        auto pose = std::make_shared<pipeline::GeometryPose>();
         if (!prepare_skeleton_pose(playback.scene->skeleton, workspace.worlds(), *pose, operation_failure)) {
             return false;
         }
@@ -165,7 +165,7 @@ namespace qcodex::preview {
                 }
             }
         }
-        operation_output = std::shared_ptr<const preview::GeometryPose>(std::move(pose));
+        operation_output = std::shared_ptr<const pipeline::GeometryPose>(std::move(pose));
         return true;
     }
     static bool animation_bounds(const asset::ModelGeometry &model,
@@ -317,7 +317,7 @@ namespace qcodex::preview {
         const animation::Binding &binding,
         asset::AnimPlaybackMode mode,
         double time,
-        std::shared_ptr<const GeometryPose> &output,
+        std::shared_ptr<const pipeline::GeometryPose> &output,
         diagnostics::Failure &failure,
         std::stop_token stop,
         diagnostics::Failure *skin_issue) {
@@ -354,7 +354,7 @@ namespace qcodex::preview {
                 }
             }
         }
-        auto pose = std::make_shared<GeometryPose>();
+        auto pose = std::make_shared<pipeline::GeometryPose>();
         if (!prepare_skeleton_pose(*model.skeleton, evaluated.worlds, *pose, failure, stop) || !model.verify(failure) ||
             !source.lease->verify(failure)) {
             return false;

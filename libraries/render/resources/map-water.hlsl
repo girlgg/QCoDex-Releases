@@ -786,7 +786,7 @@ bool water_clipmap_moments(float2 uv, uint2 extent, uint layer, bool nearest, ou
     const float2 fraction = frac(pixel);
 #ifndef QCODEX_WATER_SUN_MOMENT_TILE_FILTER
     const float2 first = uv - fraction * step;
-    const uint4 shape = water_static_sun_depth[3];
+    const uint4 shape = projected_sun_depth[3];
     const float tiles_per_uv = float(shape.x) / float(shape.y);
     if (any(floor(first * tiles_per_uv) != floor((first + step) * tiles_per_uv))) {
         return false;
@@ -811,8 +811,8 @@ float water_clipmap_visibility(float2 uv, float3 source_position, float sun_z, f
     uint layers;
     water_sun_moments.GetDimensions(extent.x, extent.y, layers);
     const float3 camera = engine_source_position(frame.camera_exposure.xyz);
-    const float2 delta = abs(uv - water_shadow_project(camera));
-    const float height = abs(source_position.z - camera.z) * length(asfloat(water_static_sun_depth[0]).xyz);
+    const float2 delta = abs(uv - projected_sun_uv(camera));
+    const float height = abs(source_position.z - camera.z) * length(asfloat(projected_sun_depth[0]).xyz);
     const float distance = max(max(delta.x, delta.y / abs(sun_z)), height);
     const float span = water_shadow_clipmap_texel(0) * float(extent.x);
     const float lod = log2(max(1.0, 4.0 * distance / span));
@@ -829,7 +829,7 @@ float water_clipmap_visibility(float2 uv, float3 source_position, float sun_z, f
     bool nearest_coarse = false;
 #ifdef QCODEX_WATER_SUN_MOMENT_TILE_FILTER
     // FF24 水面 PS %4372–%4567。原阈值以 512 个源纹素的区间编码，过渡时分别选择两层的采样方式。
-    const uint resolution = water_static_sun_depth[3].x;
+    const uint resolution = projected_sun_depth[3].x;
     const float2 tile_uv = frac(uv * float(resolution >> 9u));
     const bool in_transition = frac(transition) != 0.0;
     const float fine_margin = exp2(in_transition ? base_layer : float(layer)) * (4.0 / 1024.0);
@@ -844,7 +844,7 @@ float water_clipmap_visibility(float2 uv, float3 source_position, float sun_z, f
         fine_uv = nearest_fine ? shifted_uv : uv;
         coarse_uv = nearest_coarse ? shifted_uv : uv;
         // FF24 水面 PS %4731–%4887。接收深度使用与抖动后矩位置对应的原压缩区间。
-        depth_range = water_shadow_sample(shifted_uv, 0.0, false).yz;
+        depth_range = projected_sun_sample(shifted_uv, 0.0, false).yz;
     }
 #endif
     if (depth_range.y <= depth_range.x) {
@@ -871,24 +871,18 @@ float water_clipmap_visibility(float2 uv, float3 source_position, float sun_z, f
 
 #ifdef QCODEX_WATER_STATIC_SUN_DEPTH
 float water_static_sun_visibility(float3 world_position) {
-    const float4 projection_z = asfloat(water_static_sun_depth[2]);
     const float3 translation = engine_column4(frame.model, 3).xyz;
     const float3 source_light = normalize(engine_source_position(translation + lights[0].source.xyz));
-    if (dot(normalize(projection_z.xyz), source_light) < 0.99999) {
-        return 1.0;
-    }
     const float3 source_position = engine_source_position(world_position);
-    const float2 uv = water_shadow_project(source_position);
-    if (any(uv < 0.0) || any(uv >= 1.0)) {
-        return 1.0;
-    }
-    const float receiver = min(dot(projection_z, float4(source_position, 1.0)), 1.0);
+    float2 uv;
+    float receiver;
+    if (!projected_sun_coordinates(source_position, source_light, uv, receiver)) return 1.0;
 #ifdef QCODEX_WATER_SUN_MOMENTS
-    const float3 depth = water_shadow_sample(uv, 1e30);
+    const float3 depth = projected_sun_sample(uv, 1e30);
     const float point_visibility = float(depth.x <= receiver);
     return water_clipmap_visibility(uv, source_position, source_light.z, receiver, depth.yz, point_visibility);
 #else
-    return float(water_shadow_sample(uv, receiver).x <= receiver);
+    return float(projected_sun_sample(uv, receiver).x <= receiver);
 #endif
 }
 #endif

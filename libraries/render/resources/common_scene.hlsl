@@ -100,7 +100,7 @@ struct VertexInput {
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     uint vertex_index : SV_VertexID;
 #endif
-#ifdef QCODEX_FRAGMENT_IDENTITY
+#if defined(QCODEX_FRAGMENT_IDENTITY) || defined(QCODEX_VERTEX_INSTANCE_INDEX)
     uint instance_index : SV_InstanceID;
 #endif
     // w < 0: linear; otherwise the provider-prepared weight-blend coefficient.
@@ -149,7 +149,7 @@ struct VertexOutput {
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     [[vk::location(19)]] float2 lightmap_uv : TEXCOORD18;
 #endif
-#ifdef QCODEX_FRAGMENT_IDENTITY
+#if defined(QCODEX_FRAGMENT_IDENTITY) || defined(QCODEX_VERTEX_INSTANCE_INDEX)
     [[vk::location(16)]] nointerpolation uint instance_index : TEXCOORD15;
 #endif
 #ifdef QCODEX_FLAT_NORMAL_TRANSFORM_SIGNS
@@ -158,9 +158,16 @@ struct VertexOutput {
 #ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
     [[vk::location(20)]] float4 vertex_irradiance : TEXCOORD19;
     [[vk::location(21)]] float4 irradiance_highlight : TEXCOORD20;
+#ifdef QCODEX_VERTEX_SH
+    [[vk::location(22)]] float4 irradiance_blue : TEXCOORD21;
+#endif
 #endif
 };
 #ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
+#ifdef QCODEX_VERTEX_SH
+uint scene_dynamic_sample(uint index, float3 world);
+bool material_vertex_sh(float3 world, uint index, out float4 red, out float4 green, out float4 blue);
+#endif
 bool material_uses_vertex_sky_irradiance();
 void scene_vertex_sky_irradiance(float3 world, float3 normal, uint baked_sample,
     out float4 irradiance, out float4 highlight);
@@ -250,6 +257,11 @@ VertexOutput engine_vertex_values(VertexInput input) {
     float4 world = mul(mul(frame.model, instance), skinned_position);
     VertexOutput output;
     output.baked_sample = input.baked_sample;
+#ifdef QCODEX_VERTEX_SH
+    if (output.baked_sample == 0u && draw.state.w != 0u) {
+        output.baked_sample = scene_dynamic_sample(draw.state.w, world.xyz);
+    }
+#endif
     output.source_instance_y = input.instance3.y;
 #ifdef QCODEX_MAP_SURFACE_LIGHTMAP
     output.lightmap_uv = 0.0;
@@ -261,7 +273,7 @@ VertexOutput engine_vertex_values(VertexInput input) {
         }
     }
 #endif
-#ifdef QCODEX_FRAGMENT_IDENTITY
+#if defined(QCODEX_FRAGMENT_IDENTITY) || defined(QCODEX_VERTEX_INSTANCE_INDEX)
     output.instance_index = input.instance_index;
 #endif
     output.clip_position = mul(frame.view_projection, world);
@@ -281,8 +293,15 @@ VertexOutput engine_vertex_values(VertexInput input) {
 #ifdef QCODEX_MAP_VERTEX_SKY_IRRADIANCE
     output.vertex_irradiance = 0.0;
     output.irradiance_highlight = 0.0;
+#ifdef QCODEX_VERTEX_SH
+    output.irradiance_blue = 0.0;
+    if (material_vertex_sh(output.world_position, output.baked_sample, output.vertex_irradiance,
+            output.irradiance_highlight, output.irradiance_blue)) {
+        return output;
+    }
+#endif
     if (material_uses_vertex_sky_irradiance()) {
-        scene_vertex_sky_irradiance(output.world_position, output.world_normal, input.baked_sample,
+        scene_vertex_sky_irradiance(output.world_position, output.world_normal, output.baked_sample,
             output.vertex_irradiance, output.irradiance_highlight);
     }
 #endif

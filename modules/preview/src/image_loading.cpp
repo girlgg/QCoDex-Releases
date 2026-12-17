@@ -1,5 +1,5 @@
 #include <qcodex/assets/log.hpp>
-#include <qcodex/preview/scene_geometry.hpp>
+#include <qcodex/pipeline/scene_geometry.hpp>
 #include <qcodex/preview/offline_render.hpp>
 #include <qcodex/image/pixels.hpp>
 #include "runtime.hpp"
@@ -10,7 +10,7 @@
 #include <unordered_map>
 
 namespace qcodex::preview {
-    std::vector<std::uint32_t> map_material_mip_levels(const SceneGeometry &scene,
+    std::vector<std::uint32_t> map_material_mip_levels(const pipeline::SceneGeometry &scene,
         const asset::AppearanceData &base,
         const render::VisibilityView &view,
         std::uint32_t pixel_height,
@@ -68,8 +68,8 @@ namespace qcodex::preview {
                 const auto a = mesh.vertices[mesh.indices[triangle]];
                 for (std::size_t corner = 1; corner <= 2; ++corner) {
                     const auto b = mesh.vertices[mesh.indices[triangle + corner]];
-                    const auto uv = std::hypot(
-                        a.texcoords_01[0] - b.texcoords_01[0], a.texcoords_01[1] - b.texcoords_01[1]);
+                    const auto uv =
+                        std::hypot(a.texcoords_01[0] - b.texcoords_01[0], a.texcoords_01[1] - b.texcoords_01[1]);
                     if (uv <= 1e-5f) {
                         continue;
                     }
@@ -106,8 +106,8 @@ namespace qcodex::preview {
             }
             const auto &image = base.images[index].description;
             const auto resolution = std::max(image.width, image.height);
-            const auto wanted = static_cast<std::uint32_t>(std::clamp(
-                std::floor(std::log2(float(resolution) / projected_uv[index])), 0.f, float(target[index])));
+            const auto wanted = static_cast<std::uint32_t>(
+                std::clamp(std::floor(std::log2(float(resolution) / projected_uv[index])), 0.f, float(target[index])));
             while (target[index] > wanted) {
                 const auto bytes = texel_size(index, target[index] - 1);
                 if (!bytes || bytes > remaining) {
@@ -299,8 +299,8 @@ namespace qcodex::preview {
                         options.mip = target.mip;
                     } else {
                         const auto &image = request.appearance->images[index].description;
-                        options.native_max_edge = std::clamp(
-                            std::max(image.width, image.height) >> std::min(target.mip, 31u), 1u, 4096u);
+                        options.native_max_edge =
+                            std::clamp(std::max(image.width, image.height) >> std::min(target.mip, 31u), 1u, 4096u);
                     }
 
                     if (request.stream) {

@@ -934,6 +934,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
             auto &scene = inputs.scene;
             scene.source_units_per_meter = 1.f / .0254f;
+            scene.source_up_axis = asset::SourceUpAxis::positive_z;
             scene.logical_key = std::format("{:016x}", key);
             auto &instances = inputs.instances;
             append_parts(parts, instances);
@@ -1003,6 +1004,7 @@ namespace qcodex::asset_readers::ff25::native {
         auto &scene = inputs.scene;
         // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
         scene.source_units_per_meter = 1.f / .0254f;
+        scene.source_up_axis = asset::SourceUpAxis::positive_z;
         scene.logical_key = std::format("{:016x}", inputs.key);
         scene.meshes = std::move(geometry.meshes);
         if (appearance) {
@@ -1042,26 +1044,11 @@ namespace qcodex::asset_readers::ff25::native {
             return index;
         };
         constexpr asset::SceneTransform identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        std::size_t auxiliary = 0;
         for (std::size_t n = 0; n < geometry.zones.size(); ++n) {
-            if (appearance) {
-                bool skip;
-                if (!appearance->world_auxiliary_only(scene.meshes[n].material_slot, skip, operation_failure)) {
-                    return false;
-                }
-
-                if (skip) {
-                    ++auxiliary;
-                    continue;
-                }
+            const auto zone = partition(geometry.zones[n]);
+            if (scene.meshes[n].surface_index < geometry.primary_limit) {
+                scene.instances.push_back({static_cast<std::uint32_t>(n), zone, identity});
             }
-            scene.instances.push_back({static_cast<std::uint32_t>(n), partition(geometry.zones[n]), identity});
-        }
-        if (auxiliary) {
-            scene.diagnostics.push_back({"auxiliary_only_world_surface",
-                qcodex::localization::message(
-                    "message.world.auxiliary_only_world_surfaces_retain_source_meshes_without_an_ordinary_colour_instance",
-                    {auxiliary})});
         }
         auto &instances = inputs.instances;
         auto &clutter_sources = inputs.clutter_sources;
@@ -1406,18 +1393,12 @@ namespace qcodex::asset_readers::ff25::native {
                         for (auto &lod : model.lods) {
                             for (auto &mesh_index : lod.meshes) {
                                 auto mesh = scene.meshes[mesh_index];
-                                const auto source_material_slot = mesh.material_slot;
-                                bool packed_spline = false;
-                                if (placement.spline && appearance && root &&
-                                    !appearance->spline_frame_requested(mesh.material_slot, packed_spline, failure)) {
-                                    return false;
-                                }
                                 const auto ready = placement.spline
                                     ? spline_geometry(*placement.spline,
                                           mesh,
                                           failure,
                                           stop,
-                                          packed_spline,
+                                          false,
                                           &source_layout->features.spline)
                                     : procedural_rest_geometry(*placement.procedural,
                                           *placement_layout->child("procedural_rows")->element,
@@ -1425,10 +1406,6 @@ namespace qcodex::asset_readers::ff25::native {
                                           failure,
                                           stop);
                                 if (!ready) {
-                                    return false;
-                                }
-                                if (packed_spline &&
-                                    !appearance->bind_spline_reference(mesh, *root, scene.material_keys, failure)) {
                                     return false;
                                 }
                                 // 派生网格随场景保存完整原证据，序列化增长所余的容量无需随之存活。
@@ -1458,15 +1435,6 @@ namespace qcodex::asset_readers::ff25::native {
                                     proof.object += std::format("/{}:{}", row_name, row);
                                     proof.instance = placement.source_index;
                                     proof.mesh = prepared_mesh;
-                                    if (packed_spline) {
-                                        if (proof.material_slot != source_material_slot) {
-                                            failure = {"source_changed",
-                                                "Spline coverage slot differs from its original source mesh"};
-                                            return false;
-                                        }
-                                        // 预览槽跟随实际派生网格；原槽与完整来源仍保留于样条私有映射。
-                                        proof.material_slot = mesh.material_slot;
-                                    }
                                     proofs.push_back(std::move(proof));
                                 }
                                 mesh_index = prepared_mesh;

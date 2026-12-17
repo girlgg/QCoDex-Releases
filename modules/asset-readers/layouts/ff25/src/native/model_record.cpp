@@ -354,6 +354,7 @@ namespace qcodex::asset_readers::ff25 {
                         {"remap_offset", 4},
                         {"meshlet_offset", 4},
                         {"index_bits_offset", 4},
+                        {"self_visibility_offset", 4},
                         {"vertex_color_offset", 4},
                         {"secondary_attributes_offset", 4},
                         {"secondary_frame_offset", 4},

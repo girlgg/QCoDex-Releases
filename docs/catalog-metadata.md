@@ -22,13 +22,15 @@ QCoDex-Cmd.exe sources --resource <安装ID> --text <路径或对象键> --limit
 
 Frostbite 的 Enlighten 数据可通过 `preview-read --previewer builtin.preview.data` 和桌面原始资产页检查。拥有对象解析原始 `ResourceRef`，并用文件 GUID 与导出 GUID 核验法线图集。两个目标的原始资产身份可在字段详情查看。数据库列出放置查找表、查找值、主 UV 缩放偏移和工作区的原始计数及字节范围。`workspace_atlas_regions` 显示参与大图集更新的工作区、原始 texel 矩形和预计算块偏移。展开 `solver` 可查看已核验的 GESG 版本 37 的分组数、输入工作区数和实际写入的 texel 数。字段详情保留各自的源位置。
 
+FF25 的 `camo` 在已核验的 1296 字节布局中由 `record-data` 报告单源有效行数 `camo_source_layer_count`，以及从零编号的 `camo_layer_control[i]` 和打包到层内 +0x58 的原始字 `camo_layer_word_58[i]`。控制列遇零停止，最多七行。计数只描述这条记录，不能据此判断哪把武器选用了它。1272 字节布局不套用这些偏移。
+
 FF25 的 `streaminginfo` 在同一 `record-data` 入口列出已核验的文件表。`declared_transient_file` 依赖使用当前来源声明的目录槽，按原生文件索引顺序输出。目录中的文件名与原始键先通过格式提供方核验。该记录描述源文件声明。实际打开的地图分区由 World 读取器按所引用的文件索引绑定。
 
 FF25 MP 和 SP 的 `vtmdata` 在 `record-data` 中报告原颜色索引组数 `vtm_color_index_set_count`，以及解析并核验长度后的组数和描述符对总数 `vtm_color_index_set_table`。零组保留为空源。该记录可用于区分原包提供的颜色索引数据、空源及读取失败。
 
 `vtm_page_sources` 按页槽统计驻留、流式和空值。驻留页核验载荷和纹理范围。流式页保留原资源键和解压后需要覆盖的纹理范围。`vtm_page_texture_layout` 与 `vtm_stream_page_extent` 分别按纹理格式和页所需的最小解压长度计数。
 
-FF25 MP 和 SP 的 `stterrain` 报告地形合成启用字段 `terrain_avt_enabled`、运行时地形层数、程序化贴花行数、投影贴花定义数 `terrain_avt_projected_decal_count`、区域数 `terrain_avt_projected_decal_region_count`、原图像表容量和被引用的非空槽数。`preview-read` 的 `terrain_texture_bindings` 保留各行图像槽及原始发生项。`projected_decal_image_slots` 报告定义中的图像。`projected_decal_regions` 按原区域顺序报告平面投影和页投影的范围计数、首行和来源诊断。完整驻留实例随预览归档保存。由地形原根声明的高 LOD 索引随同一快照保存，`high_lod_topology` 报告原网格、顶点与索引数。同源 `vhmdata` 通过 `height_source` 报告原高度偏置、量程、配置和页树。同一图像的重复槽保留原索引，实际 R16 高度字节随场景归档保存。启用图像读取时，`projected_decal_textures` 报告实际放置使用的各原图像槽、选中 mip、格式、原生载荷字节数和来源摘要，读取失败时保留该槽诊断。 FF25 MP 的 1016 字节地形根可包含 112 或 128 字节的地表行。本地行通过原始正文范围核验选用布局，128 字节地表行中的子层及粒子系统引用由各自声明读取。
+FF25 MP 和 SP 的 `stterrain` 报告地形合成启用字段 `terrain_avt_enabled`、运行时地形层数、程序化贴花行数、投影贴花定义数 `terrain_avt_projected_decal_count`、区域数 `terrain_avt_projected_decal_region_count`、原图像表容量和被引用的非空槽数。`preview-read` 的 `terrain_texture_bindings` 保留各行图像槽及原始发生项。`projected_decal_image_slots` 报告定义中的图像。`projected_decal_regions` 按原区域顺序报告平面投影和页投影的范围计数、首行和来源诊断。完整驻留实例随预览归档保存。由地形原根声明的高 LOD 索引随同一快照保存，`high_lod_topology` 报告原网格、顶点与索引数。同源 `vhmdata` 通过 `height_source` 报告原高度偏置、量程、配置和页树。同一图像的重复槽保留原索引，实际 R16 高度字节随场景归档保存。启用图像读取时，`surface_textures` 报告地形图层和实际放置的投影贴花使用的各原图像槽、选中 mip、格式、原生载荷字节数和来源摘要，读取失败时保留该槽诊断。 FF25 MP 的 1016 字节地形根可包含 112 或 128 字节的地表行。本地行通过原始正文范围核验选用布局，128 字节地表行中的子层及粒子系统引用由各自声明读取。
 
 FF25 World 的 `world_sparse_weather_*` 字段报告地图基准瓦片表的原网格选择值、控制字节和声明行数。`weathertile` 报告活动瓦片的原槽和变体数。两类记录共用变体图像报告。现代布局同时保留变体的两组三轴取样系数。SP 的原运行时按活动瓦片和天气状态选择实际变体。
 

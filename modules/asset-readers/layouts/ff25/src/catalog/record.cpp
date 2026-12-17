@@ -3520,6 +3520,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }
         const native::FeatureRecord *field_layout = nullptr;
         std::uint32_t declared_size = e->size;
+        if (e->kind == 113 && size == 1296) {
+            const auto &profile = *read_3->session->wire_body().model_layouts;
+            field_layout = profile.features.root_for_extent(e->kind, size);
+            if (field_layout) {
+                declared_size = static_cast<std::uint32_t>(field_layout->wire.size);
+            }
+        }
         if (e->kind == 146) {
             const auto &profile = *read_3->session->wire_body().model_layouts;
             field_layout = profile.features.root_for_extent(e->kind, size);

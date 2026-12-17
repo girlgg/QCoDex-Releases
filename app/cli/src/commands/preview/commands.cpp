@@ -29,8 +29,7 @@ namespace qcodex::cli {
         case Command::preview: {
             if ((request.preview().operation == cli::PreviewOperation::capture ||
                     request.preview().operation == cli::PreviewOperation::render)) {
-                return capture_preview_command(
-                    errors, output, services, *materials.compiler, materials.shaders, request, stop);
+                return capture_preview_command(errors, output, services, materials, request, stop);
             }
             if (request.preview().operation == cli::PreviewOperation::compose) {
                 return preview_compose(errors, output, services, request, stop);
@@ -60,8 +59,7 @@ namespace qcodex::cli {
                     services.previews,
                     services.resource_library,
                     services.jobs,
-                    *materials.compiler,
-                    materials.shaders,
+                    materials,
                     options,
                     performance,
                     result_input_value,
@@ -136,7 +134,8 @@ namespace qcodex::cli {
                             scanned_value,
                             scanned_failure,
                             stop,
-                            &services.characters)) {
+                            services.characters,
+                            services.weapons)) {
                         return report_failure(errors, scanned_failure);
                     }
                 } else {

@@ -9,6 +9,8 @@
     float4 guide_filter;
 };
 
+[[vk::binding(8, 0)]] Texture2D<float> scene_depth;
+
 groupshared float2 tile_meter[64];
 
 void reduce_meter_tile(uint index, uint2 tile, float2 sample_meter) {
@@ -27,8 +29,7 @@ void reduce_meter_tile(uint index, uint2 tile, float2 sample_meter) {
 }
 
 // logaccumfromtex2d：Rec.709 线性亮度，普通视图中心指数为 2。
-[numthreads(8, 8, 1)]
-void cs_local_exposure_measure(uint3 pixel : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint index : SV_GroupIndex) {
+void measure_scene(uint3 pixel, uint3 tile, uint index, bool store_guide, bool foreground) {
     uint2 size;
     scene_hdr.GetDimensions(size.x, size.y);
     float2 sample_meter = 0.0;
@@ -38,10 +39,28 @@ void cs_local_exposure_measure(uint3 pixel : SV_DispatchThreadID, uint3 tile : S
         const float2 screen = 2.0 * float2(pixel.xy) / max(float2(size) - 1.0, 1.0) - 1.0;
         const float center_weight = 1.0 - saturate(length(screen));
         const float weight = max(center_weight * center_weight, 0.000061);
-        log_luminance_output[pixel.xy] = log_luminance;
-        sample_meter = float2(weight * log_luminance, weight);
+        if (store_guide) log_luminance_output[pixel.xy] = log_luminance;
+        // 模型检查时背景是未受光的清屏色，仅以有效视深作为测光掩码。
+        if (!foreground || scene_depth.Load(int3(pixel.xy,0)) < 3.4e38) {
+            sample_meter = float2(weight * log_luminance, weight);
+        }
     }
     reduce_meter_tile(index, tile.xy, sample_meter);
+}
+
+[numthreads(8, 8, 1)]
+void cs_local_exposure_measure(uint3 pixel : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint index : SV_GroupIndex) {
+    measure_scene(pixel, tile, index, true, false);
+}
+
+[numthreads(8, 8, 1)]
+void cs_exposure_measure(uint3 pixel : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint index : SV_GroupIndex) {
+    measure_scene(pixel, tile, index, false, false);
+}
+
+[numthreads(8, 8, 1)]
+void cs_exposure_foreground(uint3 pixel : SV_DispatchThreadID, uint3 tile : SV_GroupID, uint index : SV_GroupIndex) {
+    measure_scene(pixel, tile, index, false, true);
 }
 
 // 原归约独立累加对数亮度与权重，边界之外不加入统计。

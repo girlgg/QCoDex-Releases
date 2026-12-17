@@ -333,7 +333,7 @@ namespace qcodex::materials::detail {
             diagnostics::fatal(localization::render(preview_inputs_failure.message));
         }
         keys(m,
-            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry provider_inputs version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output depth_only two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer prepared_positions map_surface_lightmap map_baked_volume_sky map_vertex_sky_irradiance map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather map_regional_rain source program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution receiver_overlay",
+            "id ray_surface ray_coverage ray_transmission ray_camera_only camera_composition ray_source ray_components_source preview_geometry version name description shading_model blend depth_stencil stencil_reference sample_frequency dual_sample_inputs flat_normal_transform_signs coverage_source fragment_depth_output depth_only two_sided alpha_cutoff coverage vertex_entry deferred_surface fragment_entry wire_fragment_entry material_vertex_channels material_instance_channels deforms_vertices mesh_source_buffer prepared_positions map_surface_lightmap map_baked_volume_sky map_vertex_sky_irradiance map_reflection_probes map_static_decals map_surface_weather map_surface_rain map_surface_wind map_classified_weather map_regional_rain source assembly program_variants input_preparation libs texture_availability texture param accumulation accumulation_contribution receiver_overlay",
             "material");
         const auto id = m.at("id").get_string();
         if (!identifier(id, true) || (!engine && id.starts_with("engine.")) ||
@@ -423,17 +423,21 @@ namespace qcodex::materials::detail {
             name(t, names);
             if (t.contains("inspection")) {
                 const auto &inspection = t.at("inspection");
-                keys(inspection, "codec coefficients", "texture inspection");
+                keys(inspection, "codec coefficients component", "texture inspection");
                 if (inspection.at("codec").get_string() != "cod_nog") {
                     diagnostics::fatal("Unknown texture inspection codec");
                 }
                 const auto &coefficients = inspection.at("coefficients").get_string();
                 const auto &parameters = declaration_array(m, "param");
                 if (std::ranges::none_of(parameters, [&](const auto &parameter) {
-                    return parameter.at("name").get_string() == coefficients &&
-                        parameter.at("type").get_string() == "u32";
+                    if (parameter.at("name").get_string() != coefficients) {
+                        return false;
+                    }
+                    const auto type = parameter_type(parameter.at("type"));
+                    const auto component = declarations::builtin_optional(inspection, "component", 0u);
+                    return type.scalar == shader::Scalar::u32 && component < type.components();
                 })) {
-                    diagnostics::fatal("COD NOG inspection requires a declared scalar u32 coefficient parameter");
+                    diagnostics::fatal("COD NOG inspection requires a declared u32 coefficient component");
                 }
             }
             const auto d = declarations::builtin_optional(t, "dimension", std::string("d2"));
@@ -602,7 +606,7 @@ namespace qcodex::materials::detail {
         std::set<std::string> variants;
         for (const auto &v : declaration_array(m, "program_variants")) {
             keys(v,
-                "key source provider_inputs libs when_u32 sample_frequency dual_sample_inputs fragment_depth_output input_preparation accumulation ray_surface map_surface_lightmap map_baked_volume_sky map_reflection_probes flat_normal_transform_signs map_static_decals map_classified_weather vertex_entry deforms_vertices mesh_source_buffer",
+                "key source libs when_u32 sample_frequency dual_sample_inputs fragment_depth_output input_preparation accumulation ray_surface map_surface_lightmap map_baked_volume_sky map_reflection_probes flat_normal_transform_signs map_static_decals map_classified_weather vertex_entry deforms_vertices mesh_source_buffer",
                 "variant");
             const auto key = v.at("key").get_string();
             if (!identifier(key, true) || !variants.insert(key).second) {

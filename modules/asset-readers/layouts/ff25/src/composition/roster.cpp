@@ -546,11 +546,6 @@ namespace qcodex::asset_readers::ff25 {
                 }
                 auto model_options = options;
                 model_options.lod = selection.lod;
-                asset::ProviderPayload material_request;
-                if (!native::model_reference_material_request(material_request, operation_failure)) {
-                    return false;
-                }
-                model_options.reference_material_request = std::move(material_request);
                 catalog::CatalogEntry read_3;
                 if (!view.asset(selection.body_asset_id, read_3, operation_failure)) {
                     return false;

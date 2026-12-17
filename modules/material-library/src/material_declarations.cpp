@@ -7,7 +7,7 @@ namespace qcodex::material_library {
             bundle.id = resources.id;
             bundle.revision = resources.revision;
             for (const auto &[path, text] : resources.files) {
-                if (path.starts_with("programs/") && path.ends_with(".json")) {
+                if ((path.starts_with("programs/") || path.starts_with("features/")) && path.ends_with(".json")) {
                     bundle.files.emplace(path, text);
                 }
             }

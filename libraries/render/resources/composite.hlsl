@@ -21,8 +21,19 @@ float4 display_color(float3 value) {
     const float3 mapped = clamp((value * (2.51 * value + 0.03)) / (value * (2.43 * value + 0.59) + 0.14), 0.0, 1.0);
     return float4(linear_to_srgb(mapped), 1.0);
 }
+float display_exposure() {
+    float ev = params.values.x;
+#ifdef FF_AUTO_EXPOSURE
+    if (params.values.y > 0.0 && params.values.z == 0.0) {
+        float2 meter = local_meter.Load(int3(0,0,0));
+        float mean = meter.x / max(meter.y, 0.000061);
+        if (meter.y > 0.0) ev += log2(0.18) - mean * 1.44269504;
+    }
+#endif
+    return exp2(ev);
+}
 float4 fs_main(CompositeOutput input) : SV_Target0 {
-    return display_color(hdr_texture.Sample(hdr_sampler, input.uv).rgb * exp2(params.values.x));
+    return display_color(hdr_texture.Sample(hdr_sampler, input.uv).rgb * display_exposure());
 }
 
 // cs_universal_clut_generate: PQ branch for an authored 32^3 texture with original input/output code values.
@@ -43,7 +54,7 @@ float3 apply_map_color_grade(float3 linear709) {
     return max(mul(to_rec709, unencoded * 1024.0), 0.0);
 }
 float4 fs_map_color_grade(CompositeOutput input) : SV_Target0 {
-    const float3 value = hdr_texture.Sample(hdr_sampler, input.uv).rgb * exp2(params.values.x);
+    const float3 value = hdr_texture.Sample(hdr_sampler, input.uv).rgb * display_exposure();
     return display_color(apply_map_color_grade(value));
 }
 
@@ -51,7 +62,7 @@ float3 map_veil_hdr(float2 uv) {
     const float3 scene = hdr_texture.Sample(hdr_sampler, uv).rgb;
     const float weight = veil_params.values.x * params.values.y;
     const float3 veil = clamp(map_veil.Sample(hdr_sampler, uv).rgb, 0.0, 32255.0);
-    return lerp(scene, veil, weight) * exp2(params.values.x);
+    return lerp(scene, veil, weight) * display_exposure();
 }
 
 float4 fs_map_veil(CompositeOutput input) : SV_Target0 {

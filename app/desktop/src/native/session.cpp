@@ -229,7 +229,7 @@ namespace qcodex::desktop {
         jobs::Task<std::shared_ptr<const application::PreparedSequence>> sequence_prepare;
         jobs::Task<std::shared_ptr<const preview::RenderInput>> sequence_geometry;
         jobs::Task<sequence::PreparedSource> sequence_add;
-        jobs::Task<std::shared_ptr<const preview::GeometryPose>> sequence_pose;
+        jobs::Task<std::shared_ptr<const pipeline::GeometryPose>> sequence_pose;
         std::optional<composition::ModelSource> sequence_model;
         std::shared_ptr<FolderDialog> sequence_import;
         std::array<char, 192> sequence_name{};
@@ -596,7 +596,7 @@ namespace qcodex::desktop {
             *preview_graphics,
             requests,
             services.workspace.catalog,
-            *services.materials.compiler,
+            services.materials,
             language,
             std::move(open_material),
             material,
@@ -965,7 +965,7 @@ namespace qcodex::desktop {
                 if (prepared_sequence->snapshot) {
                     sequence_geometry = start_preview_geometry(requests,
                         services.workspace.catalog,
-                        *services.materials.compiler,
+                        services.materials.workbench,
                         prepared_sequence->snapshot);
                 } else {
                     sequence_view->set_document({});
@@ -1001,9 +1001,9 @@ namespace qcodex::desktop {
             sequence_pose_dirty = false;
             sequence_pose = requests.launch("desktop.evaluate-sequence-pose",
                 [evaluation = evaluation, time = time, playing = sequence_playing](
-                    jobs::TaskContext &task) -> tasks::Result<std::shared_ptr<const preview::GeometryPose>> {
+                    jobs::TaskContext &task) -> tasks::Result<std::shared_ptr<const pipeline::GeometryPose>> {
                 diagnostics::Failure failure;
-                std::shared_ptr<const preview::GeometryPose> pose;
+                std::shared_ptr<const pipeline::GeometryPose> pose;
                 if (task.stop_token().stop_requested()) {
                     return diagnostics::Failure{
                         "cancelled", "Sequence pose request was cancelled", diagnostics::FailureKind::cancelled};
@@ -2091,11 +2091,50 @@ namespace qcodex::desktop {
                     }
                 }
             }
+        } else if (request.operation == "desktop.render") {
+            const auto target = string_field(arguments, "target");
+            const auto *tab = find_preview(panel_target(target));
+            const auto *width = field(arguments, "width"), *height = field(arguments, "height");
+            VkExtent2D extent{};
+            if (!tab || !width || !height || !serialization::read_integer_value(*width, extent.width) ||
+                !serialization::read_integer_value(*height, extent.height)) {
+                failure = {"invalid_parameters", "Specify preview target, width and height"};
+            } else if (render_jobs->submit_frame(
+                           tab->view, string_field(arguments, "output"), extent, settings_pane->denoise(), failure)) {
+                reply(ScriptValue::object_t{
+                    {"pipeline", std::string(pipeline::name(tab->view.current_pipeline()))}, {"submitted", true}});
+                return;
+            }
         } else if (request.operation == "desktop.view") {
-            auto *view = script_view(string_field(arguments, "target"));
+            const auto target = string_field(arguments, "target");
+            auto *view = script_view(target);
+            const auto selected = pipeline::parse_kind(string_field(arguments, "pipeline"));
+            auto *tab = find_preview(panel_target(target));
+            if (field(arguments, "pipeline") && (!selected || !tab)) {
+                const diagnostics::Failure invalid{"invalid_parameters", "Expected qcodex or ff on a model preview"};
+                reply(nullptr, &invalid);
+                return;
+            }
+            const auto display = string_field(arguments, "surfaceMode");
+            if (field(arguments, "surfaceMode") &&
+                (!view || selected || (display != "lit" && display != "wire") ||
+                    (display == "wire" && !view->wire_available()))) {
+                const diagnostics::Failure invalid{
+                    "invalid_parameters", "Select an available lit or wire mode separately from the pipeline"};
+                reply(nullptr, &invalid);
+                return;
+            }
             std::optional<float> yaw, pitch, zoom;
             if (view && optional_number(arguments, "yaw", yaw) && optional_number(arguments, "pitch", pitch) &&
                 optional_number(arguments, "zoom", zoom) && view->set_camera(yaw, pitch, zoom)) {
+                if (!display.empty()) {
+                    view->set_display(
+                        display == "lit" ? render::SurfaceMode::lit : render::SurfaceMode::wire, view->overlays());
+                }
+                if (selected && !tab->request_pipeline(*selected, failure)) {
+                    reply(nullptr, &failure);
+                    return;
+                }
                 reply(ScriptValue::object_t{{"viewRevision", view->frame_state().revision}});
                 return;
             }
@@ -2158,6 +2197,30 @@ namespace qcodex::desktop {
         } else if (request.operation == "desktop.wait") {
             const auto phase = string_field(arguments, "phase");
             const auto target = string_field(arguments, "target");
+            if (phase == "render") {
+                if (render_jobs->busy_rendering()) {
+                    return;
+                }
+                if (!render_jobs->error().code.empty()) {
+                    reply(nullptr, &render_jobs->error());
+                    return;
+                }
+                const auto &report = render_jobs->last_report();
+                std::string json;
+                ScriptValue result;
+                if (!report) {
+                    failure = {"missing_render", "No completed offline render"};
+                } else if (application::render_report_json(*report, json, failure)) {
+                    if (const auto error = glz::read<serialization::JsonReadOptions{}>(result, json)) {
+                        failure = {"invalid_report", glz::format_error(error, json)};
+                    } else {
+                        reply(std::move(result));
+                        return;
+                    }
+                }
+                reply(nullptr, &failure);
+                return;
+            }
             if (phase == "query" && !browser->querying_assets()) {
                 reply(ScriptValue::object_t{{"phase", "query"}});
                 return;
@@ -2175,6 +2238,18 @@ namespace qcodex::desktop {
                     if (sequence_target && !sequence_error.code.empty()) {
                         reply(nullptr, &sequence_error);
                         return;
+                    }
+                    if (tab && tab->switching_pipeline()) {
+                        return;
+                    }
+                    if (tab && field(arguments, "pipeline")) {
+                        auto expected = pipeline::parse_kind(string_field(arguments, "pipeline"));
+                        if (!expected || *expected != view->current_pipeline()) {
+                            const diagnostics::Failure mismatch{
+                                "pipeline_mismatch", "The requested pipeline was not published"};
+                            reply(nullptr, tab->pipeline_failure.code.empty() ? &mismatch : &tab->pipeline_failure);
+                            return;
+                        }
                     }
                     const auto state = view->frame_state();
                     std::uint64_t generation = state.generation, revision = state.revision, after = 0;
@@ -2205,6 +2280,8 @@ namespace qcodex::desktop {
                             {"viewRevision", state.revision},
                             {"frame", state.number},
                             {"viewport", state.viewport},
+                            {"pipeline", std::string(pipeline::name(view->current_pipeline()))},
+                            {"recordedDisplay", state.recorded_display},
                             {"gpuComplete", state.complete},
                             {"presented", state.presented}});
                     }

@@ -1,5 +1,39 @@
 # 离屏捕获
 
+`--capture-settings` 和离线 `--render-settings` 使用相同的可选字段 `pipeline`。省略或填 `qcodex` 使用工作台。以下设置选择 [FF 前向路径](rendering.md#渲染管线)。
+
+```json
+{"schema":"qcodex.preview-capture/1","pipeline":"ff","technique":"forward","material_display":"native","width":384,"height":288}
+```
+
+未知名称按参数错误处理。FF 逐来源核验原生 Fastfile 24 或 25 几何，接受模型、静态场景、有限几何预览及具有相容部件的组合。独立动画、非 FF 来源、材质球和不兼容的显示或技术会失败。离线渲染的主模型可附加匹配的骨骼动画。报告中的 `capture_settings.pipeline` 是请求值，`actual_pipeline` 为实际管线，`recorded_display` 来自实际录入的显示绘制。FF 显示以 `/ff-display` 结尾。`camera_prepass_draws` 是计划内配对的相机预绘制项数，`surface_components` 表示是否计划分量合成。两者都不能代表实际通过深度测试的像素数。需另查 `diagnostic_materials` 判断是否画了诊断占位。录制、`gpu_completed`、输出发布和桌面呈现分别判断。
+
+**一次渲染多个对象**
+
+可在前向捕获和离线渲染设置里加入 `scene_objects`。下例把当前模型放置两次，第二个实例沿来源 Y 轴移开并单独高亮。省略集合时直接绘制当前输入。
+
+```json
+{
+  "schema": "qcodex.preview-capture/1",
+  "pipeline": "ff",
+  "technique": "forward",
+  "material_display": "native",
+  "width": 768,
+  "height": 576,
+  "scene_objects": [
+    {"id": 1},
+    {"id": 2, "translation": [0, 48, 0], "highlighted": true}
+  ]
+}
+```
+
+- 每项给出唯一正整数 `id`。`source` 为空或省略时引用主输入，必须有至少一个可见的主输入。其他值是显式指定的冻结 `.qcpv` 路径，相对路径以运行工作目录为准。只加载可信设置中列出的归档。相同路径只准备一次。
+- `translation` 使用来源单位，默认零。`rotation` 为单位四元数 xyzw，默认无旋转。`visible` 默认 true，`highlighted` 默认 false。额外模型用参考姿态，重复主模型共享本次求值。独立动画与附着关系沿用既有序列或组合输入。
+- 若使用带灯世界，将 `{"id":3,"source":"world.qcpv"}` 放在首个可见位置，保持其原始变换。模型使用该世界的坐标。一次只接一个世界，FF 要求所有对象同格式、同单位、同上轴。固定 `model_center` 和 `model_radius` 可避免自动取景变化。显式 `lights` 替代原生灯，单独关闭局部灯可设 `map_spot_lighting` 为 false。
+- 对象装配不与单材质隔离、材质覆盖、分离变形或原始 GPU 输出组合。对象列表只用于该请求，不改原始来源和导出。
+
+单模型的 `model_format` 是提供方、格式家族和布局版本。FF25 在线读取可附带 `installation_candidate`（cod25、cod26 或 sp26）以及有效 `effective_changelist`。前者仅为根文件目录候选，后者取读取器实际解析的正文修订。缺证据时目录为 unknown，修订可缺省。独立归档不冻结安装提示，不能通过 `source_variant`、文件名或着色程序键补猜子版本。
+
 Preview 的无窗口捕获与桌面共用几何转换、材质准备和Render 场景 / 视图与原生 Vulkan 执行器。归档捕获不创建桌面窗口、不读取游戏或联网；输出须为新文件。
 
 ```powershell
@@ -21,7 +55,7 @@ QCoDex-Cmd.exe preview-capture --document <文件.qcpv> --capture-settings <设�
 | `near_clip_meters` | 有限正数，默认 0.01 m；不由模型尺寸或观察距离推导 |
 | `source_units_per_meter` | 仅为缺少尺度声明的旧归档显式补充每米来源单位数；与已有声明冲突时拒绝 |
 | `exposure` | −5 至 5 |
-| `material_view`、`display_flags` | 材质观察模式与辅助显示 |
+| `material_view`、`display_flags` | 材质观察模式与辅助显示。FF 另支持太阳、屏幕遮蔽和间接光观察，见下文 |
 | `material_display` | `native`（默认）、世界法线 `geometry`、`wire` 或 `face_orientation` 检查；独立于三种技术，检查材质不运行降噪 |
 | `environment` | HDR 的 `path`、`rotation_radians`、`strength`（0–10）、`show_background`；省略路径用内置图 |
 | `background_rgb` | 线性 RGB 背景，与 environment 互斥；相机与连续直穿透明层可见，不产生环境照明 |
@@ -43,6 +77,7 @@ QCoDex-Cmd.exe preview-capture --document <文件.qcpv> --capture-settings <设�
 | `map_water_moment_sun_blend` | 缺省 `true`，在原级联过渡区内插值两层编码矩。可设为 `false` 生成单层对照。报告以 `view.map_water_moment_sun_blend` 记录实际启用状态。 |
 | `map_water_moment_sun_tile_filter` | 缺省 `true`。在 FF24 原压缩水面阴影瓦片近边界按帧序和原圆盘表扰动采样位置，按层选择最近读取并以扰动位置恢复深度区间。设为 `false` 时，跨源瓦片插值的样本使用点深度。报告以 `view.map_water_moment_sun_tile_filter` 记录实际启用状态。 |
 | `map_water_moment_sun_history_frames` | 缺省 0，表示稳定单帧求值。设为 1 至 4 时，在固定相机上依次执行原默认采样档的时域更新，并捕获最后一次更新后的 Lit 帧。移动相机时，启用历史的同一视图按组保留有效矩纹理。报告在 `view.map_water_moment_sun_history_frames` 记录更新次数。 |
+| `temporal_frames` | FF Lit 的固定机位连续捕获。默认 0 使用无抖动单帧。1 至 32 表示总提交帧数，包含输出帧。1 只取首个抖动相位，2 起可以配对，建议用 7、8 分别捕获并比较。每次调用有独立历史。不能同时指定非零水面矩历史，不用于性能采样或离线 render。 |
 | `map_water_hg_phase` | 缺省 `true`。启用时在水体散射中采样原 64×64×16 HG 相函数，报告的 `view.map_water_hg_phase` 记录绑定情况。关帧保留历史零各向异性响应 |
 | `map_water_waves`、`map_water_wave_time` | 已核验的原波分量以地图原单位位移水面近网格。FF24 和 FF25 的普通近网格按剖面总幅度使用原相机衰减曲线。正深度倍率剖面以原瓦片首路水深限制垂直位移。FF24 顶点与泡沫使用独立水深项，`preview-read` 的 `wave_tile_depth` 记录前者的来源，捕获报告以 `view.map_water_wave_depth_tiles` 记录本帧已准备的水块数，以 `view.map_water_wave_depth_atlases` 记录按原尺寸及 mip 布局建立的图集数。 FF25 按各水块至原岸线线段的最短距离衰减波幅。`preview-read` 的 `water.wave_shoreline` 记录原线段区间，捕获报告记录 `view.map_water_wave_shore_tiles` 和 `view.map_water_wave_shore_segments`。缺省启用，原时钟固定为 0 秒。关闭波浪时仍保留已启用的透射和反射。报告记录当前绑定的波分量数和源时间 |
 | `map_water_height_normals` | 缺省启用。使用原 WaterSystem 尺寸对高度图求差并在顶点保存原量化方向，供前向水面反射使用。报告记录使用此输入的水块数。当前适用于静态高度水块及关闭波浪后的高度水块 |
@@ -57,7 +92,7 @@ QCoDex-Cmd.exe preview-capture --document <文件.qcpv> --capture-settings <设�
 | `map_spot_lighting` | 缺省 `true`，启用所选地图中已准备的静态局部灯。显式 `lights` 输入会使用给定的灯组。`view.map_spot_lights_prepared` 记录共用局部灯缓冲中的点灯和点状聚光灯数量。`view.map_area_spot_lights_prepared` 记录前向帧可供支持的材质读取的有限宽度聚光灯数量。照明是否可见取决于受体和镜头。 |
 | `view.map_rectangular_lights_prepared` | 捕获报告字段。记录同一局部灯开关下，前向帧中已准备的原始无投影矩形发光面数量。 |
 | `map_baked_lighting` | 缺省 `true`。采用了光照图合同的前向原生材质以及几何检查可读取本区的烘焙体和表面光照图。`view.map_baked_sample_rows_prepared` 记录实际烘焙采样行，扣除各分区的保留空行。`view.map_lightmap_atlases_prepared` 记录已准备的原生分区图集数，`view.map_lightmap_receivers_prepared` 记录所选显示路径中具备坐标和光照图消费合同的已准备网格数 |
-| `map_baked_volumes`、`map_surface_lightmap` | 缺省均为 `true`。在烘焙光总开关打开时分别控制放置烘焙体与原生表面三图着色，关闭项的 `view` 计数为零。FF25 按已选 World 原状态的二进制指数还原表面图集和天空间接光的线性照度，报告记录实际尺度 `view.map_surface_lightmap_scale`。 |
+| `map_baked_volumes`、`map_surface_lightmap` | 缺省均为 `true`。在烘焙光总开关打开时前者同时控制静态放置体和 FF 动态探针图集，后者控制原生表面三图着色。顶层 `probe_lighting` 中的 `regions`、`queries`、`irradiance_draws` 和 `sh_draws` 分别为准备的区域、查询点和两类接收绘制数。关闭体积仍可保留这些计划计数，不能据此判断 GPU 命中数。FF25 按已选 World 原状态的二进制指数还原表面图集和天空间接光的线性照度，报告记录实际尺度 `view.map_surface_lightmap_scale`。 |
 | `map_sky_irradiance` | 缺省 `true`。原生前向 Lit 使用已冻结的 SVD 纹理、块图集及 DetailMask 混合天空间接光和表面照度。FF24 已核验的 World95e 普通色程序在顶点阶段混合 World CTSkyLight 与烘焙体，插值后供正面漫反射使用。已核验的 FF25 静态模型程序以相同接光资源和原烘焙体混合。报告 `view.map_sky_baked_volume_blend_radius` 记录已冻结的来源距离半径，旧归档缺少该值时仍按原遮罩权重计算。多状态来源按重放的原光照编号选择首个匹配掩码，普通视图使用编号 0。`false` 可在固定镜头独立关闭。报告的 `view.map_sky_irradiance` 记录本帧实际开关和资源状态，`view.map_sky_irradiance_variant` 记录实际消费的零基 SVD 行。`view.map_sky_irradiance_fallback_texture_row` 记录本帧实际绑定的 World 高处回退纹理行。`view.map_sky_irradiance_fallback_region` 记录以来源相机选择并上传的高处回退球谐视区。 |
 | `map_sky_irradiance_fallback_transition` | 可选原接光过渡，例如 `{"state": 2, "weight": 0.5}`。A 由 `map_environment_state` 选择，缺省为 0。B 的范围为 0–3，权重为 0–1。两状态有不同的原 SVD 行且各有照度指数时，前向 Lit 使用换算到 A 尺度后插值的基底偏置。直接边界同样插值。原高处回退球谐可用时，按同一权重重放回退系数。作者开启边界重投影时，由当前视区实际选中的原球谐重算边界。帧继续绑定 A 的纹理和最终照度倍率。报告记录实际使用的基底过渡、回退视区过渡及 `view.map_sky_irradiance_boundary`。边界由当前帧重算时，`view.map_sky_irradiance_boundary_reprojected` 为 `true`。 |
 | `map_sky_irradiance_blocks` | 缺省 `true`。在天空间接光开启时独立控制已准备的局部块图集。报告的 `view.map_sky_irradiance_blocks` 记录本帧资源和开关状态，实际像素变化取决于原块索引、受体、遮罩及相机距离。 |
@@ -84,6 +119,28 @@ QCoDex-Cmd.exe preview-capture --document <文件.qcpv> --capture-settings <设�
 ```json
 {"schema":"qcodex.preview-capture/1","edge":512,"environment":{"strength":1,"show_background":true}}
 ```
+
+### FF 曝光与历史
+
+`auto_exposure` 默认为 `true`。FF 普通彩色视图有地图或环境输入时按场景 HDR 测光。独立灯架和材质检查不自动调亮。对比灯强、间接光或散射时，设置 `"auto_exposure": false`，两张图使用同一 EV、环境、机位和输出尺寸。地图的局部曝光、光晕与调色还取决于实际提供的输入。
+
+单帧 `preview-capture` 独立测光，不引入前一次捕获的抖动、反弹光或颜色。连续视图使用已提交的前帧，开启 `screen_occlusion` 后可从前一帧不透明颜色估计屏幕反弹。重建视图、镜头连续性中断、检查模式或姿态改变时，历史颜色可能不可用。单张 PNG 不能验证时间适应。
+
+### FF 单方向光捕获
+
+在 FF 前向原生模型中，给显式灯数组中的一盏方向光指定 `sun`。例如：
+
+```json
+{"schema":"qcodex.preview-capture/1","pipeline":"ff","width":3840,"height":2160,"lights":[{"kind":"directional","direction":[-1,0.7,-0.8],"radiance":[1.107,0.9758,0.8446],"sun":true}]}
+```
+
+- 显式列表缺省不选太阳。矩形灯不能指定，多选会失败。省略列表时沿用已选择的地图主光或灯架中唯一的方向光。`lighting.sun_light` 是最终列表的零基索引，空值表示未指定。选中不保证辐亮度有效或存在合格的投影体。
+- `material_view` 选 `sun_depth` 可看整张反向深度图，近亮远暗，未写处黑。建议 2048 × 2048。选 `sun_visibility` 按相机看接收面，黑色遮挡、白色可见。使用普通不透明表面检查，背景与混合层不代表接收值。两者跳过曝光和色调映射，PNG 灰阶不能代替 D16 原值。
+- `sun_cascades` 取 1–3，默认 1。`sun_depth` 始终显示覆盖全场景的最外层。内层跟随视点。`sun_contact_shadows` 默认关闭，在 FF25 中启用屏幕接触修正。画面之外仍由灯空间几何投影决定。
+- `shadow_sample_phase` 取 0–15，默认 5 表示两轴零位移。`shadow_dither` 默认关闭。两者用于支持相应投影遮罩的 FF25 材质。相位固定，不随动画帧自动递增。
+- `spot_shadow_lights` 默认为空。选择场景已准备的原生锥形灯，最多四个互异的零基索引，顺序仅决定投影页。使用地图灯时省略显式 `lights`，保留 `map_spot_lighting`。无效索引、重复索引或无法建立投影会导致准备失败。
+- `screen_occlusion` 默认关闭。开启后影响间接漫反射，可用 `material_view` 的 `screen_visibility` 查看剩余可见度。未开启时有效接收面为白色。用 `indirect_diffuse` 和 `indirect_specular` 分开看环境与场景间接光。判断贡献时选择支持表面分量的不透明材质，锁定曝光，避开透明叠层和诊断材质。
+- 固定相机、灯和环境，仅移除 `sun` 即可比较直接光。FF 支持实体与已核验的静态单遮罩投影。相机裁剪和太阳裁剪独立选择。无有效投影请求或缺少遮罩输入时仍可接收。默认使用固定相位，不重建游戏帧噪声。符合条件的 FF25 透射材质另外累积光学厚度，灯深度图不显示这些系数。太阳接收在同一灯图上进行四次加权线性比较。FF24 首级另按插值法线修正接收深度，两版 FF25 的普通比较保持固定深度偏移。动画会更新几何投影，无法据此验证原生实体淡出。检查过滤变化时先固定灯深度，再对照可见性和主色。
 
 材质覆盖的浮点值可用数组，整数用 `{"type":"u32","values":[1]}` 等类型化值。来源逻辑键必须唯一。已适配的 FF25 三层发光材质可用 `preview_third_layer_height` 在 0–1 内设定工作台高度参考，缺省使用原高度覆盖关闭时的零值。该参考仅影响原 R114 高度采样求出的第三层发光权重。`--validation` 要求本机已有 Vulkan 校验层。
 
@@ -134,3 +191,7 @@ PNG 旁新建 `.outputs` 目录，保存 `.bin` 和 manifest，记录描述、�
 主观察使用 D32 浮点深度与有限 Reversed-Z（近 1、远 0、背景 0）。远裁面按完整场景边界和相机位置计算，不再固定为归一化 1000；缩小显示范围或隔离材质不扩大物理近裁面。前向、延迟、路径追踪及离线图片 / 序列共用投影；主光线使用相同近远裁剪平面，次级及阴影射线保留各自偏移。`view` 捕获报告记录实际物理近裁面、显示近远裁面与深度约定；线性视深度仍为正距离，样本深度的第二通道为 Reversed-Z 设备深度。
 
 Frostbite 提供方按原始地形高度方向和模型空间声明 Y 轴向上。归档 v17 保存该声明，桌面绕转、升降及默认离屏镜头使用相同的竖直轴。缺少该字段的归档继续使用 Z 轴向上缺省镜头。已有显式方向保持源坐标，计算近裁面仍要求已知来源单位或显式补充尺度。
+
+### FF 地形观测
+
+在支持的地图上，捕获结果的 `terrain_patches` 统计相机裁剪后的块数，预通道与主色共享该列表。`terrain_shadow_patches` 依次列出各太阳级联与已启用锥形灯的块数。它们是提交数量，部分覆盖还会在片元阶段裁切。`terrain_page_side` 为本次选取的高度表单边页数，`terrain_page_layers` 为去重后的实际纹理层数。无地形来源时没有有效相机计数。高度页统计不包含地表颜色与层号页。FF25 地形预览需要重新读取版本 2 的私有载荷。启用 `all_images` 与 `decode_images` 可准备可用的精细页。缺页沿父层回退，缺少有效地表时使用中性几何参考。选择 `base_color`、`world_normal`、`roughness`、`ambient_occlusion`、`sun_depth` 或 `sun_visibility` 可分别核对颜色、着色方向、粗糙度、材质遮蔽、投影范围与接收结果。

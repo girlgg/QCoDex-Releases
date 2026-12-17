@@ -35,32 +35,7 @@ add_library(qcodex_asset_readers_ff25 STATIC src/provider.cpp
     src/native/instance_pose.cpp
     src/native/materials.cpp src/native/material_references.cpp
     src/native/material_packet.cpp
-    src/native/cod_program_inputs.cpp
-    src/native/cod_scope_optical.cpp
-    src/native/cod_programs.cpp
-    src/native/cod_material_system.cpp
-    src/native/cod_program_selection.cpp
-    src/native/material_source.cpp src/native/material_preview.cpp
-    src/native/cod_program_parameters.cpp
-    src/native/material_parameters.cpp
-    src/native/cod_program_images.cpp
-    src/native/material_bindings.cpp
-    src/native/material_demand.cpp
-    src/native/material_numeric.cpp
-    src/native/material_words.cpp
-    src/native/material_coordinates.cpp
-    src/native/material_geometry.cpp
-    src/native/material_images.cpp
-    src/native/material_layers.cpp
-    src/native/material_passes.cpp
-    src/native/material_outputs.cpp
-    src/native/material_operands.cpp
-    src/native/material_preparation.cpp
-    src/native/material_vertex.cpp
-    src/native/material_model_source.cpp
-    src/native/material_world_source.cpp
-    src/native/material_packed_card.cpp
-    src/native/material_instance.cpp
+    src/native/material_preview.cpp
     src/native/shaders.cpp
     src/catalog/content_cache.cpp
     src/catalog/source.cpp src/catalog/geometry_preview.cpp src/catalog/model_physics.cpp
@@ -102,7 +77,6 @@ target_link_libraries(qcodex_asset_readers_ff25 PRIVATE qcodex_iw_fastfile QCoDe
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::MaterialContracts)
 include("${PROJECT_SOURCE_DIR}/cmake/EmbedText.cmake")
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
-qcodex_embed_text("${CMAKE_CURRENT_BINARY_DIR}/generated/material_global_sources.inc" "${CMAKE_CURRENT_SOURCE_DIR}/resources/material-inputs" DECLARATIONS_ONLY)
 target_include_directories(qcodex_asset_readers_ff25 PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 target_sources(qcodex_asset_readers_ff25 PRIVATE src/native/native_export.cpp src/native/native_export_shaders.cpp src/native/fastfile/zone/native_provenance.cpp)
@@ -112,7 +86,7 @@ target_sources(qcodex_asset_readers_ff25 PRIVATE src/catalog/record.cpp src/cata
 
 target_link_libraries(qcodex_asset_readers_ff25 PUBLIC QCoDex::PreviewContracts)
 
-target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::AssetMaterialDeclarations QCoDex::MaterialPrograms)
+target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::MaterialPrograms)
 
 target_link_libraries(qcodex_asset_readers_ff25 PRIVATE QCoDex::Localization)
 

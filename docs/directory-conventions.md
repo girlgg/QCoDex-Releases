@@ -64,7 +64,7 @@ FF24／FF25 的 `catalog/animation_data.hpp` 分别拥有 XAnim 原始字段和�
 | 目录 | 当前职责 | 公共接口入口与 target |
 | --- | --- | --- |
 | `modules/sources/` | 提供方格式与覆盖声明、明确来源发现、物理/上层绑定及同安装共享候选复核、不可变发现发布值、无扫描登记查询及从已提交索引恢复的浏览范围；Library 通过 VersionRepository 核验期望根并条件迁移/移除，变更保留提交事实及旧根范围；实际 IO 由既有后台入口组织 | `qcodex/source/` → `QCoDex::SourceContracts`；`qcodex/sources/` → `QCoDex::Sources` |
-| `modules/assets/` | 统一资产类型、稳定引用与读取能力合同；提供方读取复用完整身份分派与收据核验，发现报告分别保留候选与失败来源 | `qcodex/asset/` → `QCoDex::AssetContracts`；`qcodex/assets/source_service.hpp` → `QCoDex::Assets` |
+| `modules/assets/` | 统一资产类型、稳定引用与读取能力合同。`asset/scene_objects.hpp` 定义不依赖管线或时间轴的场景放置集合；提供方读取复用完整身份分派与收据核验，发现报告分别保留候选与失败来源 | `qcodex/asset/` → `QCoDex::AssetContracts`；`qcodex/assets/source_service.hpp` → `QCoDex::Assets` |
 | `modules/asset-readers/` | 具体格式识别、原生布局、哈希、名称交换支持声明与核验、私有载荷、组装实现和格式专属材质映射 | `qcodex/asset_readers/` → `QCoDex::AssetReaders`、`QCoDex::AssetMaterialDeclarations`；格式实现为 `AssetReadersFf24`、`AssetReadersFf25`、`AssetReadersFrostbite`；`fastfile/` 内部目标共享 IW 分块读取、同步构建协调、delta 解析、RFC 3284 默认 opcode 表及已证相同的字符串字节运算；`model/` 内部目标共享 LOD 区间、原始材质槽 / surface 装配、发布核验及 binary16 解码，布局与引用仍由格式目录拥有 |
 | `modules/database/` | 一个业务文件的 schema、SQL、受控连接、事务、索引、来源 / 单元计数摘要、checkpoint、维护和临时数据库；`FileIndexImport` 有界准备列数据，`FileIndexPublication` 在同一 TEMP 汇集已准备来源，以局部 ID 映射发布并按实际规模借用共享 CPU 额度；Version / Asset / Dictionary / Reference 四组共享 Repository | `qcodex/database/maintenance.hpp` → `QCoDex::DatabaseContracts`；`database.hpp` → `QCoDex::Database` |
 | `modules/catalog/` | 普通刷新操作拥有文件事实、依赖准入、来源准备、预算及事务发布，调用者选择普通来源处理函数的执行策略；类型化提交通知、名称批次及冻结读取会话；资产页与来源状态列表分开查询，连续翻页使用稳定位置 | `qcodex/catalog/contracts.hpp` → `QCoDex::CatalogContracts`；`service.hpp`（含 `ReadSession`）→ `QCoDex::Catalog`；应用异步加载会话归 `app/operations` |
@@ -74,7 +74,8 @@ FF24／FF25 的 `catalog/animation_data.hpp` 分别拥有 XAnim 原始字段和�
 | `modules/lui/` | FF24 字节码、受限模块执行和构造入口 | `qcodex/lui/session.hpp` → `QCoDex::LuiContracts`、`QCoDex::Lui`。`src/execution.cpp` 管理 VM、受限 require 与调用链，`src/bindings.cpp` 安装 FF24 模块绑定，`src/startup.cpp` 接入原版 LUIStartup、清单声明、MenuBuilder 与精灵帧表，`src/widget.cpp` 提供菜单生命周期登记和离线预览环境，`src/elements.cpp` 处理工厂选择、静态标签构造与首次聚焦、控件实例、层级和属性来源，`src/initialization.hpp` 在构造 VM 内执行 UI 状态、焦点事件和有限动画，`src/grids.hpp` 管理可见网格、工厂回调及数据源刷新，`qcodex/lui/session.hpp` 声明文档预览输入，`lui_tab.*` 持有选中控件的预览副本并按继承关系生成细节，`src/models.hpp` 管理会话内模型、数据源链接、订阅与属性绑定，`src/animation.cpp` 负责二维动画属性映射与时间采样，`src/layout.cpp` 计算二维锚点、堆叠布局、变换与绘制顺序。FF24 读取器解析来源与路径，`app/operations/src/lui.cpp` 复核依赖、交付会话、提交名称候选并通过 Catalog 准备原生图片 |
 | `modules/name-recovery/` | 依据提供方的普通资产键函数建立词段与目标，计算命中；可变 GPU 缓冲仅随当前搜索计划存活 | `qcodex/recovery/search.hpp` → `QCoDex::NameRecovery`。应用在 `app/operations/src/names/recovery.cpp` 组织目录读取、分组调度、进度缓存和核验发布，添加入口归 DictionaryService，候选归属及其索引归 DictionaryRepository |
 | `modules/name-dictionary/` | 名称证据与词库合同，CSV、下载、哈希规则和词库业务准备；持久化使用 DictionaryRepository | `qcodex/names/dictionary.hpp`、`evidence.hpp`、`exchange.hpp` → `QCoDex::NameContracts`；`service.hpp` / `DictionaryService` → `QCoDex::NameDictionary`（Database 为私有实现依赖） |
-| `modules/preview/` | `lighting.hpp` / `PreviewLighting` 保存普通照明值、七套默认预设、启用容量校验和共享 Render 打包；预览绑定与来源、文档、会话、媒体与窗口预览协调、共享来源到几何转换、逐帧求值和无窗口捕获 | `lighting.hpp` → `QCoDex::PreviewLighting`；`qcodex/preview/` 的 `binding.hpp`、`factory.hpp`、`origin.hpp`、`session.hpp`、`windows.hpp`、`names.hpp` → `QCoDex::PreviewContracts`；`audio.hpp` 的音频文档准备 / 播放会话、`service.hpp`、`rendering.hpp`、`geometry_description.hpp`、`material_preparation.hpp`、`headless_submission.hpp`、`capture.hpp`、`offline_render.hpp` 等 → `QCoDex::Preview` |
+| `modules/render-pipelines/` | 应用在 `runtime/launch.cpp` 装配工作台和 FF，按请求选择。Preview 只接触合同及共享几何。两套实现各自持有帧顺序和视图，私有链接共用绘制目标，互不引用实现。共用前向层的 `src/irradiance.cpp` 选择场景辐照度与反射探针，`src/view_resources.cpp` 准备天空、水体、场景效果和显示资源。FF 的合成算法、历史有效性及提交顺序由 FF 自己持有。FF 的 `src/terrain.cpp` 拥有选块、页驻留与相机和灯的可见列表，`src/frame.cpp` 拥有附件、覆盖和组合顺序，`resources/` 持有阶段入口、可见性与光照计算，`src/light_grid.cpp` 持有视图筛灯，`src/sun.cpp` 负责单视图的方向光与锥形灯投影、深度和透射绘制，`tools/energy.cpp` 生成只读积分表。版本特有的来源解释归格式提供方 | `include/qcodex/pipeline/` → `QCoDex::PipelineContracts`，`src/` → `QCoDex::PipelineGeometry`，`forward/` → `QCoDex::ForwardModel`，`qcodex/` → `QCoDex::QCoDexPipeline`，`ff/` → `QCoDex::FFPipeline` |
+| `modules/preview/` | `lighting.hpp` / `PreviewLighting` 保存普通照明值、七套默认预设、启用容量校验和共享 Render 打包；预览绑定与来源、文档、会话、媒体与窗口预览协调、只读来源冻结与管线请求、逐帧求值和无窗口捕获 | `lighting.hpp` → `QCoDex::PreviewLighting`；`qcodex/preview/` 的 `binding.hpp`、`factory.hpp`、`origin.hpp`、`session.hpp`、`windows.hpp`、`names.hpp` → `QCoDex::PreviewContracts`；`audio.hpp` 的音频文档准备 / 播放会话、`service.hpp`、`rendering.hpp`、`geometry_description.hpp`、`material_preparation.hpp`、`headless_submission.hpp`、`capture.hpp`、`offline_render.hpp` 等 → `QCoDex::Preview` |
 | `modules/export/` | Service 确认参数、检查绑定并冻结 ReadSession 计划；Execution 组织有界读取 / 编码 Jobs 与报告；格式拥有同步来源准备和编码；Transaction 统一命名冲突、依赖收据、暂存与发布 | `qcodex/export/contracts.hpp`、`options.hpp`、`exporter.hpp`、`generic_data.hpp` → `QCoDex::ExportContracts`；`service.hpp` → `QCoDex::Export` |
 | `modules/settings/` | EXE 相关配置文件的严格编码、按依赖加载的启动快照与单文件原子保存；照明领域值 / 默认行为归 PreviewLighting，布局身份 / 默认布局及共享异步保存编排归 Desktop；显示状态留在运行时，导出器和预览工厂各自保存参数 | `qcodex/settings/` → `QCoDex::Settings` |
 | `modules/material-library/` | 材质算法、输入和程序公共值；通用表面 / BRDF 与具体内置声明包分别构建 | `qcodex/material/` → `QCoDex::MaterialContracts`；`surface_shader.hpp` → `QCoDex::MaterialSurfaceShaders`；`qcodex/material_library/` → `QCoDex::MaterialLibrary` |
@@ -108,7 +109,7 @@ FF25 `fastfile/PackageLoader` 统一打开独立 FF/FP 及明确声明的分片�
 
 FF25 `catalog/model_physics` 沿模型物理描述和 ragdoll 的实际槽核验碰撞资产引用，并通过模型参考点核对是否可叠加。`native/physics_asset` 解释已核的相对布局。Preview 将静态碰撞数据准备为单独的叠加绘制，Desktop 拥有每个视口的显示方式和选中项，Render 沿原帧提交链录制绘制。
 
-FF25 地图的 `native/world.cpp` 组织已物化来源的几何与实例装配；`world_transients.*` 负责原生流目录、分区身份和组合租约，`instance_pose.*` 负责文件姿态及其私有来源记录，`world_deformation.*` 负责 spline／静态曲线的实际顶点运算，`world_clutter.*` 负责密度候选、高度页读取及生成姿态。几何必需图像与材质图像准备分别归属这些格式内消费者；通用场景层不解析其私有载荷。
+FF25 地图的 `native/world.cpp` 组织已物化来源的几何与实例装配；`world_transients.*` 负责原生流目录、分区身份和组合租约，`instance_pose.*` 负责文件姿态及其私有来源记录，`world_deformation.*` 负责 spline／静态曲线的实际顶点运算，`world_clutter.*` 负责密度候选及生成姿态，`world_height.*` 读取高度页，`world_terrain.cpp` 解析原生地形覆盖并按 `iw_fastfile/terrain.hpp` 冻结私有输入。几何必需图像与材质图像准备分别归属这些格式内消费者；通用场景层不解析其私有载荷。
 
 FF24 `catalog/names.cpp` 拥有文件名称和本地化文本读取；kind59 使用 `native/serialization::Memory` 的已核验引用及 `native/scriptstrings` 的固定码域，只准备所需有序前缀，返回值和来源 lease，不让文本结果持有原生 Memory。
 
@@ -139,22 +140,24 @@ FF25 `fastfile/source_input.*` 拥有物理来源准备及范围 / 完整读取�
 词库浏览、候选和选择后读取共用一次 Database ReadSession；当前来源缺失统一回退该视图中的首项。词库身份包含稳定来源 ID 与该来源自己的代次，人工选择在写事务内核验，避免目录或引用写入造成假冲突。CSV 按物理输入解析后分发各域和各自哈希规则，以 1024 条批次进入 Database 文件支持的 TEMP 表，全部来源与原始 blob 核验后才原子发布。当前输入清单仅保存已发布文件 blob 与域/规则修订；不保存历史。HTTP 继续拥有传输、预算与续传，NameDictionary 对完成文件流式核验 Git blob 后经 Io 重命名发布缓存。
 
 
-材质资源边界分别为 `asset-readers/resources/material-bundle/` 的原生匹配和输入映射、格式布局内的 `resources/material-inputs/`、`material-library/resources/` 的共享声明与 HLSL，以及 `materials/` 的准备和执行计划；GPU 渲染执行属于 `libraries/render/`。
+FF 原生输入及启用条件归 `asset-readers/layouts/`，配对照明签名与冻结探针数据布局归 `asset-readers/fastfile/`，区域分配、图集生产、地表纹理数组、投影贴花索引和视图复用归 `render-pipelines/ff/`，基础预览共用准备归 `asset-readers/model/`，功能声明与 HLSL 归 `material-library/resources/`，变体、绑定与执行计划归 `materials/`，GPU 渲染执行归 `libraries/render/`。
 
 
 `material-library/shaders/` 保存不访问场景资源的通用表面合同与标准 BRDF，由独立 `MaterialSurfaceShaders` 提供静态文本，Materials 和 Render 共同消费；Render 不链接完整 `MaterialLibrary`。`render/resources/scene_lights.hlsl` 拥有共享光源形状与显式 LOD 环境采样，`surface_lighting.hlsl` 组织标准响应的逐光源累积和环境访问；原生 BRDF、透射、SSS、覆盖和专用 pass 留在各着色家族。专用环境积分和有效域存在差异时保留原实现。
 
-`material-library/resources/{programs,models,lib}/` 按 `common`、`qcm`、`ps582`、`f586`、`iw24` 的实际依赖组织；`programs` 的 JSON 规范分别完整声明一个本机程序，source 指向同目录 HLSL，不建立家族继承或隐式默认程序，library 通过唯一文件名符号登记实际路径，模型继续显式登记完整资源路径与依赖。两个模型共用引擎绑定或特性条件代码时，由 `ModelDefinition::hlsl_shared_sources` 在各自入口前显式装配共享模型正文；普通数值库继续受命名空间和引擎预处理约束。应用显式装配内置包和提供方输入，家族目录不是新的插件或配置语言。F586 仅合并逐字节相同的 clear / resolve 正文，program 参数和执行声明仍独立。
+`material-library/resources/features/` 保存按算法领域组织的纹理、参数和库引用，完整包和精简声明包都收录它。仅程序入口声明容量、选择项和功能引用。`materials/src/program_assembly.cpp` 展开层号与引用并生成有效声明，原生控制位、层寻址和输入资格仍由对应格式解释。
+
+`material-library/resources/{programs,models,lib}/` 按 `common`、`qcm`、`ps582`、`f586`、`iw24` 的实际依赖组织；`programs` 的 JSON 规范分别声明一个本机入口及其功能引用，source 指向同目录 HLSL，不建立家族继承或隐式默认程序，library 通过唯一文件名符号登记实际路径，模型继续显式登记完整资源路径与依赖。两个模型共用引擎绑定或特性条件代码时，由 `ModelDefinition::hlsl_shared_sources` 在各自入口前显式装配共享模型正文；普通数值库继续受命名空间和引擎预处理约束。应用显式装配内置包和提供方输入，家族目录不是新的插件或配置语言。F586 仅合并逐字节相同的 clear / resolve 正文，program 参数和执行声明仍独立。
 
 `EmbedText` 在 binary tree 生成单份静态文本，Bundle 的 files 只借用文本；装配方须保证文本在所有消费者使用期间有效，内置资源存活至进程结束。程序声明视图只借用独立程序 JSON；提供方 overlay 复制路径视图并保留自己的 provider identity，不复制正文。Materials 的 `ProgramInputsIndex` 持有已解析的完整程序规范，编译定义借用同一批规范；提供方私有输入按明确程序及变体登记，不以 Bundle.revision 代替实际内容身份。编译缓存继续哈希组合后的全部源码和编译器身份。
 
 `materials/texture_inspection` 为已保留原生图像生成离线显示副本，复用 Image 的原生解包和显示转换；程序纹理的 inspection 声明及实际实例系数决定可用派生通道，不按原始槽位或名称推断。`material/cod_nog.hpp` 与库内 `lib/cod/cod_nog.hlsl` 保持同一已证采样边界，CPU 检查不承诺 GPU 指令逐位等价。桌面仅适配模式、PNG 显示及代次 / 来源发布核验，不解释私有 packet。
 
-FF25 的 `native/cod_programs` 保存已实现原生程序到本机算法的显式映射和来源证据；`cod_program_inputs` 核对精确 PS / VS / prepass 身份并直接检查该程序读取的字段，`cod_program_parameters` 与 `cod_program_images` 分别拥有类型明确的常量读取和实际图像 / bank 绑定。`cod_program_selection` 在候选独立完成字段、输入和实例准备后，按具体原生实现的显式关系选择本机路径；没有关系的重叠实现报告歧义，不设全局 native / preview / base-layer 档位或数字 preference。只将每个 technique 选定的路径发布到后续图像和几何准备，未选候选不增加其资源要求。它们不加载匹配规则、覆盖或继承配置。 离线候选按该来源完整 techset mask 枚举，保留实际位与 compact index；不从历史映像的 bank 步长推导当前来源的运行时选择。提供方输入保持完整身份和私有 CBOR 字节，只由提供方解码其 data 声明，不构造中间 JSON 信封。
+FF 的原生材质、Techset 和各阶段键用于取回资源及核验、记录来源。FF25 的 `native/material_packet.cpp` 提供原生布局读取及阶段检查，`native/materials.cpp` 解释基础槽。程序选择不依赖原生身份，编辑后从同一原始载荷重新读取。模型与材质导出独立使用原始字段。
 
-Preview 的 `scene_geometry.hpp` 拥有原始模型 / 地图和材质球 / 平面的共享几何准备值；缺失法线 / 切线、顶点 / 实例打包、包围盒及骨架 / 法线辅助显示随 Preview 准备。材质特有 UV 投影、基底校准和附加通道仍复用 MaterialGeometry，Appearance 到 Instance 的适配仍属 Materials。提供方通过 `VertexMaterialInputs` 发布程序明确要求的已求值局部位置及逐网格只读源字节；公共层仅核验数量／有限值并传输，不解释私有布局。已求值位置同时进入顶点和 BLAS，源字节按实际网格通过普通不可变 PassBuffer 绑定，使用现有上传与 fence 退休。`scene_plan.hpp` 组合材质贡献与 RenderViewPlan，`prepared_scene.hpp` 和 `scene_preparation.hpp` 持有预览准备所有权、来源几何及捕获元数据，并在上传完成后提供后台冻结来源复核；通用上传、输出和历史直接访问其 Render 执行器，不重复转发同形执行 API。
+PipelineContracts 的 `scene_geometry.hpp` 拥有原始模型 / 地图和材质球 / 平面的共享几何准备值；缺失法线 / 切线、顶点 / 实例打包、包围盒及骨架 / 法线辅助显示由 ForwardModel 准备。材质特有 UV 投影、基底校准和附加通道仍复用 MaterialGeometry，Appearance 到 Instance 的适配仍属 Materials。提供方通过 `VertexMaterialInputs` 发布程序明确要求的已求值局部位置及逐网格只读源字节；公共层仅核验数量／有限值并传输，不解释私有布局。已求值位置同时进入顶点和 BLAS，源字节按实际网格通过普通不可变 PassBuffer 绑定，使用现有上传与 fence 退休。`scene_plan.hpp` 组合材质贡献与 RenderViewPlan，`prepared_scene.hpp` 和 `scene_preparation.hpp` 持有预览准备所有权、来源几何及捕获元数据，并在上传完成后提供后台冻结来源复核；通用上传、输出和历史直接访问其 Render 执行器，不重复转发同形执行 API。
 
-Render 的 `scene_techniques.hpp` 以 `ViewPassRequest` 返回普通帧步骤值，固定背景、不透明、深度 / 样本重建、材质局部组、快照及透明阶段；Preview 在贡献点追加真实材质 pass。Materials 的 MaterialPassPlanner 保留输入准备、SSS / 透射、累积和 resolve 的资源、屏障及局部顺序。PassPurpose 表示不透明完成用途，反射与真实绑定决定是否消费重建结果；pass 名称仅为诊断和实例标识。仍使用单一 PassPlan 和原有 GPU 执行，不建立第二套帧图或 Render 对 Materials 实现的依赖。
+工作台私有的 `scene_techniques.hpp` 以 `ViewPassRequest` 返回普通帧步骤值，固定背景、不透明、深度 / 样本重建、材质局部组、快照及透明阶段；工作台在贡献点调用 Materials 追加局部 pass。Materials 的 MaterialPassPlanner 保留输入准备、SSS / 透射、累积和 resolve 的资源、屏障及局部顺序。PassPurpose 表示不透明完成用途，反射与真实绑定决定是否消费重建结果；pass 名称仅为诊断和实例标识。仍使用单一 PassPlan 和原有 GPU 执行，不建立第二套帧图或 Render 对 Materials 实现的依赖。
 
 Materials 的 manifest `ray_source` 是提供方自有命中恢复及原生响应源码，engine 生成固定 `material_path_*` 接点；默认命中 IO 只接受标准布局，额外顶点流按实际网格绑定隔离，私有通道仍由提供方解释。
 
@@ -189,7 +192,7 @@ Materials 的 `binding_layout.hpp` 是主材质与 resolve descriptor 编号的�
 | `libraries/instance/` | Qt-free Windows 命名对象、实例所有权、通知及退出交接，`Instance`；标识和启动策略归 runtime，Qt 事件及窗口策略归 Desktop |
 | `libraries/vulkan/` | 原生设备、VMA 资源分配 / heap 预算、提交代次与完成观察；私有 MemoryAllocator / DriverCache 分别管理内存与驱动缓存，实际 Context 持有 Tracy GPU query pool / zone / 非阻塞回收，`Vulkan`；`headers/` 提供 `VulkanHeaders` |
 | `libraries/shader-compiler/` | `artifact.hpp` 保存 SPIR-V/反射值，`compiler.hpp` 提供同步 HLSL / DXC 编译，`cache.hpp` 协调共享在途编译、Jobs 非阻塞准入及磁盘存储；完成 CPU 产物复用 Memory 资源租约与 Cache 索引软上限，runtime 一次绑定 Jobs CPU 池，`ShaderCompiler` |
-| `libraries/render/` | `Renderer::OpenRequest`、共享 `RenderScene`、独立 `RenderView` 和同步 `FrameSnapshot`；全局帧资源与明确的材质贡献阶段顺序、按用途及反射绑定核验的深度 / 可见性重建、标准图像 Vulkan 上传适配、显示合成、pass 依赖与访问编译、前向 / 延迟 / tile 路径追踪、加速结构和设备缓存；`denoise.hpp` 提供普通偏好 / 状态值，OIDN / OptiX、CUDA 及 Vulkan 外部互操作私有实现归 Render；普通像素输出合同为 `RenderContracts`，实现为 `Render` |
+| `libraries/render/` | `Renderer::OpenRequest`、共享 `RenderScene`、独立 `RenderView` 和同步 `FrameSnapshot`；着色器入口收集、标准图像 Vulkan 上传适配、pass 依赖与访问编译、帧槽与可见性、加速结构和设备缓存；`denoise.hpp` 提供普通偏好 / 状态值，OIDN / OptiX、CUDA 及 Vulkan 外部互操作私有实现归 Render；普通像素输出合同为 `RenderContracts`，实现为 `Render` |
 
 SQLite 连接对象不可复制或移动，Database 通过 `unique_ptr` 保持地址稳定。Query 与事务共同保留原生连接状态，statement finalize 和未提交事务回滚完成后才关闭连接；活动借用或事务期间拒绝重开。原生 handle 的额外 statement / blob / backup 须由调用方先释放，违反关闭契约会终止进程；FULLMUTEX 不授予 C++ 对象、令牌或完整事务并发操作权限。Database 继续独占租借、选择等待策略并管理 WAL / checkpoint，未清理的活动事务连接不归还池。
 
@@ -239,7 +242,7 @@ IO 的范围调用使用请求独立的偏移和完成状态，同步返回前�
 - 配置在 EXE 同级 `config/` 按所属领域保存，公共启动先读内存、语言与下载，shader 在材质服务前加载，窗口 / 布局 / 照明在桌面前加载；坏配置仅阻断实际依赖功能，不覆盖用户文件。游戏根登记和词库来源不复制到配置；Desktop 只保存成功来源登记 ID 与文件夹对话框浏览位置，Sources 不访问桌面配置。语言默认跟随系统；灯光预设与 lights 数组同属灯光配置，视口显示模式/标志只保留运行时状态。
 - 持久化读取只接受当前版本；不维护旧版数据库、标识别名、配置或工程的转换接口。
 - 预览与导出独立读源。模型 / 材质导出消费 `native_fields`，不消费预览规则或显示副本，不猜贴图语义。
-- `programs/` 保存完整的独立本机程序规范；提供方的 `native-program-inputs.json` 按具体程序和变体显式登记输入合同，变体选择共用 `MaterialPrograms`。材质覆盖经提供方重新准备来源。
+- `programs/` 保存程序入口，`features/` 保存可组装的字段声明。变体从实际结构参数生成，来源提供方负责材质覆盖后的重新准备。
 - shader 使用 HLSL / DXC → SPIR-V。不可变设备对象通过同一实际 Context 的 `DeviceCache` 共享；可变帧资源由文档 / 执行器持有，按 fence 退休。
 - 几何与上传可持有不可变来源，通过 `BufferSource` 分块读取 ABI 字节；上传游标按实际复制推进，不为上传重复展开完整顶点数组。
 - 图标和环境图在构建时嵌入，产品语言包部署到 EXE 旁的 `languages/`。图标源为 `app/resources/qcodex.svg`，环境图来源见其 `NOTICE.txt`。生成文件写入 binary tree，第三方归档、清单和许可留在所属模块。

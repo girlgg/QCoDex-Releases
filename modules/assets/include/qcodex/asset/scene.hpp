@@ -1005,10 +1005,13 @@ namespace qcodex::asset {
         float width = 0, near_offset = 0;
         float radiance_scale = 0;
 
+        /// @brief 未施加运行时覆盖时的有效光泽倍率，以及来源是否使用八位归一化上传。
+        float gloss_scale = 1;
+        bool quantized_gloss = false;
         /** @brief 核验由原灯行产生的有限尺寸及光色比例。 */
         bool valid() const {
             return std::isfinite(width) && width > 0 && std::isfinite(near_offset) && std::isfinite(radiance_scale) &&
-                radiance_scale > 0;
+                radiance_scale > 0 && gloss_scale >= 0 && gloss_scale <= 1;
         }
     };
     /** @brief 静态地图局部灯的原始位置、几何衰减与线性颜色。 */
@@ -2007,12 +2010,14 @@ namespace qcodex::asset {
         std::vector<std::array<std::optional<std::uint16_t>, 6>> projected_decals;
         /// @brief 原区域顺序。早期归档尚未读取区域表时保留空的 optional。
         std::optional<std::vector<SceneTerrainDecalRegion>> projected_decal_regions;
-        /// @brief 已放置投影贴花使用的原生图像，沿用 images 的原索引。失败槽保留图像诊断。
-        std::vector<std::shared_ptr<const ImageData>> projected_decal_textures;
+        /// @brief 地表图层和已放置贴花使用的原生图像，沿用 images 的原索引。失败槽保留图像诊断。
+        std::vector<std::shared_ptr<const ImageData>> surface_textures;
         /// @brief 同一地形根的高 LOD 索引源。未声明索引或早期归档时为空。
         std::optional<SceneTerrainPatchTopology> high_lod_topology;
         /// @brief 独立冻结的同源高度页资产。旧归档或没有该资产时为空。
         std::optional<SceneTerrainHeightSource> height_source;
+        /// @brief 同源地形块覆盖。由提供方冻结和解释，独立于高度页与表面图层。
+        std::optional<ProviderPayload> coverage;
 
         [[nodiscard]] bool valid() const {
             if ((high_lod_topology && (!enabled || !high_lod_topology->valid())) ||
@@ -2051,12 +2056,12 @@ namespace qcodex::asset {
                     }
                 }
             }
-            if (!projected_decal_textures.empty()) {
-                if (projected_decal_textures.size() != images.size() || !projected_decal_regions) {
+            if (!surface_textures.empty()) {
+                if (surface_textures.size() != images.size() || !projected_decal_regions) {
                     return false;
                 }
-                for (std::size_t i = 0; i < projected_decal_textures.size(); ++i) {
-                    const auto &texture = projected_decal_textures[i];
+                for (std::size_t i = 0; i < surface_textures.size(); ++i) {
+                    const auto &texture = surface_textures[i];
                     if (texture && (!images[i] ||
                             (!texture->diagnostic &&
                                 (!texture->selected_mip || texture->native_payload().empty() ||
@@ -2065,12 +2070,15 @@ namespace qcodex::asset {
                     }
                 }
             }
-            return !source.asset_id.empty() && (enabled || (images.empty() && layers.empty() &&
-                    procedural_decals.empty() && projected_decals.empty() && !projected_decal_regions &&
-                    projected_decal_textures.empty())) &&
-                std::ranges::all_of(images, [](const auto &image) {
-                    return !image || !image->asset_id.empty();
-                }) && std::ranges::all_of(layers, valid_row) && std::ranges::all_of(procedural_decals, valid_row) &&
+            return !source.asset_id.empty() &&
+                (enabled ||
+                    (images.empty() && layers.empty() && procedural_decals.empty() && projected_decals.empty() &&
+                        !projected_decal_regions && surface_textures.empty())) &&
+                std::ranges::all_of(images,
+                    [](const auto &image) {
+                return !image || !image->asset_id.empty();
+            }) &&
+                std::ranges::all_of(layers, valid_row) && std::ranges::all_of(procedural_decals, valid_row) &&
                 std::ranges::all_of(projected_decals, valid_row);
         }
     };
@@ -2891,12 +2899,12 @@ namespace qcodex::asset {
     struct SceneBakedPlacement {
         std::uint32_t instance = 0, sample = 0;
     };
-    /** @brief 描述区内高阶图的实际球谐系数布局。 */
-    enum class SceneBakedBandEncoding : std::uint8_t {
-        /// @brief 三页保存一阶系数，由主方向估计二阶响应。
-        axial_second_order,
-        /// @brief 六页保存完整一阶及二阶 RGB 系数。
-        explicit_quadratic
+    /** @brief 描述从 RGB 球谐系数计算方向矩的颜色权重。 */
+    enum class SceneBakedMomentWeight : std::uint8_t {
+        /// @brief 按线性亮度加权。
+        luminance,
+        /// @brief 三个颜色通道直接求和。
+        rgb_sum
     };
     /** @brief 地图分区内嵌的烘焙体纹理及其来源。 */
     struct SceneBakedLighting {
@@ -2910,7 +2918,7 @@ namespace qcodex::asset {
         std::vector<std::optional<SceneBakedSample>> samples;
         /// @brief 模型放置对本区记录的索引，使用 SceneGeometry::model_instances 的下标。
         std::vector<SceneBakedPlacement> placements;
-        SceneBakedBandEncoding bands = SceneBakedBandEncoding::axial_second_order;
+        SceneBakedMomentWeight moment_weight = SceneBakedMomentWeight::luminance;
 
         /** @brief 核对两张线性三维纹理及系数页在原始体纹理中的排列。 */
         bool valid() const {
@@ -2922,9 +2930,9 @@ namespace qcodex::asset {
                     image.native_payload().size() == 4ull * image.width * image.height * image.depth;
             };
             const std::array dimensions{lighting.width, lighting.height, lighting.depth};
-            const bool known_bands = bands == SceneBakedBandEncoding::axial_second_order ||
-                bands == SceneBakedBandEncoding::explicit_quadratic;
-            return known_bands && !zone.asset_id.empty() && sample_count != 0 && valid_image(lighting, 26) &&
+            const bool known_weight =
+                moment_weight == SceneBakedMomentWeight::luminance || moment_weight == SceneBakedMomentWeight::rgb_sum;
+            return known_weight && !zone.asset_id.empty() && sample_count != 0 && valid_image(lighting, 26) &&
                 valid_image(high_bands, 28) && high_bands.width == 2 * lighting.width &&
                 high_bands.height == 3 * lighting.height && high_bands.depth == lighting.depth &&
                 (samples.empty() || samples.size() == sample_count) &&
@@ -3136,6 +3144,8 @@ namespace qcodex::asset {
         std::optional<SceneLocalLighting> local_lighting;
         std::vector<SceneDecals> decals;
         std::vector<SceneBakedLighting> baked_lighting;
+        /// @brief 供动态对象取样的空间光照来源，布局由对应格式和管线解释。
+        std::vector<ProviderPayload> illumination_fields;
         std::vector<SceneSurfaceLightmap> surface_lightmaps;
         std::optional<SceneWeather> weather;
         std::optional<SceneGlobalWind> global_wind;

@@ -31,6 +31,13 @@ namespace qcodex::asset_readers::ff24::native::physics_library {
 }
 namespace qcodex::asset_readers::ff24::catalog_detail {
     /// @brief 通过同一 FF24 登记查询原始资产能力和默认预览。
+    /// @brief 从已核验的分区正文一次性冻结状态表和独立探针行。
+    bool zone_probe_fields(const native::serialization::Memory &,
+        std::size_t zone,
+        std::uint32_t partition,
+        std::vector<asset::ProviderPayload> &,
+        diagnostics::Failure &,
+        std::stop_token);
     bool data_record_type(std::uint32_t kind);
     bool primary_data_record_type(std::uint32_t kind);
     /// @brief 已迁移原生 reader 支持实读字段投影的类型集合。

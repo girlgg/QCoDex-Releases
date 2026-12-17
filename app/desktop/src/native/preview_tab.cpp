@@ -108,14 +108,14 @@ namespace qcodex::desktop {
 
     jobs::Task<std::shared_ptr<const preview::RenderInput>> start_preview_geometry(jobs::TaskScope &jobs,
         const catalog::Service &catalog,
-        const materials::Compiler &compiler,
+        std::shared_ptr<const pipeline::Pipeline> backend,
         std::shared_ptr<const preview::Snapshot> snapshot,
         std::optional<std::uint32_t> material,
         std::optional<material::Values> overrides) {
         return jobs.launch("desktop.prepare-preview",
             [snapshot = std::move(snapshot),
                 catalog = &catalog,
-                compiler = &compiler,
+                backend = std::move(backend),
                 material,
                 overrides = std::move(overrides)](
                 jobs::TaskContext &task) -> tasks::Result<std::shared_ptr<const preview::RenderInput>> {
@@ -141,7 +141,7 @@ namespace qcodex::desktop {
                 request.diagnostic_for_missing_channels = true;
                 preview::MaterialPrimitivePreparation primitive;
                 if (!preview::prepare_material_primitive_source(
-                        request, catalog, *compiler, primitive, failure, task.stop_token())) {
+                        request, catalog, *backend, primitive, failure, task.stop_token())) {
                     return failure;
                 }
                 if (overrides && primitive.diagnostic) {
@@ -150,7 +150,7 @@ namespace qcodex::desktop {
                 input->geometry = std::move(primitive.geometry);
                 input->snapshot = snapshot;
             } else if (!preview::prepare_render_input(
-                           snapshot, {}, *catalog, *compiler, *input, failure, task.stop_token())) {
+                           snapshot, {}, *catalog, *backend, *input, failure, task.stop_token())) {
                 return failure;
             }
             return std::shared_ptr<const preview::RenderInput>(std::move(input));
@@ -254,7 +254,7 @@ namespace qcodex::desktop {
         const SceneView::Services &graphics,
         jobs::TaskScope &jobs,
         const catalog::Service &catalog,
-        const materials::Compiler &compiler,
+        const application::MaterialServices &pipelines,
         std::string language,
         OpenBoundMaterial open_material,
         std::optional<ModelMaterials::Binding> binding,
@@ -262,7 +262,7 @@ namespace qcodex::desktop {
         bool original_asset)
         : id(std::move(id)), label(std::move(label)), reference(std::move(reference)), session(std::move(session)),
           view(graphics, language), original_asset(original_asset), graphics(graphics), jobs(jobs), catalog(catalog),
-          compiler(compiler), language(std::move(language)), open_bound_material(std::move(open_material)),
+          pipelines(pipelines), language(std::move(language)), open_bound_material(std::move(open_material)),
           material_binding(binding), source_installation(std::move(installation)) {
         jobs.manage(this->session.task().view());
         source_progress = std::make_shared<SourceProgress>();
@@ -303,6 +303,7 @@ namespace qcodex::desktop {
         cancel_material_images();
         session.close();
         events.Disconnect();
+        cancel_switch();
         geometry.cancel();
         material_update.cancel();
         material_details.reset();
@@ -318,7 +319,8 @@ namespace qcodex::desktop {
     }
 
     bool PreviewTab::preparing() const {
-        return !snapshot || geometry.valid() || image_update.valid() || view.has_pending_images() ||
+        return !snapshot || switching_pipeline() || geometry.valid() || image_update.valid() ||
+            view.has_pending_input() ||
             (texture_pane && (snapshot->read_generation != session.generation() || texture_pane->preparing()));
     }
 
@@ -439,6 +441,7 @@ namespace qcodex::desktop {
 
     void PreviewTab::poll(const preview::Service &previews, bool automatic_images) {
         if (session.generation() != load_generation) {
+            cancel_switch();
             cancel_material_images();
             failure = {};
             material_update.cancel();
@@ -454,6 +457,7 @@ namespace qcodex::desktop {
                 label = snapshot->display_name;
             }
             failure = {};
+            cancel_switch();
             geometry.cancel();
             geometry = {};
             material_update.cancel();
@@ -464,7 +468,8 @@ namespace qcodex::desktop {
             material_details.reset();
             if (auto image = source<asset::SourceImage>(snapshot)) {
                 if (!texture_pane) {
-                    texture_pane = std::make_unique<TexturePane>(graphics.desktop, graphics.context, graphics.jobs, session);
+                    texture_pane =
+                        std::make_unique<TexturePane>(graphics.desktop, graphics.context, graphics.jobs, session);
                 }
                 texture_pane->set_source(std::move(image), snapshot->request.configuration);
             } else if (auto audio = source<asset::SourceAudio>(snapshot)) {
@@ -473,7 +478,6 @@ namespace qcodex::desktop {
             } else if (const auto *clip = animation()) {
                 pose_task.cancel();
                 pose_task = {};
-                prepared.reset();
                 animation_model.reset();
                 binding.reset();
                 binding_name.clear();
@@ -515,9 +519,9 @@ namespace qcodex::desktop {
                             source_installation,
                             snapshot,
                             inspected_material,
-                            compiler);
+                            pipelines.workbench->compiler());
                     }
-                    geometry = start_preview_geometry(jobs, catalog, compiler, snapshot, inspected_material);
+                    geometry = start_preview_geometry(jobs, catalog, pipelines.workbench, snapshot, inspected_material);
                     set_progress({.stage_id = "geometry",
                         .detail = localization::message("ui.PreviewTab.loading_geometry"),
                         .estimated_percent = 60});
@@ -536,10 +540,9 @@ namespace qcodex::desktop {
             geometry = {};
             notice.update({.actions = application::NotificationActions{}});
             if (result) {
-                prepared = std::move(result).value();
-                view.set_document(prepared);
+                view.set_document(std::move(result).value());
                 if (!material_binding) {
-                    if (const auto model = source<asset::SourceModel>(prepared->snapshot)) {
+                    if (const auto model = source<asset::SourceModel>(snapshot)) {
                         model_materials.publish(*model);
                         view.set_mesh_states(model_materials.mesh_states(model->model));
                     }
@@ -552,8 +555,7 @@ namespace qcodex::desktop {
             auto result = material_update.get();
             material_update = {};
             if (result && preview::verify_source(snapshot->source, material_failure)) {
-                prepared = std::move(result).value();
-                view.set_document(prepared);
+                view.set_document(std::move(result).value());
                 material_overrides = material_draft;
             } else {
                 if (!result) {
@@ -573,7 +575,10 @@ namespace qcodex::desktop {
         if (texture_pane) {
             texture_pane->poll(previews, upgrade ? source_installation.get() : nullptr);
         } else {
-            poll_material_images(previews, upgrade);
+            poll_switch();
+            if (!switching_pipeline()) {
+                poll_material_images(previews, upgrade);
+            }
         }
         if (pose_task.valid() && pose_task.ready()) {
             auto result = pose_task.get();
@@ -591,24 +596,98 @@ namespace qcodex::desktop {
         }
     }
 
+    void PreviewTab::cancel_switch() {
+        switching.cancel();
+        switching = {};
+        if (staged_pipeline) {
+            if (view.has_pending_input()) {
+                view.stage_input({});
+            }
+            staged_pipeline.reset();
+        }
+        requested_pipeline = view.current_pipeline();
+        pipeline_failure = {};
+    }
+    bool PreviewTab::request_pipeline(pipeline::Kind kind, diagnostics::Failure &error) {
+        const auto &prepared = view.published_input();
+        if (!prepared || prepared->snapshot != snapshot || !snapshot ||
+            session.generation() != snapshot->read_generation || material_binding ||
+            !preview::accepts_geometry(*snapshot, *pipelines.select(kind)) || geometry.valid() ||
+            material_update.valid()) {
+            error = {"pipeline_unavailable", localization::message("ui.PreviewTab.pipeline_unavailable")};
+            return false;
+        }
+
+        cancel_switch();
+        cancel_material_images();
+        view.begin_pipeline_request();
+        requested_pipeline = kind;
+        if (view.current_pipeline() != kind) {
+            switching = start_preview_geometry(jobs, catalog, pipelines.select(kind), snapshot);
+        }
+        return true;
+    }
+    void PreviewTab::poll_switch() {
+        const auto &prepared = view.published_input();
+        if (switching.valid() && switching.ready()) {
+            auto result = switching.get();
+            switching = {};
+            if (!result) {
+                pipeline_failure = result.error();
+            } else {
+                auto next = std::move(result).value();
+                if (next->snapshot != snapshot ||
+                    next->geometry.scene->pipeline != pipelines.select(requested_pipeline) || !prepared ||
+                    prepared->snapshot != snapshot || session.generation() != snapshot->read_generation) {
+                    return;
+                }
+                // 保留可见性之前逐项核验源网格和原槽，拒绝按新投影下标误套状态。
+                const auto &before = prepared->geometry.scene->meshes;
+                const auto &after = next->geometry.scene->meshes;
+                if (requested_pipeline == pipeline::Kind::ff && view.display_mode() == render::SurfaceMode::wire) {
+                    pipeline_failure = {"ff_view_unsupported", localization::message("ui.PreviewTab.pipeline_wire")};
+                } else if (!std::ranges::equal(before, after, [](const auto &a, const auto &b) {
+                    return a.mesh == b.mesh && a.material_slot == b.material_slot &&
+                        a.visibility_bone == b.visibility_bone;
+                })) {
+                    pipeline_failure = {
+                        "pipeline_incompatible", localization::message("ui.PreviewTab.pipeline_incompatible")};
+                } else {
+                    staged_pipeline = std::move(next);
+                    view.stage_input(staged_pipeline);
+                }
+            }
+        }
+        if (staged_pipeline && !view.has_pending_input()) {
+            if (view.published_input() != staged_pipeline) {
+                pipeline_failure = view.staging_error();
+            }
+            staged_pipeline.reset();
+        }
+        if (!switching_pipeline()) {
+            requested_pipeline = view.current_pipeline();
+        }
+    }
     void PreviewTab::cancel_material_images() {
         image_update.cancel();
         image_update = {};
         if (staged_images) {
-            view.stage_images({});
+            view.stage_input({});
             staged_images.reset();
         }
         images_attempted = false;
     }
 
     void PreviewTab::poll_material_images(const preview::Service &previews, bool enabled) {
-        if (staged_images && !view.has_pending_images()) {
-            if (view.error().code.empty()) {
-                prepared = std::move(staged_images);
+        if (staged_images && !view.has_pending_input()) {
+            if (view.published_input() != staged_images) {
+                material_failure = view.staging_error();
             }
             staged_images.reset();
         }
-        if (!enabled || !prepared || prepared->snapshot != snapshot || material_update.valid() || geometry.valid()) {
+        const auto &prepared = view.published_input();
+        if (animation_model || !enabled || !prepared || prepared->snapshot != snapshot || material_update.valid() ||
+            geometry.valid()) {
             cancel_material_images();
             return;
         }
@@ -623,9 +702,10 @@ namespace qcodex::desktop {
                 return;
             }
             auto next = std::move(result).value();
-            if (next->snapshot == snapshot && next->verify_sources(material_failure)) {
+            if (next->snapshot == snapshot && next->geometry.scene == prepared->geometry.scene &&
+                next->verify_sources(material_failure)) {
                 staged_images = std::move(next);
-                view.stage_images(staged_images);
+                view.stage_input(staged_images);
             }
             return;
         }
@@ -656,8 +736,10 @@ namespace qcodex::desktop {
     void PreviewTab::bind_animation(const PreviewTab &model_tab) {
         const auto clip = source<asset::SourceAnimation>(snapshot);
         const auto model = source<asset::SourceModel>(model_tab.snapshot);
-        if (!clip || !model || !model_tab.prepared || clip->identity != model->identity || !model->model.skeleton ||
-            !model->model.skeleton->bind_pose_verified || clip->data.animation.capabilities.playback_modes.empty()) {
+        if (!clip || !model || !model_tab.view.published_input() ||
+            model_tab.view.published_input()->geometry.scene->pipeline->kind() != pipeline::Kind::qcodex ||
+            clip->identity != model->identity || !model->model.skeleton || !model->model.skeleton->bind_pose_verified ||
+            clip->data.animation.capabilities.playback_modes.empty()) {
             animation_failure = {"animation_binding", localization::message("ui.PreviewTab.incompatible_model")};
             return;
         }
@@ -676,9 +758,9 @@ namespace qcodex::desktop {
         animation_model = model;
         binding = std::move(candidate);
         binding_name = model_tab.label;
-        auto input = std::make_shared<preview::RenderInput>(*model_tab.prepared);
+        auto input = std::make_shared<preview::RenderInput>(*model_tab.view.published_input());
         input->snapshot = snapshot;
-        input->verify = [base = model_tab.prepared](diagnostics::Failure &failure) {
+        input->verify = [base = model_tab.view.published_input()](diagnostics::Failure &failure) {
             return base->verify_sources(failure);
         };
         input->evaluate = [clip, model, binding = *binding](double seconds,
@@ -714,6 +796,7 @@ namespace qcodex::desktop {
     }
 
     void PreviewTab::draw_details(Inspection &inspector, std::span<const std::unique_ptr<PreviewTab>> tabs) {
+        const auto prepared = animation_model ? nullptr : view.published_input();
         if (material_details) {
             const auto materials = prepared && prepared->snapshot == snapshot ? prepared->geometry.materials : nullptr;
             const bool can_edit = session.generation() == snapshot->read_generation && materials &&
@@ -726,8 +809,8 @@ namespace qcodex::desktop {
                 material_draft = std::move(*edit);
                 material_failure = {};
                 material_update.cancel();
-                material_update =
-                    start_preview_geometry(jobs, catalog, compiler, snapshot, inspected_material, material_draft);
+                material_update = start_preview_geometry(
+                    jobs, catalog, pipelines.workbench, snapshot, inspected_material, material_draft);
             }
             return;
         }
@@ -752,7 +835,8 @@ namespace qcodex::desktop {
                 if (ImGui::BeginCombo(
                         "##model-binding", binding_name.empty() ? placeholder.c_str() : binding_name.c_str())) {
                     for (const auto &tab : tabs) {
-                        if (tab->prepared && source<asset::SourceModel>(tab->snapshot)) {
+                        if (tab->view.published_input() && tab->view.current_pipeline() == pipeline::Kind::qcodex &&
+                            source<asset::SourceModel>(tab->snapshot)) {
                             ImGui::PushID(tab->id.c_str());
                             if (ImGui::Selectable(tab->label.c_str())) {
                                 bind_animation(*tab);
@@ -819,7 +903,7 @@ namespace qcodex::desktop {
         ImGui::EndTabBar();
     }
 
-    void PreviewTab::draw_physics(Inspection &inspector, const preview::CollisionDisplay &layer, bool reveal) {
+    void PreviewTab::draw_physics(Inspection &inspector, const pipeline::CollisionDisplay &layer, bool reveal) {
         const auto &physics = *layer.source;
         const auto label_for = [](const asset::AssetRef &ref) {
             return ref.native_key.value_or(ref.asset_id);
@@ -1002,7 +1086,8 @@ namespace qcodex::desktop {
                     if (ImGui::IsItemToggledOpen()) {
                         tree.expanded[row.bone] = open;
                         tree.rows_dirty = true;
-                    } else if (ImGui::IsItemClicked() || (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
+                    } else if (ImGui::IsItemClicked() ||
+                        (ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_Enter))) {
                         tree.selected = tree.selected == row.bone ? std::nullopt : std::optional{row.bone};
                     }
                     ImGui::PopID();
@@ -1164,9 +1249,27 @@ namespace qcodex::desktop {
         const auto feedback = load_feedback();
         layout.draw(
             [&] {
+            std::optional<SceneView::PipelineMenu> menu;
+            if (view.published_input() && !material_binding) {
+                if (snapshot && preview::accepts_geometry(*snapshot, *pipelines.select(pipeline::Kind::ff))) {
+                    menu.emplace();
+                    if (switching_pipeline()) {
+                        menu->status = requested_pipeline == pipeline::Kind::ff ? "QCoDex → FF" : "FF → QCoDex";
+                    } else if (!pipeline_failure.code.empty()) {
+                        menu->status = localization::render(pipeline_failure.message, language);
+                    }
+                }
+            }
             view.draw(render_options,
                 clip && !animation_model ? text("ui.PreviewTab.bind_model") : std::string{},
-                notice || !failure.code.empty() ? &feedback : nullptr);
+                notice || !failure.code.empty() ? &feedback : nullptr,
+                menu ? &*menu : nullptr);
+            if (menu && menu->selection) {
+                diagnostics::Failure error;
+                if (!request_pipeline(*menu->selection, error)) {
+                    pipeline_failure = std::move(error);
+                }
+            }
         },
             snapshot ? PreviewLayout::Draw([&] {
             draw_details(inspector, tabs);

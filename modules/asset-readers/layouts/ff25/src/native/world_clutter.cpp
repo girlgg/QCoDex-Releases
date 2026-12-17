@@ -259,7 +259,7 @@ namespace qcodex::asset_readers::ff25::native {
         std::optional<diagnostics::Failure> initialization_failure;
         clutter_archive::Sources sources;
         View surfaces, height_nodes, models;
-        ByteSpan collection_rows, model_rows, clutter_rows, surface_rows, point_rows, bank;
+        ByteSpan collection_rows, model_rows, clutter_rows, point_rows, bank;
         const FeatureRecord *surface_layout = nullptr;
         const FeatureField *point_table = nullptr, *height_node_table = nullptr;
         std::uint32_t model_count = 0, collection_count = 0, declaration_count = 0, surface_count = 0, levels = 0;
@@ -346,7 +346,6 @@ namespace qcodex::asset_readers::ff25::native {
             const auto &terrain_points = *terrain_layout->child("point_table");
             const auto &banks = *vhm_layout->child("banks");
             const auto &bank_layout = *banks.element;
-            surface_layout = terrain_surfaces.element;
             point_table = terrain_points.element->child("points");
             height_node_table = bank_layout.child("nodes");
             std::uint64_t terrain_key, vhm_key;
@@ -378,15 +377,25 @@ namespace qcodex::asset_readers::ff25::native {
                     "semantic_unknown",
                     "Clutter requires its verified square VHM domain and single unconditional bank");
             }
+            // 加载器已按来源选择表面布局。截短为默认表长会同时错读下一表面和层步长。
+            std::optional<View> table;
+            if (!graph.resolve(*terrain, terrain_chunks.offset + terrain_surfaces.offset, table, failure)) {
+                return false;
+            }
+            if (!table || !surface_count || table->size % surface_count) {
+                return reject(failure, "invalid_content", "Clutter surface table extent is inconsistent");
+            }
+            surfaces = *table;
+            surface_layout = terrain_surfaces.element;
+            const auto stride = surfaces.size / surface_count;
+            if (terrain_surfaces.wire_element && terrain_surfaces.wire_element->record->wire.size == stride) {
+                surface_layout = terrain_surfaces.wire_element->record;
+            }
+            if (surface_layout->wire.size != stride) {
+                return reject(failure, "unsupported_layout", "Clutter surface stride is not declared");
+            }
             View bank_view;
             if (!field(graph,
-                    *terrain,
-                    terrain_chunks.offset + terrain_surfaces.offset,
-                    std::size_t(surface_count) * terrain_surfaces.stride,
-                    surfaces,
-                    surface_rows,
-                    failure) ||
-                !field(graph,
                     *terrain,
                     terrain_points.offset + point_table->offset,
                     std::size_t(point_count) * point_table->stride,
@@ -473,7 +482,7 @@ namespace qcodex::asset_readers::ff25::native {
                     return reject(failure, "semantic_unknown", "Clutter mask resource descriptor layout is unverified");
                 }
                 for (const auto prefix : {"tile", "mask"}) {
-                    std::uint32_t offset, stride, count;
+                    std::uint32_t offset = 0, stride = 0, count = 0;
                     if (!u32(metadata, shape.wire.at(std::format("{}_offset", prefix)), offset, failure) ||
                         !u32(metadata, shape.wire.at(std::format("{}_stride", prefix)), stride, failure) ||
                         !u32(metadata, shape.wire.at(std::format("{}_count", prefix)), count, failure)) {
@@ -704,7 +713,27 @@ namespace qcodex::asset_readers::ff25::native {
             }
             const ByteSpan layer_bytes =
                 ByteSpan(surface_source.layers.bytes).subspan(std::size_t(layer_index) * layers.stride, layers.stride);
-            const auto &layer_layout = layers.element->wire;
+            const auto *generator = layers.element->child("generator");
+            const auto &layer_layout = generator ? generator->element->wire : layers.element->wire;
+            asset::Vec4 local_rotation{0, 0, 0, 1};
+            asset::Vec3 local_translation{};
+            float local_scale = 1;
+            if (generator) {
+                const auto &wire = layers.element->wire;
+                for (std::size_t axis = 0; axis < local_rotation.size(); ++axis) {
+                    if (!f32(layer_bytes, wire.at("local_rotation") + axis * 4, local_rotation[axis], failure)) {
+                        return false;
+                    }
+                }
+                for (std::size_t axis = 0; axis < local_translation.size(); ++axis) {
+                    if (!f32(layer_bytes, wire.at("local_translation") + axis * 4, local_translation[axis], failure)) {
+                        return false;
+                    }
+                }
+                if (!f32(layer_bytes, wire.at("local_scale"), local_scale, failure)) {
+                    return false;
+                }
+            }
             std::array<float, 29> layer{};
             constexpr std::uint32_t generator_words[] = {
                 0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 13, 14, 18, 19, 20, 21, 22, 23, 24, 25};
@@ -841,12 +870,32 @@ namespace qcodex::asset_readers::ff25::native {
                             return false;
                         }
                         const auto random = random_values(x, y, point, layer[18]);
-                        const asset::Vec3 position = {origin[0] + (px - 0.5f) * layer[20],
+                        asset::Vec3 position = {origin[0] + (px - 0.5f) * layer[20],
                             origin[1] + (0.5f - py) * layer[21],
                             height + (layer[22] + ((layer[23] - layer[22]) * 0x1p-32f) * random[4])};
                         const auto quaternion = multiply(orientation(normal, flags), random_orientation(layer, random));
                         const auto scale = layer[24] + (random[0] * 0x1p-32f) * (layer[25] - layer[24]);
-                        if (!packed_pose(position, quaternion, scale, proof.generated_pose.bytes, failure)) {
+                        // COD26 clutter_gen_pass %2608–2669，先按随机姿态旋转局部偏移，再接局部旋转与缩放。
+                        if (generator) {
+                            const asset::Vec3 axis{quaternion[0], quaternion[1], quaternion[2]};
+                            auto local_offset = local_translation;
+                            for (auto &value : local_offset) {
+                                value *= scale;
+                            }
+                            auto tangent = cross(axis, local_offset);
+                            for (auto &value : tangent) {
+                                value *= 2;
+                            }
+                            const auto correction = cross(axis, tangent);
+                            for (std::size_t i = 0; i < position.size(); ++i) {
+                                position[i] += local_offset[i] + quaternion[3] * tangent[i] + correction[i];
+                            }
+                        }
+                        if (!packed_pose(position,
+                                multiply(quaternion, local_rotation),
+                                scale * local_scale,
+                                proof.generated_pose.bytes,
+                                failure)) {
                             return false;
                         }
                         std::optional<asset::SceneTransform> transform;

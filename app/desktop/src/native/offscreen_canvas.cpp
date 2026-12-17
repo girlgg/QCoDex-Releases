@@ -100,6 +100,9 @@ namespace qcodex::desktop {
             capture->completion = completion;
         }
         batch.submit();
+        if (completion) {
+            completion->submitted();
+        }
         if (draw.gpu_capture && draw.gpu_capture->active()) {
             batch.wait();
             draw.gpu_capture->finish(true, {});

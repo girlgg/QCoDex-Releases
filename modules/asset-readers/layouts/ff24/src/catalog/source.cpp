@@ -13,6 +13,8 @@
 #include "name_labels.hpp"
 #include "images.hpp"
 #include "materials.hpp"
+#include "material_reader.hpp"
+#include "../native/material_program_inputs.hpp"
 #include "models.hpp"
 #include "animations.hpp"
 #include "sound.hpp"
@@ -22,8 +24,6 @@
 #include "scenes.hpp"
 #include "../composition/roster.hpp"
 #include "native_export.hpp"
-#include "../native/material_vertices.hpp"
-#include "../native/material_programs.hpp"
 #include "types.hpp"
 #include "../formats/ff24.hpp"
 #include <qcodex/io/path.hpp>
@@ -483,8 +483,16 @@ namespace qcodex::asset_readers::ff24 {
                 std::stop_token stop,
                 const catalog::IReferences *references) const override {
                 asset::SourceModel result_input_value;
-                if (!catalog_detail::model(
-                        cpu_cache, i, ref, options, result_input_value, operation_failure, stop, references, cdn)) {
+                if (!catalog_detail::model(cpu_cache,
+                        i,
+                        ref,
+                        options,
+                        result_input_value,
+                        operation_failure,
+                        stop,
+                        references,
+                        *programs,
+                        cdn)) {
                     return false;
                 }
                 auto result = std::move(result_input_value);
@@ -584,6 +592,7 @@ namespace qcodex::asset_readers::ff24 {
                     result->asset = ref;
                     result->scene.logical_key = std::move(decoded.model.logical_key);
                     result->scene.source_units_per_meter = decoded.model.source_units_per_meter;
+                    result->scene.source_up_axis = decoded.model.source_up_axis;
                     for (auto &mesh : decoded.model.meshes) {
                         if (stop.stop_requested()) {
                             failure = diagnostics::cancellation_failure();
@@ -655,6 +664,7 @@ namespace qcodex::asset_readers::ff24 {
                         operation_failure,
                         c,
                         references,
+                        *programs,
                         cdn,
                         reference_material_request)) {
                     return false;
@@ -781,111 +791,27 @@ namespace qcodex::asset_readers::ff24 {
                         qcodex::localization::message("message.source.preview_changed_the_selected_mother_program")};
                     return false;
                 }
-                qcodex::material::ProgramInputSelection mapping_input_value;
-                if (!this->programs->select_provider_inputs(
-                        authored, mapping_input_value, operation_failure, "ff24.material-fields")) {
-                    return false;
-                }
-                auto mapping = std::move(mapping_input_value);
-                if (!mapping.inputs ||
-                    mapping.inputs->identity.format != source::FormatIdentity{"native", "ff24.material-fields", "1"} ||
-                    mapping.inputs->identity.adapter_revision != "material-inputs-1" ||
-                    mapping.inputs->format != "ff24.material-inputs" || mapping.inputs->version != 1) {
-                    operation_failure = diagnostics::Failure{"material_config_invalid",
-                        qcodex::localization::message(
-                            "message.source.selected_program_has_no_matching_packed_material_input_projection")};
-                    return false;
-                }
-                ProgramProjection projection;
-                constexpr glz::opts projection_options{
-                    .format = glz::CBOR, .error_on_unknown_keys = false, .error_on_missing_keys = true};
-                const auto projection_error = glz::read<projection_options>(projection, mapping.inputs->bytes);
-                if (projection_error || projection_error.count != mapping.inputs->bytes.size()) {
-                    operation_failure = {"material_config_invalid", "Invalid material program projection"};
-                    return false;
-                }
-                const auto &program = projection.projection;
-                if (program != authored.program) {
-                    operation_failure = diagnostics::Failure{
-                        "material_config_invalid", "Material program projection differs from selected program"};
-                    return false;
-                }
-                // IW FF24's default prepare_instance retains authored values; native
-                // primary colors still come from the selected source configuration.
-                asset::MaterialPreview result{index, authored, {}};
-                const auto &payload = source.payload;
-                if (payload.provider_id != "native" || payload.format != "ff24.material-fields" ||
-                    payload.version != 1) {
-                    operation_failure = diagnostics::Failure{"invalid_content",
-                        qcodex::localization::message("message.source.iw_ff24_preview_material_snapshot_is_invalid")};
-                    return false;
-                }
-                native::MaterialSnapshot fields;
-                if (!native::read_material_snapshot(payload, fields, operation_failure)) {
-                    return false;
-                }
-                native::MaterialAdmission admission;
-                if (!native::material_program_admission(fields, true, admission, operation_failure)) {
-                    return false;
-                }
-                if (admission.state != "candidate" || admission.algorithm != authored.algorithm ||
-                    admission.program != authored.program) {
-                    operation_failure = {"material_config_invalid",
-                        "Reprepared FF24 source no longer selects the authored material program"};
-                    return false;
-                }
-                for (const auto &slot : appearance.model_slots) {
-                    if (slot.material == index) {
-                        for (std::uint32_t mesh_index = 0; mesh_index < meshes.size(); ++mesh_index) {
-                            const auto &mesh = meshes[mesh_index];
-                            if (mesh.material_slot != slot.slot) {
-                                continue;
-                            }
-                            if ((stop).stop_requested()) {
-                                operation_failure = diagnostics::cancellation_failure();
-                                return false;
-                            }
-
-                            asset::MaterialVertexPreparation vertex;
-                            vertex.mesh_index = mesh_index;
-                            vertex.algorithm = authored.algorithm;
-                            vertex.program = authored.program;
-                            vertex.rule_id = authored.matched ? authored.matched->rule_id : "";
-                            vertex.selected = true;
-                            material::VertexMaterialInputs inputs_value;
-                            diagnostics::Failure inputs_failure;
-                            bool inputs = native::material_vertices(admission,
-                                mesh,
-                                inputs_value,
-                                inputs_failure,
-                                fields.world_reference ? &*fields.world_reference : nullptr);
-                            if (inputs && authored.program == "world_d591_reference") {
-                                asset::MaterialInstancePreparations instances;
-                                inputs = native::worldd591_material_instances(
-                                    fields, mesh, scene, mesh_index, instances, inputs_failure);
-                                if (inputs) {
-                                    vertex.instance_channels = 2;
-                                    vertex.instances = std::make_shared<const asset::MaterialInstancePreparations>(
-                                        std::move(instances));
-                                }
-                            }
-                            if (inputs) {
-                                vertex.inputs = material::retain_vertex_inputs(std::move(inputs_value));
-                            } else {
-                                const auto &issue = inputs_failure;
-                                if (issue.kind == diagnostics::FailureKind::cancelled ||
-                                    issue.code == "source_changed") {
-                                    operation_failure = issue;
-                                    return false;
-                                }
-                                vertex.diagnostic = asset::DataDiagnostic{issue.code, issue.message};
-                            }
-                            result.vertices.push_back(std::move(vertex));
-                        }
+                    native::MaterialSnapshot fields;
+                    if (!native::read_material_snapshot(source.payload, fields, operation_failure)) {
+                        return false;
                     }
-                }
-                operation_output = std::move(result);
-                return true;
+                    const auto count = appearance.images.size();
+                    asset::DataDiagnostic diagnostic;
+                    const auto input = native::preview_inputs::basic_preview_input(
+                        fields, source, count, scene != nullptr, diagnostic);
+                    if (!input) {
+                        operation_failure = {diagnostic.code, diagnostic.message};
+                        return false;
+                    }
+                    return model::reprepare_basic_material(input,
+                        appearance,
+                        index,
+                        authored,
+                        meshes,
+                        *this->programs,
+                        operation_output,
+                        operation_failure,
+                        stop);
             }
 
         private:

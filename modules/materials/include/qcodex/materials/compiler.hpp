@@ -70,6 +70,8 @@ namespace qcodex::materials {
         std::size_t sampler_owner = 0;
         /// @brief 明确采用 COD NOG 解码的 u32 系数参数名；缺省时不推断图像用途。
         std::optional<std::string> nog_coefficients;
+        /// @brief 系数在该无符号参数中的零基分量，标量只能引用第零项。
+        std::uint32_t nog_component = 0;
         /** @brief 应用实例现有的寻址和统一滤波覆盖，生成实际 sampler 合同。 */
         [[nodiscard]] material::SamplerState resolve_sampler(const material::SamplerOverride &overrides) const {
             return {overrides.address_u.value_or(sampler.address_u),

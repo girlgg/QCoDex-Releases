@@ -274,7 +274,7 @@ namespace qcodex::asset_readers::ff25::weapons {
                                 input,
                                 display,
                                 [&](ResolvedParts &operation_output, diagnostics::Failure &operation_failure) -> bool {
-                            std::span<const SlotReference> read_1;
+                            std::vector<SlotReference> read_1;
                             if (!supported_slots(bp, read_1, operation_failure)) {
                                 return false;
                             }

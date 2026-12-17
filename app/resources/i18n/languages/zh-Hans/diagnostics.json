@@ -693,7 +693,6 @@
   "message.performance-transitions.an_incomplete_transition_replaced_its_visible_baseline": "未完成切换替换了可见基准场景",
   "message.performance-transitions.an_obsolete_preparation_escaped_its_ticket": "过期准备结果脱离了请求凭据",
   "message.performance-transitions.an_obsolete_upload_attempted_publication": "过期上传尝试发布",
-  "message.performance-transitions.cancellation_input_was_published_before_its_first_upload_could_be_interrupted": "取消输入在首批上传可被中断前已发布",
   "message.performance-transitions.performance_transition_exceeded_180_seconds": "性能切换超过 180 秒",
   "message.performance-transitions.transition_camera_is_not_invertible": "切换相机不可逆",
   "message.performance-transitions.transitions_require_a_ready_three_slot_baseline": "切换需要就绪的三槽基准场景",

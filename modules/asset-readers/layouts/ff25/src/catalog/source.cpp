@@ -10,7 +10,6 @@
 #include "geometry_preview.hpp"
 #include "../native/fastfile/input_stamp.hpp"
 #include "../native/material_preview.hpp"
-#include "../native/material_model_source.hpp"
 #include "../native/native_export.hpp"
 #include <qcodex/asset_readers/ff25/source.hpp>
 #include <qcodex/io/path.hpp>
@@ -60,21 +59,6 @@ namespace qcodex::asset_readers::ff25 {
                     "FF25 model reading does not support explicit dependency source selections"};
                 return false;
             }
-            return true;
-        }
-        /** @brief 为新读取的普通模型显式冻结工作台参考参数，调用方给出的请求优先。 */
-        bool prepare_model_read_options(asset::ModelReadOptions &options, diagnostics::Failure &failure) {
-            if (!model_dependencies_supported(options, failure)) {
-                return false;
-            }
-            if (options.native_fields || options.reference_material_request || (!options.shaders && !options.images)) {
-                return true;
-            }
-            asset::ProviderPayload reference;
-            if (!native::model_reference_material_request(reference, failure)) {
-                return false;
-            }
-            options.reference_material_request = std::move(reference);
             return true;
         }
         ff::zone::Scope content_scope(std::uint32_t type) {
@@ -1447,7 +1431,7 @@ namespace qcodex::asset_readers::ff25 {
                 const catalog::IReferences *references) const override {
                 auto prepared_options = options;
                 if (auto *model = std::get_if<asset::ModelReadOptions>(&prepared_options);
-                    model && !prepare_model_read_options(*model, operation_failure)) {
+                    model && !model_dependencies_supported(*model, operation_failure)) {
                     return false;
                 }
                 asset::GeometryPreviewSource legacy_value_input_value;
@@ -1600,7 +1584,8 @@ namespace qcodex::asset_readers::ff25 {
                     result.models.push_back(std::move(declaration));
                 }
                 native::MaterialError material_failure;
-                if (!reader.take(result.appearance, material_failure, false)) {
+                if (!reader.prepare_declarations(material_failure) ||
+                    !reader.take(result.appearance, material_failure, false)) {
                     failure = native::material_failure(material_failure);
                     return false;
                 }
@@ -1639,7 +1624,7 @@ namespace qcodex::asset_readers::ff25 {
                 std::stop_token cancel,
                 const catalog::IReferences *references) const override try {
                 auto options = requested_options;
-                if (!prepare_model_read_options(options, operation_failure)) {
+                if (!model_dependencies_supported(options, operation_failure)) {
                     return false;
                 }
                 ff::PackageRequest request(packages, installation, references, cancel);
@@ -1764,6 +1749,7 @@ namespace qcodex::asset_readers::ff25 {
                 asset::SourceModel result;
                 static_cast<asset::SourceReceipt &>(result) = graph->zones()[0].source;
                 result.asset = ref;
+                catalog_detail::describe_model_origin(result, installation, graph->zones()[0]);
                 result.model = std::move(decoded);
                 if (options.native_fields) {
                     std::vector<asset::MaterialSourceData> materials;
@@ -1802,10 +1788,6 @@ namespace qcodex::asset_readers::ff25 {
                 } else if (options.materials || options.shaders || options.images || options.discover_references ||
                     options.inspect_materials) {
                     // 原始/native_fields 分支不创建预览实例。只有实际普通模型渲染输入请求才冻结此策略。
-                    if ((options.shaders || options.images) &&
-                        !native::material_model_source::freeze_eye_preview_context(result.model, operation_failure)) {
-                        return false;
-                    }
                     native::ShaderReader shaders(installation, this->cdn, streams, cancel);
                     native::MaterialReader reader(
                         *graph, cancel, *this->programs, (options.shaders || options.images) ? &shaders : nullptr);
@@ -1825,16 +1807,9 @@ namespace qcodex::asset_readers::ff25 {
                             return false;
                         }
                     }
-                    if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                        !reader.prepare_preview_geometry(&result.model, operation_checked_failure)) {
-                        operation_failure =
-                            qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
-                        return false;
-                    }
                     if (options.images) {
                         if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                            !reader.prepare_vertices(
-                                result.model, options.inspect_materials, operation_checked_failure)) {
+                            !reader.prepare_vertices(result.model.meshes, operation_checked_failure)) {
                             operation_failure =
                                 qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
                             return false;
@@ -2084,16 +2059,10 @@ namespace qcodex::asset_readers::ff25 {
                     }
                 }
                 if (options.materials || options.shaders || options.images) {
-                    if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                        !reader.prepare_preview_geometry(nullptr, operation_checked_failure)) {
-                        operation_failure =
-                            qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
-                        return false;
-                    }
                 }
                 if (options.images) {
                     if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                        !reader.prepare_vertices(result.scene, options.inspect_materials, operation_checked_failure)) {
+                        !reader.prepare_vertices(result.scene.meshes, operation_checked_failure)) {
                         operation_failure =
                             qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
                         return false;
@@ -2315,12 +2284,6 @@ namespace qcodex::asset_readers::ff25 {
                         !catalog_detail::bind_material_images(reader, *graph, references, result, operation_failure)) {
                         return false;
                     }
-                    if (qcodex::asset_readers::ff25::native::MaterialError operation_checked_failure;
-                        !reader.prepare_preview_geometry(nullptr, operation_checked_failure)) {
-                        operation_failure =
-                            qcodex::asset_readers::ff25::native::material_failure(operation_checked_failure);
-                        return false;
-                    }
                     std::string read_3_input_value;
                     if (qcodex::asset_readers::ff25::native::MaterialError read_3_input_failure;
                         !reader.inspection(result.material, read_3_input_value, read_3_input_failure)) {
@@ -2476,7 +2439,7 @@ namespace qcodex::asset_readers::ff25 {
                 const catalog::IReferences *references) const override {
                 // 将提供方新声明的参考请求纳入实际模型缓存身份。
                 auto options = requested_options;
-                if (!prepare_model_read_options(options, operation_failure)) {
+                if (!model_dependencies_supported(options, operation_failure)) {
                     return false;
                 }
                 if (options.discover_references) {
@@ -2705,36 +2668,18 @@ namespace qcodex::asset_readers::ff25 {
                 operation_output = std::move(legacy_value);
                 return true;
             }
-            bool material_preview(const asset::SourceReceipt &receipt,
+            bool material_preview(const asset::SourceReceipt &,
                 const asset::AppearanceData &appearance,
                 std::uint32_t index,
                 const qcodex::material::InstanceDesc &authored,
-                asset::MaterialPreviewPurpose purpose,
+                asset::MaterialPreviewPurpose,
                 std::span<const asset::MeshData> meshes,
-                const asset::SceneGeometry *scene,
+                const asset::SceneGeometry *,
                 asset::MaterialPreview &operation_output,
                 diagnostics::Failure &operation_failure,
                 std::stop_token stop) const override {
-                qcodex::asset::MaterialPreview legacy_value_input_value;
-                if (qcodex::asset_readers::ff25::native::MaterialError legacy_value_input_failure;
-                    !native::prepare_material_preview(receipt,
-                        appearance,
-                        index,
-                        authored,
-                        purpose,
-                        meshes,
-                        scene,
-                        *this->programs,
-                        legacy_value_input_value,
-                        legacy_value_input_failure,
-                        stop)) {
-                    operation_failure =
-                        qcodex::asset_readers::ff25::native::material_failure(legacy_value_input_failure);
-                    return false;
-                }
-                auto legacy_value = std::move(legacy_value_input_value);
-                operation_output = std::move(legacy_value);
-                return true;
+                return native::prepare_material_preview(
+                    appearance, index, authored, meshes, *this->programs, operation_output, operation_failure, stop);
             }
             bool containers_only = false;
             std::shared_ptr<const qcodex::material::IProgramInputsResolver> programs;

@@ -25,12 +25,10 @@ namespace qcodex::asset_readers::ff25::native {
         class PackageGraph;
     }
     struct FeatureField;
-    /// @brief 按 MP 的覆盖表、索引模板和高度页追加按观察距离选层的地表。仅在全部分块就绪后发布。
-    bool append_world_terrain(const fastfile::PackageGraph &graph,
+    /// @brief 冻结经校验的地形覆盖，仅在完整读取后发布。
+    bool freeze_world_terrain(const fastfile::PackageGraph &graph,
         fastfile::zone::View header,
-        const asset::SceneTerrainTextureBindings &terrain,
-        asset::SceneGeometry &scene,
-        asset::AppearanceData *appearance,
+        asset::SceneTerrainTextureBindings &terrain,
         diagnostics::Failure &failure,
         std::stop_token stop);
 

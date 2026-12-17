@@ -22,7 +22,6 @@ namespace qcodex::application::material_scan {
     struct Inspection {
         glz::raw_json document{"{}"}, grouping{"{}"};
         std::optional<glz::raw_json> source;
-        bool family_recognized = false;
     };
     bool read_inspection(std::string_view, Inspection &, diagnostics::Failure &);
     /// @brief 可空文本字段的声明状态，区分缺失、显式 null 和实际文本。
@@ -63,6 +62,12 @@ namespace qcodex::application::material_scan {
         std::string severity, stage, code, behavior, message;
         std::optional<SurfaceLocation> location;
     };
+    /** @brief 失败场景表面的零基位置。模型和档位仅用于模型网格，放置数按该档位记录。 */
+    struct SceneUse {
+        std::uint64_t mesh = 0, surface = 0, slot = 0, triangles = 0, placements = 0;
+        std::optional<std::uint64_t> model, lod;
+        bool highest_available = false;
+    };
     /// @brief 单次材质出现的原始身份、准备结果与几何用量。
     struct Material : Geometry {
         std::uint64_t index = 0;
@@ -82,18 +87,20 @@ namespace qcodex::application::material_scan {
         std::vector<Candidate> candidates;
         std::optional<Compilation> compilation;
         std::optional<std::uint64_t> part_material, part, object;
-        std::optional<std::string> skin, character, character_context;
+        std::optional<std::string> skin, character, character_context, weapon, appearance, weapon_context;
+        std::vector<SceneUse> scene_uses;
     };
     struct Coverage {
         std::optional<bool> supported_source;
         std::optional<std::uint64_t> unavailable_units, unbound_material_slots, unplaced_parts, skin_attempts,
-            failed_skins, incomplete_branches;
+            failed_skins, incomplete_branches, appearance_attempts, failed_appearances;
         /// @brief 已枚举且记录了材质来源或网格输入准备失败的表面数。
         std::optional<std::uint64_t> unavailable_material_surfaces;
         bool complete = true;
     };
     struct Branch {
-        std::string character, skin, status;
+        std::optional<std::string> character, skin, weapon, appearance;
+        std::string status;
         /// @brief 此次实际读取的标准、前台或第一人称部件分支，不表示同时绘制全部部件。
         std::string context;
         std::optional<Coverage> coverage;
@@ -184,6 +191,13 @@ namespace qcodex::application::material_scan {
         std::optional<std::uint64_t> part, object;
         std::optional<std::string> skin;
         std::optional<SurfaceLocation> location;
+        std::optional<std::string> character, context, weapon, appearance;
+    };
+    /// @brief 单个场景错误的完整几何位置，不受问题代表数量上限影响。
+    struct SceneFailure {
+        std::string source, material, code;
+        std::vector<SceneUse> uses;
+        glz::raw_json grouping{"{}"};
     };
     /** @brief 按程序、支持域和准确原因去重的问题，仅包含 warning 或 error。 */
     struct IssueGroup {
@@ -195,11 +209,13 @@ namespace qcodex::application::material_scan {
     };
     /** @brief 用户问题报告；成功项只计数，不保存逐材质成功记录。 */
     struct IssueReport {
-        std::string schema = "qcodex.material-issues/1";
+        std::string schema = "qcodex.material-issues/2";
         MaterialScanTotals totals;
         std::map<std::string, std::uint64_t> support_occurrences;
         std::vector<IssueGroup> issues;
         CatalogState catalog;
+        std::vector<SceneFailure> scene_failures;
+        std::map<std::string, std::uint64_t> branch_statuses;
     };
     struct Report {
         std::string schema = "qcodex.material-scan/2";
@@ -224,7 +240,7 @@ namespace qcodex::application::material_scan {
         bool operator==(const ManifestInputs &) const = default;
     };
     struct Manifest {
-        std::string schema = "qcodex.material-scan-manifest/2";
+        std::string schema = "qcodex.material-scan-manifest/3";
         ManifestInputs inputs;
         std::optional<std::string> runtime_revision;
         bool operator==(const Manifest &) const = default;
@@ -429,11 +445,22 @@ template<> struct glz::meta<qcodex::application::material_scan::Material> {
         "character",
         &T::character,
         "character_context",
-        &T::character_context);
+        &T::character_context,
+        "weapon",
+        &T::weapon,
+        "appearance",
+        &T::appearance,
+        "weapon_context",
+        &T::weapon_context,
+        "scene_uses",
+        &T::scene_uses);
     template<class V> static constexpr bool skip_if(const V &value, std::string_view key, const glz::meta_context &) {
-        if constexpr (requires { value.has_value(); }) {
+        if constexpr (std::is_same_v<V, std::vector<qcodex::application::material_scan::SceneUse>>) {
+            return value.empty();
+        } else if constexpr (requires { value.has_value(); }) {
             return (key == "part_material" || key == "part" || key == "object" || key == "skin" || key == "character" ||
-                       key == "character_context") &&
+                       key == "character_context" || key == "weapon" || key == "appearance" ||
+                       key == "weapon_context") &&
                 !value;
         } else {
             return false;

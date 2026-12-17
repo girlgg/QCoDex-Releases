@@ -164,6 +164,18 @@ namespace qcodex::render {
         return available_level(
             found == thresholds.end() ? thresholds.size() - 1 : std::size_t(found - thresholds.begin()));
     }
+    static Matrix source_projection(const Matrix &vp, const Matrix &model) {
+        Matrix result;
+        for (std::size_t c = 0; c < 4; ++c) {
+            for (std::size_t r = 0; r < 4; ++r) {
+                result[c * 4 + r] =
+                    ((vp[r] * model[c * 4] + vp[4 + r] * model[c * 4 + 1]) + vp[8 + r] * model[c * 4 + 2]) +
+                    vp[12 + r] * model[c * 4 + 3];
+            }
+        }
+        return result;
+    }
+
     bool visibility_view(const Matrix &vp,
         const Matrix &model,
         Point3 eye,
@@ -184,13 +196,7 @@ namespace qcodex::render {
                 out.source_eye[a] += inverse->normal_columns[a][b] * (eye[b] - model[12 + b]);
             }
         }
-        for (std::size_t c = 0; c < 4; ++c) {
-            for (std::size_t r = 0; r < 4; ++r) {
-                out.source_clip[c * 4 + r] =
-                    ((vp[r] * model[c * 4] + vp[4 + r] * model[c * 4 + 1]) + vp[8 + r] * model[c * 4 + 2]) +
-                    vp[12 + r] * model[c * 4 + 3];
-            }
-        }
+        out.source_clip = source_projection(vp, model);
         out.tan_half_fov = 1 / std::sqrt((vp[1] * vp[1] + vp[5] * vp[5]) + vp[9] * vp[9]);
         if (!finite(out.source_eye) || !std::isfinite(out.tan_half_fov) || out.tan_half_fov <= 0) {
             operation_failure = diagnostics::Failure{"invalid_content",
@@ -444,6 +450,31 @@ namespace qcodex::render {
         const auto found = std::ranges::upper_bound(list, instance, {}, &InstanceRange::begin);
         return found != list.begin() && instance < std::prev(found)->end;
     }
+    void VisibilityCache::project(
+        std::span<const InstanceBinding> bindings, std::span<const Matrix> clips, const Matrix &model) {
+        draws.projections.resize(clips.size());
+        for (std::size_t index = 0; index < clips.size(); ++index) {
+            auto &ranges = draws.projections[index];
+            ranges.resize(bindings.size());
+            VisibilityView projection;
+            projection.source_clip = source_projection(clips[index], model);
+            projection.manual_lod = view->manual_lod.value_or(0);
+            std::unordered_set<const InstanceSet *> visited;
+            for (std::size_t key = 0; key < bindings.size(); ++key) {
+                if (!draws.reference_active[key]) {
+                    ranges[key].clear();
+                    continue;
+                }
+                const auto &binding = bindings[key];
+                auto &scratch = sets.at(binding.set.get());
+                if (visited.insert(binding.set.get()).second) {
+                    binding.set->visible_ranges(projection, scratch);
+                }
+                ranges[key] = scratch.levels[binding.level];
+            }
+        }
+    }
+
     bool VisibilityCache::update(std::span<const InstanceBinding> bindings,
         const VisibilityView &view,
         const DrawVisibility *&operation_output,
@@ -463,6 +494,7 @@ namespace qcodex::render {
         this->view.reset();
         draws.ranges.resize(bindings.size());
         draws.active.resize(bindings.size());
+        draws.reference_active.resize(bindings.size());
         std::unordered_set<const InstanceSet *> seen;
         for (std::size_t n = 0; n < bindings.size(); ++n) {
             const auto &b = bindings[n];
@@ -472,6 +504,7 @@ namespace qcodex::render {
                 return false;
             }
             draws.active[n] = b.state_key >= states.size() || states[b.state_key].visible;
+            draws.reference_active[n] = draws.active[n] && b.level == b.set->reference_level(view);
             if (!draws.active[n]) {
                 draws.ranges[n].clear();
                 continue;

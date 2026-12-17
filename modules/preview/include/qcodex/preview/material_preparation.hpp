@@ -1,4 +1,5 @@
 #pragma once
+#include <qcodex/pipeline/pipeline.hpp>
 #include <qcodex/preview/service.hpp>
 #include <qcodex/preview/rendering.hpp>
 #include <map>
@@ -40,7 +41,7 @@ namespace qcodex::preview {
      */
     bool prepare_material_primitive_source(const MaterialPrimitiveRequest &,
         const catalog::Service *,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         MaterialPrimitivePreparation &,
         diagnostics::Failure &,
         std::stop_token = {});
@@ -66,7 +67,7 @@ namespace qcodex::preview {
         std::shared_ptr<const asset::AppearanceData> appearance,
         const MaterialOverrides &,
         const catalog::Service &,
-        const materials::Compiler &,
+        const pipeline::Pipeline &,
         MaterialPreparation &,
         diagnostics::Failure &,
         std::stop_token = {});

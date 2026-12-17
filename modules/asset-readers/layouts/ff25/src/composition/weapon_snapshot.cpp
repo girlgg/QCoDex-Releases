@@ -343,6 +343,56 @@ namespace qcodex::asset_readers::ff25::weapons {
             operation_output = std::move(out);
             return true;
         }
+        /** @brief 读取附件自己的覆盖列表，保留空位。蓝图中的全局引用不能绕过这张表。 */
+        bool appearance_keys(const ff::PackageGraph &graph,
+            ff::zone::View parent,
+            ff::ByteSpan bytes,
+            const native::FeatureField &list,
+            std::vector<std::uint64_t> &keys,
+            diagnostics::Failure &failure,
+            std::stop_token stop) {
+            const auto *rows = list.element->child("rows_00");
+            if (!rows || rows->stride != 8 || rows->count_width != 4) {
+                failure = invalid(localization::message("message.weapon-components.invalid_appearance_list"));
+                return false;
+            }
+            std::uint32_t count;
+            if (!ff::u32(bytes, list.offset + rows->count_offset, count, failure)) {
+                return false;
+            }
+            if (!count) {
+                return true;
+            }
+            std::optional<ff::zone::View> table;
+            if (!graph.resolve(parent, list.offset + rows->offset, table, failure)) {
+                return false;
+            }
+            if (!table || count > table->size / 8) {
+                failure = invalid(localization::message("message.weapon-components.invalid_appearance_list"));
+                return false;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                if (stop.stop_requested()) {
+                    failure = diagnostics::cancellation_failure();
+                    return false;
+                }
+                std::optional<ff::zone::View> target;
+                if (!graph.asset_field(*table, i * 8, 158, target, failure)) {
+                    return false;
+                }
+                std::uint64_t key = 0;
+                if (target) {
+                    ff::ByteSpan body;
+                    const auto *profile = graph.model_layouts(*target, failure);
+                    if (!profile || !graph.bytes(*target, body, failure) ||
+                        !ff::zone::asset_identity(158, body, profile, key, failure)) {
+                        return false;
+                    }
+                }
+                keys.push_back(key & mask);
+            }
+            return true;
+        }
         bool entries(const ff::PackageGraph &graph,
             ff::zone::View parent,
             const native::WeaponReferenceArray &layout,
@@ -777,6 +827,34 @@ namespace qcodex::asset_readers::ff25::weapons {
                 }
                 item.blueprint = std::move(blueprint);
             }
+            if (kind == 158) {
+                std::uint32_t build = 0;
+                const auto *profile = graph.model_layouts(r.header, operation_failure, &build);
+                if (!profile) {
+                    return false;
+                }
+                const auto *layout = profile->features.root_for_source(kind, bytes.size(), build);
+                if (layout && layout->wire.fields.contains("world_model_key") &&
+                    layout->wire.fields.contains("view_model_key")) {
+                    auto &appearance = item.appearance.emplace();
+                    const auto read_model = [&](const char *field, ModelReference &out) {
+                        return model(graph,
+                            r.header,
+                            layout->wire.at(field),
+                            names,
+                            anchor.ref,
+                            catalog,
+                            *source_index,
+                            out,
+                            operation_failure,
+                            stop);
+                    };
+                    if (!read_model("world_model_key", appearance.world) ||
+                        !read_model("view_model_key", appearance.view)) {
+                        return false;
+                    }
+                }
+            }
             if (kind == 56) {
                 AttachmentData attachment;
                 const auto *layout = attachment_layout(graph, r.header, operation_failure);
@@ -784,6 +862,22 @@ namespace qcodex::asset_readers::ff25::weapons {
                     return false;
                 }
                 const auto &fields = layout->wire;
+                if (const auto *list = layout->child("body_30"); fields.size == 3600 && list && list->element &&
+                    list->element->wire.fields.contains("use_blueprint_models")) {
+                    attachment.use_blueprint_models =
+                        bytes[list->offset + list->element->wire.at("use_blueprint_models")] != 0;
+                    diagnostics::Failure issue;
+                    if (*attachment.use_blueprint_models &&
+                        !appearance_keys(graph, r.header, bytes, *list, attachment.blueprint_keys, issue, stop)) {
+                        if (issue.kind == diagnostics::FailureKind::cancelled || issue.code == "source_changed" ||
+                            (issue.code != "weapon_preview_unresolved" &&
+                                !asset::isolatable_content_error(issue.code))) {
+                            operation_failure = std::move(issue);
+                            return false;
+                        }
+                        attachment.blueprint_error = error(issue);
+                    }
+                }
                 std::optional<std::string> read_15;
                 if (!word(bytes, fields.at("model_choice"), read_15, operation_failure)) {
                     return false;

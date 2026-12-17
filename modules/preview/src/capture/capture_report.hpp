@@ -1,5 +1,5 @@
 #pragma once
-#include <qcodex/preview/scene_geometry.hpp>
+#include <qcodex/pipeline/scene_geometry.hpp>
 #include <qcodex/serialization/json.hpp>
 #include <qcodex/diagnostics/failure.hpp>
 #include <array>
@@ -33,6 +33,7 @@ namespace qcodex::preview::capture_records {
         bool map_color_grade = false;
         bool map_veil = false;
         std::optional<float> map_veil_weight;
+        bool auto_exposure = false;
         bool map_local_exposure = false;
         bool map_local_exposure_pyramid = false;
         std::optional<float> map_local_exposure_weight, map_local_exposure_log_luminance_deadzone;
@@ -112,11 +113,11 @@ namespace qcodex::preview::capture_records {
         std::optional<std::uint32_t> map_projected_weather_region;
         bool map_projected_weather_depth = false;
         /// @brief 已计算的动态天气深度相机投影，使用来源 Z/XY；它只报告投影参数。
-        std::optional<SceneGeometry::WeatherDepthView> map_dynamic_weather_depth_view;
+        std::optional<pipeline::SceneGeometry::WeatherDepthView> map_dynamic_weather_depth_view;
         /// @brief 实际帧上传的已核验降雨权重。没有正降雨输入时为空。
         std::optional<float> map_surface_rain_strength;
         /// @brief 所选原区域发布值，供核对空间页绑定前的降雨和积累。
-        std::vector<SceneRegionalRainSample> prepared_map_regional_rain;
+        std::vector<pipeline::SceneRegionalRainSample> prepared_map_regional_rain;
         std::optional<bool> map_regional_rain_pixel_occlusion;
         /// @brief 当前帧准备的正积水区域数。材质覆盖与相机命中由实际像素决定。
         std::size_t map_regional_puddle_regions = 0;
@@ -185,6 +186,8 @@ namespace qcodex::preview::capture_records {
     struct Lighting {
         std::uint32_t count = 0;
         bool explicit_lights = false, map_directional_reference = false;
+        /// @brief 最终灯列表中的零基方向光索引，不代表已产生投影像素。
+        std::optional<std::uint32_t> sun_light;
         /// @brief 已使用原主光时，记录提交辐亮度是否包含非零颜色通道。
         std::optional<bool> map_directional_emits;
         std::optional<std::uint32_t> map_directional_region;
@@ -304,9 +307,26 @@ namespace qcodex::preview::capture_records {
         std::uint64_t source_generation = 0;
         bool diagnostic_draw_omitted = false;
     };
+    /// @brief 动态对象照明的区域、采样及实际接口绘制统计。
+    struct ProbeLighting {
+        std::uint32_t regions = 0, queries = 0, irradiance_draws = 0, sh_draws = 0;
+    };
     struct Report {
+        ProbeLighting probe_lighting;
         std::string schema = "qcodex.preview-capture-result/1", display_name;
+        std::string actual_pipeline, recorded_display, model_format, installation_candidate;
+        std::optional<std::uint32_t> effective_changelist;
         std::optional<std::size_t> source_variant;
+        /// @brief 本视图已规划的相机深度绘制数及分量合成状态。未使用独立表面计划时缺省。
+        std::optional<std::uint32_t> camera_prepass_draws;
+        /// @brief 当前帧所有灯空间投影实际录入的透射绘制数。
+        std::optional<std::uint32_t> transmission_draws;
+        std::optional<bool> surface_components;
+        /// @brief 当前相机及各投影提交的地形块数。没有地形来源时缺省。
+        std::optional<std::uint32_t> terrain_patches;
+        std::vector<std::uint32_t> terrain_shadow_patches;
+        /// @brief 有效高度页表单边格数和去重后的物理层数。
+        std::optional<std::uint32_t> terrain_page_side, terrain_page_layers;
         View view;
         glz::raw_json conversion, material_inputs, capture_settings;
         /// @brief 实际 mesh 源 buffer 的宿主上传字节与准备图 descriptor 边；不替代 GPU 完成与可见性。
@@ -373,6 +393,32 @@ template<> struct glz::meta<qcodex::preview::capture_records::Report> : qcodex::
         &T::schema,
         "display_name",
         &T::display_name,
+        "actual_pipeline",
+        &T::actual_pipeline,
+        "recorded_display",
+        &T::recorded_display,
+        "probe_lighting",
+        &T::probe_lighting,
+        "camera_prepass_draws",
+        &T::camera_prepass_draws,
+        "transmission_draws",
+        &T::transmission_draws,
+        "surface_components",
+        &T::surface_components,
+        "terrain_patches",
+        &T::terrain_patches,
+        "terrain_shadow_patches",
+        &T::terrain_shadow_patches,
+        "terrain_page_side",
+        &T::terrain_page_side,
+        "terrain_page_layers",
+        &T::terrain_page_layers,
+        "model_format",
+        &T::model_format,
+        "installation_candidate",
+        &T::installation_candidate,
+        "effective_changelist",
+        &T::effective_changelist,
         "source_variant",
         &T::source_variant,
         "view",
@@ -460,6 +506,8 @@ template<> struct glz::meta<qcodex::preview::capture_records::Lighting> {
         &T::count,
         "explicit",
         &T::explicit_lights,
+        "sun_light",
+        &T::sun_light,
         "map_directional_reference",
         &T::map_directional_reference,
         "map_directional_emits",

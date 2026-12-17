@@ -6,6 +6,8 @@
 #include <qcodex/asset/geometry_coverage.hpp>
 namespace qcodex::asset_readers::ff25::native {
     struct WorldGeometry {
+        /// @brief 世界单位变换的来源表面号上界，附属表面需独立放置。
+        std::uint32_t primary_limit = 0;
         std::vector<asset::MeshData> meshes;
         std::vector<std::optional<fastfile::zone::View>> materials;
         std::vector<std::uint32_t> zones;

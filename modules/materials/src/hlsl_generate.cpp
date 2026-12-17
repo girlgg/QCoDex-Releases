@@ -140,12 +140,16 @@ namespace qcodex::materials::detail {
         if (ray) {
             out += R"hlsl(#define QCODEX_MATERIAL_RAY_STAGE 1
 float engine_screen_normal_variance(float3 normal) { return 0.0; }
+float engine_uv_footprint(float2 uv) { return 0.0; }
 )hlsl";
         } else {
             out += R"hlsl(float engine_screen_normal_variance(float3 normal) {
     float3 dx = ddx_fine(normal);
     float3 dy = ddy_fine(normal);
     return dot(dx, dx) + dot(dy, dy);
+}
+float engine_uv_footprint(float2 uv) {
+    return max(length(ddx_fine(uv)), length(ddy_fine(uv)));
 }
 )hlsl";
         }

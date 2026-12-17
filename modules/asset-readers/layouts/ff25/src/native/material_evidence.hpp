@@ -42,6 +42,7 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         std::string stage, stream_state = "not_requested";
         std::optional<std::string> dxbc_sha256;
         std::optional<std::uint32_t> dxbc_size;
+        std::string lighting_signature;
         ByteString header;
         /// @brief 当前描述符离线读取的失败详情；完整技术表保留，支持报告只消费实际选定路径。
         std::optional<Diagnostic> diagnostic;
@@ -50,7 +51,7 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         std::uint64_t offset = 0, stride = 0, count = 0;
         ByteString bytes;
     };
-    /// @brief 原技术记录中渲染状态与格式表的坐标。缺省值用于旧有持久快照。
+    /// @brief 原技术记录中渲染状态与格式表的坐标。
     struct TechniqueCoordinates {
         std::size_t raster = 0x68, blend_low = 0x70, blend_high = 0x78;
         std::size_t attachments = 0x9f, stage_mode = 0xa2, variant_count = 0xa0, variant_slot = 0x60;
@@ -63,7 +64,7 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         ByteString header;
         std::vector<std::optional<Shader>> shaders;
         std::vector<TechniqueArray> arrays;
-        std::optional<TechniqueCoordinates> source_layout;
+        TechniqueCoordinates source_layout;
     };
     /// @brief 原生 techset 的完整 mask 和保留技术记录，null 技术位置不压缩。
     struct Techset {
@@ -118,15 +119,6 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         std::optional<Dependency> type171;
         Diagnostic diagnostic;
     };
-    struct GlobalTexture {
-        /// @brief 用于归属代码图像绑定的原生阶段键，或独立 resolve 的原生图像键。
-        std::string owner_key;
-        std::uint32_t resource = 0;
-        std::optional<std::uint32_t> image;
-        std::optional<std::string> source_path, source_input_sha256, source_revision;
-        std::optional<bool> source_patched;
-        std::optional<Diagnostic> diagnostic;
-    };
     struct Identity {
         std::string provider, family, format_version;
     };
@@ -135,96 +127,18 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         bool patched = false;
         Identity identity;
     };
-    /** @brief 工作台视图的 retro 选择；独立于未观察到的原生 cb3[26].x。 */
-    enum class PreviewRetroSelection : std::uint32_t {
-        unspecified = 0,
-        inactive = 1,
-        unmasked = 2,
-        masked = 3
+    /// @brief 文件预览使用的几何来源，决定读取哪一种常量布局。
+    enum class PreviewGeometry : std::uint8_t {
+        model,
+        world
     };
-    /** @brief 普通模型调用方冻结的视图请求；masked 仍需要独立同帧图像服务。 */
-    struct PreviewRetroView {
-        std::string policy;
-        PreviewRetroSelection selection = PreviewRetroSelection::unspecified;
-        std::optional<bool> raise_authored_colour;
-        bool operator==(const PreviewRetroView &) const = default;
-    };
-    /** @brief 普通模型的工作台屏幕扩散请求，参数不表示读取了游戏当前 CVar。
-     * @note controls 按采样预算、发布阈值、投影半径比例、深度拒绝比例排列，均无量纲。
-     * phase_policy=1 使用本视图成功录制序号及实际视口原点；0 表示未声明。
-     */
-    struct PreviewMfpView {
-        std::string policy;
-        std::array<float, 4> controls{};
-        std::uint32_t phase_policy = 0;
-        bool operator==(const PreviewMfpView &) const = default;
-    };
-    /** @brief 工作台参考发光的无量纲倍率，独立于未观察到的原生 cb3[5].w/32.x。
-     * @note 只接受明确的版本策略；数值有限且非负，缺席时不得请求启用的发光域。
-     */
-    struct PreviewReferenceEmission {
-        std::string policy;
-        float frame_scale = 0, emission_scale = 0;
-        bool operator==(const PreviewReferenceEmission &) const = default;
-    };
-    /**
-     * @brief 调用方冻结的工作台光学深度参考，与原生帧投影和实例状态无关。
-     * @note 先将实际工作台视深度乘 depth_units_scale，再计算
-     * saturate(log_depth_abc.z * log2(log_depth_abc.x * depth + log_depth_abc.y))。
-     * 编码、积分和背景读取必须使用同一组参考值；未声明时不得推断默认值。
-     */
-    struct PreviewOpticalReference {
-        std::string policy;
-        float depth_units_scale = 0;
-        std::array<float, 3> log_depth_abc{};
-        bool operator==(const PreviewOpticalReference &) const = default;
-    };
-    /** @brief 提供方准备 model 或 World 参考表面时声明的重建请求上下文，与原生文件字段分别保存。
-     * @note 不是游戏帧捕获；不得据此声明观察了原游戏 phase、geometry key 或配置。
-     */
+    /// @brief 预览没有游戏内动态外观，保留报告缺项所需的上下文。
     struct PreviewDrawRequest {
-        /// @brief 提供方的版本化重建策略标识，与原生文件身份分开校验。
-        std::string policy;
-        /// @brief 已证原生调用合同的阶段参数，不表示观察到当前游戏帧阶段。
-        std::uint32_t phase = 0;
-        /// @brief 策略明确选择的 71 项技术银行，不随本机程序支持程度改选。
-        std::uint32_t bank = 0;
-        /// @brief 原生材质标志改写之前的技术请求编号。
-        std::uint32_t base_request = 0;
-        /// @brief 是否请求独立的扩展几何路由；普通 CPU 解码三角形合同固定为 false。
-        bool alternate_geometry = false;
-        /// @brief 仅实际工作台模型调用方声明；旧快照缺席时不推断无 scope。
-        std::optional<PreviewRetroView> retro_view;
-        /// @brief source-local-material/1 明确不请求外部实例材质通道或场景替换，不伪造原生表项。
-        std::optional<std::string> material_policy;
-        /// @brief 与材质来源、原生帧状态分开的明确工作台扩散策略；旧快照不推断此请求。
-        std::optional<PreviewMfpView> mfp_view;
-        /// @brief 仅武器参考调用显式选择已证 NULL 材质上下文；缺席不推断当前 Camo 状态。
+        PreviewGeometry geometry = PreviewGeometry::model;
         std::optional<std::string> camo_reference_policy;
-        /// @brief 实际模型或武器调用方独立冻结；旧快照缺席时不推断原生或工作台发光倍率。
-        std::optional<PreviewReferenceEmission> reference_emission;
-        /// @brief 实际模型或武器调用方独立冻结的光学参考；不授予 Camo、原生帧或外部实例语义。
-        std::optional<PreviewOpticalReference> optical_reference;
-        bool operator==(const PreviewDrawRequest &) const = default;
     };
-    /** @brief 实际模型读取调用冻结的工作台材质参考；各能力与原生来源分别核验。 */
-    struct ModelReferenceMaterialRequest {
-        PreviewReferenceEmission reference_emission;
-        PreviewOpticalReference optical_reference;
-    };
-    /** @brief 普通武器参考调用的私有材质请求，不携带虚构的原生缓冲或运行期值。 */
     struct WeaponReferenceMaterialRequest {
         std::string camo_reference_policy;
-        std::optional<PreviewReferenceEmission> reference_emission;
-        /// @brief 第 2 版实际武器请求冻结的光学参考；第 1 版只能缺席。
-        std::optional<PreviewOpticalReference> optical_reference;
-    };
-    /** @brief 实际 World spline 调用者冻结的局部材质及有序 binary32 帧参考域。
-     * @note 完整 World 来源与普通模型/静态表面权限分离；不声明当前原生页、draw ID 或实例记录。
-     */
-    struct PreviewSplineReference {
-        std::string policy;
-        asset::AssetRef world;
     };
     /// @brief ff25.material/2 私有源快照；声明、原始字节、准备上下文和诊断独立保存。
     struct MaterialSnapshot {
@@ -239,16 +153,12 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
         Gpu gpu;
         std::optional<Techset> techset_snapshot;
         std::optional<GpuLayout> gpu_layout;
-        std::vector<GlobalTexture> global_textures;
-        std::nullptr_t preview_representative = nullptr, base_color = nullptr;
         std::vector<Diagnostic> diagnostics;
         Source source;
         /// @brief 只有依赖解析真正失败时记录；空集合不代替程序及来源的后续核验。
         std::vector<DependencyIssue> dependency_issues;
         /// @brief 只有实际请求普通 model 渲染准备时写入；原始读取和 native_fields 导出保持缺席。
         std::optional<PreviewDrawRequest> preview_request;
-        /// @brief 只有真实 World 派生槽设置；原始槽、native_fields 与旧载荷保持缺席。
-        std::optional<PreviewSplineReference> spline_reference;
     };
     /// @brief 材质 inspection 的图像描述与当前诊断，不包含保留的原始图像载荷。
     struct ImageInspection {
@@ -266,97 +176,8 @@ namespace qcodex::asset_readers::ff25::native::material_evidence {
     bool read(const asset::ProviderPayload &, MaterialSnapshot &, diagnostics::Failure &);
 }
 
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::PreviewReferenceEmission> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::PreviewReferenceEmission;
-    static constexpr auto value =
-        glz::object("policy", &T::policy, "frame_scale", &T::frame_scale, "emission_scale", &T::emission_scale);
-};
-
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::PreviewDrawRequest> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::PreviewDrawRequest;
-    static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "retro_view" && key != "material_policy" && key != "mfp_view" && key != "camo_reference_policy" &&
-            key != "reference_emission" && key != "optical_reference";
-    }
-    static constexpr auto value = glz::object("policy",
-        &T::policy,
-        "phase",
-        &T::phase,
-        "bank",
-        &T::bank,
-        "base_request",
-        &T::base_request,
-        "alternate_geometry",
-        &T::alternate_geometry,
-        "retro_view",
-        &T::retro_view,
-        "material_policy",
-        &T::material_policy,
-        "mfp_view",
-        &T::mfp_view,
-        "camo_reference_policy",
-        &T::camo_reference_policy,
-        "reference_emission",
-        &T::reference_emission,
-        "optical_reference",
-        &T::optical_reference);
-};
-
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::PreviewOpticalReference> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::PreviewOpticalReference;
-    static constexpr auto value = glz::object(
-        "policy", &T::policy, "depth_units_scale", &T::depth_units_scale, "log_depth_abc", &T::log_depth_abc);
-};
-
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::ModelReferenceMaterialRequest> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::ModelReferenceMaterialRequest;
-    static constexpr auto value =
-        glz::object("reference_emission", &T::reference_emission, "optical_reference", &T::optical_reference);
-};
-
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::WeaponReferenceMaterialRequest> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::WeaponReferenceMaterialRequest;
-    static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "reference_emission" && key != "optical_reference";
-    }
-    static constexpr auto value = glz::object("camo_reference_policy",
-        &T::camo_reference_policy,
-        "reference_emission",
-        &T::reference_emission,
-        "optical_reference",
-        &T::optical_reference);
-};
-
-template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::GlobalTexture> {
-    using T = qcodex::asset_readers::ff25::native::material_evidence::GlobalTexture;
-    /// @brief 保持旧载荷的字段名；可在重准备时重新取得原生拥有者键。
-    static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "shader_key";
-    }
-    static constexpr auto value = glz::object("shader_key",
-        &T::owner_key,
-        "resource",
-        &T::resource,
-        "image",
-        &T::image,
-        "source_path",
-        &T::source_path,
-        "source_input_sha256",
-        &T::source_input_sha256,
-        "source_revision",
-        &T::source_revision,
-        "source_patched",
-        &T::source_patched,
-        "diagnostic",
-        &T::diagnostic);
-};
-
 template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_evidence::MaterialSnapshot> {
     using T = qcodex::asset_readers::ff25::native::material_evidence::MaterialSnapshot;
-    /// @brief 旧快照未请求该渲染上下文；其余原始字段继续严格要求。
-    static constexpr bool requires_key(std::string_view key, bool) {
-        return key != "preview_request" && key != "spline_reference";
-    }
     static constexpr auto value = glz::object("logical_key",
         &T::logical_key,
         "header",
@@ -379,12 +200,6 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_eviden
         &T::techset_snapshot,
         "gpu_layout",
         &T::gpu_layout,
-        "global_textures",
-        &T::global_textures,
-        "preview_representative",
-        &T::preview_representative,
-        "base_color",
-        &T::base_color,
         "diagnostics",
         &T::diagnostics,
         "source",
@@ -392,9 +207,7 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::material_eviden
         "dependency_issues",
         &T::dependency_issues,
         "preview_request",
-        &T::preview_request,
-        "spline_reference",
-        &T::spline_reference);
+        &T::preview_request);
 };
 
 template<> struct glz::to<glz::CBOR, qcodex::asset_readers::ff25::native::material_evidence::ByteString> {

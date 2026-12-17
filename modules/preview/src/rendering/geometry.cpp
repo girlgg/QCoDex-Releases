@@ -1,5 +1,5 @@
 #include <qcodex/preview/rendering.hpp>
-#include "display_geometry.hpp"
+#include <qcodex/preview/service.hpp>
 #include <qcodex/diagnostics/cancellation.hpp>
 #include <qcodex/localization/message.hpp>
 #include <algorithm>
@@ -8,7 +8,42 @@
 #include <map>
 #include <numeric>
 namespace qcodex::preview {
-    bool summarize_geometry(const preview::SceneGeometry &scene,
+    bool accepts_geometry(const Snapshot &snapshot, const pipeline::Pipeline &backend) {
+        const auto composition_ready = [&](const composition::ModelDocument &model) {
+            return !model.parts.empty() && std::ranges::all_of(model.parts, [&](const auto &part) {
+                auto receipt = part.receipt();
+                return receipt && backend.accepts_geometry(*receipt);
+            });
+        };
+        return std::visit([&](const auto &source) {
+            using T = typename std::decay_t<decltype(source)>::element_type;
+            if (!source) {
+                return false;
+            }
+            if constexpr (std::is_same_v<T, const asset::SourceModel> || std::is_same_v<T, const asset::SourceScene> ||
+                std::is_same_v<T, const asset::SourceGeometryPreview>) {
+                return backend.accepts_geometry(*source);
+            } else if constexpr (std::is_same_v<T, const composition::ModelDocument>) {
+                return composition_ready(*source);
+            } else if constexpr (std::is_same_v<T, const sequence::Scene>) {
+                return !source->sources.empty() && std::ranges::all_of(source->sources, [&](const auto &item) {
+                    return item.model && composition_ready(*item.model);
+                });
+            }
+            return false;
+        }, snapshot.source);
+    }
+
+    bool PreparedGeometry::verify_scene_sources(diagnostics::Failure &failure) const {
+        for (const auto &snapshot : scene_sources) {
+            if (!verify_source(snapshot->source, failure)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool summarize_geometry(const pipeline::SceneGeometry &scene,
         std::shared_ptr<const render::GeometrySummary> &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -101,7 +136,7 @@ namespace qcodex::preview {
     }
 
     bool prepare_geometry(std::shared_ptr<const asset::SourceModel> source,
-        const materials::Compiler &compiler,
+        const pipeline::Pipeline &backend,
         PreparedGeometry &operation_output,
         diagnostics::Failure &operation_failure,
         std::stop_token stop) {
@@ -109,16 +144,12 @@ namespace qcodex::preview {
         const auto started = Clock::now();
         const auto &ref = source->asset;
         auto model = std::shared_ptr<const asset::ModelGeometry>(source, &source->model);
-        std::shared_ptr<const asset::AppearanceData> appearance;
-        if (source->appearance) {
-            appearance = {source, &*source->appearance};
-        }
-        qcodex::materials::PreparedMaterials read_1;
-        if (!materials::prepare_model_materials(
-                compiler, *model, std::move(appearance), read_1, operation_failure, stop)) {
+        const pipeline::SceneInput input{source};
+        materials::PreparedMaterials material_inputs;
+        if (!backend.prepare_materials(input, material_inputs, operation_failure, stop)) {
             return false;
         }
-        auto prepared_materials = std::make_shared<materials::PreparedMaterials>(std::move(read_1));
+        auto prepared_materials = std::make_shared<materials::PreparedMaterials>(std::move(material_inputs));
         const auto materials_ready = Clock::now();
         qcodex::materials::PreparedImageUploads read_2;
         if (!materials::prepare_images(*prepared_materials, ref.asset_id, read_2, operation_failure, stop)) {
@@ -126,15 +157,11 @@ namespace qcodex::preview {
         }
         auto uploads = std::make_shared<materials::PreparedImageUploads>(std::move(read_2));
         const auto images_ready = Clock::now();
-        qcodex::preview::SceneGeometry read_3;
-        if (!preview::prepare_model_geometry(*model, *prepared_materials, read_3, operation_failure, stop, source)) {
+        auto scene = std::make_shared<pipeline::SceneGeometry>();
+        if (!backend.project(
+                input.source, *prepared_materials, render::identity_matrix, *scene, operation_failure, stop)) {
             return false;
         }
-        for (auto &mesh : read_3.meshes) {
-            mesh.source = source->asset;
-        }
-        prepare_collision_display(read_3, source->physics);
-        auto scene = std::make_shared<preview::SceneGeometry>(std::move(read_3));
         std::array<double, 3> minimum{INFINITY, INFINITY, INFINITY}, maximum{-INFINITY, -INFINITY, -INFINITY};
         std::size_t vertices = 0, triangles = 0, restricted = 0;
         for (const auto &mesh : model->meshes) {

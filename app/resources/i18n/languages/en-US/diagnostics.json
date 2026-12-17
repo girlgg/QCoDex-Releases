@@ -693,7 +693,6 @@
   "message.performance-transitions.an_incomplete_transition_replaced_its_visible_baseline": "An incomplete transition replaced its visible baseline",
   "message.performance-transitions.an_obsolete_preparation_escaped_its_ticket": "An obsolete preparation escaped its ticket",
   "message.performance-transitions.an_obsolete_upload_attempted_publication": "An obsolete upload attempted publication",
-  "message.performance-transitions.cancellation_input_was_published_before_its_first_upload_could_be_interrupted": "Cancellation input was published before its first upload could be interrupted",
   "message.performance-transitions.performance_transition_exceeded_180_seconds": "Performance transition exceeded 180 seconds",
   "message.performance-transitions.transition_camera_is_not_invertible": "Transition camera is not invertible",
   "message.performance-transitions.transitions_require_a_ready_three_slot_baseline": "Transitions require a ready three-slot baseline",

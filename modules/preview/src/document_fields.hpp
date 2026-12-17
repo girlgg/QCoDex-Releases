@@ -86,11 +86,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.identifier, v.name, v.parent, v.local, v.reference_world)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
-        }
         return a(operation_failure, v.translation_basis);
     }
     QCP_FIELDS(asset::BoneAttachmentFrame, v.identifier, v.bone, v.local)
@@ -99,11 +94,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
         if (!a(operation_failure, v.bones, v.ordinary_bone_count, v.root_count, v.bind_pose_verified, v.payload)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
         }
         return a(operation_failure, v.attachment_frames);
     }
@@ -117,11 +107,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.coefficients)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 158) {
-                return true;
-            }
-        }
         return a(operation_failure, v.influence_counts);
     }
     template<class A, class T>
@@ -130,34 +115,14 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.joints, v.weights, v.reference_pose_only)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 155) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.weight_blend)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 156) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.frame_rebuild, v.frame_factors)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 157) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.dual_quaternion)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 159) {
-                return true;
-            }
         }
         return a(operation_failure, v.grouped_influence_counts);
     }
@@ -190,11 +155,6 @@ namespace qcodex::preview::document_detail {
                 v.payload)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 160) {
-                return true;
-            }
-        }
         return a(failure, v.subdivision);
     }
     QCP_FIELDS(asset::ModelLod, v.index, v.surface_start, v.surface_count, v.unavailable_reason)
@@ -213,18 +173,8 @@ namespace qcodex::preview::document_detail {
                 v.skeleton_diagnostic)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 12) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.source_units_per_meter)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 40 && !a.frostbite_v17_source_axis) {
-                return true;
-            }
         }
         return a(operation_failure, v.source_up_axis);
     }
@@ -247,34 +197,14 @@ namespace qcodex::preview::document_detail {
                 v.image)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 18) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.intervals)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 40) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.projection)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 61) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.mask_blend)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 65) {
-                return true;
-            }
         }
         return a(operation_failure, v.distortion);
     }
@@ -294,11 +224,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.image, v.layer)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 60) {
-                return true;
-            }
-        }
         return a(operation_failure, v.uses_alternate);
     }
     QCP_FIELDS(asset::SceneWaterSmoothness, v.base, v.distance_curve)
@@ -308,11 +233,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
         if (!a(operation_failure, v.declared, v.texture)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 135) {
-                return true;
-            }
         }
         return a(operation_failure, v.code_image_selected);
     }
@@ -344,22 +264,8 @@ namespace qcodex::preview::document_detail {
                 v.coverage_remap_width, v.motion)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 140) {
-                if (v.motion) {
-                    // 旧归档在此位置保存了细节槽，不能用它替代主泡沫遮罩。
-                    v.motion->animated_mask = {};
-                }
-                return true;
-            }
-        }
         if (!a(operation_failure, v.detail_coverage_enabled)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 141) {
-                return true;
-            }
         }
         return a(operation_failure, v.detail);
     }
@@ -369,11 +275,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.wave_response_scale_bias, v.multiply_inverse_mask, v.clamp_profile_response)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 133) {
-                return true;
-            }
-        }
         return a(operation_failure, v.crest_phase_widths, v.surface_smoothness);
     }
     template<class A, class T>
@@ -382,26 +283,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.constant_color, v.constant_reflectance, v.texture_row)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 131) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.projected)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 132) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.vertex)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 134) {
-                return true;
-            }
         }
         return a(operation_failure, v.local);
     }
@@ -411,26 +297,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.color, v.reflectance, v.textured)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 48) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.color_configuration, v.color_texture, v.texture_reflectance)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 56) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.smoothness)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 130) {
-                return true;
-            }
         }
         return a(operation_failure, v.foam);
     }
@@ -455,11 +326,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.scale_bias, v.world_frequency, v.configuration, v.texture, v.code_image_selected)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 148) {
-                return true;
-            }
-        }
         return a(operation_failure, v.tile_depth_affine);
     }
     template<class A, class T>
@@ -468,58 +334,23 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.phase, v.scattering, v.absorption)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 47) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.surface_response)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 52) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.waves)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 60) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.moving_normal)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 138) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.base_surface_layers)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 139) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.base_surface_alpha_scale_bias)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 142) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.wave_response)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 146) {
-                return true;
-            }
         }
         return a(operation_failure, v.thin_film);
     }
@@ -530,11 +361,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.declared, v.texture, v.diagnostic)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 141) {
-                return true;
-            }
-        }
         return a(operation_failure, v.code_image_selected);
     }
     template<class A, class T>
@@ -543,107 +369,35 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.source, v.profiles, v.masks, v.mask_uv)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 48) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.surface_colors)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 56) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.environment_brdf)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 57) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.hg_phase)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 60) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.moving_normals)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 131) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.projected_foam_masks)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 134) {
-                return true;
-            }
-            if (a.map_document_version() < 140) {
-                for (auto &profile : v.profiles) {
-                    if (!profile.surface_response || !profile.surface_response->foam) {
-                        continue;
-                    }
-                    auto &foam = *profile.surface_response->foam;
-                    if (!foam.projected || !foam.local || !foam.local->motion) {
-                        continue;
-                    }
-                    auto &motion = *foam.local->motion;
-                    const auto &projected = *foam.projected;
-                    if (motion.configuration && motion.configuration == projected.configuration && projected.image_declared) {
-                        motion.animated_mask.declared = true;
-                        motion.animated_mask.texture = projected.texture;
-                    }
-                }
-            }
         }
         if (!a(operation_failure, v.local_foam_images)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 137) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.local_foam_phase)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 138) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.base_surface)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 146) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.thin_film_masks, v.thin_film_lut)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 149) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.center_half_smoothness_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 150) {
-                return true;
-            }
         }
         return a(operation_failure, v.static_sun_depth);
     }
@@ -654,11 +408,6 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.source, v.projection, v.extent, v.tile_extent, v.tiles, v.nodes)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 151) {
-                return true;
-            }
-        }
         return a(failure, v.streaming_sources, v.streamed_roots);
     }
     template<class A, class T>
@@ -667,66 +416,26 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.origin, v.mask, v.layer)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 23) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.height)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 32) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.optical_layers)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 53) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.wave_fade_distance)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 59) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.flow)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 136) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.depth)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 143) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.wave_depth)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 144) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.wave_shore)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 146) {
-                return true;
-            }
         }
         return a(operation_failure, v.thin_film_depth);
     }
@@ -736,50 +445,20 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.source, v.tile_size, v.masks, v.tiles)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 23) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.height_maps, v.height_uv)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 32) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.optics)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 59) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.flow_maps)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 60) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.flow_velocity_scale, v.texture_extent, v.moving_normal_distance)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 136) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.depth_maps)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 144) {
-                return true;
-            }
         }
         return a(operation_failure, v.wave_shore);
     }
@@ -790,18 +469,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.source, v.record_ids, v.direction, v.linear_rgb, v.intensity)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 44) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.preview_radiance_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 117 || a.uses_premerge_map_layout()) {
-                return true;
-            }
         }
         return a(operation_failure, v.disk);
     }
@@ -811,18 +480,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.selector, v.light)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 145) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.sun_angular_diameter_degrees)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 147) {
-                return true;
-            }
         }
         return a(operation_failure, v.water_sun_smoothness_scale);
     }
@@ -840,11 +499,6 @@ namespace qcodex::preview::document_detail {
                 v.deadzone_authored,
                 v.blend)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 79) {
-                return true;
-            }
         }
         return a(operation_failure, v.pyramid_guide);
     }
@@ -878,12 +532,6 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.layer_flags, v.base_wetness, v.puddle_amount)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 128) {
-                v.precipitation_projection.reset();
-                return true;
-            }
-        }
         return a(failure, v.precipitation_projection);
     }
     template<class A, class T>
@@ -892,12 +540,6 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.volume, v.cache_index, v.accumulation_index, v.rain_source, v.accumulation_source,
                 v.rain_knots, v.accumulation)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 122) {
-                v.nearest_page.reset();
-                return true;
-            }
         }
         return a(failure, v.nearest_page);
     }
@@ -911,20 +553,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.slope_bias, v.smoothness_exponent)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 100) {
-                v.local_mask_ramps.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.local_mask_ramps)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 102) {
-                v.occlusion_bias.reset();
-                return true;
-            }
         }
         return a(operation_failure, v.occlusion_bias);
     }
@@ -937,12 +567,6 @@ namespace qcodex::preview::document_detail {
                 v.coverage_transition_width, v.coverage_ramp, v.surface_weights)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 101) {
-                v.sampling.reset();
-                return true;
-            }
-        }
         return a(operation_failure, v.sampling);
     }
     QCP_FIELDS(asset::SceneWeatherSpatialDefaults,
@@ -951,26 +575,6 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneWeatherVolumePuddleInput>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if constexpr (A::reading) {
-            const auto version = a.map_document_version();
-            if (version < 129) {
-                float amount;
-                v.spatial = false;
-                v.projection_channel.reset();
-                if (!a(operation_failure, amount, v.claims_base) ||
-                    (version >= 125 && !a(operation_failure, v.spatial, v.projection_channel))) {
-                    return false;
-                }
-                if (v.spatial) {
-                    v.amount = amount;
-                } else {
-                    // 旧二维积水项记录的是另一个页的通道。仅保留原覆盖位。
-                    v.amount = v.claims_base ? std::nullopt : std::optional{0.f};
-                    v.projection_channel.reset();
-                }
-                return true;
-            }
-        }
         return a(operation_failure, v.amount, v.claims_base, v.spatial, v.projection_channel);
     }
     QCP_FIELDS(asset::SceneWeatherVolumeNearestWetness, v.amounts, v.projection_channel)
@@ -983,20 +587,8 @@ namespace qcodex::preview::document_detail {
                 v.projection_image_index, v.projection_slot_empty, v.projection_image)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 107) {
-                v.secondary_projection_image_index.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.secondary_projection_image_index)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 108) {
-                v.secondary_projection.reset();
-                return true;
-            }
         }
         return a(operation_failure, v.secondary_projection);
     }
@@ -1006,32 +598,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.bounds, v.classified_layer_amount, v.lower_layer_amount)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 127) {
-                v.nearest_wetness.reset();
-            }
-            if (a.map_document_version() < 104) {
-                v.classified_input.reset();
-                v.puddle_input.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.classified_input)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 123) {
-                v.puddle_input.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.puddle_input)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 127) {
-                return true;
-            }
         }
         return a(operation_failure, v.nearest_wetness);
     }
@@ -1041,139 +612,38 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.row, v.state, v.configuration, v.base_wetness)) {
             return false;
         }
-        if constexpr (A::reading) {
-            v.surface_enabled = true;
-            v.rain_curve.reset();
-            v.surface_layer_images.clear();
-            v.spatial_layers.clear();
-            v.spatial_defaults.reset();
-            v.spatial_volume_count.reset();
-            v.spatial_volumes.clear();
-            v.surface_parameters_verified = true;
-            v.regional_rain.clear();
-            if (a.document_version < 34) {
-                v.constant_rain.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.constant_rain)) {
             return false;
         }
-        if constexpr (A::reading) {
-            const auto version = a.map_document_version();
-            if (version < 46) {
-                return true;
-            }
-            if (version < 120) {
-                bool enabled = false;
-                if (!a(operation_failure, enabled)) {
-                    return false;
-                }
-                v.surface_enabled = enabled;
-            } else if (!a(operation_failure, v.surface_enabled)) {
-                return false;
-            }
-        } else if (!a(operation_failure, v.surface_enabled)) {
+        if (!a(operation_failure, v.surface_enabled)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 49) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.rain_curve)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 77) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.timing)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 96) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.surface_layer_images)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 98) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.spatial_layers)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 99) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.spatial_defaults)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 102) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.spatial_volume_count)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 103) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.spatial_volumes)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 119) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.surface_parameters_verified)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() == 119 && !v.surface_parameters_verified) {
-                // v119 在参数未核对时用 false 占位，没有保存实际作者开关。
-                v.surface_enabled.reset();
-            }
-            if (a.map_document_version() < 121) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.regional_rain)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 129) {
-                for (std::size_t index = 0; index < v.spatial_volumes.size(); ++index) {
-                    auto &volume = v.spatial_volumes[index];
-                    if (!volume.puddle_input || volume.puddle_input->amount || !volume.classified_input ||
-                        volume.classified_input->projection_image_index != 0xffff) {
-                        continue;
-                    }
-                    // 未声明首图时，已冻结的 +0x10 可直接恢复原 B。
-                    if (volume.nearest_wetness) {
-                        volume.puddle_input->amount = volume.nearest_wetness->amounts[1];
-                    } else if (const auto rain = std::ranges::find(v.regional_rain, index,
-                                   &asset::SceneWeatherRegionRain::volume);
-                               rain != v.regional_rain.end() && rain->nearest_page) {
-                        volume.puddle_input->amount = rain->nearest_page->puddle_amount;
-                    }
-                }
-            }
-            if (a.map_document_version() < 124) {
-                v.base_puddles.reset();
-                return true;
-            }
         }
         return a(operation_failure, v.base_puddles);
     }
@@ -1189,13 +659,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.authored_height_range, v.edge_texels, v.cascade_steps)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 106) {
-                v.authored_tiles.reset();
-                v.tiles.clear();
-                return true;
-            }
-        }
         return a(operation_failure, v.authored_tiles, v.tiles);
     }
     template<class A, class T>
@@ -1204,29 +667,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.rows)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 97) {
-                v.surface_layer_textures.clear();
-                v.dynamic_depth.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.surface_layer_textures)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 105) {
-                v.dynamic_depth.reset();
-                return true;
-            }
-        }
         if (!a(operation_failure, v.dynamic_depth)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 109) {
-                return true;
-            }
         }
         return a(operation_failure, v.sparse_tiles);
     }
@@ -1238,11 +683,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
         if (!a(failure, v.indirection, v.atlas, v.cell_scale, v.indirection_scale, v.atlas_inv_extent)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 90) {
-                return true;
-            }
         }
         return a(failure, v.secondary_distance);
     }
@@ -1267,42 +707,17 @@ namespace qcodex::preview::document_detail {
                 v.lighting_colors)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 89) {
-                return true;
-            }
-        }
         if (!a(failure, v.boundary_coefficients, v.blocks)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 91) {
-                return true;
-            }
         }
         if (!a(failure, v.variants)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 94) {
-                return true;
-            }
-        }
         if (!a(failure, v.baked_volume_blend_radius)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 95) {
-                return true;
-            }
-        }
         if (!a(failure, v.boundary_projection)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 152) {
-                return true;
-            }
         }
         return a(failure, v.source_layout);
     }
@@ -1330,18 +745,8 @@ namespace qcodex::preview::document_detail {
                 v.parallax_planes)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 85) {
-                return true;
-            }
-        }
         if (!a(failure, v.octahedron)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 86) {
-                return true;
-            }
         }
         return a(failure, v.response);
     }
@@ -1352,24 +757,8 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.partitions, v.angular_lut, v.roughness_lut)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 85) {
-                return true;
-            }
-        }
         if (!a(failure, v.octahedra)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            // 早期反射探针归档曾将原格式 0x32 标记为 signed，原 BC6H 块未改变。
-            for (auto &octahedron : v.octahedra) {
-                if (octahedron.image.internal_format == 0x32 && octahedron.image.dxgi_format == 96) {
-                    octahedron.image.dxgi_format = 95;
-                }
-            }
-            if (a.document_version < 86) {
-                return true;
-            }
         }
         return a(failure, v.environment_brdf);
     }
@@ -1390,23 +779,6 @@ namespace qcodex::preview::document_detail {
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneProjectedWeather>
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 69) {
-                auto &region = v.regions.emplace_back();
-                region.has_geometry = true;
-                auto &projection = region.projection.emplace();
-                return a(failure,
-                    v.configuration,
-                    projection.depth,
-                    v.rain,
-                    projection.projection,
-                    projection.depth_jitter,
-                    projection.radius,
-                    v.wetness,
-                    v.rain_strength,
-                    v.receivers);
-            }
-        }
         return a(failure, v.configuration, v.rain, v.wetness, v.rain_strength, v.regions, v.receivers);
     }
     QCP_FIELDS(asset::SceneCloudProfile, v.type_map, v.profiles)
@@ -1448,11 +820,6 @@ namespace qcodex::preview::document_detail {
                 v.shadow_distance)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 75) {
-                return true;
-            }
-        }
         return a(failure, v.phase_coefficients, v.jittered_shadow);
     }
     template<class A, class T>
@@ -1460,11 +827,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
         if (!a(failure, v.noise_volume, v.color, v.frequencies, v.density, v.exponent, v.lod_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 73) {
-                return true;
-            }
         }
         return a(failure, v.direct_light);
     }
@@ -1476,26 +838,11 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.type_map, v.profiles, v.noise_volume, v.color, v.phase_anisotropy, v.density, v.noise)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 51) {
-                return true;
-            }
-        }
         if (!a(failure, v.linear_noise)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 72) {
-                return true;
-            }
-        }
         if (!a(failure, v.ambient_occlusion_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 75) {
-                return true;
-            }
         }
         return a(failure, v.direct_light);
     }
@@ -1505,26 +852,11 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.source, v.image_ref, v.distance_field, v.minimum, v.extent)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 31) {
-                return true;
-            }
-        }
         if (!a(failure, v.optics)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 35) {
-                return true;
-            }
-        }
         if (!a(failure, v.profile)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 37) {
-                return true;
-            }
         }
         return a(failure, v.rgb_noise);
     }
@@ -1541,7 +873,8 @@ namespace qcodex::preview::document_detail {
         v.fade_out_start,
         v.fade_out_end,
         v.reverse_fade_out)
-    QCP_FIELDS(asset::SceneLocalLightFiniteSegment, v.width, v.near_offset, v.radiance_scale)
+    QCP_FIELDS(
+        asset::SceneLocalLightFiniteSegment, v.width, v.near_offset, v.radiance_scale, v.gloss_scale, v.quantized_gloss)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneSpotLight>
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
@@ -1559,26 +892,11 @@ namespace qcodex::preview::document_detail {
                 v.cone_bias)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 39) {
-                return true;
-            }
-        }
         if (!a(failure, v.soft_distance)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 81) {
-                return true;
-            }
-        }
         if (!a(failure, v.camera_window)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 82) {
-                return true;
-            }
         }
         return a(failure, v.finite_segment);
     }
@@ -1598,18 +916,8 @@ namespace qcodex::preview::document_detail {
                 v.preview_radiance_scale)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 46) {
-                return true;
-            }
-        }
         if (!a(failure, v.cone)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 49) {
-                return true;
-            }
         }
         return a(failure, v.profile);
     }
@@ -1629,11 +937,6 @@ namespace qcodex::preview::document_detail {
                 v.radius,
                 v.preview_radiance_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 48) {
-                return true;
-            }
         }
         return a(failure, v.diffuse, v.specular);
     }
@@ -1655,11 +958,6 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.transforms, v.integrals, v.spot_lights)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 50) {
-                return true;
-            }
-        }
         return a(failure, v.rectangular_lights);
     }
     template<class A, class T>
@@ -1668,26 +966,11 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.source, v.spot_lights)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 45) {
-                return true;
-            }
-        }
         if (!a(failure, v.point_lights)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 47) {
-                return true;
-            }
-        }
         if (!a(failure, v.area)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 49) {
-                return true;
-            }
         }
         return a(failure, v.profiles);
     }
@@ -1705,46 +988,17 @@ namespace qcodex::preview::document_detail {
                 v.modulation_color)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 43) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.surface_image, v.projected_normal_strength)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 45) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.projected_reflectance_range, v.projected_gloss_range)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 55) {
-                if (v.mask.asset_id.empty()) {
-                    v.mask_origin = v.mask_image == v.coverage_image ? asset::SceneDecalMaskOrigin::coverage
-                                                                     : asset::SceneDecalMaskOrigin::code_image;
-                }
-                return true;
-            }
         }
         return a(operation_failure, v.mask_origin);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneDecalTexture>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 80) {
-                auto image = std::make_shared<asset::ImageData>();
-                if (!a(operation_failure, v.source, *image)) {
-                    return false;
-                }
-                v.image = std::move(image);
-                return true;
-            }
-        }
         return a(operation_failure, v.source, v.image);
     }
     template<class A, class T>
@@ -1761,27 +1015,8 @@ namespace qcodex::preview::document_detail {
                 v.mask_range)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 28) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.center, v.plane_radius, v.opacity, v.distance_scale, v.distance_class)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 54) {
-                return true;
-            }
-            if (a.map_document_version() == 54) {
-                bool additive_normal = false;
-                if (!a(operation_failure, additive_normal)) {
-                    return false;
-                }
-                v.normal_mode = additive_normal ? asset::SceneDecalNormalMode::add_vector
-                                                : asset::SceneDecalNormalMode::interpolate;
-                return true;
-            }
         }
         return a(operation_failure, v.normal_mode);
     }
@@ -1791,18 +1026,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.zone, v.source_count, v.images, v.volumes)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 28) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.textures)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 42) {
-                return true;
-            }
         }
         return a(operation_failure, v.partition);
     }
@@ -1814,26 +1039,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.zone, v.sample_count, v.lighting, v.high_bands)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 28) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.samples, v.placements)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 30) {
-                return true;
-            }
-        }
-        if (!a(operation_failure, v.bands)) {
+        if (!a(operation_failure, v.moment_weight)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 44) {
-                return true;
-            }
         }
         return a(operation_failure, v.partition);
     }
@@ -1844,11 +1054,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.zone, v.weight, v.lighting, v.direction, v.receivers)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 41) {
-                return true;
-            }
-        }
         return a(operation_failure, v.partition, v.layer);
     }
     QCP_FIELDS(asset::SceneSkyFallbackTextures, v.source, v.stream_key, v.dc, v.bands)
@@ -1857,11 +1062,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
         if (!a(failure, v.coefficients, v.selection_mask, v.scale_exponent)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 92) {
-                return true;
-            }
         }
         return a(failure, v.sky_texture_gate, v.sky_textures);
     }
@@ -1873,18 +1073,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.inline_probe, v.variants, v.states)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 87) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.lighting_state_limit)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 93) {
-                return true;
-            }
         }
         return a(operation_failure, v.root_view_regions);
     }
@@ -1894,108 +1084,43 @@ namespace qcodex::preview::document_detail {
         if (!a(failure, v.configuration, v.gain, v.authored)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 70) {
-                return true;
-            }
-        }
         if (!a(failure, v.world_fallback_partition)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 71) {
-                return true;
-            }
         }
         return a(failure, v.camera_phase);
     }
     /** @brief 地图分支在公共 v39 场景字段之后保存的环境输入。 */
     template<class A, class T>
     bool map_environment_fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 50) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.weather_clouds)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 58) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.sky_alternatives, v.sky_regions)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 62) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.directional_lighting)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 63) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.environment_overrides)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 66) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.fallback_probes)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 67) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.atmospheric_fog_states)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 68) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.cloud_probe_gain)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 72) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.cloud_jitter)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 74) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.veil)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 76) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.cloud_gain_field)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 78) {
-                return true;
-            }
         }
         return a(operation_failure, v.local_exposure);
     }
@@ -2013,18 +1138,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.stream_key, v.decoded_layers)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 112) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.stream_layers)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 113) {
-                return true;
-            }
         }
         return a(operation_failure, v.stream_diagnostic);
     }
@@ -2061,44 +1176,19 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.source, v.enabled, v.images, v.layers, v.procedural_decals)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 114) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.projected_decals)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 115) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.projected_decal_regions)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 116) {
-                return true;
-            }
-        }
-        if (!a(operation_failure, v.projected_decal_textures)) {
+        if (!a(operation_failure, v.surface_textures)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 117) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.high_lod_topology)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 118) {
-                return true;
-            }
-        }
-        return a(operation_failure, v.height_source);
+        return a(operation_failure, v.height_source, v.coverage);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SceneGeometry>
@@ -2114,153 +1204,44 @@ namespace qcodex::preview::document_detail {
                 v.diagnostics)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 12) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.source_units_per_meter)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.frostbite_v17_source_axis) {
-                return a(operation_failure, v.source_up_axis);
-            }
-            if (a.document_version < 17) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.sky, v.sky_issue)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 19) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.water)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 20) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.directional_light)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 21) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.color_grade)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 22) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.atmospheric_fog)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 24) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.cloud_shape)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 25) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.local_lighting)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 26) {
-                return true;
-            }
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 42) {
-                std::optional<asset::SceneDecals> primary_decals;
-                if (!a(operation_failure, primary_decals)) {
-                    return false;
-                }
-                if (primary_decals) {
-                    v.decals.push_back(std::move(*primary_decals));
-                }
-            } else if (!a(operation_failure, v.decals)) {
-                return false;
-            }
-        } else if (!a(operation_failure, v.decals)) {
+        if (!a(operation_failure, v.decals)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 27) {
-                return true;
-            }
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 44) {
-                std::optional<asset::SceneBakedLighting> volume;
-                if (!a(operation_failure, volume)) {
-                    return false;
-                }
-                if (volume) {
-                    v.baked_lighting.push_back(std::move(*volume));
-                }
-            } else if (!a(operation_failure, v.baked_lighting)) {
-                return false;
-            }
-        } else if (!a(operation_failure, v.baked_lighting)) {
+        if (!a(operation_failure, v.baked_lighting, v.illumination_fields)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 29) {
-                return true;
-            }
-        }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 41) {
-                std::optional<asset::SceneSurfaceLightmap> atlas;
-                if (!a(operation_failure, atlas)) {
-                    return false;
-                }
-                if (atlas) {
-                    v.surface_lightmaps.push_back(std::move(*atlas));
-                }
-            } else if (!a(operation_failure, v.surface_lightmaps)) {
-                return false;
-            }
-        } else if (!a(operation_failure, v.surface_lightmaps)) {
+        if (!a(operation_failure, v.surface_lightmaps)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 33) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.weather)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 36) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.global_wind)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 38) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.projected_weather)) {
             return false;
@@ -2268,50 +1249,20 @@ namespace qcodex::preview::document_detail {
         if (!map_environment_fields(a, v, operation_failure)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 40) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.source_up_axis)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 43) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.panorama_sky)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 84) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.reflection_probes)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 88) {
-                return true;
-            }
         }
         if (!a(operation_failure, v.sky_svd)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 110) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.virtual_texture)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 111) {
-                return true;
-            }
         }
         return a(operation_failure, v.terrain_texture_bindings);
     }
@@ -2403,11 +1354,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.colors, v.texcoords, v.normal_transforms, v.material_values)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 14) {
-                return true;
-            }
-        }
         return a(operation_failure, v.positions, v.source_buffer);
     }
     QCP_FIELDS(material::InstanceMaterialInputs, v.values)
@@ -2430,11 +1376,6 @@ namespace qcodex::preview::document_detail {
                 v.inspection_json)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.map_document_version() < 64) {
-                return true;
-            }
-        }
         return a(operation_failure, v.native_read_only_blend);
     }
     template<class A, class T>
@@ -2443,15 +1384,11 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.description, v.payload, v.diagnostic)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 42) {
-                return true;
-            }
-        }
         return a(operation_failure, v.source_asset_id);
     }
     QCP_FIELDS(asset::MaterialInstancePreparation, v.source, v.placement, v.inputs, v.diagnostic)
     QCP_FIELDS(material::CameraDepthBias, v.bias_constant, v.bias_slope)
+    QCP_FIELDS(asset::SunDepth, v.two_sided, v.coverage, v.vertex_weight)
     QCP_FIELDS(asset::CameraDepthPrepass, v.bias, v.two_sided)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::MaterialVertexPreparation>
@@ -2469,12 +1406,7 @@ namespace qcodex::preview::document_detail {
                 v.selected)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version < 116 || a.uses_premerge_map_layout()) {
-                return true;
-            }
-        }
-        return a(operation_failure, v.camera_depth_prepass);
+        return a(operation_failure, v.camera_depth_prepass, v.sun_depth);
     }
     QCP_FIELDS(asset::MaterialBindingSource,
         v.table_asset,
@@ -2492,11 +1424,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &failure) {
         if (!a(failure, v.slot, v.material, v.diagnostic, v.vertex_candidates)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 154) {
-                return true;
-            }
         }
         return a(failure, v.source);
     }
@@ -2530,15 +1457,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, receipt(v), v.asset, v.scene, v.appearance)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.geometry_document_version() < 41) {
-                if (a.geometry_document_version() == 40 || a.frostbite_v17_source_axis) {
-                    // 早期 Frostbite v17 与 v40 的场景快照沿用普通预览灯组。
-                    v.map_scene = false;
-                }
-                return true;
-            }
-        }
         return a(operation_failure, v.map_scene);
     }
     QCP_FIELDS(asset::GeometryUnit,
@@ -2552,27 +1470,10 @@ namespace qcodex::preview::document_detail {
         v.mesh,
         v.diagnostic)
     QCP_FIELDS(asset::GeometryCoverage, v.units)
-    /** @brief 仅消费 v16 归档中已停用的表面集材质上下文；不进入运行期来源或请求。 */
-    struct RetiredSurfaceModelContext {
-        asset::AssetRef model;
-        localization::Text name;
-        std::uint32_t lod = 0;
-    };
-    QCP_FIELDS(RetiredSurfaceModelContext, v.model, v.name, v.lod)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::SourceGeometryPreview>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if (!a(operation_failure, receipt(v), v.asset, v.scene, v.appearance, v.coverage, v.skeleton, v.selected_lod)) {
-            return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 16) {
-                return true;
-            }
-        }
-        std::vector<RetiredSurfaceModelContext> retired_models;
-        std::optional<RetiredSurfaceModelContext> retired_selection;
-        return a(operation_failure, retired_models, retired_selection);
+        return a(operation_failure, receipt(v), v.asset, v.scene, v.appearance, v.coverage, v.skeleton, v.selected_lod);
     }
     QCP_FIELDS(asset::SourceMaterial, receipt(v), v.asset, v.appearance, v.material, v.inspection_json)
     QCP_FIELDS(asset::AudioDecoded,
@@ -2595,11 +1496,6 @@ namespace qcodex::preview::document_detail {
         return a(operation_failure, v.frames, v.values, v.interpolation);
     }
     template<class A, class E> bool fields(A &a, asset::AnimTrack<E> &v, diagnostics::Failure &operation_failure) {
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return a(operation_failure, v.frames, v.values);
-            }
-        }
         return a(operation_failure, v.frames, v.values, v.interpolation);
     }
     QCP_FIELDS(asset::AnimBoneRef, v.ordinal, v.identifier)
@@ -2608,11 +1504,6 @@ namespace qcodex::preview::document_detail {
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
         if (!a(operation_failure, v.bone, v.rotation, v.translation, v.trans_mins, v.trans_scale)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
         }
         return a(operation_failure, v.translation_quantization);
     }
@@ -2646,11 +1537,6 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.track, v.scale, v.bias)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
-        }
         return a(operation_failure, v.input_scale, v.sampling);
     }
     QCP_FIELDS(asset::AnimTrackBlock, v.entries)
@@ -2662,36 +1548,12 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.identifier, v.size, v.loaded, v.diagnostic)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
-        }
         return a(operation_failure, v.required);
     }
     QCP_FIELDS(asset::AnimCapabilities, v.stream_count, v.playback_modes, v.track_block, v.event_classes, v.unsupported)
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, asset::AnimDocument>
     bool fields(A &a, T &v, diagnostics::Failure &operation_failure) {
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return a(operation_failure,
-                    v.logical_key,
-                    v.numframes,
-                    v.framerate,
-                    v.seconds_reciprocal,
-                    v.streams,
-                    v.bone_identifiers,
-                    v.identifiers,
-                    v.curves,
-                    v.curve_classes,
-                    v.events,
-                    v.track_block,
-                    v.capabilities,
-                    v.diagnostics,
-                    v.payload);
-            }
-        }
         if (!a(operation_failure,
                 v.logical_key,
                 v.numframes,
@@ -2736,23 +1598,8 @@ namespace qcodex::preview::document_detail {
         if (!a(operation_failure, v.root, v.head, v.body)) {
             return false;
         }
-        if constexpr (A::reading) {
-            if (a.document_version == 14) {
-                return a(operation_failure, v.auxiliary);
-            }
-        }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
-        }
         if (!a(operation_failure, v.customization)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 15) {
-                return true;
-            }
         }
         return a(operation_failure, v.auxiliary);
     }
@@ -2837,26 +1684,7 @@ namespace qcodex::preview::document_detail {
             return false;
         }
 
-        // 保留当前文档版本的历史布尔槽；读取后丢弃，写入固定 false，不进入业务请求。
-        bool reserved = false;
-        if (!a(operation_failure, v.window_bytes, v.max_edge, reserved, v.inspect_materials)) {
-            return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version <= 12 || a.document_version == 14) {
-                return true;
-            }
-        }
-        if (!a(operation_failure, v.dependency_selections)) {
-            return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version < 16) {
-                return true;
-            }
-        }
-        std::optional<RetiredSurfaceModelContext> retired_selection;
-        return a(operation_failure, retired_selection);
+        return a(operation_failure, v.window_bytes, v.max_edge, v.inspect_materials, v.dependency_selections);
     }
     template<class A, class T>
         requires std::is_same_v<std::remove_cv_t<T>, Snapshot>
@@ -2869,20 +1697,6 @@ namespace qcodex::preview::document_detail {
                 v.view_id,
                 v.display_name)) {
             return false;
-        }
-        if constexpr (A::reading) {
-            if (a.document_version == 17) {
-                const auto &identity = std::visit([](const auto &origin) -> const source::FormatIdentity & {
-                    using Origin = std::decay_t<decltype(origin)>;
-                    if constexpr (std::is_same_v<Origin, AssetOrigin>) {
-                        return origin.asset.identity;
-                    } else {
-                        return origin.identity;
-                    }
-                }, v.request.origin);
-                a.frostbite_v17_source_axis = identity.provider_id == "native" && identity.family_id == "frostbite" &&
-                    identity.format_version == "toc-bundle-1";
-            }
         }
         return a(operation_failure, v.source, v.display_text, v.record_hex, v.record_metadata);
     }

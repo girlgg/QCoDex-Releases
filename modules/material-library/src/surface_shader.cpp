@@ -12,6 +12,10 @@ namespace qcodex::material {
         }
     }
 
+    std::string_view surface_input_source() {
+        return surface_shaders().at("surface_input.hlsl");
+    }
+
     std::string_view surface_response_source() {
         return surface_shaders().at("surface_response.hlsl");
     }

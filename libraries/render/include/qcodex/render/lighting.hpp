@@ -22,11 +22,13 @@ namespace qcodex::render {
         std::array<float, 4> camera_window{};
         /// @brief x 将显示距离转换为源单位。y 为渐出的距离符号，零表示没有相机窗口。
         std::array<float, 4> camera_window_scale{};
-        /// @brief 线段灯的显示宽度、带符号近距偏移、原半轴平方是否达到 0.1。零宽度表示未绑定。
+        /// @brief 线段灯的显示宽度、带符号近距偏移、原半轴平方是否达到 0.1、光泽倍率。零宽度表示未绑定。
         std::array<float, 4> finite_segment{};
         /// @brief 点灯的显示坐标到米的比例。零选择现有聚光和有限宽度算法。
         float point_meters_per_display_unit = 0;
-        std::array<float, 3> padding{};
+        /// @brief 与 point_parameters.y 对齐，仅有限线段指示来源的光泽量化方式。
+        float quantized_gloss = 0;
+        std::array<float, 2> padding{};
         /// @brief 方位角参考轴与切线。参考轴 w 保存原始光型数组层加一，零表示均匀光型。
         std::array<float, 4> profile_reference{}, profile_tangent{};
     };
@@ -78,6 +80,8 @@ namespace qcodex::render {
         bool environment_enabled = false, environment_background = false, environment_illumination = true;
         /// @brief 第一条灯光来自本帧选中的原地图方向光。
         bool map_directional_lighting = false;
+        /// @brief 已上传灯数组中显式选中的方向光索引，空值关闭方向光投影。
+        std::optional<std::uint32_t> sun_light;
         /// @brief 当前原地图方向光的水面输入。工作台灯和缺少原字段的归档保持为空。
         std::optional<WaterSunlight> water_sunlight;
         /// @brief 是否启用几何文档提供的静态地图局部灯。

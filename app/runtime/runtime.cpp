@@ -5,7 +5,7 @@
 
 #include <qcodex/asset_readers/provider.hpp>
 #include <qcodex/asset_readers/source.hpp>
-#include <qcodex/asset_readers/material_declarations.hpp>
+#include <qcodex/material_library/bundle.hpp>
 #include <qcodex/asset_readers/names.hpp>
 #include <qcodex/asset_readers/composition.hpp>
 #include <qcodex/cache/cache.hpp>
@@ -113,7 +113,7 @@ namespace qcodex::app {
           resource_library(database->versions(), formats),
           sources(asset_readers::create_source_adapters(root / L"cache" / L"native",
               memory_cache,
-              std::make_shared<materials::ProgramInputsIndex>(asset_readers::material_declarations()),
+              std::make_shared<materials::ProgramInputsIndex>(material_library::material_declarations()),
               name_dictionary,
               fastfile_layouts.fastfile25)),
           jobs(std::move(job_configuration)),

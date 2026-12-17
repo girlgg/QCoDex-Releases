@@ -52,8 +52,11 @@ namespace qcodex::asset_readers::ff24::native {
     /// @brief 从已固定的原始内存解析材质及 techset，shader 身份只在调用方明确装配 reader 时读取。
     class MaterialFields final {
     public:
-        MaterialFields(catalog_detail::Dependencies &dependencies, ShaderPrograms *programs, std::stop_token cancel)
-            : dependencies(dependencies), programs(programs), cancel(cancel) {}
+        MaterialFields(catalog_detail::Dependencies &dependencies,
+            ShaderPrograms *programs,
+            bool color_only,
+            std::stop_token cancel)
+            : dependencies(dependencies), programs(programs), color_only(color_only), cancel(cancel) {}
         bool read(const serialization::Memory &,
             std::size_t material,
             MaterialSnapshot &operation_output,
@@ -66,6 +69,8 @@ namespace qcodex::asset_readers::ff24::native {
             diagnostics::Failure &operation_failure);
         catalog_detail::Dependencies &dependencies;
         ShaderPrograms *programs;
+        /// @brief 绘制准备仅需主色接口。完整离线检查仍核对全部声明。
+        bool color_only;
         std::stop_token cancel;
     };
 } // namespace qcodex::asset_readers::ff24::native

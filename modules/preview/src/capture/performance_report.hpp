@@ -47,6 +47,8 @@ namespace qcodex::preview::performance::records {
         bool gpu_samples_complete = false;
         std::optional<std::uint64_t> first_submission, last_submission;
         std::optional<Distribution> gpu, cpu, cpu_record, cpu_submit, queue_wait;
+        /// @brief 采样帧中具备已提交变换历史的帧数，以及其中相机、模型或姿态有变化的帧数。
+        std::uint64_t continuous_frames = 0, changed_transforms = 0;
         std::uint64_t draw_calls = 0, submitted_triangles = 0, compute_dispatches = 0, pose_updates = 0,
                       changed_poses = 0;
         std::optional<Distribution> pose_cpu;

@@ -67,6 +67,61 @@ namespace qcodex::asset_readers::ff25::native {
             instance_pose::ProceduralPlacement source;
         };
     }
+    bool curve_material_source(const asset::MeshData &mesh, geometry::MeshSnapshot &output) {
+        const auto &payload = mesh.payload;
+        if (payload.provider_id != "native") {
+            return false;
+        }
+        diagnostics::Failure failure;
+        serialization::Binary original;
+        if (payload.version == 1u) {
+            constexpr glz::opts options{.format = glz::CBOR,
+                .error_on_unknown_keys = false,
+                .skip_null_members = false,
+                .error_on_missing_keys = true};
+            const auto unpack = [&](auto &snapshot) {
+                const auto error = glz::read<options>(snapshot, payload.bytes);
+                if (error || error.count != payload.bytes.size()) {
+                    return false;
+                }
+                original = std::move(snapshot.source_mesh);
+                return true;
+            };
+            if (payload.format == "ff25.spline_mesh") {
+                curve_archive::SplineMesh spline;
+                if (!unpack(spline)) {
+                    return false;
+                }
+            } else if (payload.format == "ff25.procedural_rest_mesh") {
+                curve_archive::ProceduralRestMesh procedural;
+                if (!unpack(procedural)) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        } else {
+            spline_source::Snapshot spline;
+            if (!spline_source::read(payload, spline, failure) ||
+                spline.generated_qtangents.size() != mesh.positions.size()) {
+                return false;
+            }
+            original = std::move(spline.source_mesh);
+        }
+        geometry::MeshSnapshot source;
+        if (!geometry::read_mesh_snapshot({"native", "ff25.mesh", 1u, std::move(original.bytes)}, source, failure)) {
+            return false;
+        }
+        const auto *indices = std::get_if<geometry::ParsedIndices>(&source.native_indices);
+        if (!indices || !geometry::validate_source_indices(*indices, mesh, failure) ||
+            !geometry::validate_native_vertices(
+                source.native_vertex_inputs, geometry::index_layout(*indices), mesh.positions.size(), failure)) {
+            return false;
+        }
+        output = std::move(source);
+        return true;
+    }
+
     namespace {
         bool unit(asset::Vec3 &v) {
             const auto length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);

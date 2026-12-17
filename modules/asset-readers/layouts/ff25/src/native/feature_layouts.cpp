@@ -2343,17 +2343,30 @@ namespace qcodex::asset_readers::ff25::native {
                 failure = {code, "FF25 terrain lacks its topology or decal tables"};
                 return false;
             }
-            const auto &surface = *surfaces->element;
-            const auto *surface_descriptor = surface.child("descriptor");
-            const auto *layers = surface.child("layers");
-            const auto *mask = embedded(surface_descriptor) ? surface_descriptor->element->child("buffer") : nullptr;
-            const auto *indices =
-                embedded(surface_descriptor) ? surface_descriptor->element->child("indices") : nullptr;
-            if (!counted_rows(layers, 4) || layers->element != record("TerrainClutterLayer") || !mask ||
-                mask->action != FeatureAction::buffer || !indices || indices->action != FeatureAction::array ||
-                indices->count_width != 4 || indices->stride < 2 || !sized(surface, "rotation_x", 4) ||
-                !sized(surface, "rotation_y", 4) || !sized(surface, "rotation_z", 4) ||
-                !sized(surface, "rotation_w", 4)) {
+            const auto valid_surface = [&](const FeatureRecord &surface) {
+                const auto *descriptor = surface.child("descriptor");
+                const auto *layers = surface.child("layers");
+                if (!embedded(descriptor) || !counted_rows(layers, 4)) {
+                    return false;
+                }
+                const auto *mask = descriptor->element->child("buffer");
+                const auto *indices = descriptor->element->child("indices");
+                const auto &layer = *layers->element;
+                if (&layer != record("TerrainClutterLayer")) {
+                    const auto *generator = layer.child("generator");
+                    if (!embedded(generator) || generator->offset != 0 ||
+                        generator->element != record("TerrainClutterLayer") || !sized(layer, "local_rotation", 16) ||
+                        !sized(layer, "local_translation", 12) || !sized(layer, "local_scale", 4)) {
+                        return false;
+                    }
+                }
+                return mask && mask->action == FeatureAction::buffer && indices &&
+                    indices->action == FeatureAction::array && indices->count_width == 4 && indices->stride >= 2 &&
+                    sized(surface, "rotation_x", 4) && sized(surface, "rotation_y", 4) &&
+                    sized(surface, "rotation_z", 4) && sized(surface, "rotation_w", 4);
+            };
+            if (!valid_surface(*surfaces->element) ||
+                (surfaces->wire_element && !valid_surface(*surfaces->wire_element->record))) {
                 failure = {code, "FF25 terrain surface lacks its Clutter input fields"};
                 return false;
             }
