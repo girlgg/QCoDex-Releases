@@ -567,6 +567,7 @@
   "message.world.static_model_header_or_lod_count_is_invalid": "静态模型头部或 LOD 数量无效",
   "message.world.static_model_lod": "静态模型 %1 LOD %2：%3",
   "message.world.static_model_lod_unavailable": "静态模型 %1 LOD %2 不可用：%3",
+  "message.world.scriptable_instance": "Scriptable 实例 %1：%2",
   "message.world.static_model_slot": "静态模型槽 %1：%2",
   "message.world.static_model_slot_is_unbound_instances_omitted": "静态模型槽 %1 未绑定；省略 %2 个实例",
   "message.world.static_source_material_slot_overflows": "静态来源材质槽溢出",

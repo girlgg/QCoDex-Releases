@@ -11,6 +11,8 @@ namespace qcodex::cli {
         std::ostream &errors,
         std::stop_token stop) {
         switch (request.command) {
+        case Command::lui_execute:
+        case Command::lui_load:
         case Command::catalog_status:
         case Command::asset_types:
         case Command::asset:

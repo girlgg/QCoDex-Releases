@@ -10,11 +10,12 @@ target_link_libraries(qcodex_desktop
         QCoDex::Io QCoDex::Instance QCoDex::HttpRequest QCoDex::Localization QCoDex::MeasurementSession
         QCoDex::NameDictionary QCoDex::Preview QCoDex::Render QCoDex::RenderDoc QCoDex::Audio
         QCoDex::PortableUpdate QCoDex::Serialization QCoDex::Sequences QCoDex::Image QCoDex::Automation
-        QCoDex::Python dwmapi gdi32 ole32 shell32 user32)
+        QCoDex::Python dwmapi gdiplus gdi32 ole32 shell32 user32)
 target_sources(qcodex_desktop PRIVATE
+    src/native/lui_tab.cpp src/native/lui_animation.cpp src/native/lui_tab.hpp src/native/lui_canvas.cpp src/native/lui_text.cpp src/native/lui_text.hpp
     src/native/session.cpp src/native/session.hpp
     src/native/assembly_pane.cpp src/native/assembly_pane.hpp
-    src/native/catalog_pane.cpp src/native/catalog_pane.hpp
+    src/native/catalog_pane.cpp src/native/catalog_pane.hpp src/native/catalog_lua.cpp
     src/native/asset_type_filters.cpp src/native/asset_type_filters.hpp
     src/native/dictionary_pane.cpp src/native/dictionary_pane.hpp
     src/native/about_pane.cpp src/native/about_pane.hpp

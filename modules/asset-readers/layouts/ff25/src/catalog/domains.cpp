@@ -20,6 +20,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                 contract,
                 qcodex::localization::message(
                     "message.domains.approximate_scene_preview_missing_partitions_and_unverified_channels_retain_diagnostics_only_native_serialized")},
+            {"composite_model", {"native:25:f2af5147"}, {C::wired, C::unsupported, C::raw_only}, contract, {}},
             {"model", {"native:25:ddc67364"}, {C::wired, C::wired, C::wired}, contract, {}},
             {"material",
                 {"native:25:d2e4d060"},

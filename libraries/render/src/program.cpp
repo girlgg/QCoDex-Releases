@@ -415,6 +415,8 @@ namespace qcodex::render {
         std::vector<std::shared_ptr<Pool>> pools;
         std::vector<bool> shared;
         std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<bool>> initialized;
+        /// @brief 包含共享组在内尚未初始化的描述符元素数。重复写入同一元素不改变计数。
+        std::size_t uninitialized_count = 0;
         bool binding(std::uint32_t group,
             std::uint32_t slot,
             std::uint32_t element,
@@ -456,7 +458,11 @@ namespace qcodex::render {
             write.pImageInfo = image;
             write.pNext = extension;
             program->context()->api().vkUpdateDescriptorSets(program->context()->device(), 1, &write, 0, nullptr);
-            initialized.at({group, binding}).at(element) = true;
+            auto &elements = initialized.at({group, binding});
+            if (!elements.at(element)) {
+                elements[element] = true;
+                --uninitialized_count;
+            }
 
             return true;
         }
@@ -528,6 +534,9 @@ namespace qcodex::render {
                 counts[binding.descriptor] += count;
                 self.initialized[point].resize(count, false);
             }
+        }
+        for (const auto &[point, elements] : self.initialized) {
+            self.uninitialized_count += std::ranges::count(elements, false);
         }
         std::vector<VkDescriptorSetLayout> fresh_layouts;
         std::vector<std::uint32_t> fresh_groups;
@@ -723,14 +732,10 @@ namespace qcodex::render {
                 qcodex::localization::message("message.program.descriptor_pipeline_bind_point_does_not_match_program")};
             return false;
         }
-        for (const auto &[binding, elements] : self.initialized) {
-            if (std::ranges::any_of(elements, [](bool value) {
-                return !value;
-            })) {
-                operation_failure = diagnostics::Failure{"invalid_render_input",
-                    qcodex::localization::message("message.program.a_program_descriptor_is_uninitialized")};
-                return false;
-            }
+        if (self.uninitialized_count != 0) {
+            operation_failure = diagnostics::Failure{"invalid_render_input",
+                qcodex::localization::message("message.program.a_program_descriptor_is_uninitialized")};
+            return false;
         }
         if (bound_set_count) {
             *bound_set_count = 0;

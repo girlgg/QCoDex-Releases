@@ -90,6 +90,14 @@ FF25 可用 mip 读取按当前请求复用有序缓存包目录和打开的索�
 
 FF25 请求声明缓存位于数据根的 `cache/native/ff25/source-requests-v1`。缓存记录经单个有效 FF/FP 来源核验的 gamemodeinit 和 streaminginfo 字段，命中复核本次来源修订、观察和原生目录发生项。有序来源回退仍实时读取。`Ff25::SourceRequestArtifactHit` 统计已核验命中，`Ff25::SourceRequestArtifactRevisionMismatch` 统计修订拒收，`Ff25::SourceRequestArtifactWritten` 统计原子发布。依赖目录完成并核验租约后，Tracy 的 `Ff25::VisibilitySources` 消息记录候选数及其有序身份摘要，可用来比较新进程冷暖两次的实际候选来源。
 
+FF25 地图预览的独立图像依赖优先按包读取图像记录。解析器保留目录序号，在第一条图像前将共享池标为未知，核验内联根、物理边界、原始键和绑定。读取只到最后一条图像，其他类型的记录没有可供复用的头。若任一图像依赖未解析的池状态、默认克隆或发生可隔离的内容错误，丢弃本次结果并按原范围有序解析。取消、来源变化及不可隔离的失败直接返回。地图环境与材质可以共享同修订、同范围的只读准备结果，请求仍独立核验来源与发生项。原生捕获、字段观察、前置包链和多类型请求保留原路径。
+
+`Ff25::ProjectMapImages` 记录包级尝试，包含内部的 `Ff25::Native::ParsePass`。两者耗时有重叠。`Ff25::Native::SkippedNonImageRecords` 只计本次访问范围内跳过的非图像条目，最后一条图像之后的尾部不计。`Ff25::Native::ParsedRecords` 仅计实际进入读取器的条目。`Ff25::MapImageOrderedFallback` 统计触发有序回退的包数。命中图像专用路径时无需读取下述布局缓存。
+
+FF25 的有序图像读取在数据根 `cache/native/ff25/layout-replay-v1` 按物理来源保存最后一轮重放的起始布局和逐记录核验位图。稀疏页和完整正文共用这一机制。仅在无前序来源、无额外类型或截断、未查询外部结构头且实际发生重放时写入。同一进程已有的布局优先。缓存不包含解压正文、指针或资产绑定。来源修订、物理观察、读取器、适配器、布局版本、默认注册信息或请求范围变化时重新推导。改变布局位含义或解析规则时须同步更新缓存版本。
+
+`Ff25::LayoutArtifactWritten` 统计原子写入，`Ff25::LayoutArtifactHit` 统计按缓存布局完成解析且逐记录核验结果一致的次数。文件校验或修订不符按未命中处理。`Ff25::LayoutArtifactRejected` 统计采用提示后因布局或内容校验失败而回退的次数。取消和不可隔离的失败直接上报。比较首次加载和重启命中时，结合 `Ff25::Native::LayoutReplays`、`Ff25::Native::ParsePass` 和打开到首帧时间，区分解析重放与解压。
+
 `Ff25::MaterialVertexCandidatesSkipped` 累计普通模型与场景预览省略的网格／材质候选组合。普通预览只为选中程序生成顶点与实例输入，显式材质检查保留完整候选准备。同一计数不代表跳过的字节或实际峰值收益。
 
 模型和场景外观快照共享不可变的已准备顶点输入与实例输入。FF25 在分别核验网格实际 LOD 和原生模型键后，共用同一模型的已准备放置记录；`Ff25::MaterialInstancePreparationRowsStored` 和 `Ff25::MaterialInstancePreparationRowsReused` 分别统计新建和重复引用的记录数。

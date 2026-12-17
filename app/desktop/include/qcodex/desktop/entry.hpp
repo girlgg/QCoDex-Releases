@@ -73,8 +73,8 @@ namespace qcodex::desktop {
         const sources::ResourceService &formats;
         const sources::Library &library;
         const names::DictionaryService &dictionary;
-        /// @brief 借用 CPU 缓存；来源变更只失效其根作用域。
-        cache::ICache &memory;
+        /// @brief 共享 CPU 缓存；来源变更只失效其根作用域。
+        std::shared_ptr<cache::ICache> memory;
     };
     /**
      * @brief 桌面借用的目录、预览、导出、序列及组装能力。

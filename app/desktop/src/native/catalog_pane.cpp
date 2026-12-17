@@ -46,7 +46,7 @@ namespace qcodex::desktop {
         BindExport bind_export,
         AssetAction asset_menu,
         std::string language)
-        : library(services.sources.library), source_cache(services.sources.memory), catalog(services.workspace.catalog),
+        : library(services.sources.library), source_cache(*services.sources.memory), catalog(services.workspace.catalog),
           previews(services.workspace.previews), characters(services.workspace.characters),
           weapons(services.workspace.weapons), loading(services.workspace.catalog_loading),
           name_loading(catalog, services.jobs, loading), assembly(assembly),
@@ -165,6 +165,13 @@ namespace qcodex::desktop {
             ++name_delivery->epoch;
             name_delivery->snapshots = {};
         }
+        auto &lua = views[static_cast<std::size_t>(View::ui)];
+        lua.filter.fill(0);
+        lua.search_text.clear();
+        lua_path = {{}};
+        lua_rows.clear();
+        lua_scroll = 0;
+        lua_restore.reset();
         assembly.reset_browser();
         asset_types.bind(previews, selected ? &selected->installation : nullptr);
         type_counts.reset();
@@ -385,7 +392,12 @@ namespace qcodex::desktop {
         }
         application::CatalogPageRequest request;
         request.query.text = results.search_text;
-        if (view == View::maps) {
+        if (view == View::ui) {
+            // 当前层分页和递归搜索都用同一份 LuaFile 目录。
+            request.query.text.clear();
+            request.query.type_ids = {"native:24:0000004c"};
+            target_page.reset();
+        } else if (view == View::maps) {
             request.query.domain = "map";
             request.query.type_ids = previews.native_types(selected->installation, {"qcodex.preview.input.scene", 1});
             request.empty_types = request.query.type_ids.empty();
@@ -433,11 +445,17 @@ namespace qcodex::desktop {
         results.error = {};
         const auto installation = selected->installation;
         results.querying = requests.launch("desktop.catalog-page",
-            [catalog = &catalog, installation, request = std::move(request)](
+            [catalog = &catalog, installation, request = std::move(request), lua = view == View::ui](
                 jobs::TaskContext &task) -> tasks::Result<catalog::CatalogPage> {
             const auto stop = task.stop_token();
             catalog::CatalogPage page;
             diagnostics::Failure failure;
+            if (lua) {
+                if (!load_lua_files(*catalog, installation, request.query, page, failure, stop)) {
+                    return failure;
+                }
+                return page;
+            }
             if (!application::query_catalog(*catalog, installation, request, page, failure, stop)) {
                 return failure;
             }
@@ -475,7 +493,11 @@ namespace qcodex::desktop {
             const auto anchor = std::uint64_t(page.page_number - 1) * page.page_size;
             const auto offset = page.matched_exact && page.matched ? std::min(anchor, page.matched - 1) : anchor;
             const auto target = std::min<std::uint64_t>(offset / visible_rows + 1, UINT32_MAX);
-            query(view, static_cast<std::uint32_t>(target));
+            if (view == View::ui) {
+                set_lua_page(results, static_cast<std::uint32_t>(target));
+            } else {
+                query(view, static_cast<std::uint32_t>(target));
+            }
         }
     }
 
@@ -560,6 +582,9 @@ namespace qcodex::desktop {
     }
 
     void CatalogPane::request_names(View view, bool page_changed) {
+        if (view != View::maps && view != View::assembly) {
+            return;
+        }
         auto &results = views[static_cast<std::size_t>(view)];
         if (!selected || selecting.valid() || index_notice || !results.displayed_query ||
             (results.names.id() && !page_changed)) {
@@ -612,7 +637,7 @@ namespace qcodex::desktop {
     }
 
     void CatalogPane::poll_names() {
-        std::array<std::optional<application::NameSnapshot>, 3> snapshots;
+        std::array<std::optional<application::NameSnapshot>, view_count> snapshots;
         bool dictionary_changed;
         bool names_changed;
         {
@@ -706,7 +731,14 @@ namespace qcodex::desktop {
                 auto result = view.querying.get();
                 view.querying = {};
                 view.requested_page.reset();
+                const bool lua = &view == &views[static_cast<std::size_t>(View::ui)];
+                if (lua && (view.names_dirty || (!result && result.error().code == "stale_cursor"))) {
+                    view.names_dirty = false;
+                    query(View::ui);
+                    continue;
+                }
                 if (result.has_value()) {
+                    const auto previous_page = view.page.page_number;
                     const bool new_inventory = view.page.status.generation != result.value().status.generation;
                     view.page = std::move(result).value();
                     view.displayed_query = view.pending_query;
@@ -719,11 +751,13 @@ namespace qcodex::desktop {
                     } else if (&view == &views[static_cast<std::size_t>(View::assembly)]) {
                         assembly.retain_browser_rows(view.page.entries);
                     }
-                    count(view);
-                    if (&view != &views.front()) {
-                        if (!name_refresh) {
-                            request_names(static_cast<View>(&view - views.data()), true);
-                        }
+                    if (lua) {
+                        refresh_lua_rows(view, previous_page, lua_scroll);
+                    } else {
+                        count(view);
+                    }
+                    if (!name_refresh) {
+                        request_names(static_cast<View>(&view - views.data()), true);
                     }
                 } else {
                     view.error = result.error();
@@ -1041,8 +1075,18 @@ namespace qcodex::desktop {
         draft = first == std::string_view::npos ? std::string_view{}
                                                 : draft.substr(first, draft.find_last_not_of(" \t") - first + 1);
         if (results.search_text != draft) {
-            results.search_text = draft;
-            query(view);
+            if (view == View::ui) {
+                auto &here = lua_path.back();
+                if (results.search_text.empty()) {
+                    here.page = results.page.page_number;
+                    here.scroll = lua_scroll;
+                }
+                results.search_text = draft;
+                refresh_lua_rows(results, draft.empty() ? here.page : 1, draft.empty() ? here.scroll : 0);
+            } else {
+                results.search_text = draft;
+                query(view);
+            }
         }
     }
 
@@ -1057,7 +1101,7 @@ namespace qcodex::desktop {
         const auto filter_label =
             localization::render(localization::message("ui.AssemblyPane.filter", {count_label}), language) +
             "###filter";
-        const bool show_filter = view != View::maps;
+        const bool show_filter = view == View::assets || view == View::assembly;
         const float content_width = ImGui::GetContentRegionAvail().x;
         const auto filter_width =
             show_filter ? ui::toolbar_button_width(filter_label.c_str()) + ImGui::GetStyle().ItemSpacing.x : 0.0F;
@@ -1202,10 +1246,19 @@ namespace qcodex::desktop {
         if (view != View::assembly && results.displayed_query && results.page.matched &&
             ImGui::MenuItem(text("ui.Workspace.export_matching_assets").c_str())) {
             exporting::Scope scope;
-            scope.query = *results.displayed_query;
-            scope.query.cursor.reset();
-            scope.query.include_summary = false;
-            scope.generation = results.page.status.generation;
+            if (view == View::ui) {
+                scope.kind = exporting::ScopeKind::references;
+                for (const auto &row : lua_rows) {
+                    if (row.file) {
+                        scope.references.push_back(results.page.entries[*row.file].ref);
+                    }
+                }
+            } else {
+                scope.query = *results.displayed_query;
+                scope.query.cursor.reset();
+                scope.query.include_summary = false;
+                scope.generation = results.page.status.generation;
+            }
             export_asset(selected->installation, std::move(scope));
         }
         if (entry.model_available && ImGui::MenuItem(text("ui.ExportDialog.select_binding_model").c_str())) {
@@ -1213,8 +1266,9 @@ namespace qcodex::desktop {
         }
         if (entry.record_available) {
             const auto previewer = default_previewer(entry);
-            if (!previewer.empty() && previewer != "builtin.preview.data" && previewer != "builtin.preview.record" &&
-                ImGui::MenuItem(text("ui.DataPreview.open_original").c_str())) {
+            const bool specialized =
+                !previewer.empty() && previewer != "builtin.preview.data" && previewer != "builtin.preview.record";
+            if ((view == View::ui || specialized) && ImGui::MenuItem(text("ui.DataPreview.open_original").c_str())) {
                 open_entry(entry, results.error, nullptr, true);
             }
         }
@@ -1238,7 +1292,7 @@ namespace qcodex::desktop {
                 ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns,
                 height)) {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                open_entry(entry, results.error);
+                open_entry(entry, results.error, nullptr, view == View::ui);
             } else if (!ImGui::GetIO().KeyCtrl) {
                 selection = {entry.ref};
             } else if (mark == selection.end()) {
@@ -1248,29 +1302,35 @@ namespace qcodex::desktop {
             }
         }
         draw_asset_actions(view, entry);
+        if (view == View::ui && ImGui::IsItemClicked()) {
+            lua_path.back().selected_child.clear();
+        }
         ImGui::SetItemTooltip("%s", entry.name.c_str());
-        if (view != View::maps) {
+        if (view != View::maps && view != View::ui) {
             ImGui::TableSetColumnIndex(1);
             ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (height - ImGui::GetTextLineHeight()) / 2.0F);
-            const auto type_label = asset_types.label(entry.ref.type_id, entry.type_name);
-            ImGui::TextDisabled("%.*s", static_cast<int>(type_label.size()), type_label.data());
-            ImGui::SetItemTooltip("%.*s", static_cast<int>(type_label.size()), type_label.data());
+            const auto detail = asset_types.label(entry.ref.type_id, entry.type_name);
+            ImGui::TextDisabled("%.*s", static_cast<int>(detail.size()), detail.data());
+            ImGui::SetItemTooltip("%.*s", static_cast<int>(detail.size()), detail.data());
         }
         ImGui::PopID();
     }
 
     void CatalogPane::draw(View view) {
-        if (view != View::assets) {
-            request_names(view);
-        }
+        request_names(view);
         auto &results = views[static_cast<std::size_t>(view)];
         const auto &page = results.page;
         const bool map_view = view == View::maps;
+        const bool ui_view = view == View::ui;
         const bool assembly_view = view == View::assembly;
         const auto search_hint = map_view ? "ui.AssetPane.search_map_names"
+            : ui_view                     ? "ui.AssetPane.search_lua"
             : assembly_view               ? "ui.AssemblyPane.search_characters_weapons_or_attachments"
                                           : "ui.AssetPane.search_asset_names";
         draw_search(view, text(search_hint).c_str());
+        if (ui_view && lua_path.size() > 1) {
+            draw_lua_path(results);
+        }
         const float scale = ImGui::GetFontSize() / ui::body_size;
         const float line = ImGui::GetTextLineHeight();
         const float height = 2.0F * line;
@@ -1315,7 +1375,7 @@ namespace qcodex::desktop {
 
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, {ImGui::GetStyle().CellPadding.x, padding});
         if (ImGui::BeginTable("assets",
-                map_view ? 1 : 2,
+                map_view || ui_view ? 1 : 2,
                 ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY | ImGuiTableFlags_NoBordersInBody |
                     ImGuiTableFlags_BordersInnerH,
                 {0.0F, -footer})) {
@@ -1325,17 +1385,21 @@ namespace qcodex::desktop {
             }
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn(text("ui.AssemblyPane.name").c_str(), ImGuiTableColumnFlags_WidthStretch);
-            if (!map_view) {
-                ImGui::TableSetupColumn(text("ui.AssemblyPane.type").c_str(),
-                    ImGuiTableColumnFlags_WidthFixed,
-                    std::min(86.0F * scale, ImGui::GetContentRegionAvail().x * 0.32F));
+            if (!map_view && !ui_view) {
+                const float available = ImGui::GetContentRegionAvail().x;
+                const float width = std::min(86.0F * scale, available * 0.32F);
+                ImGui::TableSetupColumn(text("ui.AssemblyPane.type").c_str(), ImGuiTableColumnFlags_WidthFixed, width);
             }
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TableHeadersRow();
             ImGui::PopStyleColor();
-            if (results.displayed_query && !busy(view) && page.entries.empty()) {
+            if (selected && ui_view) {
+                draw_lua_rows(results, height);
+            }
+            if (results.displayed_query && !busy(view) && (ui_view ? lua_rows.empty() : page.entries.empty())) {
                 ImGui::TableNextColumn();
                 ui::detail(text(map_view ? "ui.AssetPane.no_matching_maps"
+                        : ui_view        ? "ui.AssetPane.no_matching_lua"
                         : assembly_view  ? "ui.AssemblyPane.no_matching_assemblies"
                                          : "ui.AssetPane.no_matching_assets")
                         .c_str());
@@ -1348,7 +1412,7 @@ namespace qcodex::desktop {
                         open_ref(part, results.error);
                     });
                 }
-            } else if (selected) {
+            } else if (selected && !ui_view) {
                 ImGuiListClipper clip;
                 clip.Begin(static_cast<int>(page.entries.size()));
                 while (clip.Step()) {
@@ -1367,12 +1431,17 @@ namespace qcodex::desktop {
             page.page_number,
             total,
             results.requested_page,
-            !querying && page.previous_cursor.has_value(),
-            !querying && page.next_cursor.has_value() && page.page_number < UINT32_MAX,
+            !querying && (ui_view ? page.page_number > 1 : page.previous_cursor.has_value()),
+            !querying && (ui_view ? page.page_number < total.value_or(0) : page.next_cursor.has_value()) &&
+                page.page_number < UINT32_MAX,
             selected && results.displayed_query && (!querying || results.requested_page),
             language);
         if (target) {
-            query(view, *target, true);
+            if (ui_view) {
+                set_lua_page(results, *target);
+            } else {
+                query(view, *target, true);
+            }
         }
     }
 }

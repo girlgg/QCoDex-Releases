@@ -320,7 +320,7 @@ namespace qcodex::app {
                                                    runtime->formats,
                                                    runtime->resource_library,
                                                    *runtime->name_dictionary,
-                                                   *runtime->memory_cache},
+                                                   runtime->memory_cache},
                 {runtime->catalog,
                     runtime->catalog_loading,
                     runtime->previews,
@@ -410,7 +410,7 @@ namespace qcodex::app {
                 *services->name_dictionary,
                 services->jobs,
                 services->settings,
-                *services->memory_cache};
+                services->memory_cache};
             auto result = cli::execute(
                 dependencies, command, this->materials, performance ? &*performance : nullptr, output, errors, stop);
             return result;

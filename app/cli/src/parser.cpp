@@ -121,7 +121,8 @@ namespace qcodex::cli {
                 return result;
             }
             if (arguments.front() == "catalog-status" || arguments.front() == "asset-types" ||
-                arguments.front() == "asset" || arguments.front() == "sources") {
+                arguments.front() == "asset" || arguments.front() == "sources" || arguments.front() == "lui-load" ||
+                arguments.front() == "lui-execute" || arguments.front() == "lui-build") {
                 return parse_catalog_metadata(arguments);
             }
             if (arguments.front() == "catalog-compact") {

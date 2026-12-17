@@ -3680,6 +3680,13 @@ surfaces = { at = 464, width = 8, encoding = "FastFile token", action = "array",
 size = 472
 read_order = ["buffers_a", "buffers_b", "field_18", "field_20", "field_30", "field_38", "high_lod_indices", "field_88", "field_98", "meshes", "materials", "indices_a", "indices_b", "indices_c", "bits", "index_rows", "field_188", "surfaces"]
 [struct.TerrainChunks1016.fields]
+coverage_columns = { at = 116, width = 4, encoding = "u32 LE" }
+coverage_depth = { at = 124, width = 4, encoding = "u32 LE" }
+terrain_levels = { at = 160, width = 4, encoding = "u32 LE" }
+terrain_center_x = { at = 172, width = 4, encoding = "f32 LE" }
+terrain_center_y = { at = 176, width = 4, encoding = "f32 LE" }
+terrain_half_x = { at = 184, width = 4, encoding = "f32 LE" }
+terrain_half_y = { at = 188, width = 4, encoding = "f32 LE" }
 patch_count = { at = 88, width = 4, encoding = "u32 LE" }
 vertices_per_patch = { at = 92, width = 4, encoding = "u32 LE" }
 avt_layer_count = { at = 220, width = 4, encoding = "u32 LE" }

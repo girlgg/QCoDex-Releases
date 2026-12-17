@@ -1,0 +1,10 @@
+{
+  "upstream": "https://github.com/LuaJIT/LuaJIT",
+  "upstream_commit": "c6ffc141a8762b41703f9287d63d93622a13dd8f",
+  "fork": "cod-3c/implementation/godot",
+  "fork_commit": "dfdf282ddd0415a8872cd7ec46f382fb247bda34",
+  "archive": "luajit-ff24.zip",
+  "sha256": "e8855f63d5ae1db9a729c7dd9eddb2d63698bacecbafcdd41fe5238262076575",
+  "scope": "Windows x64 VM sources, DynASM and buildvm, FF24 wire format and typed hash adapter. Paths preserved from the fork.",
+  "license": "COPYRIGHT"
+}

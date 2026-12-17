@@ -52,15 +52,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
     /**
      * @brief 一次同步内容读取的冻结目录借用；只在本对象存活时解析新的外部资产引用。
      * @note 读取图只弱引用请求。已读取的来源和租约由图拥有，不把 IReferences 借用放进共享缓存。
-     * 材质和 TechSet 引用在原生可见范围内按类型和原生键选择。
+     * 地图预览在冻结目录中按类型和原生键选择外部定义，其他读取沿用原生来源策略。
      */
     class PackageRequest final {
     public:
-        /// @brief 同键外部来源的选择策略；等值与图像首项均要求已核验的地图来源范围。
+        /// @brief 同键外部来源的选择策略；地图普通依赖可复用不同 FF 中的同键定义。
         enum class DependencySelection {
             unique,
             equal_values,
-            first_visible_image
+            map_catalog
         };
 
         PackageRequest(const PackageLoader &,
@@ -69,15 +69,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::stop_token,
             asset::GeometryReadProgressSink = {},
             DependencySelection = DependencySelection::unique);
-        /** @brief 在同一冻结目录内读取伴随资产，复用原世界来源已核验的可见范围。
-         * @param[in] world_request 持有原世界范围的同步来源请求。
-         * @param[in] world_zone 已读取的原世界来源，按物理修订和区域核对范围。
-         * @param[in] dependency_selection 伴随资产自己的原生依赖选择策略。
-         * @note 图、依赖选择和已解析资产属于各自请求。
-         */
-        PackageRequest(const PackageRequest &world_request,
-            const LoadedZone &world_zone,
-            DependencySelection dependency_selection);
         /** @brief 在本会话固定的目录、来源及取消上下文中读取；dependencies 仅选择前置加载策略。 */
         bool open(const std::filesystem::path &,
             zone::Scope,
@@ -88,7 +79,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             std::optional<EmbeddedRegion> = {},
             PackageReuse * = nullptr,
             std::vector<asset::SourceReceipt> * = nullptr);
-        /** @brief 复用同一物理修订与区域的原生图像有序范围，保留类型完成边界。
+        /** @brief 复用同一物理修订与区域的图像记录。地图可批量读取独立内联图像，有池依赖时回退有序解析。
          * @note 图像数据使用已绑定的原生字段。本请求保留范围，调用方仍逐发生项核验原生键。
          */
         bool open_image_records(const asset::AssetRef &,

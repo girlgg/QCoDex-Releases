@@ -19,6 +19,7 @@ namespace qcodex::desktop {
         inline constexpr PanelType audio{"audio", "ui.AudioPane.audio"};
         inline constexpr PanelType preview_settings{
             "preview-settings", "message.dock-controller.preview_settings_content"};
+        inline constexpr PanelType lui{"lui", "ui.Lui.title"};
         inline constexpr PanelType original_asset{"original-asset", "ui.DataPreview.original_title"};
         inline constexpr PanelType timeline{"timeline", "ui.Main.animation"};
         inline constexpr PanelType sequence_view{"sequence-view", "ui.SequencePane.scene_playback"};

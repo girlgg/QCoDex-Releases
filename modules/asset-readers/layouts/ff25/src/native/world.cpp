@@ -1,6 +1,7 @@
 #include <qcodex/localization/message.hpp>
 #include <qcodex/measurement/scope.hpp>
 #include "world.hpp"
+#include "scriptable_scene.hpp"
 #include <qcodex/serialization/cbor.hpp>
 #include "world_geometry.hpp"
 #include "world_source.hpp"
@@ -58,6 +59,11 @@ namespace qcodex::asset_readers::ff25::native {
             std::optional<instance_pose::SplinePlacement> spline;
             std::optional<asset::ProviderPayload> clutter;
             std::string clutter_object;
+            std::string scene_object;
+
+            std::string label() const {
+                return scene_object.empty() ? std::format("static_model_slot:{}", model_slot) : scene_object;
+            }
         };
         /** @brief 按原始集合选择姿态；kind1/2绑定曲线输入，kind4使用独立32B ambient记录。 */
         bool placements(const PackageGraph &graph,
@@ -877,18 +883,38 @@ namespace qcodex::asset_readers::ff25::native {
             return false;
         }
     } // namespace
-    static bool read_world_impl(const fastfile::PackageGraph &graph,
+    namespace {
+        void append_parts(std::vector<ScenePart> &parts, std::vector<Placement> &instances) {
+            for (auto &part : parts) {
+                Placement placement{};
+                placement.model = part.model;
+                placement.source_index = part.index;
+                placement.transform = part.transform;
+                placement.scene_object = std::move(part.label);
+                instances.push_back(std::move(placement));
+            }
+        }
+        /// @brief 当前来源图中的场景与待实例化模型。仅 GfxWorld 使用静态摆放及曲线布局。
+        struct SceneInputs {
+            std::uint64_t key = 0;
+            const FeatureRecord *placement_layout = nullptr;
+            const ModelLayouts *source_layout = nullptr;
+            asset::SceneGeometry scene;
+            asset::ProviderPayload clutter_sources;
+            std::vector<Placement> instances;
+        };
+    } // namespace
+    static bool read_scene_inputs(const fastfile::PackageGraph &graph,
         fastfile::zone::View wrapper,
         const ModelStreamReader &stream,
         MaterialReader *appearance,
-        asset::SceneGeometry &operation_output,
+        SceneInputs &inputs,
         diagnostics::Failure &operation_failure,
         std::stop_token stop,
         asset::GeometryCoverage *coverage,
         const asset::AssetRef *root,
         const WorldZoneReader &external,
-        const asset::GeometryReadProgressSink &progress,
-        bool coarse_static_lods) {
+        const asset::GeometryReadProgressSink &progress) {
         using namespace geometry;
         if ((stop).stop_requested()) {
             operation_failure = diagnostics::cancellation_failure();
@@ -898,6 +924,20 @@ namespace qcodex::asset_readers::ff25::native {
         qcodex::asset_readers::ff25::native::fastfile::ByteSpan header;
         if (!graph.bytes(wrapper, header, operation_failure)) {
             return false;
+        }
+        if (root && root->type_id == "native:25:f2af5147") {
+            auto &key = inputs.key;
+            std::vector<ScenePart> parts;
+            if (!u64(header, 0, key, operation_failure) ||
+                !composite_parts(graph, wrapper, parts, operation_failure, stop)) {
+                return false;
+            }
+            auto &scene = inputs.scene;
+            scene.source_units_per_meter = 1.f / .0254f;
+            scene.logical_key = std::format("{:016x}", key);
+            auto &instances = inputs.instances;
+            append_parts(parts, instances);
+            return true;
         }
         const auto *shell = world_shell_layout(graph, wrapper, operation_failure);
         if (!shell) {
@@ -916,17 +956,16 @@ namespace qcodex::asset_readers::ff25::native {
                 qcodex::localization::message("message.world.main_world_wrapper_has_no_materialized_body")};
             return false;
         }
-        std::uint64_t key;
-        if (!u64(header, shell->wire.at("registered_asset_key"), key, operation_failure)) {
+        if (!u64(header, shell->wire.at("registered_asset_key"), inputs.key, operation_failure)) {
             return false;
         }
         const auto *world_layout = world_body_layout(graph, *body, operation_failure);
         if (!world_layout) {
             return false;
         }
-        const auto &placement_layout = *world_layout->child("draw")->element;
-        const auto *source_layout = graph.model_layouts(*body, operation_failure);
-        if (!source_layout) {
+        inputs.placement_layout = world_layout->child("draw")->element;
+        inputs.source_layout = graph.model_layouts(*body, operation_failure);
+        if (!inputs.source_layout) {
             return false;
         }
         WorldGeometry geometry;
@@ -961,10 +1000,10 @@ namespace qcodex::asset_readers::ff25::native {
             coverage->units.push_back(
                 {*root, "world_geometry", "geometry", {}, {}, {}, {}, {}, asset::DataDiagnostic{e.code, e.message}});
         }
-        asset::SceneGeometry scene;
+        auto &scene = inputs.scene;
         // Native CoD coordinates are inches; see docs/preview-capture.md (source scale).
         scene.source_units_per_meter = 1.f / .0254f;
-        scene.logical_key = std::format("{:016x}", key);
+        scene.logical_key = std::format("{:016x}", inputs.key);
         scene.meshes = std::move(geometry.meshes);
         if (appearance) {
             std::vector<std::optional<std::string>> read_1_input_value;
@@ -1024,14 +1063,14 @@ namespace qcodex::asset_readers::ff25::native {
                     "message.world.auxiliary_only_world_surfaces_retain_source_meshes_without_an_ordinary_colour_instance",
                     {auxiliary})});
         }
-        std::vector<Placement> instances;
-        asset::ProviderPayload clutter_sources;
+        auto &instances = inputs.instances;
+        auto &clutter_sources = inputs.clutter_sources;
         ReadStage placement_source(progress, asset::GeometryReadPhase::placements);
         if (diagnostics::Failure attempt_4_failure; ![&]() -> bool {
             std::vector<Placement> read_1;
             if (!placements(graph,
                     *body,
-                    key,
+                    inputs.key,
                     stream,
                     clutter_sources,
                     scene.diagnostics,
@@ -1053,6 +1092,42 @@ namespace qcodex::asset_readers::ff25::native {
             coverage->units.push_back(
                 {*root, "static_placements", "geometry", {}, {}, {}, {}, {}, asset::DataDiagnostic{e.code, e.message}});
         }
+        std::vector<ScenePart> parts;
+        if (!scriptable_parts(graph, inputs.key, parts, scene.diagnostics, operation_failure, stop)) {
+            return false;
+        }
+        append_parts(parts, instances);
+        return true;
+    }
+    static bool read_world_impl(const fastfile::PackageGraph &graph,
+        fastfile::zone::View wrapper,
+        const ModelStreamReader &stream,
+        MaterialReader *appearance,
+        asset::SceneGeometry &operation_output,
+        diagnostics::Failure &operation_failure,
+        std::stop_token stop,
+        asset::GeometryCoverage *coverage,
+        const asset::AssetRef *root,
+        const WorldZoneReader &external,
+        const asset::GeometryReadProgressSink &progress,
+        bool coarse_static_lods) {
+        using namespace geometry;
+        SceneInputs inputs;
+        if (!read_scene_inputs(graph,
+                wrapper,
+                stream,
+                appearance,
+                inputs,
+                operation_failure,
+                stop,
+                coverage,
+                root,
+                external,
+                progress)) {
+            return false;
+        }
+        auto &[key, placement_layout, source_layout, scene, clutter_sources, instances] = inputs;
+        constexpr asset::SceneTransform identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         std::set<View> deformed_sources;
         if (coarse_static_lods) {
             for (const auto &placement : instances) {
@@ -1180,7 +1255,7 @@ namespace qcodex::asset_readers::ff25::native {
                                     return false;
                                 }
                                 coverage->units.push_back({*root,
-                                    std::format("static_model_slot:{}", placement.model_slot),
+                                    placement.label(),
                                     "native_material",
                                     {},
                                     {},
@@ -1215,7 +1290,7 @@ namespace qcodex::asset_readers::ff25::native {
                         }
                         if (coverage) {
                             for (auto &unit : candidate.units) {
-                                unit.object = std::format("static_model_slot:{}/{}", placement.model_slot, unit.object);
+                                unit.object = std::format("{}/{}", placement.label(), unit.object);
                                 if (unit.material_slot) {
                                     unit.object += std::format("/source_slot:{}", *unit.material_slot);
                                     *unit.material_slot += *base;
@@ -1271,7 +1346,7 @@ namespace qcodex::asset_readers::ff25::native {
                 }
                 resources.emplace(placement.model, std::nullopt);
                 coverage->units.push_back({*root,
-                    std::format("static_model_slot:{}", placement.model_slot),
+                    placement.label(),
                     "geometry",
                     {},
                     {},
@@ -1282,7 +1357,7 @@ namespace qcodex::asset_readers::ff25::native {
             }
         }
         static_models.update(resources.size());
-        std::optional<std::uint32_t> static_partition;
+        std::optional<std::uint32_t> static_partition, object_partition;
         // 派生网格反复引用同一原网格；保存索引可跨coverage扩容，重复证明仍保持歧义。
         std::map<std::uint32_t, std::optional<std::size_t>> base_geometry_units;
         if (coverage) {
@@ -1345,7 +1420,7 @@ namespace qcodex::asset_readers::ff25::native {
                                           packed_spline,
                                           &source_layout->features.spline)
                                     : procedural_rest_geometry(*placement.procedural,
-                                          *placement_layout.child("procedural_rows")->element,
+                                          *placement_layout->child("procedural_rows")->element,
                                           mesh,
                                           failure,
                                           stop);
@@ -1453,6 +1528,25 @@ namespace qcodex::asset_readers::ff25::native {
                             "Procedural rest curve is available; frame wind, camera minimum thickness and ground deformation are not reconstructed"}});
                 }
             }
+            if (!placement.scene_object.empty()) {
+                if (!object_partition) {
+                    object_partition = static_cast<std::uint32_t>(scene.partitions.size());
+                    scene.partitions.push_back({placement_layout ? "Scriptable" : "XCompositeModel", {}});
+                }
+                if (coverage) {
+                    coverage->units.push_back({*root,
+                        std::move(placement.scene_object),
+                        "placement",
+                        {},
+                        {},
+                        {},
+                        placement.source_index,
+                        {},
+                        {}});
+                }
+                scene.model_instances.push_back({*index, *object_partition, placement.transform, {}});
+                continue;
+            }
             if (!static_partition) {
                 static_partition = static_cast<std::uint32_t>(scene.partitions.size());
                 scene.partitions.push_back({qcodex::localization::message("message.world.regular_static_objects"),
@@ -1489,19 +1583,12 @@ namespace qcodex::asset_readers::ff25::native {
                 std::move(placement.procedural),
                 std::move(placement.spline)};
             asset::ProviderPayload payload;
-            if (!instance_pose::retain_placement(snapshot, placement_layout, payload, operation_failure)) {
+            if (!instance_pose::retain_placement(snapshot, *placement_layout, payload, operation_failure)) {
                 return false;
             }
             if (coverage) {
-                coverage->units.push_back({*root,
-                    std::format("static_model_slot:{}", placement.model_slot),
-                    "placement",
-                    {},
-                    {},
-                    {},
-                    placement.source_index,
-                    {},
-                    {}});
+                coverage->units.push_back(
+                    {*root, placement.label(), "placement", {}, {}, {}, placement.source_index, {}, {}});
             }
             scene.model_instances.push_back({*index, *static_partition, transform, std::move(payload)});
         }

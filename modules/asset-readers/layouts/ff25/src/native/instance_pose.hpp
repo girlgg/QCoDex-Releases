@@ -7,6 +7,8 @@ namespace qcodex::asset_readers::ff25::native {
     struct FeatureRecord;
 }
 namespace qcodex::asset_readers::ff25::native::instance_pose {
+    /// @brief 用来源平移和 XYZW 单位四元数构造列主序刚体变换。
+    bool rigid_transform(const asset::Vec3 &, const asset::Vec4 &, asset::SceneTransform &, diagnostics::Failure &);
     /// @brief 静态实例私有证据的完整格式和适配器身份。
     struct PlacementSourceIdentity {
         std::string adapter_revision, family, format_version, provider;

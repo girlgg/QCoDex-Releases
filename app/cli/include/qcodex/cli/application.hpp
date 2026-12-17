@@ -37,7 +37,7 @@ namespace qcodex::cli {
         jobs::Executor &jobs;
         settings::Repository &settings;
         /// @brief 借用共享 CPU 缓存，以已提交来源事实失效对应作用域。
-        cache::ICache &memory;
+        const std::shared_ptr<cache::ICache> &memory;
         bool resolve_installation(const std::filesystem::path &path,
             std::string_view registration,
             source::SourceContext &output,

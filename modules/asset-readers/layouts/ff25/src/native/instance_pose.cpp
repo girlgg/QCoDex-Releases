@@ -462,6 +462,17 @@ namespace qcodex::asset_readers::ff25::native::instance_pose {
             return true;
         }
     } // namespace
+    bool rigid_transform(const asset::Vec3 &translation,
+        const asset::Vec4 &rotation,
+        asset::SceneTransform &output,
+        diagnostics::Failure &failure) {
+        std::optional<asset::SceneTransform> transform;
+        if (!pose_transform({translation, rotation, 1.f}, transform, failure)) {
+            return false;
+        }
+        output = *transform;
+        return true;
+    }
     bool transform(
         fastfile::ByteSpan bytes, std::optional<asset::SceneTransform> &output, diagnostics::Failure &failure) {
         return transform(bytes, legacy_pose_coordinates(bytes.size() == 32), output, failure);

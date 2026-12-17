@@ -820,6 +820,8 @@ namespace qcodex::preview {
         const auto weather = geometry.surface_weather(frame.map_weather_row, frame.map_weather_phase);
         frame.values.map_weather = {};
         frame.values.map_time[1] = 0.f;
+        // 检查材质需要独立于全图包围盒的物理格距。
+        frame.values.map_time[3] = geometry.map_scene ? geometry.source_units_per_meter : 0.f;
         frame.map_regional_rain.clear();
         frame.map_regional_rain_capacity = 0;
         frame.map_weather_regions.reset();

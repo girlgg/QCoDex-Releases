@@ -6,6 +6,58 @@
 namespace qcodex::asset_readers::ff25::native {
     namespace ff = fastfile;
 
+    bool WorldHeightSampler::sample(float u,
+        float v,
+        std::uint32_t selected_level,
+        float &elevation,
+        asset::Vec3 &normal,
+        diagnostics::Failure &failure) const {
+        const auto coarse = width == 513 || width == 1025;
+        float texture_u, texture_v, pixel_spacing;
+        if (coarse) {
+            texture_u = (1.0f - 1.0f / width) * u + 0.5f / width;
+            texture_v = (1.0f - 1.0f / height) * v + 0.5f / height;
+            pixel_spacing = domain_width / width;
+        } else {
+            if (!selected_level) {
+                failure = {"invalid_content", "FF25 fine height page has no source quadtree level"};
+                return false;
+            }
+            const auto side = 1u << selected_level;
+            const auto cell_x = (std::min)(static_cast<std::uint32_t>(u * side), side - 1);
+            const auto cell_y = (std::min)(static_cast<std::uint32_t>(v * side), side - 1);
+            // 对应原生减去所选页坐标后Saturate；上界局部UV仍为1，不能用fract回到0。
+            const auto local_u = std::clamp(u * side - cell_x, 0.0f, 1.0f);
+            const auto local_v = std::clamp(v * side - cell_y, 0.0f, 1.0f);
+            texture_u = (1.0f - 4.0f / width) * local_u + 2.5f / width;
+            texture_v = (1.0f - 4.0f / height) * local_v + 2.5f / height;
+            pixel_spacing = domain_width / (256 * side);
+        }
+        const auto px = texture_u * width - 0.5f, py = texture_v * height - 0.5f;
+        const auto ix = static_cast<int>(std::floor(px)), iy = static_cast<int>(std::floor(py));
+        const auto fx = px - std::floor(px), fy = py - std::floor(py);
+        const auto texel = [&](int x, int y) {
+            x = std::clamp(x, 0, static_cast<int>(width) - 1);
+            y = std::clamp(y, 0, static_cast<int>(height) - 1);
+            const auto at = std::size_t(y) * pitch + std::size_t(x) * 2;
+            return float(std::uint16_t(bytes[at]) | (std::uint16_t(bytes[at + 1]) << 8)) / 65535.0f;
+        };
+        const auto bilinear = [&](int dx, int dy) {
+            // 对应原生Gather的w,z,x,y权重，保留每个乘加的float精度。
+            return texel(ix + dx, iy + dy + 1) * ((1 - fx) * fy) + texel(ix + dx + 1, iy + dy + 1) * (fx * fy) +
+                texel(ix + dx + 1, iy + dy) * (fx * (1 - fy)) + texel(ix + dx, iy + dy) * ((1 - fx) * (1 - fy));
+        };
+        elevation = height_bias + bilinear(0, 0) * height_scale;
+        normal = {-(bilinear(1, 0) - bilinear(-1, 0)) * height_scale,
+            -(bilinear(0, 1) - bilinear(0, -1)) * height_scale,
+            2 * pixel_spacing};
+        const auto inverse = 1.0f / std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        for (auto &component : normal) {
+            component *= inverse;
+        }
+        return true;
+    }
+
     bool read_world_height_page_layout(const FeatureLayouts &layouts,
         ff::ByteSpan metadata,
         std::uint32_t resource_flags,

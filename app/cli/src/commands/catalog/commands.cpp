@@ -1,18 +1,48 @@
 #include "console/cancellation.hpp"
 #include <qcodex/cli/application.hpp>
 #include <qcodex/application/catalog.hpp>
+#include <qcodex/application/lui.hpp>
+#include "output.hpp"
 #include <qcodex/preview/service.hpp>
 #include <iostream>
 #include "dispatch.hpp"
 #include <qcodex/diagnostics/crash.hpp>
 
 namespace qcodex::cli {
+    /** @brief 只报告实际加载的函数统计，不向前端传递 Lua 状态或内部地址。 */
+    struct LuaLoadReport {
+        std::string schema = "qcodex.lui-load/1", status = "ok";
+        std::string asset_id, native_key, module_path, sha256;
+        std::size_t stored_bytes, bytecode_bytes;
+        bool compressed;
+        unsigned version, flags;
+        std::size_t prototypes, instructions, upvalues, strings, hashes;
+        bool loaded = true, executed = false;
+    };
+
+    /// @brief 模块与调用报告，构造函数的强引用由会话保留。
+    struct LuaExecutionReport {
+        std::string schema = "qcodex.lui-execute/1", status = "ok";
+        lui::ExecutionReport execution;
+        std::uint64_t added = 0, existing = 0, rejected = 0;
+        std::string dictionary_error;
+    };
+
+    /// @brief 在初始化报告外单独交付控件树，保留原有 lui-execute 输出合同。
+    struct WidgetReport {
+        std::string schema = "qcodex.lui-build/1", status = "ok";
+        lui::WidgetTree tree;
+        LuaExecutionReport initialization;
+    };
+
     int run_catalog(Services &services,
         const CommandLine &request,
         std::ostream &output,
         std::ostream &errors,
         std::stop_token stop) {
         switch (request.command) {
+        case Command::lui_execute:
+        case Command::lui_load:
         case Command::catalog_status:
         case Command::asset_types:
         case Command::asset:
@@ -26,6 +56,84 @@ namespace qcodex::cli {
                     request.text_encoding,
                     request.command == Command::catalog_status)) {
                 return report_failure(errors, installation_input_failure);
+            }
+            if (request.command == Command::lui_execute) {
+                application::LuaExecution result;
+                diagnostics::Failure failure;
+                lui::PreviewInputs inputs{request.lua_initialization, request.lua_frontend};
+                if (request.lua_build) {
+                    inputs.construct =
+                        lui::Construction{request.lua_factory, request.lua_controller, request.lua_flags};
+                }
+                if (!application::execute_lua(services.catalog,
+                        services.memory,
+                        services.name_dictionary,
+                        installation,
+                        {request.asset_id, request.lua_module},
+                        inputs,
+                        result,
+                        failure,
+                        stop)) {
+                    if (!result.diagnostics.modules.empty()) {
+                        diagnostics::Failure write_failure;
+                        LuaExecutionReport report{.status = "error", .execution = std::move(result.diagnostics)};
+                        const auto written = request.lua_build
+                            ? write_json(output,
+                                  WidgetReport{.status = "error", .initialization = std::move(report)},
+                                  write_failure)
+                            : write_json(output, report, write_failure);
+                        if (!written) {
+                            return report_failure(errors, write_failure);
+                        }
+                    }
+                    return report_failure(errors, failure);
+                }
+                const LuaExecutionReport report{.execution = result.session->report(),
+                    .added = result.names.added,
+                    .existing = result.names.existing,
+                    .rejected = result.names.rejected,
+                    .dictionary_error = result.names.failure ? result.names.failure->code : ""};
+                if (request.lua_build) {
+                    if (!write_json(
+                            output, WidgetReport{.tree = result.session->tree(), .initialization = report}, failure)) {
+                        return report_failure(errors, failure);
+                    }
+                } else if (!write_json(output, report, failure)) {
+                    return report_failure(errors, failure);
+                }
+                return 0;
+            }
+            if (request.command == Command::lui_load) {
+                std::unique_ptr<lui::Session> session;
+                diagnostics::Failure failure;
+                if (!application::load_lua(services.catalog,
+                        services.memory,
+                        installation,
+                        {request.asset_id, request.lua_module},
+                        session,
+                        failure,
+                        stop)) {
+                    return report_failure(errors, failure);
+                }
+                const auto &item = session->modules().front();
+                const LuaLoadReport report{.asset_id = item.asset.asset_id,
+                    .native_key = item.asset.native_key.value_or(""),
+                    .module_path = item.module_path,
+                    .sha256 = item.sha256,
+                    .stored_bytes = item.stored_bytes,
+                    .bytecode_bytes = item.bytecode_bytes,
+                    .compressed = item.compressed,
+                    .version = item.version,
+                    .flags = item.flags,
+                    .prototypes = item.prototypes,
+                    .instructions = item.instructions,
+                    .upvalues = item.upvalues,
+                    .strings = item.strings,
+                    .hashes = item.hashes};
+                if (!write_json(output, report, failure)) {
+                    return report_failure(errors, failure);
+                }
+                return 0;
             }
             if (request.command == qcodex::cli::Command::catalog_sources) {
                 catalog::CatalogSources read_1_input_value;

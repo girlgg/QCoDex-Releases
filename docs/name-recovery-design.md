@@ -47,7 +47,9 @@ flowchart TD
 
 ## 名称库添加合同
 
-建议在 `DictionaryService` 增加批量操作 `add_candidates`。单项也提交长度为一的批次。下列名称描述接口语义，不是已存在的 API。
+**现行接口。** [`DictionaryService::add_candidates`](../modules/name-dictionary/include/qcodex/names/service.hpp#L56) 接收预期的 `names::Identity`、一批 [`names::Candidate`](../modules/name-dictionary/include/qcodex/names/dictionary.hpp#L14) 和取消令牌。每个候选携带目标定位和名称。返回的 `names::Addition` 包含 `added`、`existing`、`rejected`、`committed` 和可选的 `failure`。单项也按批次提交。调用示例见[应用层名称推算](../app/operations/src/names/recovery.cpp#L325)。
+
+**后续设计。** 下表和后文描述更细的目标分组、逐项报告与发布语义。当前接入使用上面的接口。
 
 | 输入 | 含义与约束 |
 |---|---|

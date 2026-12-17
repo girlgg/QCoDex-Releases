@@ -25,7 +25,9 @@ namespace qcodex::desktop {
         enum class View {
             assets,
             assembly,
-            maps
+            maps,
+            ui,
+            count
         };
         using OpenPreview =
             std::function<bool(const source::SourceContext &, preview::Request, std::string, diagnostics::Failure &)>;
@@ -76,6 +78,8 @@ namespace qcodex::desktop {
         }
 
     private:
+        static constexpr auto view_count = static_cast<std::size_t>(View::count);
+
         struct Results {
             jobs::Task<catalog::CatalogPage> querying;
             jobs::Task<catalog::CatalogPage> counting;
@@ -102,10 +106,37 @@ namespace qcodex::desktop {
             /// @brief 包括后台核对持久覆盖标记的时间，完成后才显示就绪。
             bool names_active = false;
         };
+        /** @brief UI 分类单列表的导航栈。每层独立保存进入子目录或搜索前的位置。 */
+        struct LuaFolder {
+            std::string name, prefix, selected_child;
+            std::uint32_t page = 1;
+            float scroll = 0;
+        };
+        /** @brief 文件索引指向 UI 分类当前快照的 entries，文件夹不构造虚假资产。 */
+        struct LuaRow {
+            std::string name, key;
+            std::optional<std::size_t> file;
+        };
+        std::vector<LuaFolder> lua_path{{}};
+        std::vector<LuaRow> lua_rows;
+        float lua_scroll = 0;
+        std::optional<float> lua_restore;
+        static bool load_lua_files(const catalog::Service &,
+            const source::SourceContext &,
+            catalog::CatalogQuery,
+            catalog::CatalogPage &,
+            diagnostics::Failure &,
+            std::stop_token);
+        void refresh_lua_rows(Results &, std::uint32_t page, float scroll);
+        void set_lua_page(Results &, std::uint32_t page);
+        void ascend_lua(Results &, std::size_t depth);
+        void draw_lua_path(Results &);
+        void draw_lua_rows(Results &, float height);
+
         /** @brief 后台只合并快照，主线程核对需求代次后更新名称视图。 */
         struct NameDelivery {
             std::mutex mutex;
-            std::array<std::optional<application::NameSnapshot>, 3> snapshots;
+            std::array<std::optional<application::NameSnapshot>, view_count> snapshots;
             bool dictionary_changed = false;
             bool names_changed = false;
             std::uint64_t epoch = 0;
@@ -182,7 +213,7 @@ namespace qcodex::desktop {
         bool open_rename = false, open_remove = false;
         source::LibrarySnapshot installed;
         std::optional<source::Registration> selected;
-        std::array<Results, 3> views;
+        std::array<Results, view_count> views;
         AssetTypeFilters asset_types;
         std::optional<TypeCounts> type_counts;
         diagnostics::Failure library_error;

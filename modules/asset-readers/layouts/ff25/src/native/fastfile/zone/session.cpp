@@ -2,6 +2,7 @@
 #include "source_requests.hpp"
 #include <qcodex/localization/message.hpp>
 #include "zone.hpp"
+#include "tables.hpp"
 #include "../../model_record.hpp"
 #include <format>
 #include <unordered_set>
@@ -1354,13 +1355,24 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::shared_ptr<const RegistryDefaults> defaults,
         std::string source_origin,
         std::shared_ptr<const PreparedDirectory> prepared_directory,
-        const AssetHeaderReader &asset_headers) try {
+        const AssetHeaderReader &asset_headers,
+        LayoutReplay *replay) try {
         QCODEX_MEASURE_SCOPE(Ff25::Native::Parse);
         WireLayoutHints layout_hints;
-        const bool reuse_layout = prepared_directory && !scope.previous_unprepared && previous.empty();
+        const bool images = scope.mode == Scope::Mode::image_records;
+        const bool reuse_layout = !images && prepared_directory && !scope.previous_unprepared && previous.empty();
         if (reuse_layout) {
             const std::lock_guard lock(prepared_directory->layout_mutex);
             layout_hints = prepared_directory->layout_hints;
+        }
+        // 同进程已有布局优先。只允许从空布局开始的完整推导生成跨进程证据。
+        if (replay && (!reuse_layout || !layout_hints.empty())) {
+            *replay = {};
+            replay = nullptr;
+        }
+        const bool seeded = replay && !replay->hints.empty();
+        if (seeded) {
+            layout_hints = replay->hints;
         }
         for (;;) {
             QCODEX_MEASURE_SCOPE(Ff25::Native::ParsePass);
@@ -1468,6 +1480,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 }
             }
             std::optional<std::uint32_t> requested;
+            if (images) {
+                // 省略的记录可能改变任意共享池。先标记未知状态，禁止把缺失的登记当作池未命中。
+                if (!ctx.state_barrier(source_origin + ":image_records", operation_failure)) {
+                    return false;
+                }
+            }
             if (scope.mode != Scope::Mode::complete) {
                 if (scope.mode != Scope::Mode::through_if_present || std::ranges::any_of(records, [&](const auto &r) {
                     return r.type_hash == scope.type_hash;
@@ -1481,7 +1499,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 for (const auto &r : records) {
                     const auto matches = [&](std::uint32_t type) {
                         return r.type_hash == type ||
-                            (scope.mode != Scope::Mode::through_exact &&
+                            (!images && scope.mode != Scope::Mode::through_exact &&
                                 ((type == 0xd2e4d060 || type == 0xb35135fa) && r.type_hash == 0xddc67364)) ||
                             (scope.mode != Scope::Mode::through_exact && type == 0x6f332041 &&
                                 (r.type_hash == 0xa5cb7c68 || r.type_hash == 0x93438d7c || r.type_hash == 0x510c4103));
@@ -1510,7 +1528,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 parsed = std::min(parsed, *scope.last_ordinal + 1);
             }
             const bool isolated = scope.mode == Scope::Mode::isolated;
-            const bool available = scope.mode == Scope::Mode::available;
+            const bool available = images || scope.mode == Scope::Mode::available;
             const bool isolate_failures = scope.isolate_failures || available;
             std::optional<diagnostics::Failure> strict_layout_failure;
             // Keep the format's existing completion boundary, including later default
@@ -1540,6 +1558,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 ctx.data.native.emplace();
                 ctx.field_spans_only = true;
             }
+            std::size_t skipped = 0;
             for (std::size_t n = isolated ? scope.ordinal : 0; n < parsed; ++n) {
                 auto &r = records[n - record_base];
                 ctx.ordinal = r.ordinal;
@@ -1557,6 +1576,17 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     return false;
                 }
                 ctx.physical_limit = static_cast<std::size_t>(range.offset + range.size);
+                if (images) {
+                    if (r.type_hash != scope.type_hash) {
+                        ctx.cursor = ctx.physical_limit;
+                        ++skipped;
+                        continue;
+                    }
+                    if (r.kind != image_kind || (r.key & name_mask) != name_mask) {
+                        operation_failure = {"dependency_unresolved", "Image requires an ordered asset registration"};
+                        return false;
+                    }
+                }
                 if (!ctx.begin_unit(operation_failure)) {
                     return false;
                 }
@@ -1571,6 +1601,12 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     r.terminal_extent_failure,
                     ctx.capture_fields ? &r.read_stop : nullptr);
                 if (verified) {
+                    if (images &&
+                        (!verified_value.first || !verified_value.second || !ctx.data.unresolved_bindings.empty() ||
+                            !ctx.data.default_clones.empty())) {
+                        operation_failure = {"dependency_unresolved", "Image requires prior package state"};
+                        return false;
+                    }
                     ++counts.verified;
                     r.header = verified_value.first;
                     r.name_key = verified_value.second;
@@ -1579,7 +1615,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 } else {
                     ++counts.failed;
                     const auto &error = verified_failure;
-                    if (error.kind == diagnostics::FailureKind::cancelled ||
+                    if (images || error.kind == diagnostics::FailureKind::cancelled ||
                         !asset::isolatable_content_error(error.code)) {
                         operation_failure = diagnostics::Failure(error);
                         return false;
@@ -1621,7 +1657,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                     ctx.cursor = static_cast<std::size_t>(range.offset + range.size);
                 }
             }
-            QCODEX_MEASURE_COUNT(Ff25::Native::ParsedRecords, parsed - record_base);
+            QCODEX_MEASURE_COUNT(Ff25::Native::ParsedRecords, parsed - record_base - skipped);
+            if (images) {
+                QCODEX_MEASURE_COUNT(Ff25::Native::SkippedNonImageRecords, skipped);
+            }
             if (!requested && ctx.cursor != input.size()) {
                 operation_failure = ctx.failure(0x24d9d22,
                     0,
@@ -1637,6 +1676,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
                 return false;
             }
             if (ctx.deferred_layout && ctx.wire_layout_hints != layout_hints) {
+                if (seeded) {
+                    operation_failure = {"unsupported_layout", "Cached layout evidence changed during replay"};
+                    return false;
+                }
                 // Replay the whole source before publishing pools or bindings. Later
                 // unambiguous records can constrain an earlier occurrence; patching a
                 // skipped record in place would lose its original registration order.
@@ -1647,6 +1690,22 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             if (strict_layout_failure) {
                 operation_failure = *strict_layout_failure;
                 return false;
+            }
+            if (replay && !layout_hints.empty()) {
+                std::string verified((parsed + 7) / 8, '\0');
+                for (std::size_t n = 0; n < parsed; ++n) {
+                    if (records[n].body_range) {
+                        verified[n / 8] |= static_cast<char>(1u << (n % 8));
+                    }
+                }
+                if (seeded && replay->verified != verified) {
+                    operation_failure = {"unsupported_layout", "Cached layout changed verified records"};
+                    return false;
+                }
+                if (!seeded) {
+                    replay->hints = std::move(layout_hints);
+                    replay->verified = std::move(verified);
+                }
             }
             if (ctx.data.native) {
                 auto &native = *ctx.data.native;

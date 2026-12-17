@@ -1,6 +1,7 @@
 #pragma once
 #include "fastfile/package.hpp"
 #include "streams.hpp"
+#include <qcodex/asset/model.hpp>
 
 namespace qcodex::asset {
     struct SceneTerrainHeightSource;
@@ -12,6 +13,20 @@ namespace qcodex::asset_readers::ff25::native {
     struct WorldHeightPageLayout {
         std::uint16_t width = 0, height = 0;
         std::uint32_t row_bytes = 0, upload_bytes = 0;
+    };
+
+    /// @brief 借用已验证的 R16 高度页，行步长以字节计。UV 使用完整高度域，包含上界。
+    struct WorldHeightSampler {
+        fastfile::ByteSpan bytes;
+        std::uint32_t width, height, pitch;
+        float domain_width, height_bias, height_scale;
+        /// @brief 采样文件高度与中心差分法线，细页需指定首次出现的树层级。
+        bool sample(float u,
+            float v,
+            std::uint32_t selected_level,
+            float &elevation,
+            asset::Vec3 &normal,
+            diagnostics::Failure &failure) const;
     };
 
     /// @brief 读取 VHM 原 R16_UNORM 资源声明，核验尺寸、步长与字节数。

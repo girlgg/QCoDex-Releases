@@ -72,6 +72,11 @@ get_target_property(qcodex_oodle_runtime QCoDex::Compression QCODEX_OODLE_RUNTIM
 foreach(executable qcodex_gui qcodex_cmd)
     set_property(TARGET ${executable} APPEND PROPERTY LINK_DEPENDS "${qcodex_oodle_runtime}")
     add_custom_command(TARGET ${executable} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${executable}>/licenses/luajit"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${PROJECT_SOURCE_DIR}/libraries/luajit/thirdparty/COPYRIGHT"
+            "${PROJECT_SOURCE_DIR}/libraries/luajit/thirdparty/source.json"
+            "$<TARGET_FILE_DIR:${executable}>/licenses/luajit"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${executable}>/licenses/vma"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${PROJECT_SOURCE_DIR}/libraries/vulkan/thirdparty/vma/LICENSE.txt"

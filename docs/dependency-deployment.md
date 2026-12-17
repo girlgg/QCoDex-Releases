@@ -7,6 +7,7 @@
 | FBX SDK 2020.3.7 | 固定静态 SDK 经独立桥接 DLL 使用，许可部署到 licenses/fbxsdk |
 | Opus / FLAC / minimp3 | 固定源码，仅构建产品使用的编解码库；minimp3 单头文件校验 SHA-256 后离线编译 |
 | Vulkan-Headers、DXC、SPIRV-Tools / Headers | 固定归档；共享产品 Vulkan 头，部署 dxcompiler.dll；ShaderCompiler 的工具链身份由这些固定归档及 Reflect 来源清单在 CMake 配置时生成 |
+| LuaJIT x64 | [固定来源](../libraries/luajit/thirdparty/source.json)及源码归档位于 `libraries/luajit/thirdparty/`。离线核验 SHA-256，构建 minilua、DynASM 和 buildvm 生成目标代码，静态链接。随程序部署 `licenses/luajit`，无需系统 Lua、外部脚本树或 `lua51.dll` |
 | LZ4 1.10.0 | `libraries/compression/thirdparty/lz4/` 固定官方源码与 BSD-2-Clause 许可；离线核验 SHA-256，使用 `LZ4_decompress_safe` 解 raw block |
 | Oodle 8 x64 | `libraries/compression/` 管理固定 EXE 同目录 `oo2core_8_win64.dll` 的共享持有、导出及文件 lease；两个 EXE 从同一份 bundled DLL 部署，不搜索游戏目录 |
 | Glaze 9.1.0 | 固定官方源码归档、MIT；`libraries/serialization/` 提供 `QCoDex::Glaze` 与小型 `QCoDex::Serialization` 辅助，结构映射归实际读写模块，要求 C++23 与 MSVC `/Zc:preprocessor` |

@@ -148,6 +148,8 @@ namespace qcodex::cli {
         localize,
         catalog_refresh,
         catalog_compact,
+        lui_load,
+        lui_execute,
         catalog_status,
         asset_types,
         asset,
@@ -208,6 +210,16 @@ namespace qcodex::cli {
         std::vector<std::filesystem::path> sources;
         catalog::CatalogQuery query;
         asset::ReferenceRequest reference_query;
+        /// @brief Lua 预览输入的前端状态。
+        std::optional<bool> lua_frontend;
+        /// @brief 入口之前在同一 Lua 状态按顺序初始化的 FF24 模块。
+        std::vector<std::string> lua_initialization;
+        /// @brief 显式请求执行工厂，支持选择同一入口资产注册的多个类型。
+        bool lua_build = false;
+        std::string lua_factory, lua_flags;
+        int lua_controller = 0;
+        /// @brief 原始 require 模块名。
+        std::string lua_module;
         std::string asset_id;
         std::string text_encoding;
         std::filesystem::path output;

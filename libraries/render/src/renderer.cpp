@@ -377,6 +377,7 @@ namespace qcodex::render {
         view.skeleton_joints_buffer = std::move(plan.skeleton_joints_buffer);
         view.skeleton_bones_buffer = std::move(plan.skeleton_bones_buffer);
         view.draw_uniforms = std::move(plan.draw_uniforms);
+        view.draw_highlights.resize(frame_slots);
         view.sort_ranges = std::move(plan.sort_ranges);
         view.recorded_frames.resize(frame_slots);
         view.recorded_commands.resize(frame_slots, VK_NULL_HANDLE);
@@ -945,16 +946,23 @@ namespace qcodex::render {
             }
             view.sorted_visibility_revision = view.visibility.revision();
         }
-        for (const auto &[id, key, projected_weather] : view.draw_uniforms) {
+        // 网格标识和天气接收标志随视图计划固定，只有高亮随交互改变。
+        auto &highlights = view.draw_highlights[slot];
+        highlights.resize(view.draw_uniforms.size());
+        for (std::size_t i = 0; i < view.draw_uniforms.size(); ++i) {
+            const auto &[id, key, projected_weather] = view.draw_uniforms[i];
+            const bool highlighted = key < states.size() && states[key].highlighted;
+            if (highlights[i] == highlighted) {
+                continue;
+            }
             render::SceneDrawUniform draw;
+            draw.state[0] = highlighted ? 1u : 0u;
             draw.state[1] = key + 1;
             draw.state[2] = projected_weather ? 1u : 0u;
-            if (key < states.size() && states[key].highlighted) {
-                draw.state[0] = 1;
-            }
             if (!execution.write_buffer(id, std::as_bytes(std::span(&draw, 1)), operation_failure)) {
                 return false;
             }
+            highlights[i] = highlighted;
         }
         if (view.path_batch_samples) {
             auto frame = view.frame;

@@ -1,0 +1,7 @@
+add_library(qcodex_lui_contracts INTERFACE)
+add_library(QCoDex::LuiContracts ALIAS qcodex_lui_contracts)
+target_include_directories(qcodex_lui_contracts INTERFACE include)
+target_link_libraries(qcodex_lui_contracts INTERFACE QCoDex::AssetContracts QCoDex::DiagnosticContracts)
+add_library(qcodex_lui STATIC src/session.cpp src/execution.cpp src/startup.cpp src/bindings.cpp src/elements.cpp src/layout.cpp src/animation.cpp src/widget.cpp)
+add_library(QCoDex::Lui ALIAS qcodex_lui)
+target_link_libraries(qcodex_lui PUBLIC QCoDex::LuiContracts PRIVATE QCoDex::LuaJIT QCoDex::Crypto)

@@ -7384,7 +7384,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         }, requested);
         const auto *model_options = std::get_if<asset::ModelReadOptions>(&requested);
         const auto dependency_selection = !model_options
-            ? ff::PackageRequest::DependencySelection::first_visible_image
+            ? ff::PackageRequest::DependencySelection::map_catalog
             : model_options->native_fields ? ff::PackageRequest::DependencySelection::unique
                                            : ff::PackageRequest::DependencySelection::equal_values;
         // 实际预览材质读取借用严格离线程序源，等值核验的输入租约由结果拥有。
@@ -7596,7 +7596,8 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
         const auto *model_options = std::get_if<asset::ModelReadOptions>(&requested);
         const bool model = model_options != nullptr;
         const bool surface_set = model && target.type == 0xc69eb639u;
-        if (!surface_set && target.type != (model ? 0xddc67364u : 0x02dbd7a1u)) {
+        const bool composite = !model && target.type == 0xf2af5147u;
+        if (!surface_set && !composite && target.type != (model ? 0xddc67364u : 0x02dbd7a1u)) {
             operation_failure =
                 diagnostics::Failure{"unsupported_asset", "Occurrence has no requested geometry preview reader"};
             return false;
@@ -7996,7 +7997,9 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
             } else {
                 const auto &options = std::get<asset::SceneReadOptions>(requested);
                 native::ShaderReader shaders(installation, this->cdn, streams, stop);
-                transients.emplace(packages, installation, graph, *record.name_key, stop);
+                if (!composite) {
+                    transients.emplace(packages, installation, graph, *record.name_key, stop);
+                }
                 {
                     native::MaterialReader reader(*graph, stop, programs);
                     reader.request_reference_world_surface();
@@ -8101,7 +8104,7 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                     }
                 }
-                const bool prepare_environment = references && !result->scene.meshes.empty();
+                const bool prepare_environment = !composite && references && !result->scene.meshes.empty();
                 if (prepare_environment) {
                     QCODEX_MEASURE_SCOPE(Ff25::PrepareMapEnvironment);
                     if (progress) {
@@ -8137,10 +8140,13 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                         }
                         return true;
                     };
-                    // 同图碰撞记录在相同冻结目录中按原生 TechSet 键读取。
-                    // 重复环境图像先核对完整原生输入，保留全部等值来源的租约。
-                    ff::PackageRequest companion_request(
-                        request, graph->zones().front(), ff::PackageRequest::DependencySelection::equal_values);
+                    // 伴随资产沿用地图的目录与按键选择规则，解析图由独立请求持有。
+                    ff::PackageRequest companion_request(packages,
+                        installation,
+                        references,
+                        stop,
+                        {},
+                        ff::PackageRequest::DependencySelection::map_catalog);
                     std::shared_ptr<const ff::PackageGraph> sky_graph;
                     ff::zone::View collision{};
                     asset::AssetRef collision_source;
@@ -8472,6 +8478,40 @@ namespace qcodex::asset_readers::ff25::catalog_detail {
                                     }
                                     result->scene.diagnostics.push_back({height_failure.code,
                                         localization::Text("FF25 World terrain height source: ") + height_failure.message});
+                                }
+                            }
+                            const auto terrain_begin = result->scene.models.size();
+                            diagnostics::Failure surface_failure;
+                            if (terrain.high_lod_topology && terrain.height_source &&
+                                !native::append_world_terrain(*terrain_graph,
+                                    body,
+                                    terrain,
+                                    result->scene,
+                                    result->appearance ? &*result->appearance : nullptr,
+                                    surface_failure,
+                                    stop)) {
+                                if (!asset::isolatable_content_error(surface_failure.code)) {
+                                    operation_failure = std::move(surface_failure);
+                                    return false;
+                                }
+                                result->scene.diagnostics.push_back({surface_failure.code,
+                                    localization::Text("FF25 World terrain geometry: ") + surface_failure.message});
+                            }
+                            for (auto n = terrain_begin; n < result->scene.models.size(); ++n) {
+                                const auto &lods = result->scene.models[n].lods;
+                                for (std::uint32_t level = 0; level < lods.size(); ++level) {
+                                    for (const auto index : lods[level].meshes) {
+                                        const auto &mesh = result->scene.meshes[index];
+                                        result->coverage.units.push_back({terrain.source,
+                                            "terrain_region",
+                                            "geometry",
+                                            level,
+                                            mesh.surface_index,
+                                            mesh.material_slot,
+                                            {},
+                                            index,
+                                            {}});
+                                    }
                                 }
                             }
                             result->scene.terrain_texture_bindings = std::move(terrain);

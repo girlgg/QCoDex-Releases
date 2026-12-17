@@ -623,46 +623,14 @@ namespace qcodex::asset_readers::ff25::native {
                 sources.height_bindings.push_back({node_id, node_indices[selected_level], selected_level, resource_id});
             }
             const auto &texture = sources.resources[resource_id];
-            const auto coarse = texture.width == 513 || texture.width == 1025;
-            float texture_u, texture_v, pixel_spacing;
-            if (coarse) {
-                texture_u = (1.0f - 1.0f / texture.width) * u + 0.5f / texture.width;
-                texture_v = (1.0f - 1.0f / texture.height) * v + 0.5f / texture.height;
-                pixel_spacing = domain_width / texture.width;
-            } else {
-                if (!selected_level) {
-                    return reject(failure, "invalid_content", "Clutter fine height page has no source quadtree level");
-                }
-                const auto side = 1u << selected_level;
-                const auto cell_x = (std::min)(static_cast<std::uint32_t>(u * side), side - 1);
-                const auto cell_y = (std::min)(static_cast<std::uint32_t>(v * side), side - 1);
-                // 对应原生减去所选页坐标后Saturate；上界局部UV仍为1，不能用fract回到0。
-                const auto local_u = std::clamp(u * side - cell_x, 0.0f, 1.0f);
-                const auto local_v = std::clamp(v * side - cell_y, 0.0f, 1.0f);
-                texture_u = (1.0f - 4.0f / texture.width) * local_u + 2.5f / texture.width;
-                texture_v = (1.0f - 4.0f / texture.height) * local_v + 2.5f / texture.height;
-                pixel_spacing = domain_width / (256 * side);
-            }
-            const auto px = texture_u * texture.width - 0.5f, py = texture_v * texture.height - 0.5f;
-            const auto ix = static_cast<int>(std::floor(px)), iy = static_cast<int>(std::floor(py));
-            const auto fx = px - std::floor(px), fy = py - std::floor(py);
-            const auto texel = [&](int x, int y) {
-                x = std::clamp(x, 0, static_cast<int>(texture.width) - 1);
-                y = std::clamp(y, 0, static_cast<int>(texture.height) - 1);
-                const auto at = std::size_t(y) * texture.pitch + std::size_t(x) * 2;
-                const auto &bytes = texture.bytes.bytes;
-                return float(std::uint16_t(bytes[at]) | (std::uint16_t(bytes[at + 1]) << 8)) / 65535.0f;
-            };
-            const auto bilinear = [&](int dx, int dy) {
-                // 对应原生Gather的w,z,x,y权重，保留每个乘加的float精度。
-                return texel(ix + dx, iy + dy + 1) * ((1 - fx) * fy) + texel(ix + dx + 1, iy + dy + 1) * (fx * fy) +
-                    texel(ix + dx + 1, iy + dy) * (fx * (1 - fy)) + texel(ix + dx, iy + dy) * ((1 - fx) * (1 - fy));
-            };
-            height = height_bias + bilinear(0, 0) * height_scale;
-            normal = unit({-(bilinear(1, 0) - bilinear(-1, 0)) * height_scale,
-                -(bilinear(0, 1) - bilinear(0, -1)) * height_scale,
-                2 * pixel_spacing});
-            return true;
+            const WorldHeightSampler sampler{texture.bytes.bytes,
+                texture.width,
+                texture.height,
+                texture.pitch,
+                domain_width,
+                height_bias,
+                height_scale};
+            return sampler.sample(u, v, selected_level, height, normal, failure);
         }
         bool read(std::uint32_t collection, std::vector<ClutterPlacement> &output, diagnostics::Failure &failure) {
             if (!initialize(failure)) {

@@ -128,7 +128,7 @@ namespace qcodex::cli {
                     request.resource_id.empty() ? std::nullopt : std::optional(request.resource_id), stop);
                 for (const auto &entry : report.entries) {
                     if (entry.change) {
-                        application::retire_source_cache(services.memory, *entry.change);
+                        application::retire_source_cache(*services.memory, *entry.change);
                     }
                 }
                 if (report.failure) {
@@ -166,7 +166,7 @@ namespace qcodex::cli {
             default:
                 break;
             }
-            auto changed = application::update_source(services.resource_library, services.memory, mutation, stop);
+            auto changed = application::update_source(services.resource_library, *services.memory, mutation, stop);
             if (changed.failure) {
                 return report_failure(errors, *changed.failure, changed.committed);
             }

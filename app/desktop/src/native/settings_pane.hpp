@@ -8,7 +8,7 @@ namespace qcodex::desktop {
     class CatalogPane;
     class DictionaryPane;
 
-    /// @brief 原版设置的五个入口，按导航显示顺序排列。
+    /// @brief 设置分类入口，按导航显示顺序排列。
     enum class SettingsPage {
         library,
         downloads,

@@ -567,6 +567,7 @@
   "message.world.static_model_header_or_lod_count_is_invalid": "Static model header or LOD count is invalid",
   "message.world.static_model_lod": "Static model %1 LOD %2: %3",
   "message.world.static_model_lod_unavailable": "Static model %1 LOD %2 unavailable: %3",
+  "message.world.scriptable_instance": "Scriptable instance %1: %2",
   "message.world.static_model_slot": "Static model slot %1: %2",
   "message.world.static_model_slot_is_unbound_instances_omitted": "Static model slot %1 is unbound; %2 instances omitted",
   "message.world.static_source_material_slot_overflows": "Static source material slot overflows",

@@ -26,14 +26,14 @@ namespace qcodex::asset_readers::ff25 {
                 {id}});
             if (std::string_view(kind) != "data" && std::ranges::all_of(native_types, [](std::uint32_t type) {
                 return catalog_detail::data_record_type(type) || catalog_detail::bounded_record_data_type(type) ||
-                    type == 0x02dbd7a1;
+                    type == 0x02dbd7a1 || type == 0xf2af5147;
             })) {
                 result.back().contracts.push_back({"qcodex.preview.input.data", 1});
                 result.back().previewers.push_back("builtin.preview.data");
             }
             assigned.insert(assigned.end(), native_types.begin(), native_types.end());
         };
-        add("scene", {0x02dbd7a1u});
+        add("scene", {0x02dbd7a1u, 0xf2af5147u});
         result.back().contracts.push_back({"qcodex.preview.input.record", 1});
         result.back().previewers.push_back("builtin.preview.record");
         add("model", {0xddc67364u});

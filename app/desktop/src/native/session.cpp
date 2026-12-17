@@ -2,6 +2,7 @@
 #include "about_pane.hpp"
 #include "assembly_pane.hpp"
 #include "catalog_pane.hpp"
+#include "lui_tab.hpp"
 #include "dictionary_pane.hpp"
 #include "export_pane.hpp"
 #include "inspection.hpp"
@@ -204,6 +205,8 @@ namespace qcodex::desktop {
         std::unique_ptr<SettingsPane> settings_pane;
         std::vector<std::unique_ptr<PreviewTab>> previews;
         std::optional<materials::ProgramKey> requested_program;
+        std::vector<std::unique_ptr<LuiTab>> lui_tabs;
+        std::uint64_t next_lui = 0;
         std::map<materials::ProgramKey, std::string> program_documents;
         std::uint64_t next_program_document = 1;
         std::string current_preview_id, opened_preview_id, script_preview_id, render_preview_id;
@@ -382,6 +385,15 @@ namespace qcodex::desktop {
             return exporter->bind_asset(asset, failure);
         },
             [this](const source::Registration &source, const catalog::CatalogEntry &entry) {
+            if (browser_view == CatalogPane::View::ui && entry.record_available &&
+                ImGui::MenuItem(text("ui.Lui.open").c_str())) {
+                lui_tabs.push_back(std::make_unique<LuiTab>(std::format("lui-{}", ++next_lui),
+                    source.installation,
+                    entry,
+                    services,
+                    requests,
+                    *preview_graphics));
+            }
             if (assembly->supports(entry.ref) && ImGui::MenuItem(text("ui.AssemblyPane.assembly").c_str())) {
                 assembly->open(source, entry.ref);
                 workspace.show("assembly");
@@ -668,6 +680,9 @@ namespace qcodex::desktop {
     void NativeSession::State::poll_previews() {
         const auto closed = workspace.take_closed_documents();
         for (const auto &id : closed) {
+            std::erase_if(lui_tabs, [&](const auto &tab) {
+                return tab->id == id;
+            });
             std::erase_if(program_documents, [&](const auto &document) {
                 return document.second == id;
             });
@@ -684,7 +699,16 @@ namespace qcodex::desktop {
         if (auto program = std::exchange(requested_program, {})) {
             open_material_program(*program);
         }
-        if (previews.empty() && program_documents.empty() && !closed.empty()) {
+        for (const auto &tab : lui_tabs) {
+            tab->poll();
+            if (std::exchange(tab->pending_registration, false)) {
+                workspace.hide("render");
+                workspace.add_document(panel_types::lui, tab->id, tab->title, [this, item = tab.get()] {
+                    item->draw(language);
+                });
+            }
+        }
+        if (previews.empty() && lui_tabs.empty() && program_documents.empty() && !closed.empty()) {
             current_preview_id.clear();
             workspace.show("render");
         }
@@ -1215,7 +1239,9 @@ namespace qcodex::desktop {
             Category{View::assets, ui::Icon::list, "ui.AssetPane.asset"},
             Category{View::assembly, ui::Icon::assembly, "ui.AssemblyPane.assembly"},
             Category{View::maps, ui::Icon::map, "ui.AssetPane.map"},
+            Category{View::ui, ui::Icon::layers, "ui.AssetPane.ui"},
         };
+        static_assert(categories.size() == static_cast<std::size_t>(View::count));
         const float scale = ImGui::GetFontSize() / ui::body_size;
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {4.0F * scale, 4.0F * scale});
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4.0F * scale, 4.0F * scale});

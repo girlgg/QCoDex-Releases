@@ -72,6 +72,7 @@ namespace qcodex::render {
         /// @note z/w 分别启用天空间接光及其局部块图集。
         std::array<float, 4> map_environment_gain{-1.f, 1.f, 0.f, 0.f};
         /// @brief x 为地图时间，y 为原天气基底积水量，z 为独立材质时间。时间单位为秒。
+        /// @note w 为地图每米来源单位数，未知或非地图时为零。
         std::array<float, 4> map_time{};
         /// @brief 水面主光的 sin、cos、tan 半径与平滑度倍率。
         /// @note x 为空帧标记 0，中心半角使用 -1，圆盘使用正的 sin。

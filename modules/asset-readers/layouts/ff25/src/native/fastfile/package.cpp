@@ -14,6 +14,7 @@
 #include "../images.hpp"
 #include <tuple>
 #include <qcodex/diagnostics/cancellation.hpp>
+#include <qcodex/asset/diagnostic.hpp>
 #include <qcodex/crypto/sha256.hpp>
 #include <qcodex/io/atomic_file.hpp>
 #include <qcodex/io/file.hpp>
@@ -59,7 +60,7 @@ template<> struct glz::meta<qcodex::asset_readers::ff25::native::fastfile::stora
 namespace qcodex::asset_readers::ff25::native::fastfile {
 
     namespace {
-        constexpr std::uint64_t source_request_artifact_limit = 4 * 1024 * 1024;
+        constexpr std::uint64_t artifact_limit = 4 * 1024 * 1024;
         constexpr std::size_t sha256_text_bytes = 64;
 
         bool source_request_type(std::uint32_t type) {
@@ -67,7 +68,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
         }
 
         /** @brief 定位物理包的缓存槽；修订在读取正文前核对，同一槽只保留一个修订。 */
-        std::filesystem::path source_request_artifact_path(
+        std::filesystem::path source_artifact_path(
             const std::filesystem::path &root, const SourceInput &input, std::stop_token stop) {
             if (root.empty() || !input.receipt.observation_key) {
                 return {};
@@ -96,15 +97,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return root / (key + ".cbor");
         }
 
-        /** @brief 在本次有效 FF/FP 目录核对全部声明槽后才交付缓存值，包括正文 delta 的 metadata 目录。 */
-        bool read_source_request_artifact(const std::filesystem::path &path,
-            const SourceInput &input,
-            std::vector<zone::SourceRequestField> &output,
-            std::stop_token stop) {
+        bool read_artifact(const std::filesystem::path &path, std::vector<std::byte> &wire, std::stop_token stop) {
             diagnostics::Failure ignored;
-            std::vector<std::byte> wire;
-            if (!io::load_file(path, wire, ignored, source_request_artifact_limit, stop) ||
-                wire.size() <= sha256_text_bytes) {
+            if (!io::load_file(path, wire, ignored, artifact_limit, stop) || wire.size() <= sha256_text_bytes) {
                 return false;
             }
             const auto body = std::span(wire).subspan(sha256_text_bytes);
@@ -113,6 +108,151 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 digest != std::string_view(reinterpret_cast<const char *>(wire.data()), sha256_text_bytes)) {
                 return false;
             }
+            return true;
+        }
+
+        bool publish_artifact(const std::filesystem::path &path,
+            const asset::SourceReceipt &receipt,
+            std::string_view body,
+            std::stop_token stop) {
+            if (body.size() > artifact_limit - sha256_text_bytes) {
+                return false;
+            }
+            diagnostics::Failure ignored;
+            std::string wire;
+            if (!crypto::sha256(std::as_bytes(std::span(body)), wire, ignored, stop)) {
+                return false;
+            }
+            wire += body;
+            std::error_code error;
+            std::filesystem::create_directories(path.parent_path(), error);
+            return !error &&
+                io::publish_atomically(
+                    path, std::as_bytes(std::span(wire)), ignored, stop, [&](diagnostics::Failure &failure) {
+                return receipt.lease->verify(failure);
+            });
+        }
+
+        /** @brief 单物理来源保留一份重放证据。只接受无前置包、无截断的有序图像请求。 */
+        struct LayoutArtifact {
+            std::filesystem::path path;
+            std::string revision;
+        };
+
+        LayoutArtifact layout_artifact(const std::filesystem::path &root,
+            const SourceInput &input,
+            const zone::Scope &scope,
+            const zone::RegistryDefaults *defaults,
+            std::string_view layouts,
+            bool has_header_reader,
+            std::stop_token stop) {
+            const auto &receipt = input.receipt;
+            if (root.empty() || !defaults || layouts.empty() || receipt.input_sha256.empty() ||
+                scope.type_hash != 0xb35135fa || scope.capture || scope.observe_fields || scope.previous_unprepared ||
+                scope.last_ordinal || scope.mode == zone::Scope::Mode::isolated || !scope.additional_types.empty()) {
+                return {};
+            }
+            auto path = source_artifact_path(root.parent_path() / "layout-replay-v1", input, stop);
+            if (path.empty()) {
+                return {};
+            }
+            path.replace_extension(".bin");
+            io::FieldWriter identity;
+            identity.text("ff25.layout-replay/1");
+            identity.flag(has_header_reader);
+            identity.text(layouts);
+            identity.text(receipt.input_sha256);
+            identity.text(*receipt.observation_key);
+            identity.text(receipt.reader_revision);
+            identity.text(receipt.adapter_revision);
+            identity.number(static_cast<unsigned>(scope.mode));
+            identity.flag(scope.isolate_failures);
+            identity.number(scope.type_hash);
+            identity.number(defaults->identities.size());
+            for (auto key : defaults->identities) {
+                identity.number(key);
+            }
+            for (auto bytes : defaults->header_bytes) {
+                identity.number(bytes);
+            }
+            diagnostics::Failure ignored;
+            std::string revision;
+            if (!crypto::sha256(std::as_bytes(std::span(identity.bytes)), revision, ignored, stop)) {
+                return {};
+            }
+            return {std::move(path), std::move(revision)};
+        }
+
+        zone::LayoutReplay read_layout(const LayoutArtifact &artifact, std::stop_token stop) {
+            std::vector<std::byte> wire;
+            if (!read_artifact(artifact.path, wire, stop)) {
+                return {};
+            }
+            io::FieldReader fields(
+                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t *>(wire.data()) + sha256_text_bytes,
+                    wire.size() - sha256_text_bytes));
+            diagnostics::Failure ignored;
+            std::string revision;
+            zone::LayoutReplay replay;
+            std::uint64_t count;
+            if (!fields.text(revision, ignored) || revision != artifact.revision ||
+                !fields.text(replay.verified, ignored) || !fields.number(count, ignored) || !count) {
+                return {};
+            }
+            const auto mask = [](const std::string &bits) {
+                return bits.size() == zone::WireLayoutMask{}.size() &&
+                    bits.find_first_not_of("01") == std::string::npos;
+            };
+            for (std::uint64_t i = 0; i < count; ++i) {
+                std::uint64_t kind;
+                std::string known, values;
+                if (!fields.number(kind, ignored) || kind > UINT32_MAX || !fields.text(known, ignored) ||
+                    !fields.text(values, ignored) || !mask(known) || !mask(values)) {
+                    return {};
+                }
+                zone::WireLayoutMask used(known), selected(values);
+                if (used.none() || (selected & ~used).any() ||
+                    !replay.hints.try_emplace(static_cast<std::uint32_t>(kind), used, selected).second) {
+                    return {};
+                }
+            }
+            if (!fields.finish(ignored)) {
+                return {};
+            }
+            return replay;
+        }
+
+        void publish_layout(const LayoutArtifact &artifact,
+            const asset::SourceReceipt &receipt,
+            const zone::LayoutReplay &replay,
+            std::stop_token stop) {
+            io::FieldWriter fields;
+            fields.text(artifact.revision);
+            fields.text(replay.verified);
+            fields.number(replay.hints.size());
+            for (const auto &[kind, hint] : replay.hints) {
+                fields.number(kind);
+                fields.text(hint.first.to_string());
+                fields.text(hint.second.to_string());
+            }
+            if (publish_artifact(artifact.path,
+                    receipt,
+                    std::string_view(reinterpret_cast<const char *>(fields.bytes.data()), fields.bytes.size()),
+                    stop)) {
+                QCODEX_MEASURE_COUNT(Ff25::LayoutArtifactWritten, 1);
+            }
+        }
+
+        /** @brief 在本次有效 FF/FP 目录核对全部声明槽后才交付缓存值，包括正文 delta 的 metadata 目录。 */
+        bool read_source_request_artifact(const std::filesystem::path &path,
+            const SourceInput &input,
+            std::vector<zone::SourceRequestField> &output,
+            std::stop_token stop) {
+            std::vector<std::byte> wire;
+            if (!read_artifact(path, wire, stop)) {
+                return false;
+            }
+            const auto body = std::span(wire).subspan(sha256_text_bytes);
             constexpr glz::opts cbor{.format = glz::CBOR, .error_on_missing_keys = true};
             storage::SourceRequestArtifact artifact;
             const auto error =
@@ -156,22 +296,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 receipt.reader_revision,
                 receipt.adapter_revision,
                 records};
-            if (glz::write_cbor(artifact, body) || body.size() > source_request_artifact_limit - sha256_text_bytes) {
+            if (glz::write_cbor(artifact, body)) {
                 return;
             }
-            diagnostics::Failure ignored;
-            std::string wire;
-            if (!crypto::sha256(std::as_bytes(std::span(body)), wire, ignored, stop)) {
-                return;
-            }
-            wire += body;
-            std::error_code error;
-            std::filesystem::create_directories(path.parent_path(), error);
-            if (!error &&
-                io::publish_atomically(
-                    path, std::as_bytes(std::span(wire)), ignored, stop, [&](diagnostics::Failure &failure) {
-                return receipt.lease->verify(failure);
-            })) {
+            if (publish_artifact(path, receipt, body, stop)) {
                 QCODEX_MEASURE_COUNT(Ff25::SourceRequestArtifactWritten, 1);
             }
         }
@@ -1039,11 +1167,15 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             query.native_key = native_key;
             query.limit = 500;
             query.references_only = true;
-            const auto origin_identity = source_key(origin.source.path, origin.source.input_sha256, origin.region);
+            const bool map_catalog = dependency_selection == PackageRequest::DependencySelection::map_catalog;
+            // 地图按冻结目录精确键查询，共用请求内的空筛选范围，不枚举启动包及语言变体。
+            const auto origin_identity =
+                map_catalog ? std::string{} : source_key(origin.source.path, origin.source.input_sha256, origin.region);
             auto visible = visibility.find(origin_identity);
             if (visible == visibility.end()) {
                 SourceVisibility prepared;
-                if (!source_visibility(game,
+                if (!map_catalog &&
+                    !source_visibility(game,
                         loader,
                         *references,
                         origin.source,
@@ -1059,8 +1191,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         .first;
             }
             const auto source_scope = visible->second;
-            const bool first_image = source_scope->established && kind == zone::image_kind &&
-                dependency_selection == PackageRequest::DependencySelection::first_visible_image;
+            bool selected_ready = false;
             std::optional<asset::AssetRef> selected;
             std::vector<asset::AssetRef> candidates;
             const bool first_material = material_dependency(kind, material_image);
@@ -1069,13 +1200,16 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 source_scope->established && dependency_selection == PackageRequest::DependencySelection::equal_values;
             const bool compare_images = compare_preview_inputs && kind == zone::image_kind && !material_image;
             const bool compare_surfaces = compare_preview_inputs && kind == 7u;
-            const bool compare_models = operator_model && kind == 8u;
+            const bool compare_models = !map_catalog && operator_model && kind == 8u;
             const bool compare_values = compare_color_grades || compare_images || compare_surfaces || compare_models;
             std::set<std::pair<std::filesystem::path, std::uint64_t>> declared, indexed;
             for (const auto &match : source_scope->declared(type->hash, key)) {
                 declared.emplace(source_scope->directory_paths[match.source], match.ordinal);
             }
             const auto consider = [&](const asset::AssetRef &entry) {
+                if (selected_ready) {
+                    return true;
+                }
                 const auto entry_path = io::path_key(entry.source_path);
                 if ((source_scope->established && !source_scope->permitted_paths.contains(entry_path)) ||
                     entry.native_key != native_key) {
@@ -1096,7 +1230,25 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                     }
                     indexed.insert(identity);
                 }
-                if (selected && *selected != entry && !first_image && !first_material && !compare_values) {
+                if (map_catalog) {
+                    // 同键可在多个 FF 重复打包。优先复用已物化的记录，否则按冻结目录顺序取首项。
+                    const auto identity = source_key(entry.source_path, entry.source_revision, candidate.region);
+                    const auto found = sources.find(identity);
+                    if (found != sources.end()) {
+                        const auto &records = found->second->zones().front().session->records();
+                        if (candidate.ordinal < records.size() && records[candidate.ordinal].header &&
+                            !records[candidate.ordinal].diagnostic) {
+                            selected = entry;
+                            selected_ready = true;
+                            return true;
+                        }
+                    }
+                    if (!selected) {
+                        selected = entry;
+                    }
+                    return true;
+                }
+                if (selected && *selected != entry && !first_material && !compare_values) {
                     const auto describe = [](const asset::AssetRef &ref) {
                         return std::format("{} (source={}, path={}, object={}, ordinal={})",
                             ref.asset_id,
@@ -1498,26 +1650,6 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
               this,
               std::move(read_progress),
               dependency_selection)) {}
-    PackageRequest::PackageRequest(const PackageRequest &world_request,
-        const LoadedZone &world_zone,
-        DependencySelection dependency_selection)
-        : PackageRequest(world_request.state->loader,
-              world_request.state->game,
-              world_request.state->references,
-              world_request.state->cancel,
-              {},
-              dependency_selection) {
-        const auto &origin = world_zone.source;
-        auto identity = source_key(origin.path, origin.input_sha256, world_zone.region);
-        const auto visible = world_request.state->visibility.find(identity);
-        if (visible != world_request.state->visibility.end()) {
-            const auto &owner = visible->second->map_owner;
-            if (owner && owner->source_revision == origin.input_sha256 &&
-                io::path_key(owner->source_path) == io::path_key(origin.path)) {
-                state->visibility.emplace(std::move(identity), visible->second);
-            }
-        }
-    }
     void PackageRequest::release_read_graphs() noexcept {
         QCODEX_MEASURE_SCOPE(Ff25::ReleaseReadGraphs);
         QCODEX_MEASURE_COUNT(Ff25::ReleasedRequestGraphs, state->sources.size());
@@ -1665,7 +1797,7 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 nullptr,
                 nullptr,
                 this,
-                false)) {
+                state->dependency_selection == DependencySelection::map_catalog && stable_dependency_resolution())) {
             return false;
         }
         if (graph->zones().front().source.input_sha256 != ref.source_revision) {
@@ -2369,11 +2501,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             return false;
         }
         const auto layouts = model_configuration(installation);
-        const auto artifact = source_request_artifact_path(request_cache.empty() || layouts->revision.empty()
-                ? std::filesystem::path{}
-                : request_cache / layouts->revision,
-            ranged->input,
-            stop);
+        const auto artifact =
+            source_artifact_path(request_cache.empty() || layouts->revision.empty() ? std::filesystem::path{}
+                                                                                    : request_cache / layouts->revision,
+                ranged->input,
+                stop);
         const auto cpu = cache->budget();
         SourceRequestFields cached;
         if (!artifact.empty() && read_source_request_artifact(artifact, ranged->input, cached.records, stop)) {
@@ -2920,6 +3052,13 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             operation_output = std::move(reused);
             return true;
         }
+        // 投影不提供非图像头及完整登记状态，不能与需要有序前缀的请求共享准备值。
+        const bool project_map_images = request && dependencies && !reuse &&
+            request->state->dependency_selection == PackageRequest::DependencySelection::map_catalog &&
+            request->stable_dependency_resolution() && requested.type_hash == 0xb35135fa &&
+            (requested.mode == zone::Scope::Mode::through || requested.mode == zone::Scope::Mode::available) &&
+            requested.isolate_failures && !requested.capture && !requested.observe_fields &&
+            !requested.previous_unprepared && !requested.last_ordinal && requested.additional_types.empty();
         const bool share_preparation =
             share_native_preparation && request && request->state->references && !request->state->capture && !reuse;
         std::string preparation_key, preparation_revision;
@@ -2933,7 +3072,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 state.reference_revision = std::move(revision);
             }
             io::FieldWriter identity;
-            identity.text("ff25.native-preparation/4");
+            identity.text("ff25.native-preparation/5");
+            identity.flag(project_map_images);
             identity.text(layouts->revision);
             if (!append_reader_context(identity, installation, operation_failure)) {
                 return false;
@@ -3108,6 +3248,99 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
             }
             bool body_reused = false;
             const auto selected_region = source == path ? region : std::nullopt;
+            // 稀疏页与完整补丁正文共享相同的布局核验、来源租约及重试边界。
+            const auto parse_input = [&](const SourceInput &native_input,
+                                         WireInput &wire,
+                                         memory::Lease &workspace,
+                                         std::shared_ptr<const zone::Session> &session) {
+                std::string origin;
+                const auto prepared_directory = previous.empty() ? native_input.prepared_directory : nullptr;
+                wire.model_layouts = layouts;
+                if (!io::encode_path(source, origin, operation_failure)) {
+                    return false;
+                }
+                // 仅投影无前置包的地图图像依赖。整包共用原目录序号，依赖共享状态时退回原请求一次。
+                if (project_map_images && prepared_directory) {
+                    QCODEX_MEASURE_SCOPE(Ff25::ProjectMapImages);
+                    auto projection = scope;
+                    projection.mode = zone::Scope::Mode::image_records;
+                    diagnostics::Failure failure;
+                    if (zone::Session::parse(wire,
+                            native_input.directory,
+                            session,
+                            failure,
+                            projection,
+                            {},
+                            cancel,
+                            defaults.metadata,
+                            origin,
+                            prepared_directory)) {
+                        return manage_session(*cache, session, workspace, operation_failure) &&
+                            native_input.receipt.lease->verify(operation_failure);
+                    }
+                    if (cancel.stop_requested() || failure.kind == diagnostics::FailureKind::cancelled ||
+                        !asset::isolatable_content_error(failure.code)) {
+                        operation_failure = std::move(failure);
+                        return false;
+                    }
+                    QCODEX_MEASURE_COUNT(Ff25::MapImageOrderedFallback, 1);
+                }
+                const auto headers = structure_headers(request && dependencies ? request->state : nullptr,
+                    LoadedZone{native_input.receipt, {}, {}, {}, selected_region},
+                    structure_dependencies);
+                const auto artifact = prepared_directory && !structure_dependencies.consulted
+                    ? layout_artifact(request_cache,
+                          native_input,
+                          scope,
+                          defaults.metadata.get(),
+                          layouts->revision,
+                          static_cast<bool>(headers),
+                          cancel)
+                    : LayoutArtifact{};
+                auto replay = artifact.path.empty() ? zone::LayoutReplay{} : read_layout(artifact, cancel);
+                const auto parse = [&](diagnostics::Failure &failure) {
+                    return zone::Session::parse(wire,
+                        native_input.directory,
+                        session,
+                        failure,
+                        scope,
+                        std::move(previous),
+                        cancel,
+                        defaults.metadata,
+                        origin,
+                        prepared_directory,
+                        headers,
+                        artifact.path.empty() ? nullptr : &replay);
+                };
+                bool hit = false;
+                if (!replay.hints.empty()) {
+                    diagnostics::Failure failure;
+                    hit = parse(failure);
+                    if (!hit) {
+                        if (cancel.stop_requested() || failure.kind == diagnostics::FailureKind::cancelled ||
+                            !asset::isolatable_content_error(failure.code)) {
+                            operation_failure = std::move(failure);
+                            return false;
+                        }
+                        replay = {};
+                        QCODEX_MEASURE_COUNT(Ff25::LayoutArtifactRejected, 1);
+                    }
+                }
+                if ((!hit && !parse(operation_failure)) ||
+                    !manage_session(*cache, session, workspace, operation_failure)) {
+                    return false;
+                }
+                const auto &receipt = native_input.receipt;
+                if (!receipt.lease->verify(operation_failure)) {
+                    return false;
+                }
+                if (hit && !replay.hints.empty()) {
+                    QCODEX_MEASURE_COUNT(Ff25::LayoutArtifactHit, 1);
+                } else if (!replay.hints.empty() && !structure_dependencies.consulted) {
+                    publish_layout(artifact, receipt, replay, cancel);
+                }
+                return true;
+            };
             const bool retain_input = reuse && !requested.capture && !scope.capture;
             if (retain_input) {
                 const auto prepared_key = inputs->key() + ":" +
@@ -3172,30 +3405,10 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                         return false;
                     }
                     std::shared_ptr<const zone::Session> session;
-                    std::string origin;
-                    const auto prepared_directory = previous.empty() ? ranged->input.prepared_directory : nullptr;
-                    wire.model_layouts = layouts;
-                    if (!io::encode_path(source, origin, operation_failure) ||
-                        !zone::Session::parse(std::move(wire),
-                            ranged->input.directory,
-                            session,
-                            operation_failure,
-                            scope,
-                            std::move(previous),
-                            cancel,
-                            defaults.metadata,
-                            origin,
-                            prepared_directory,
-                            structure_headers(request && dependencies ? request->state : nullptr,
-                                LoadedZone{ranged->input.receipt, {}, {}, {}, selected_region},
-                                structure_dependencies)) ||
-                        !manage_session(*cache, session, workspace, operation_failure)) {
+                    if (!parse_input(ranged->input, wire, workspace, session)) {
                         return false;
                     }
                     auto receipt = ranged->input.receipt;
-                    if (!receipt.lease->verify(operation_failure)) {
-                        return false;
-                    }
                     if (observed) {
                         observed->push_back(receipt);
                     }
@@ -3249,30 +3462,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile {
                 return false;
             }
             std::shared_ptr<const qcodex::asset_readers::ff25::native::fastfile::zone::Session> session;
-            std::string read_3;
-            if (!io::encode_path(source, read_3, operation_failure)) {
-                return false;
-            }
             WireInput full_wire(payload);
             full_wire.owner = retained;
-            full_wire.model_layouts = layouts;
-            if (!zone::Session::parse(std::move(full_wire),
-                    retained->directory,
-                    session,
-                    operation_failure,
-                    scope,
-                    std::move(previous),
-                    cancel,
-                    defaults.metadata,
-                    read_3,
-                    retained->prepared_directory,
-                    structure_headers(request && dependencies ? request->state : nullptr,
-                        LoadedZone{input.receipt, {}, {}, {}, selected_region},
-                        structure_dependencies))) {
-                return false;
-            }
-
-            if (!manage_session(*cache, session, workspace, operation_failure)) {
+            if (!parse_input(*retained, full_wire, workspace, session)) {
                 return false;
             }
             input.timings.directory_ms +=

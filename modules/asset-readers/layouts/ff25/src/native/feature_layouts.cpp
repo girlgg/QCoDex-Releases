@@ -2311,6 +2311,21 @@ namespace qcodex::asset_readers::ff25::native {
                 return false;
             }
             const auto &geometry = *chunks->element;
+            if (geometry.wire.fields.contains("terrain_levels")) {
+                const auto coverage_table = [&](const char *name, std::size_t stride) {
+                    const auto *field = geometry.child(name);
+                    return field && field->action == FeatureAction::array && field->stride == stride &&
+                        field->count_width == 4 && !field->signed_count;
+                };
+                if (!sized(geometry, "terrain_levels", 4) || !sized(geometry, "coverage_columns", 4) ||
+                    !sized(geometry, "coverage_depth", 4) || !sized(geometry, "terrain_center_x", 4) ||
+                    !sized(geometry, "terrain_center_y", 4) || !sized(geometry, "terrain_half_x", 4) ||
+                    !sized(geometry, "terrain_half_y", 4) || !coverage_table("field_88", 2) ||
+                    !coverage_table("field_98", 1)) {
+                    failure = {code, "FF25 terrain lacks its fixed LOD domain or coverage tables"};
+                    return false;
+                }
+            }
             const auto *index_table = geometry.child("high_lod_indices");
             const auto *mesh_table = geometry.child("meshes");
             const auto *decal_table = geometry.child("materials");

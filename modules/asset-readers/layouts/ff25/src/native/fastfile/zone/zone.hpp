@@ -562,7 +562,9 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             through_exact,
             through_if_present,
             isolated,
-            available
+            available,
+            /// @brief 地图图像依赖的包内投影。只解析独立内联的图像，遇到池依赖由调用方整包有序重试。
+            image_records
         };
         Mode mode = Mode::complete;
         std::uint32_t type_hash = 0;
@@ -592,6 +594,11 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
         std::uint32_t type_hash = 0;
         std::uint64_t key = 0;
         std::vector<std::string> names;
+    };
+    /** @brief 无前序来源最后一轮的起始布局和逐记录成功位图，仅在同一解析范围复用。 */
+    struct LayoutReplay {
+        WireLayoutHints hints;
+        std::string verified;
     };
     /** @brief 同一已核验来源的不可变目录准备；单记录解析独立复制必要状态，不重复遍历全目录。 */
     struct PreparedDirectory {
@@ -672,7 +679,8 @@ namespace qcodex::asset_readers::ff25::native::fastfile::zone {
             std::shared_ptr<const RegistryDefaults> defaults = {},
             std::string source_origin = {},
             std::shared_ptr<const PreparedDirectory> prepared_directory = {},
-            const AssetHeaderReader &asset_headers = {});
+            const AssetHeaderReader &asset_headers = {},
+            LayoutReplay *replay = nullptr);
         static bool unavailable(std::vector<std::shared_ptr<const Session>>,
             localization::Text state_gap,
             std::shared_ptr<const Session> &operation_output,

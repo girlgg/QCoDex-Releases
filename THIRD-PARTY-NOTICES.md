@@ -6,6 +6,7 @@ QCoDex uses third-party software and an embedded environment image. Original not
 | --- | --- | --- |
 | Dear ImGui docking / SDL3 | Fixed source archives; see `app/desktop/thirdparty/source.json` | Original terms; `licenses/desktop/` |
 | CPython | Fixed embedded distribution; see `app/python/thirdparty/source.json` | Original terms; `licenses/python/` |
+| LuaJIT | Fixed FF24-compatible fork; see `libraries/luajit/thirdparty/source.json` | Original terms; `licenses/luajit/` |
 | Microsoft Visual C++ runtime | x64 MSVC v145 redistributable DLLs | Microsoft terms; `licenses/msvc/` |
 | DirectXShaderCompiler | v1.9.2609 | Microsoft, MIT and LLVM notices; `licenses/dxc/` |
 | Autodesk FBX SDK | 2020.3.7, with SDK-supplied static dependencies | Original SDK agreement and Autodesk statement; `licenses/fbxsdk/` |

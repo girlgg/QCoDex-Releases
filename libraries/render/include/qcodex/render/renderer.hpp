@@ -152,6 +152,8 @@ namespace qcodex::render {
         std::vector<SceneDrawBinding> draw_uniforms;
         std::vector<std::vector<ViewSortEntry>> sort_ranges;
         std::vector<std::unique_ptr<PassRenderer>> frame_executions;
+        /// @brief 各帧槽按 draw_uniforms 顺序保存已写入的高亮值，空值表示尚未成功同步。
+        std::vector<std::vector<std::optional<bool>>> draw_highlights;
         std::vector<std::uint32_t> order;
         std::vector<std::uint64_t> recorded_frames;
         std::vector<std::uint32_t> recorded_samples;

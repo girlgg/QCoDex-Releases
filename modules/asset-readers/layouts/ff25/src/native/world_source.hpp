@@ -16,12 +16,24 @@ namespace qcodex::asset {
     struct SceneVirtualTextureSource;
     struct SceneTerrainDecalRegion;
     struct SceneTerrainPatchTopology;
+    struct SceneTerrainTextureBindings;
+    struct SceneGeometry;
+    struct AppearanceData;
 }
 namespace qcodex::asset_readers::ff25::native {
-    struct FeatureField;
     namespace fastfile {
         class PackageGraph;
     }
+    struct FeatureField;
+    /// @brief 按 MP 的覆盖表、索引模板和高度页追加按观察距离选层的地表。仅在全部分块就绪后发布。
+    bool append_world_terrain(const fastfile::PackageGraph &graph,
+        fastfile::zone::View header,
+        const asset::SceneTerrainTextureBindings &terrain,
+        asset::SceneGeometry &scene,
+        asset::AppearanceData *appearance,
+        diagnostics::Failure &failure,
+        std::stop_token stop);
+
     /** @brief ComMap 的两份原始灯表及共用的原 ID，字节视图借用来源图。 */
     struct ComMapLightTables {
         fastfile::ByteSpan primary, secondary, ids;

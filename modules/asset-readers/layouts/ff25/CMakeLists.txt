@@ -22,10 +22,12 @@ add_library(qcodex_asset_readers_ff25 STATIC src/provider.cpp
     src/native/model_export.cpp
     src/native/xanim.cpp src/native/xanim_channels.cpp src/native/xanim_events.cpp
     src/native/audio.cpp
+    src/native/scriptable_scene.cpp
     src/native/world.cpp
     src/native/world_deformation.cpp
     src/native/world_clutter.cpp
     src/native/world_height.cpp
+    src/native/world_terrain.cpp
     src/native/world_geometry.cpp
     src/native/world_transients.cpp
     src/native/world_source.cpp

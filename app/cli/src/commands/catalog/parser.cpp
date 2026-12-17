@@ -31,17 +31,21 @@
 
 namespace qcodex::cli {
     CommandLine parse_catalog_metadata(std::span<const std::string_view> args) {
-        CommandLine result{args.front() == "catalog-status" ? Command::catalog_status
-                : args.front() == "asset-types"             ? Command::asset_types
-                : args.front() == "sources"                 ? Command::catalog_sources
-                                                            : Command::asset,
+        CommandLine result{args.front() == "catalog-status"                      ? Command::catalog_status
+                : (args.front() == "lui-execute" || args.front() == "lui-build") ? Command::lui_execute
+                : args.front() == "lui-load"                                     ? Command::lui_load
+                : args.front() == "asset-types"                                  ? Command::asset_types
+                : args.front() == "sources"                                      ? Command::catalog_sources
+                                                                                 : Command::asset,
             {}};
+        result.lua_build = args.front() == "lui-build";
+        const bool lua = result.command == Command::lui_load || result.command == Command::lui_execute;
         result.query.include_summary =
             result.command == Command::catalog_status || result.command == Command::asset_types;
         std::set<std::string_view> seen;
         for (std::size_t i = 1; i < args.size();) {
             const auto key = args[i++];
-            if (!seen.insert(key).second) {
+            if (key != "--init" && !seen.insert(key).second) {
                 return CommandLine{Command::invalid,
                     qcodex::localization::message("message.catalog.repeated_catalog_metadata_option")};
             }
@@ -57,8 +61,27 @@ namespace qcodex::cli {
                 return invalid_arguments(option_failure);
             }
             if (installation_option) {
-            } else if (key == "--asset" && result.command == Command::asset) {
+            } else if (key == "--asset" && (result.command == Command::asset || lua)) {
                 result.asset_id = value;
+            } else if (key == "--module" && lua) {
+                result.lua_module = value;
+            } else if (key == "--flags" && result.lua_build) {
+                result.lua_flags = value;
+            } else if (key == "--factory" && result.lua_build) {
+                result.lua_factory = value;
+            } else if (key == "--controller" && result.lua_build) {
+                const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result.lua_controller);
+                if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() ||
+                    result.lua_controller < 0) {
+                    return CommandLine{Command::invalid, "Expected a non-negative controller index"};
+                }
+            } else if (key == "--init" && result.command == Command::lui_execute) {
+                result.lua_initialization.emplace_back(value);
+            } else if (key == "--frontend" && result.command == Command::lui_execute) {
+                if (value != "true" && value != "false") {
+                    return CommandLine{Command::invalid, "--frontend requires true or false"};
+                }
+                result.lua_frontend = value == "true";
             } else if (key == "--text" && result.command == Command::catalog_sources) {
                 result.object_query.text = value;
             } else if (key == "--limit" && result.command == Command::catalog_sources) {
@@ -78,6 +101,9 @@ namespace qcodex::cli {
             return CommandLine{Command::invalid,
                 qcodex::localization::message(
                     "message.catalog.catalog_metadata_requires_exactly_one_of_source_or_resource")};
+        }
+        if (lua && result.asset_id.empty() == result.lua_module.empty()) {
+            return CommandLine{Command::invalid, "LuaFile requires exactly one of --asset or --module"};
         }
         if (result.command == Command::asset && result.asset_id.empty()) {
             return CommandLine{
